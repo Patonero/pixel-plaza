@@ -82,7 +82,8 @@ import {
   resolveElementDuel,
 } from '../shared/minigames.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
-import type { AppConfig } from '../server/config.js';
+import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
+import { SlidingWindowLimiter } from '../server/rateLimit.js';
 
 const TEST_SECRET = 'test-secret-for-pixel-plaza-unit-tests';
 
@@ -3423,5 +3424,169 @@ describe('P2.5 Drop-in Minigame Suite', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Launch.1–3: Production config, observability /metrics, rate limits & beta feedback', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  const cookieFor = (user: AuthUser) =>
+    `${SESSION_COOKIE_NAME}=${signSession(user, TEST_SECRET)}`;
+
+  function bootLaunchServer(overrides?: Partial<AppConfig>): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-launch-'));
+    const dbFile = path.join(tmpDir, 'launch.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      host: '127.0.0.1',
+      clientOrigin: 'https://pixel-plaza.fly.dev',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: '',
+      discordClientSecret: '',
+      discordRedirectUri: 'https://pixel-plaza.fly.dev/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+      metricsToken: 'secret-metrics-token-123',
+      ...overrides,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('rejects default or short SESSION_SECRET in production and accepts strong secrets', () => {
+    const base: AppConfig = {
+      port: 8080,
+      clientOrigin: 'https://pixel-plaza.fly.dev',
+      sessionSecret: DEFAULT_DEV_SESSION_SECRET,
+      databasePath: '/data/pixel-plaza.sqlite',
+      discordClientId: '',
+      discordClientSecret: '',
+      discordRedirectUri: 'https://pixel-plaza.fly.dev/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: true,
+    };
+    expect(() => assertProductionConfig(base)).toThrow(/SESSION_SECRET/i);
+    expect(() => assertProductionConfig({ ...base, sessionSecret: 'short' })).toThrow(
+      /SESSION_SECRET/i
+    );
+    expect(() =>
+      assertProductionConfig({ ...base, sessionSecret: 'a-very-strong-random-production-secret' })
+    ).not.toThrow();
+    expect(() => assertProductionConfig({ ...base, isProduction: false })).not.toThrow();
+  });
+
+  it('enforces SlidingWindowLimiter bounds and recovers cleanly after window elapses', () => {
+    const limiter = new SlidingWindowLimiter({ windowMs: 1000, max: 2 });
+    expect(limiter.allow('ip-1', 100).ok).toBe(true);
+    expect(limiter.allow('ip-1', 200).ok).toBe(true);
+    const blocked = limiter.allow('ip-1', 300);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.retryAfterMs).toBeGreaterThan(0);
+    expect(limiter.allow('ip-2', 300).ok).toBe(true);
+    expect(limiter.allow('ip-1', 1150).ok).toBe(true);
+  });
+
+  it('exposes upgraded /api/health, security headers, Prometheus /metrics, and production /metrics access guard', async () => {
+    const srv = bootLaunchServer({ isProduction: true });
+    srv.roomManager.addPlayer(TEST_USER, () => {});
+
+    const healthRes = await srv.app.request('/api/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(healthRes.headers.get('x-frame-options')).toBe('DENY');
+    const health = (await healthRes.json()) as {
+      ok: boolean;
+      dbOk: boolean;
+      uptimeSec: number;
+      memoryMb: number;
+      online: number;
+    };
+    expect(health.ok).toBe(true);
+    expect(health.dbOk).toBe(true);
+    expect(health.online).toBe(1);
+    expect(health.memoryMb).toBeGreaterThan(0);
+
+    // Public proxied request (with fly-client-ip) to /metrics without token -> 403
+    const publicBlocked = await srv.app.request('/metrics', {
+      headers: { 'fly-client-ip': '203.0.113.5' },
+    });
+    expect(publicBlocked.status).toBe(403);
+
+    // Valid Bearer token -> 200 Prometheus text exposition format
+    const authMetrics = await srv.app.request('/metrics', {
+      headers: {
+        'fly-client-ip': '203.0.113.5',
+        Authorization: 'Bearer secret-metrics-token-123',
+      },
+    });
+    expect(authMetrics.status).toBe(200);
+    const body = await authMetrics.text();
+    expect(body).toContain('pixelplaza_online_humans 1');
+    expect(body).toContain('pixelplaza_room_online_humans{room_id="sunbeam-plaza"} 1');
+    expect(body).toContain('pixelplaza_http_requests_total');
+    expect(body).toContain('pixelplaza_sqlite_size_bytes');
+  });
+
+  it('persists signed-in POST /api/feedback reports in SQLite and increments feedback metrics', async () => {
+    const srv = bootLaunchServer();
+
+    // Unauthenticated rejected with 401
+    const unauth = await srv.app.request('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'bug', message: 'Cannot submit logged out' }),
+    });
+    expect(unauth.status).toBe(401);
+
+    // Authenticated feedback saved to beta_feedback
+    const okRes = await srv.app.request('/api/feedback', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookieFor(TEST_USER),
+      },
+      body: JSON.stringify({
+        category: 'idea',
+        message: 'Add evening fireflies around the fountain!',
+        roomId: 'sunbeam-plaza',
+        viewport: '1280x800',
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const json = (await okRes.json()) as { ok: boolean; id: string };
+    expect(json.ok).toBe(true);
+    expect(json.id).toBeTruthy();
+
+    const rows = srv.profiles.getRecentFeedback(10);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      userId: TEST_USER.id,
+      username: TEST_USER.username,
+      roomId: 'sunbeam-plaza',
+      category: 'idea',
+      message: 'Add evening fireflies around the fountain!',
+      viewport: '1280x800',
+    });
+
+    const metricsRes = await srv.app.request('/metrics');
+    const metricsText = await metricsRes.text();
+    expect(metricsText).toContain('pixelplaza_activity_events_total{activity="feedback"} 1');
   });
 });

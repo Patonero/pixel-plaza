@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -164,6 +165,7 @@ function addPocketItemsChecked(
 
 export class ProfileStore {
   private db: DatabaseSync;
+  private dbPath: string;
   private getProfileStmt: StatementSync;
   private upsertProfileStmt: StatementSync;
   private topScoresStmt: StatementSync;
@@ -185,8 +187,11 @@ export class ProfileStore {
   private getMuseumDonationStmt: StatementSync;
   private insertMuseumDonationStmt: StatementSync;
   private countUserMuseumDonationsStmt: StatementSync;
+  private insertFeedbackStmt: StatementSync;
+  private recentFeedbackStmt: StatementSync;
 
   constructor(databasePath: string) {
+    this.dbPath = databasePath;
     if (databasePath !== ':memory:') {
       fs.mkdirSync(path.dirname(databasePath), { recursive: true });
     }
@@ -258,6 +263,17 @@ export class ProfileStore {
         donor_user_id TEXT NOT NULL,
         donor_name TEXT NOT NULL,
         donated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS beta_feedback (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        message TEXT NOT NULL,
+        viewport TEXT,
+        user_agent TEXT,
+        created_at INTEGER NOT NULL
       );
     `);
     try {
@@ -366,6 +382,12 @@ export class ProfileStore {
     );
     this.countUserMuseumDonationsStmt = this.db.prepare(
       'SELECT COUNT(*) AS count FROM museum_donations WHERE donor_user_id = ?'
+    );
+    this.insertFeedbackStmt = this.db.prepare(
+      'INSERT INTO beta_feedback (id, user_id, username, room_id, category, message, viewport, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    this.recentFeedbackStmt = this.db.prepare(
+      'SELECT id, user_id, username, room_id, category, message, viewport, created_at FROM beta_feedback ORDER BY created_at DESC LIMIT ?'
     );
   }
 
@@ -1149,7 +1171,92 @@ export class ProfileStore {
     });
   }
 
+  saveFeedback(entry: {
+    userId: string;
+    username: string;
+    roomId: string;
+    category: 'bug' | 'idea' | 'other';
+    message: string;
+    viewport?: string;
+    userAgent?: string;
+  }): { id: string; createdAt: number } {
+    const id = crypto.randomUUID();
+    const createdAt = Date.now();
+    this.insertFeedbackStmt.run(
+      id,
+      entry.userId.slice(0, 64),
+      entry.username.slice(0, 24),
+      entry.roomId.slice(0, 40),
+      entry.category,
+      entry.message.slice(0, 500),
+      entry.viewport ? entry.viewport.slice(0, 32) : null,
+      entry.userAgent ? entry.userAgent.slice(0, 200) : null,
+      createdAt
+    );
+    return { id, createdAt };
+  }
+
+  getRecentFeedback(limit = 50): Array<{
+    id: string;
+    userId: string;
+    username: string;
+    roomId: string;
+    category: string;
+    message: string;
+    viewport: string | null;
+    createdAt: number;
+  }> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const rows = this.recentFeedbackStmt.all(safeLimit) as Array<{
+      id: string;
+      user_id: string;
+      username: string;
+      room_id: string;
+      category: string;
+      message: string;
+      viewport: string | null;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      username: r.username,
+      roomId: r.room_id,
+      category: r.category,
+      message: r.message,
+      viewport: r.viewport ?? null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  ping(): boolean {
+    try {
+      this.db.prepare('SELECT 1').get();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  getDatabaseSizeBytes(): number {
+    if (this.dbPath === ':memory:') return 0;
+    let total = 0;
+    for (const filePath of [this.dbPath, `${this.dbPath}-wal`, `${this.dbPath}-shm`]) {
+      try {
+        total += fs.statSync(filePath).size;
+      } catch {
+        // Optional WAL/SHM or not yet flushed
+      }
+    }
+    return total;
+  }
+
   close(): void {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // Ignore checkpoint errors when closing
+    }
     this.db.close();
   }
 }

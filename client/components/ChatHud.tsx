@@ -42,6 +42,7 @@ import {
   Link2,
   Map as MapIcon,
   MessageCircle,
+  MessageSquarePlus,
   Music,
   Palette,
   Radio,
@@ -91,6 +92,7 @@ interface ChatHudProps {
   onOpenAtlas: () => void;
   onOpenQuestJournal?: () => void;
   onOpenCodex?: () => void;
+  onOpenFeedback?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onRefreshFriends: () => void;
   onStopFollow: () => void;
@@ -146,6 +148,7 @@ export function ChatHud({
   onOpenAtlas,
   onOpenQuestJournal,
   onOpenCodex,
+  onOpenFeedback,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -342,11 +345,6 @@ export function ChatHud({
               className={`h-3.5 w-3.5 text-slate-400 transition ${roomsOpen ? 'rotate-180' : ''
                 }`}
             />
-            {status === 'reconnecting' && (
-              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] text-amber-200">
-                Reconnecting…
-              </span>
-            )}
           </button>
 
           <button
@@ -394,6 +392,16 @@ export function ChatHud({
                 <span className="hidden sm:inline">Invite</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenFeedback?.()}
+            aria-label="Feedback"
+            title="Feedback"
+            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 p-2 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
           </button>
 
           {roomsOpen && (
@@ -542,8 +550,17 @@ export function ChatHud({
           )}
         </div>
 
-        {/* Top-Center: Celebration Pill */}
+        {/* Top-Center: Reconnecting & Celebration Pills */}
         <div className="flex flex-col items-center gap-1.5">
+          {status === 'reconnecting' && (
+            <div
+              role="status"
+              className="inline-flex items-center gap-2 rounded-full border border-amber-300/45 bg-amber-950/85 px-3.5 py-1.5 text-xs font-semibold text-amber-100 shadow-lg shadow-amber-500/15 backdrop-blur-md"
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+              <span>Reconnecting…</span>
+            </div>
+          )}
           {celebrationVisible && celebration && (
             <div className="rounded-full border border-amber-300/45 bg-amber-950/85 px-3.5 py-1.5 text-xs font-semibold text-amber-100 shadow-lg shadow-amber-500/15 backdrop-blur-md">
               ✨ {celebration.wishedBy}&apos;s Wish

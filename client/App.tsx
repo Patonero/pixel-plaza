@@ -35,6 +35,7 @@ import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
+import { FeedbackModal } from './components/FeedbackModal';
 import {
   FishingOverlay,
   type FishingAttemptInfo,
@@ -90,6 +91,7 @@ export function App() {
   const [activeTabletopProp, setActiveTabletopProp] = useState<InteractiveProp | null>(null);
   const [activeSketchProp, setActiveSketchProp] = useState<InteractiveProp | null>(null);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
     null
   );
@@ -993,6 +995,7 @@ export function App() {
           onCycleJukebox={handleCycleJukebox}
           onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
           onOpenQuestJournal={() => setQuestJournalOpen((prev) => !prev)}
+          onOpenFeedback={() => setFeedbackOpen(true)}
           onJoinFriend={handleJoinFriend}
           onRefreshFriends={refreshFriends}
           onStopFollow={() => setFollowTargetId(null)}
@@ -1269,6 +1272,14 @@ export function App() {
           roomId={socket.roomId}
           roomName={socket.roomName}
           onClose={() => setGuestbookOpen(false)}
+        />
+      )}
+
+      {user && feedbackOpen && (
+        <FeedbackModal
+          roomId={socket.roomId}
+          onSubmitted={() => socket.showToast('Thanks for the feedback!')}
+          onClose={() => setFeedbackOpen(false)}
         />
       )}
     </main>
