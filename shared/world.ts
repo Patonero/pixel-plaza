@@ -82,7 +82,10 @@ export type PropKind =
   | 'planter_box'
   | 'museum_case'
   | 'brew_station'
-  | 'jam_circle';
+  | 'jam_circle'
+  | 'tabletop'
+  | 'sketch_easel'
+  | 'tile_flip';
 
 export interface InteractiveProp {
   id: string;
@@ -95,6 +98,8 @@ export interface InteractiveProp {
   seatY?: number;
   seatFacing?: 'up' | 'down' | 'left' | 'right';
   loreLine?: string;
+  arcadeGameId?: 'star-catch' | 'meteor-dodge' | 'synth-tap';
+  tabletopGame?: 'connect4' | 'card-duel';
 }
 
 export interface RoomDefinition {
@@ -248,6 +253,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         radius: 68,
       },
       {
+        id: 'plaza-tile-flip',
+        kind: 'tile_flip',
+        label: 'Tile-Flip Gate',
+        x: 600,
+        y: 318,
+        radius: 64,
+      },
+      {
         id: 'fountain-plaque',
         kind: 'landmark',
         label: 'Fountain Plaque',
@@ -279,6 +292,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 992,
         y: 238,
         radius: 60,
+      },
+      {
+        id: 'plaza-sketch-easel',
+        kind: 'sketch_easel',
+        label: 'Sketch Easel',
+        x: 835,
+        y: 252,
+        radius: 72,
       },
       {
         id: 'plaza-guestbook',
@@ -349,6 +370,24 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         radius: 82,
       },
       {
+        id: 'cafe-table-connect4',
+        kind: 'tabletop',
+        tabletopGame: 'connect4',
+        label: 'Connect 4 Table',
+        x: 335,
+        y: 204,
+        radius: 68,
+      },
+      {
+        id: 'cafe-table-duel',
+        kind: 'tabletop',
+        tabletopGame: 'card-duel',
+        label: 'Element Duel Table',
+        x: 245,
+        y: 254,
+        radius: 68,
+      },
+      {
         id: 'campfire-jam-circle',
         kind: 'jam_circle',
         label: 'Campfire Jam',
@@ -359,10 +398,29 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
       {
         id: 'arcade-cabinet',
         kind: 'arcade',
+        arcadeGameId: 'star-catch',
         label: 'Star Catch Arcade',
+        x: 878,
+        y: 590,
+        radius: 78,
+      },
+      {
+        id: 'arcade-meteor',
+        kind: 'arcade',
+        arcadeGameId: 'meteor-dodge',
+        label: 'Meteor Dodge',
         x: 955,
         y: 590,
-        radius: 105,
+        radius: 78,
+      },
+      {
+        id: 'arcade-synth',
+        kind: 'arcade',
+        arcadeGameId: 'synth-tap',
+        label: 'Synth Tap',
+        x: 1032,
+        y: 590,
+        radius: 78,
       },
     ],
   },

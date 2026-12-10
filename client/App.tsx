@@ -14,6 +14,7 @@ import {
   type PocketItemId,
   type TreatKind,
 } from '@shared/economy';
+import type { ArcadeGameId } from '@shared/minigames';
 import {
   JUKEBOX_TRACKS,
   isPersistentProvider,
@@ -44,7 +45,9 @@ import { JamOverlay } from './components/JamOverlay';
 import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
+import { SketchModal } from './components/SketchModal';
 import { StallModal } from './components/StallModal';
+import { TabletopModal } from './components/TabletopModal';
 import { TargetContextMenu, TargetFrame } from './components/TargetFrame';
 import { TradeModal } from './components/TradeModal';
 
@@ -83,7 +86,9 @@ export function App() {
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
-  const [arcadeOpen, setArcadeOpen] = useState(false);
+  const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
+  const [activeTabletopProp, setActiveTabletopProp] = useState<InteractiveProp | null>(null);
+  const [activeSketchProp, setActiveSketchProp] = useState<InteractiveProp | null>(null);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
   const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
     null
@@ -222,6 +227,15 @@ export function App() {
       if (targetRoomId === socket.roomId) return;
       setActiveBrewProp(null);
       setActiveJamProp(null);
+      setActiveArcadeGame(null);
+      if (activeTabletopProp) {
+        socket.leaveTabletop(activeTabletopProp.id);
+        setActiveTabletopProp(null);
+      }
+      if (activeSketchProp) {
+        socket.leaveSketch(activeSketchProp.id);
+        setActiveSketchProp(null);
+      }
       soundEngine.playPortalWhoosh();
       setRoomFading(true);
       window.setTimeout(() => {
@@ -229,7 +243,7 @@ export function App() {
         window.setTimeout(() => setRoomFading(false), 180);
       }, 150);
     },
-    [socket]
+    [socket, activeTabletopProp, activeSketchProp]
   );
 
   const handleToggleMute = useCallback(() => {
@@ -298,6 +312,9 @@ export function App() {
       setActiveFishing(null);
       setActiveBrewProp(null);
       setActiveJamProp(null);
+      setActiveArcadeGame(null);
+      setActiveTabletopProp(null);
+      setActiveSketchProp(null);
       setMuseumModalMode(null);
       return;
     }
@@ -582,12 +599,26 @@ export function App() {
     [showToast]
   );
 
+  const joinTabletop = socket.joinTabletop;
+  const leaveTabletop = socket.leaveTabletop;
+  const joinSketch = socket.joinSketch;
+  const leaveSketch = socket.leaveSketch;
+  const startTileFlip = socket.startTileFlip;
+
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
       if (prop.kind === 'brew_station') {
         setActiveJamProp(null);
         if (activeFishing) sendFishingState(null);
         setActiveFishing(null);
+        if (activeTabletopProp) {
+          leaveTabletop(activeTabletopProp.id);
+          setActiveTabletopProp(null);
+        }
+        if (activeSketchProp) {
+          leaveSketch(activeSketchProp.id);
+          setActiveSketchProp(null);
+        }
         setActiveBrewProp(prop);
         return;
       }
@@ -595,7 +626,47 @@ export function App() {
         setActiveBrewProp(null);
         if (activeFishing) sendFishingState(null);
         setActiveFishing(null);
+        if (activeTabletopProp) {
+          leaveTabletop(activeTabletopProp.id);
+          setActiveTabletopProp(null);
+        }
+        if (activeSketchProp) {
+          leaveSketch(activeSketchProp.id);
+          setActiveSketchProp(null);
+        }
         setActiveJamProp(prop);
+        return;
+      }
+      if (prop.kind === 'tabletop') {
+        setActiveBrewProp(null);
+        setActiveJamProp(null);
+        if (activeFishing) sendFishingState(null);
+        setActiveFishing(null);
+        if (activeSketchProp) {
+          leaveSketch(activeSketchProp.id);
+          setActiveSketchProp(null);
+        }
+        if (activeTabletopProp && activeTabletopProp.id !== prop.id) {
+          leaveTabletop(activeTabletopProp.id);
+        }
+        setActiveTabletopProp(prop);
+        joinTabletop(prop.id);
+        return;
+      }
+      if (prop.kind === 'sketch_easel') {
+        setActiveBrewProp(null);
+        setActiveJamProp(null);
+        if (activeFishing) sendFishingState(null);
+        setActiveFishing(null);
+        if (activeTabletopProp) {
+          leaveTabletop(activeTabletopProp.id);
+          setActiveTabletopProp(null);
+        }
+        if (activeSketchProp && activeSketchProp.id !== prop.id) {
+          leaveSketch(activeSketchProp.id);
+        }
+        setActiveSketchProp(prop);
+        joinSketch(prop.id);
         return;
       }
       if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
@@ -608,7 +679,9 @@ export function App() {
       } else if (prop.kind === 'jukebox') {
         handleCycleJukebox();
       } else if (prop.kind === 'arcade') {
-        setArcadeOpen(true);
+        setActiveArcadeGame(prop.arcadeGameId ?? 'star-catch');
+      } else if (prop.kind === 'tile_flip') {
+        startTileFlip(prop.id);
       } else if (prop.kind === 'landmark' && prop.loreLine) {
         setLoreBanner(prop.loreLine);
       } else if (prop.kind === 'guestbook') {
@@ -621,6 +694,14 @@ export function App() {
       } else if (prop.kind === 'fishing_spot') {
         setActiveBrewProp(null);
         setActiveJamProp(null);
+        if (activeTabletopProp) {
+          leaveTabletop(activeTabletopProp.id);
+          setActiveTabletopProp(null);
+        }
+        if (activeSketchProp) {
+          leaveSketch(activeSketchProp.id);
+          setActiveSketchProp(null);
+        }
         if (!activeFishing) void startFishing(prop);
       } else if (prop.kind === 'forage_spot' || prop.kind === 'planter_box') {
         void handleForage(prop);
@@ -634,7 +715,14 @@ export function App() {
       postEconomyAction,
       socket.stalls,
       activeFishing,
+      activeTabletopProp,
+      activeSketchProp,
       sendFishingState,
+      joinTabletop,
+      leaveTabletop,
+      joinSketch,
+      leaveSketch,
+      startTileFlip,
       startFishing,
       handleForage,
       refreshCodex,
@@ -665,8 +753,34 @@ export function App() {
       ) {
         setActiveJamProp(null);
       }
+      if (
+        activeTabletopProp &&
+        Math.hypot(x - activeTabletopProp.x, y - activeTabletopProp.y) >
+          activeTabletopProp.radius + 54
+      ) {
+        leaveTabletop(activeTabletopProp.id);
+        setActiveTabletopProp(null);
+      }
+      if (
+        activeSketchProp &&
+        Math.hypot(x - activeSketchProp.x, y - activeSketchProp.y) >
+          activeSketchProp.radius + 54
+      ) {
+        leaveSketch(activeSketchProp.id);
+        setActiveSketchProp(null);
+      }
     },
-    [sendMove, activeFishing, sendFishingState, activeBrewProp, activeJamProp]
+    [
+      sendMove,
+      activeFishing,
+      sendFishingState,
+      activeBrewProp,
+      activeJamProp,
+      activeTabletopProp,
+      activeSketchProp,
+      leaveTabletop,
+      leaveSketch,
+    ]
   );
 
   const handleSelectStall = useCallback((stall: MarketStallState) => {
@@ -710,9 +824,11 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
+    if (activeTabletopProp) leaveTabletop(activeTabletopProp.id);
+    if (activeSketchProp) leaveSketch(activeSketchProp.id);
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
-  }, []);
+  }, [activeTabletopProp, activeSketchProp, leaveTabletop, leaveSketch]);
 
   const visibleChatMessages = socket.chatMessages.filter(
     (m) => !mutedPlayers.ids.has(m.playerId) && !hiddenPlayers.ids.has(m.playerId)
@@ -765,6 +881,9 @@ export function App() {
     setActiveFishing(null);
     setActiveBrewProp(null);
     setActiveJamProp(null);
+    setActiveArcadeGame(null);
+    setActiveTabletopProp(null);
+    setActiveSketchProp(null);
   }, [socket.roomId]);
 
   return (
@@ -789,7 +908,10 @@ export function App() {
         brews={socket.brews}
         brewEvents={socket.brewEvents}
         jamNotes={socket.jamNotes}
-        jamMode={Boolean(activeJamProp)}
+        tabletops={socket.tabletops}
+        sketch={socket.sketch}
+        tileFlip={socket.tileFlip}
+        jamMode={Boolean(activeJamProp || activeArcadeGame)}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={handleCanvasMove}
@@ -837,10 +959,29 @@ export function App() {
           celebration={socket.celebration}
           stalls={socket.stalls}
           brews={socket.brews}
+          tileFlip={socket.tileFlip}
           selfId={socket.selfId}
           pendingTradeInvite={socket.pendingTradeInvite}
-          nearbyProp={activeFishing || activeBrewProp || activeJamProp ? null : nearbyProp}
-          nearbyNpc={activeFishing || activeBrewProp || activeJamProp ? null : nearbyNpc}
+          nearbyProp={
+            activeFishing ||
+            activeBrewProp ||
+            activeJamProp ||
+            activeTabletopProp ||
+            activeSketchProp ||
+            activeArcadeGame
+              ? null
+              : nearbyProp
+          }
+          nearbyNpc={
+            activeFishing ||
+            activeBrewProp ||
+            activeJamProp ||
+            activeTabletopProp ||
+            activeSketchProp ||
+            activeArcadeGame
+              ? null
+              : nearbyNpc
+          }
           loreBanner={loreBanner}
           moderatedCount={moderatedCount}
           toast={socket.toast}
@@ -976,11 +1117,47 @@ export function App() {
         />
       )}
 
-      {user && arcadeOpen && (
+      {user && activeArcadeGame && (
         <ArcadeModal
+          initialGameId={activeArcadeGame}
           highScores={socket.arcadeHighScores}
+          scoresByGame={socket.arcadeScoresByGame}
+          jukeboxTrack={socket.jukeboxTrack}
           onSubmitScore={socket.sendArcadeScore}
-          onClose={() => setArcadeOpen(false)}
+          onClose={() => setActiveArcadeGame(null)}
+        />
+      )}
+
+      {user && activeTabletopProp && (
+        <TabletopModal
+          prop={activeTabletopProp}
+          session={socket.tabletops.find((t) => t.propId === activeTabletopProp.id) ?? null}
+          selfConnectionId={socket.selfId}
+          onAddBot={socket.addTabletopBot}
+          onMove={socket.sendTabletopMove}
+          onRematch={socket.joinTabletop}
+          onClose={() => {
+            socket.leaveTabletop(activeTabletopProp.id);
+            setActiveTabletopProp(null);
+          }}
+        />
+      )}
+
+      {user && activeSketchProp && (
+        <SketchModal
+          prop={activeSketchProp}
+          session={
+            socket.sketch && socket.sketch.propId === activeSketchProp.id ? socket.sketch : null
+          }
+          secretWord={socket.sketchSecret}
+          selfConnectionId={socket.selfId}
+          onStartRound={socket.startSketchRound}
+          onStroke={socket.sendSketchStroke}
+          onClear={socket.clearSketch}
+          onClose={() => {
+            socket.leaveSketch(activeSketchProp.id);
+            setActiveSketchProp(null);
+          }}
         />
       )}
 

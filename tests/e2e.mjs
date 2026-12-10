@@ -482,6 +482,101 @@ async function main() {
       `[e2e] 3e. P2.4 Co-op Café Brew (BraveE2E ${beforeBrewBrave} -> ${afterP24Brave}, SunnyPeer ${beforeBrewPeer} -> ${afterP24Peer} Sunbeams) & Campfire Jam OK`
     );
 
+    // 3f. P2.5 Drop-in Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel, 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE
+    // 3f-1. Connect 4 Café Tabletop vs Café Bot (world 335, 204 -> screen 375, 204)
+    await page.mouse.click(375, 204);
+    const tabletopDialog = page.getByRole('dialog', { name: /Connect 4 Table/i });
+    await tabletopDialog.waitFor({ timeout: 8000 });
+    await tabletopDialog.getByRole('button', { name: /vs Café Bot/i }).click();
+    const dropCol4Btn = tabletopDialog.getByRole('button', { name: 'Drop column 4' });
+    await dropCol4Btn.waitFor({ timeout: 5000 });
+    await dropCol4Btn.click();
+    await page.waitForTimeout(650);
+    await saveShot(page, 'e2e-p25-tabletop.png');
+    await page.keyboard.press('Escape');
+    await tabletopDialog.waitFor({ state: 'hidden', timeout: 3000 });
+
+    // 3f-2. 2P Quick-Sketch Easel & Plaza Chat Guessing (world 835, 252 -> screen 875, 252)
+    const beforeSketchBrave = await getSunbeams(page);
+    const beforeSketchPeer = await getSunbeams(peerPage);
+    await page.mouse.click(875, 252);
+    await peerPage.mouse.click(875, 252);
+    const sketchDialog = page.getByRole('dialog', { name: /Sketch Easel/i });
+    const peerSketchDialog = peerPage.getByRole('dialog', { name: /Sketch Easel/i });
+    await sketchDialog.waitFor({ timeout: 10000 });
+    await peerSketchDialog.waitFor({ timeout: 10000 });
+    await sketchDialog.getByText('2/4').waitFor({ timeout: 5000 });
+
+    await sketchDialog.getByRole('button', { name: /Start Round/i }).click();
+    const drawBadge = sketchDialog.getByText(/^Draw:\s+[a-z]+/i);
+    await drawBadge.waitFor({ timeout: 5000 });
+    const drawText = (await drawBadge.innerText()).trim();
+    const secretWord = drawText.replace(/^Draw:\s+/i, '').trim();
+    assert(secretWord.length > 0, `Expected sketch secret word, got "${drawText}"`);
+
+    const sketchCanvas = sketchDialog.locator('canvas');
+    const sketchBox = await sketchCanvas.boundingBox();
+    assert(
+      sketchBox && sketchBox.width > 0 && sketchBox.height > 0,
+      'Sketch canvas should have a non-zero bounding box'
+    );
+    await page.mouse.move(sketchBox.x + sketchBox.width * 0.25, sketchBox.y + sketchBox.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(sketchBox.x + sketchBox.width * 0.75, sketchBox.y + sketchBox.height * 0.35, {
+      steps: 6,
+    });
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    await saveShot(page, 'e2e-p25-sketch.png');
+
+    const peerNearbyBtn = peerPage.getByRole('button', { name: /^Nearby$/i });
+    if (await peerNearbyBtn.isVisible()) {
+      await peerNearbyBtn.click();
+    }
+    const peerChatInput = peerPage.getByPlaceholder(/Message room/i);
+    await peerChatInput.fill(secretWord);
+    await peerChatInput.press('Enter');
+
+    await sketchDialog.getByText(/SunnyPeer got/i).waitFor({ timeout: 5000 });
+    await expectSunbeams(page, beforeSketchBrave + 8);
+    await expectSunbeams(peerPage, beforeSketchPeer + 10);
+    await page.keyboard.press('Escape');
+    await sketchDialog.waitFor({ state: 'hidden', timeout: 3000 });
+    await peerPage.keyboard.press('Escape');
+    await peerSketchDialog.waitFor({ state: 'hidden', timeout: 3000 });
+
+    // 3f-3. 3-Game Arcade Suite (arcade-meteor world 955, 590 -> screen 995, 590)
+    await page.mouse.click(995, 590);
+    await page.getByRole('heading', { name: 'Meteor Dodge' }).waitFor({ timeout: 8000 });
+    const starCatchTab = page.getByRole('button', { name: /Star Catch/i });
+    const meteorDodgeTab = page.getByRole('button', { name: /Meteor Dodge/i });
+    const synthTapTab = page.getByRole('button', { name: /Synth Tap/i });
+    assert(
+      (await starCatchTab.isVisible()) &&
+        (await meteorDodgeTab.isVisible()) &&
+        (await synthTapTab.isVisible()),
+      'Arcade modal should show Star Catch, Meteor Dodge, and Synth Tap tabs'
+    );
+    await synthTapTab.click();
+    await page.getByRole('heading', { name: 'Synth Tap' }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: /^Play$/i }).click();
+    await page.waitForTimeout(350);
+    await saveShot(page, 'e2e-p25-arcade.png');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close arcade' }).waitFor({ state: 'hidden', timeout: 3000 });
+
+    // 3f-4. 30s Live-Canvas Fountain Tile-Flip Mini-GATE (world 600, 318 -> screen 640, 318)
+    await page.mouse.click(640, 318);
+    await page.getByText(/⚡\s*Tile-Flip/i).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-p25-tileflip.png');
+
+    const afterP25Brave = await getSunbeams(page);
+    const afterP25Peer = await getSunbeams(peerPage);
+    console.log(
+      `[e2e] 3f. P2.5 Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel (BraveE2E ${beforeSketchBrave} -> ${afterP25Brave}, SunnyPeer ${beforeSketchPeer} -> ${afterP25Peer} Sunbeams), 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE OK`
+    );
+
     // 4. Open top-right Look popover -> test Wardrobe mix-and-match + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     await page.getByRole('button', { name: /^Wardrobe$/i }).click();
@@ -504,7 +599,7 @@ async function main() {
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByRole('button', { name: /BraveE2E/i }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
-    await expectSunbeams(page, afterP24Brave);
+    await expectSunbeams(page, afterP25Brave);
     await questChip.waitFor({ timeout: 6000 });
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     const persistedStatus = await page.locator('#pp-status-input').inputValue();
@@ -514,7 +609,7 @@ async function main() {
     );
     await page.keyboard.press('Escape');
     console.log(
-      `[e2e] 5. Reload persistence (SQLite profile, ${afterP24Brave} Sunbeams, pinned errand & Mute state) OK`
+      `[e2e] 5. Reload persistence (SQLite profile, ${afterP25Brave} Sunbeams, pinned errand & Mute state) OK`
     );
 
     // 6. Multi-room switching: Sunbeam Plaza -> Rooftop Lounge (auto-completes Milo's errand: +25 Sunbeams) -> Cozy Library
@@ -523,11 +618,11 @@ async function main() {
     await page.getByRole('button', { name: /^Rooftop Lounge/i }).first().waitFor({ timeout: 6000 });
     await page.getByText(/Welcome to the Rooftop Lounge/i).first().waitFor({ timeout: 6000 });
     await questChip.waitFor({ state: 'hidden', timeout: 6000 });
-    await expectSunbeams(page, afterP24Brave + 25);
+    await expectSunbeams(page, afterP25Brave + 25);
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-4-rooftop.png');
     console.log(
-      `[e2e] 6a. Rooftop Lounge switch auto-completed Milo errand (${afterP24Brave} -> ${afterP24Brave + 25} Sunbeams) OK`
+      `[e2e] 6a. Rooftop Lounge switch auto-completed Milo errand (${afterP25Brave} -> ${afterP25Brave + 25} Sunbeams) OK`
     );
 
     await page.getByRole('button', { name: /Rooftop Lounge/i }).first().click();

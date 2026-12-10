@@ -53,8 +53,10 @@ export function createPlazaServer(
   const ARCADE_REWARD_COOLDOWN_MS = 15_000;
   const roomManager = new RoomManager({
     enableNpcLoop: options?.enableNpcLoop ?? true,
-    initialArcadeScores: profiles.getTopArcadeScores(5),
-    onRecordArcadeScore: (username, score) => profiles.recordArcadeScore(username, score),
+    initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
+    initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
+    onRecordArcadeScore: (username, score, gameId) =>
+      profiles.recordArcadeScore(username, score, gameId),
     getInitialHeldItem: (userId) => profiles.getEconomy(userId).equippedItemId,
     onPlayerAction: (userId, action) => {
       if (action.kind === 'arcade_score') {
@@ -113,6 +115,11 @@ export function createPlazaServer(
           `${recipe.emoji} Helped brew ${recipe.name} (+${helperRes.granted} ☀)`
         );
       }
+    },
+    onMinigameReward: (userId, baseSunbeams, toast) => {
+      const res = profiles.awardSunbeams(userId, baseSunbeams);
+      const formattedToast = res.granted > 0 ? `${toast} +${res.granted} ☀` : toast;
+      roomManager.pushEconomyUpdate(userId, res.economy, formattedToast);
     },
   });
   const trading = new TradingManager(profiles, roomManager);

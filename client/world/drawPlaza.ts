@@ -7,6 +7,12 @@ import {
   type JamNoteEvent,
 } from '@shared/activities';
 import type { FishingRodId } from '@shared/codex';
+import {
+  TILE_FLIP_TILE_RADIUS,
+  type SketchSessionState,
+  type TabletopSessionState,
+  type TileFlipState,
+} from '@shared/minigames';
 import type { FishingVisualState, MarketStallState } from '@shared/protocol';
 import {
   WORLD_HEIGHT,
@@ -23,6 +29,9 @@ export interface DrawPlazaOptions {
   brews?: readonly BrewStationState[];
   brewEvents?: readonly BrewCompletedEvent[];
   jamNotes?: readonly JamNoteEvent[];
+  tabletops?: readonly TabletopSessionState[];
+  sketch?: SketchSessionState | null;
+  tileFlip?: TileFlipState | null;
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
 }
@@ -30,6 +39,12 @@ export interface DrawPlazaOptions {
 const BREW_EVENT_DURATION_MS = 2200;
 const JAM_NOTE_DURATION_MS = 1600;
 const JAM_RING_DASH = [4, 4];
+const TILE_FLIP_HALO_DASH = [5, 5];
+const EASEL_PALETTE_COLORS = ['#ef4444', '#facc15', '#38bdf8', '#a855f7'] as const;
+const OCTAGON_UNIT_POINTS = Array.from({ length: 8 }, (_, i) => {
+  const angle = (i * Math.PI) / 4 + Math.PI / 8;
+  return { cx: Math.cos(angle), cy: Math.sin(angle) };
+});
 const BREW_STEAM_OFFSETS = [-4.5, 0.5, 5] as const;
 const BREW_BURST_SPARKLES = Array.from({ length: 8 }, (_, i) => ({
   angle: (i / 8) * Math.PI * 2 + 0.25,
@@ -191,9 +206,12 @@ export function drawRoomGround(
     drawPortal(ctx, roomDef.portals[i]!, time);
   }
 
-  // Co-op Café Brew Stations & Beat-Synced Jam Circles
+  // Co-op Café Brew Stations, Beat-Synced Jam Circles, & P2.5 Minigame Props
   const props = roomDef.props;
   const brews = options?.brews;
+  const tabletops = options?.tabletops;
+  const sketch = options?.sketch ?? null;
+  const tileFlip = options?.tileFlip ?? null;
   let wallNow = options?.wallNow;
   for (let i = 0; i < props.length; i++) {
     const prop = props[i]!;
@@ -212,7 +230,28 @@ export function drawRoomGround(
     } else if (prop.kind === 'jam_circle') {
       if (wallNow === undefined) wallNow = Date.now();
       drawJamCircle(ctx, prop, wallNow);
+    } else if (prop.kind === 'tabletop') {
+      let activeTabletop: TabletopSessionState | null = null;
+      if (tabletops) {
+        for (let j = 0; j < tabletops.length; j++) {
+          if (tabletops[j]!.propId === prop.id) {
+            activeTabletop = tabletops[j]!;
+            break;
+          }
+        }
+      }
+      drawTabletopProp(ctx, prop, activeTabletop, time);
+    } else if (prop.kind === 'sketch_easel') {
+      const activeSketch = sketch && sketch.propId === prop.id ? sketch : null;
+      drawSketchEaselProp(ctx, prop, activeSketch, time);
+    } else if (prop.kind === 'tile_flip') {
+      drawTileFlipGateProp(ctx, prop, tileFlip, time);
     }
+  }
+
+  // Live-Canvas Fountain Tile-Flip Arena (8 walkable glowing floor pads)
+  if (tileFlip && tileFlip.active) {
+    drawTileFlipArena(ctx, tileFlip, time);
   }
 }
 
@@ -2462,6 +2501,444 @@ export function drawJamNoteParticles(
     ctx.fillText(glyph, 0, 0.5);
 
     ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// === P2.5 MINIGAME PROPS & LIVE-CANVAS FOUNTAIN TILE-FLIP ARENA ===
+
+function drawOctagonPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < OCTAGON_UNIT_POINTS.length; i++) {
+    const pt = OCTAGON_UNIT_POINTS[i]!;
+    const px = cx + pt.cx * r;
+    const py = cy + pt.cy * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawCompactPropPill(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  label: string,
+  accentColor: string
+): void {
+  ctx.font = '700 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  let pillW = brewPillWidthCache.get(label);
+  if (pillW === undefined) {
+    if (brewPillWidthCache.size > 48) brewPillWidthCache.clear();
+    pillW = Math.ceil(ctx.measureText(label).width + 14);
+    brewPillWidthCache.set(label, pillW);
+  }
+  const pillH = 19;
+  const pillX = cx - pillW / 2;
+  const pillY = cy - pillH / 2;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  roundRectPath(ctx, pillX, pillY, pillW, pillH, 9.5);
+  ctx.fill();
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fffbeb';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, cy + 0.5);
+}
+
+function drawTabletopProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  session: TabletopSessionState | null,
+  time: number
+): void {
+  // Café bistro tables sit 29px north of their south-side interaction anchor
+  const tx = prop.x;
+  const ty = prop.y - 29;
+
+  ctx.save();
+
+  if (prop.tabletopGame === 'connect4') {
+    // Mini Connect 4 stand-up board resting on the table
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    roundRectPath(ctx, tx - 9, ty + 5, 18, 4, 2);
+    ctx.fill();
+
+    // Wooden legs
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(tx - 9.5, ty + 3, 2.5, 4.5);
+    ctx.fillRect(tx + 7, ty + 3, 2.5, 4.5);
+
+    // Royal-blue grid body
+    ctx.fillStyle = '#2563eb';
+    roundRectPath(ctx, tx - 9, ty - 8, 18, 13, 2.5);
+    ctx.fill();
+    ctx.strokeStyle = '#93c5fd';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 4x3 miniature discs
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 4; c++) {
+        const dx = tx - 6 + c * 4;
+        const dy = ty - 5 + r * 3.6;
+        const isGold = (r === 2 && (c === 1 || c === 2)) || (r === 1 && c === 2);
+        const isCoral = (r === 2 && (c === 0 || c === 3)) || (r === 1 && c === 1);
+        ctx.fillStyle = isGold ? '#facc15' : isCoral ? '#fb7185' : '#0f172a';
+        ctx.beginPath();
+        ctx.arc(dx, dy, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // Fanned 3-card Element Duel deck resting on the table
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(tx + 2, ty + 3, 12, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Left card (Sun amber)
+    ctx.save();
+    ctx.translate(tx - 4, ty + 1);
+    ctx.rotate(-0.28);
+    ctx.fillStyle = '#f59e0b';
+    roundRectPath(ctx, -4.5, -6.5, 9, 13, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    // Right card (Frost sky)
+    ctx.save();
+    ctx.translate(tx + 5, ty + 1);
+    ctx.rotate(0.28);
+    ctx.fillStyle = '#38bdf8';
+    roundRectPath(ctx, -4.5, -6.5, 9, 13, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    // Center card (Ember rose + gold diamond)
+    ctx.save();
+    ctx.translate(tx + 0.5, ty - 0.5);
+    ctx.fillStyle = '#fb7185';
+    roundRectPath(ctx, -4.5, -6.5, 9, 13, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Tiny occupancy pill when seated players are at the table (1/2 amber, 2/2 emerald)
+  if (session) {
+    const seatedCount = (session.seats[0] ? 1 : 0) + (session.seats[1] ? 1 : 0);
+    if (seatedCount > 0) {
+      const bob = Math.sin(time * 0.005 + tx * 0.04) * 1.4;
+      const label = seatedCount >= 2 ? '2/2' : '1/2';
+      const accent = seatedCount >= 2 ? '#10b981' : '#f59e0b';
+      drawCompactPropPill(ctx, tx, ty - 25 + bob, label, accent);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawSketchEaselProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  sketch: SketchSessionState | null,
+  time: number
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const isDrawing = sketch?.status === 'drawing';
+
+  ctx.save();
+
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 12, 16, 6.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Back support leg
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y - 16);
+  ctx.lineTo(x + 2, y + 10);
+  ctx.stroke();
+
+  // Two wooden A-frame front legs
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 17);
+  ctx.lineTo(x - 11, y + 12);
+  ctx.moveTo(x, y - 17);
+  ctx.lineTo(x + 11, y + 12);
+  ctx.stroke();
+
+  // Wooden canvas ledge
+  ctx.fillStyle = '#b45309';
+  roundRectPath(ctx, x - 14, y + 1, 28, 3.6, 1.5);
+  ctx.fill();
+
+  // Crisp white canvas sheet resting on the easel
+  ctx.fillStyle = '#fffbeb';
+  roundRectPath(ctx, x - 12, y - 17, 24, 19, 2.5);
+  ctx.fill();
+  ctx.strokeStyle = isDrawing ? '#f472b6' : '#d6d3d1';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Cute mini doodle on canvas (sun + hill)
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(x - 5.5, y - 11.5, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x - 9, y - 3);
+  ctx.quadraticCurveTo(x - 2, y - 9, x + 9, y - 3.5);
+  ctx.stroke();
+
+  // Tiny wooden paint palette with 4 colorful paint dots on bottom-right
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.ellipse(x + 10, y + 3.5, 6.2, 4.2, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  for (let i = 0; i < EASEL_PALETTE_COLORS.length; i++) {
+    ctx.fillStyle = EASEL_PALETTE_COLORS[i]!;
+    ctx.beginPath();
+    ctx.arc(x + 7.2 + (i % 2) * 4.4, y + 2.2 + (i >= 2 ? 2.5 : 0), 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Live drawing sparkles & 🎨 Live badge
+  if (isDrawing) {
+    const twinkle = 0.55 + 0.45 * Math.sin(time * 0.008);
+    const orbitX = x + Math.cos(time * 0.004) * 14;
+    const orbitY = y - 10 + Math.sin(time * 0.006) * 5;
+
+    ctx.save();
+    ctx.translate(orbitX, orbitY);
+    ctx.rotate(time * 0.003);
+    ctx.fillStyle = `rgba(250, 204, 21, ${0.7 + 0.3 * twinkle})`;
+    drawFourPointStarPath(ctx, 4.2 * (0.8 + 0.25 * twinkle));
+    ctx.fill();
+    ctx.restore();
+
+    const bob = Math.sin(time * 0.005 + x * 0.03) * 1.6;
+    drawCompactPropPill(ctx, x, y - 31 + bob, '🎨 Live', '#f472b6');
+  }
+
+  ctx.restore();
+}
+
+function drawTileFlipGateProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  tileFlip: TileFlipState | null,
+  time: number
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const active = Boolean(tileFlip && tileFlip.active);
+  const pulse = 0.65 + 0.35 * Math.sin(time * (active ? 0.01 : 0.0055));
+
+  ctx.save();
+
+  // Glowing golden ground aura
+  ctx.fillStyle = `rgba(250, 204, 21, ${(active ? 0.24 : 0.14) * pulse})`;
+  ctx.beginPath();
+  ctx.arc(x, y, active ? 25 : 21, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Octagonal golden medallion pad
+  drawOctagonPath(ctx, x, y, 16);
+  ctx.fillStyle = active ? 'rgba(126, 34, 206, 0.72)' : 'rgba(30, 41, 59, 0.76)';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#fef08a' : '#f59e0b';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Inner golden arch frame
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - 12, y + 4);
+  ctx.lineTo(x - 12, y - 5);
+  ctx.arc(x, y - 5, 12, Math.PI, 0, false);
+  ctx.lineTo(x + 12, y + 4);
+  ctx.stroke();
+
+  // Glowing keystone star at arch apex
+  ctx.save();
+  ctx.translate(x, y - 17);
+  ctx.fillStyle = `rgba(254, 240, 138, ${0.7 + 0.3 * pulse})`;
+  drawFourPointStarPath(ctx, 4.5 + pulse * 1.4);
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp emblem inside medallion
+  ctx.fillStyle = '#fef08a';
+  ctx.font = '800 11px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('⚡', x, y + 1);
+
+  // Floating pill above arch
+  const bob = Math.sin(time * 0.0045) * 1.5;
+  drawCompactPropPill(
+    ctx,
+    x,
+    y - 31 + bob,
+    active ? '⚡ Live' : '⚡ Gate',
+    active ? '#c084fc' : '#facc15'
+  );
+
+  ctx.restore();
+}
+
+function drawTileFlipArena(
+  ctx: CanvasRenderingContext2D,
+  tileFlip: TileFlipState,
+  time: number
+): void {
+  const tiles = tileFlip.tiles;
+  const r = TILE_FLIP_TILE_RADIUS;
+  const pulse = 0.68 + 0.32 * Math.sin(time * 0.009);
+
+  ctx.save();
+
+  for (let i = 0; i < tiles.length; i++) {
+    const tile = tiles[i]!;
+    const tx = tile.x;
+    const ty = tile.y;
+
+    if (tile.state === 'idle') {
+      // Soft translucent slate-blue floor outline
+      drawOctagonPath(ctx, tx, ty, r);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      drawOctagonPath(ctx, tx, ty, r - 5);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.18)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else if (tile.state === 'gold') {
+      // Outer pulsing golden halo
+      drawOctagonPath(ctx, tx, ty, r + 4.5);
+      ctx.fillStyle = `rgba(250, 204, 21, ${0.26 * pulse})`;
+      ctx.fill();
+
+      // Vibrant golden floor pad
+      drawOctagonPath(ctx, tx, ty, r);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.8)';
+      ctx.fill();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Inner bright amber ring
+      drawOctagonPath(ctx, tx, ty, r - 5.5);
+      ctx.strokeStyle = `rgba(255, 251, 235, ${0.6 + 0.35 * pulse})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Crisp +1 badge
+      ctx.font = '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(69, 26, 3, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = 'round';
+      ctx.strokeText('+1', tx, ty + 0.5);
+      ctx.fillStyle = '#fffbeb';
+      ctx.fillText('+1', tx, ty + 0.5);
+    } else {
+      // 'star': dazzling violet-gold pulsing star pad with rotating glow halo
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate(time * 0.0028 + i);
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.55 + 0.35 * pulse})`;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash(TILE_FLIP_HALO_DASH);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Outer violet aura
+      drawOctagonPath(ctx, tx, ty, r + 3.5);
+      ctx.fillStyle = `rgba(168, 85, 247, ${0.32 * pulse})`;
+      ctx.fill();
+
+      // Dazzling violet-gold pad body
+      drawOctagonPath(ctx, tx, ty, r);
+      ctx.fillStyle = 'rgba(126, 34, 206, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+
+      // Inner luminous gold trim
+      drawOctagonPath(ctx, tx, ty, r - 5.5);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Centered ★ emblem
+      ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(59, 7, 100, 0.85)';
+      ctx.lineWidth = 2.8;
+      ctx.lineJoin = 'round';
+      ctx.strokeText('★', tx, ty + 1);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('★', tx, ty + 1);
+
+      // Orbiting corner sparkle
+      const sx = tx + Math.cos(time * 0.005 + i) * (r - 2);
+      const sy = ty + Math.sin(time * 0.005 + i) * (r - 2);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.fillStyle = '#fffbeb';
+      drawFourPointStarPath(ctx, 3.8 * (0.75 + 0.3 * pulse));
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   ctx.restore();
