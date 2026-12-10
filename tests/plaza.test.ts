@@ -62,6 +62,25 @@ import {
   type SpeciesDef,
   type SpeciesId,
 } from '../shared/codex.js';
+import {
+  CONNECT4_COLS,
+  CONNECT4_ROWS,
+  SKETCH_DRAW_REWARD,
+  SKETCH_GUESS_REWARD,
+  TABLETOP_PARTICIPATION_REWARD,
+  TABLETOP_TURN_MS,
+  TABLETOP_WIN_REWARD,
+  TILE_FLIP_DURATION_MS,
+  TILE_FLIP_PARTICIPANT_REWARD,
+  TILE_FLIP_WIN_REWARD,
+  checkConnect4Winner,
+  createConnect4Board,
+  dropConnect4Disc,
+  maskSketchWord,
+  matchesSketchGuess,
+  pickConnect4BotMove,
+  resolveElementDuel,
+} from '../shared/minigames.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from '../server/config.js';
 
@@ -2824,6 +2843,583 @@ describe('P2.4 Co-op Café Buff Brewing & Pentatonic Jam Circles', () => {
         })
       );
       expect(inboxB.filter((m) => m.type === 'jam_note')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('P2.5 Drop-in Minigame Suite', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDirs: string[] = [];
+
+  function makeTmpDir(prefix: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    tmpDirs.push(dir);
+    return dir;
+  }
+
+  function bootServer(): PlazaServerInstance {
+    const dir = makeTmpDir('pixel-plaza-p25-srv-');
+    const dbFile = path.join(dir, 'p25-srv.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    for (const dir of tmpDirs) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    tmpDirs = [];
+  });
+
+  it('evaluates Connect 4 drops, win/draw detection, and smart Café Bot moves', () => {
+    // Drop stacking & bounds validation
+    const board = createConnect4Board();
+    expect(board).toHaveLength(CONNECT4_COLS * CONNECT4_ROWS);
+    expect(dropConnect4Disc(board, -1, 1)).toBe(-1);
+    expect(dropConnect4Disc(board, CONNECT4_COLS, 1)).toBe(-1);
+    expect(dropConnect4Disc(board, 3, 1)).toBe(5);
+    expect(dropConnect4Disc(board, 3, 2)).toBe(4);
+    expect(checkConnect4Winner(board)).toBe(0);
+
+    // Fill column 0 completely and verify overflow returns -1
+    for (let r = CONNECT4_ROWS - 1; r >= 0; r -= 1) {
+      expect(dropConnect4Disc(board, 0, 1)).toBe(r);
+    }
+    expect(dropConnect4Disc(board, 0, 2)).toBe(-1);
+
+    // Horizontal win
+    const horiz = createConnect4Board();
+    for (const col of [1, 2, 3, 4]) {
+      dropConnect4Disc(horiz, col, 1);
+    }
+    expect(checkConnect4Winner(horiz)).toBe(1);
+
+    // Vertical win
+    const vert = createConnect4Board();
+    for (let i = 0; i < 4; i += 1) {
+      dropConnect4Disc(vert, 5, 2);
+    }
+    expect(checkConnect4Winner(vert)).toBe(2);
+
+    // Ascending diagonal win (bottom-left to top-right)
+    const diagUp = createConnect4Board();
+    dropConnect4Disc(diagUp, 0, 1);
+    dropConnect4Disc(diagUp, 1, 2);
+    dropConnect4Disc(diagUp, 1, 1);
+    dropConnect4Disc(diagUp, 2, 2);
+    dropConnect4Disc(diagUp, 2, 2);
+    dropConnect4Disc(diagUp, 2, 1);
+    dropConnect4Disc(diagUp, 3, 2);
+    dropConnect4Disc(diagUp, 3, 2);
+    dropConnect4Disc(diagUp, 3, 2);
+    dropConnect4Disc(diagUp, 3, 1);
+    expect(checkConnect4Winner(diagUp)).toBe(1);
+
+    // Descending diagonal win (top-left to bottom-right)
+    const diagDown = createConnect4Board();
+    dropConnect4Disc(diagDown, 0, 1);
+    dropConnect4Disc(diagDown, 0, 1);
+    dropConnect4Disc(diagDown, 0, 1);
+    dropConnect4Disc(diagDown, 0, 2);
+    dropConnect4Disc(diagDown, 1, 1);
+    dropConnect4Disc(diagDown, 1, 1);
+    dropConnect4Disc(diagDown, 1, 2);
+    dropConnect4Disc(diagDown, 2, 1);
+    dropConnect4Disc(diagDown, 2, 2);
+    dropConnect4Disc(diagDown, 3, 2);
+    expect(checkConnect4Winner(diagDown)).toBe(2);
+
+    // Full-board draw with no 4-in-a-row
+    const drawBoard = [
+      1, 2, 1, 2, 1, 2, 1,
+      1, 2, 1, 2, 1, 2, 1,
+      2, 1, 2, 1, 2, 1, 2,
+      2, 1, 2, 1, 2, 1, 2,
+      1, 2, 1, 2, 1, 2, 1,
+      2, 1, 2, 1, 2, 1, 2,
+    ];
+    expect(checkConnect4Winner(drawBoard)).toBe(-1);
+
+    // Bot blocks opponent 3-in-a-row
+    const blockBoard = createConnect4Board();
+    dropConnect4Disc(blockBoard, 0, 1);
+    dropConnect4Disc(blockBoard, 1, 1);
+    dropConnect4Disc(blockBoard, 2, 1);
+    expect(pickConnect4BotMove(blockBoard, 2)).toBe(3);
+
+    // Bot takes winning 4th disc over blocking
+    const winBoard = createConnect4Board();
+    dropConnect4Disc(winBoard, 0, 1);
+    dropConnect4Disc(winBoard, 1, 1);
+    dropConnect4Disc(winBoard, 2, 1);
+    dropConnect4Disc(winBoard, 6, 2);
+    dropConnect4Disc(winBoard, 6, 2);
+    dropConnect4Disc(winBoard, 6, 2);
+    expect(pickConnect4BotMove(winBoard, 2)).toBe(6);
+  });
+
+  it('resolves Element Duel triangle (sun > frost > ember > sun) and Sketch word masking/matching', () => {
+    expect(resolveElementDuel('sun', 'frost')).toBe(1);
+    expect(resolveElementDuel('frost', 'ember')).toBe(1);
+    expect(resolveElementDuel('ember', 'sun')).toBe(1);
+    expect(resolveElementDuel('frost', 'sun')).toBe(2);
+    expect(resolveElementDuel('ember', 'frost')).toBe(2);
+    expect(resolveElementDuel('sun', 'ember')).toBe(2);
+    expect(resolveElementDuel('sun', 'sun')).toBe(0);
+    expect(resolveElementDuel('frost', 'frost')).toBe(0);
+    expect(resolveElementDuel('ember', 'ember')).toBe(0);
+
+    expect(maskSketchWord('cat')).toBe('_ _ _');
+    expect(maskSketchWord('sun')).toBe('_ _ _');
+    expect(maskSketchWord('hot tea')).toBe('_ _ _   _ _ _');
+
+    expect(matchesSketchGuess('cat', 'cat')).toBe(true);
+    expect(matchesSketchGuess('I think it is CAT!', 'cat')).toBe(true);
+    expect(matchesSketchGuess('maybe a coffee?', 'coffee')).toBe(true);
+    expect(matchesSketchGuess('caterpillar', 'cat')).toBe(false);
+    expect(matchesSketchGuess('sunbeam', 'sun')).toBe(false);
+    expect(matchesSketchGuess('starlight', 'star')).toBe(false);
+  });
+
+  it('persists parameterized arcade_game_scores per cabinet in SQLite and broadcasts arcade_leaderboard', () => {
+    const dir = makeTmpDir('pixel-plaza-p25-arcade-db-');
+    const dbFile = path.join(dir, 'arcade.sqlite');
+
+    const store1 = new ProfileStore(dbFile);
+    store1.recordArcadeScore('Alice', 42, 'star-catch');
+    store1.recordArcadeScore('Bob', 30, 'star-catch');
+    store1.recordArcadeScore('Alice', 12, 'star-catch'); // lower score should not overwrite 42
+    store1.recordArcadeScore('Cara', 25, 'meteor-dodge');
+    store1.recordArcadeScore('Dan', 55, 'synth-tap');
+    store1.close();
+
+    const store2 = new ProfileStore(dbFile);
+    try {
+      const all = store2.getAllArcadeHighScores();
+      expect(all['star-catch'].map((e) => [e.username, e.score])).toEqual([
+        ['Alice', 42],
+        ['Bob', 30],
+      ]);
+      expect(all['meteor-dodge'].map((e) => [e.username, e.score])).toEqual([['Cara', 25]]);
+      expect(all['synth-tap'].map((e) => [e.username, e.score])).toEqual([['Dan', 55]]);
+    } finally {
+      store2.close();
+    }
+
+    // Live server arcade_score broadcast
+    const srv = bootServer();
+    const p1: AuthUser = { ...TEST_USER, id: 'discord-arc-1', username: 'MeteorAce' };
+    const p2: AuthUser = { ...TEST_USER, id: 'discord-arc-2', username: 'Spectator' };
+    const inbox1: ServerMessage[] = [];
+    const inbox2: ServerMessage[] = [];
+    const conn1 = srv.roomManager.addPlayer(p1, (m) => inbox1.push(m));
+    srv.roomManager.addPlayer(p2, (m) => inbox2.push(m));
+
+    inbox1.length = 0;
+    inbox2.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      conn1,
+      JSON.stringify({ type: 'arcade_score', gameId: 'meteor-dodge', score: 18 })
+    );
+
+    const lbMsg = inbox2.find((m) => m.type === 'arcade_leaderboard');
+    expect(lbMsg).toBeDefined();
+    if (!lbMsg || lbMsg.type !== 'arcade_leaderboard') {
+      throw new Error('Expected arcade_leaderboard broadcast');
+    }
+    expect(lbMsg.gameId).toBe('meteor-dodge');
+    expect(lbMsg.scores).toEqual([
+      expect.objectContaining({ gameId: 'meteor-dodge', username: 'MeteorAce', score: 18 }),
+    ]);
+    expect(lbMsg.scoresByGame?.['meteor-dodge']).toEqual([
+      expect.objectContaining({ gameId: 'meteor-dodge', username: 'MeteorAce', score: 18 }),
+    ]);
+    expect(lbMsg.scoresByGame?.['star-catch']).toEqual([]);
+    expect(lbMsg.scoresByGame?.['synth-tap']).toEqual([]);
+  });
+
+  it('runs Café Tabletops (Connect 4 vs Café Bot, 2P Card Duel rewards, and 20s turn timeout)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    try {
+      const srv = bootServer();
+      const p1: AuthUser = { ...TEST_USER, id: 'discord-tbl-1', username: 'PlayerOne' };
+      const p2: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-tbl-2',
+        username: 'PlayerTwo',
+        avatarId: 'mochi',
+      };
+      const inbox1: ServerMessage[] = [];
+      const inbox2: ServerMessage[] = [];
+      const conn1 = srv.roomManager.addPlayer(p1, (m) => inbox1.push(m));
+      const conn2 = srv.roomManager.addPlayer(p2, (m) => inbox2.push(m));
+
+      const latestTabletop = (inbox: ServerMessage[], propId: string) => {
+        for (let i = inbox.length - 1; i >= 0; i -= 1) {
+          const msg = inbox[i];
+          if (msg?.type === 'room_tabletops') {
+            return msg.tabletops.find((t) => t.propId === propId);
+          }
+        }
+        return undefined;
+      };
+
+      // 1. Connect 4 vs Café Bot
+      inbox1.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_join', propId: 'cafe-table-connect4' })
+      );
+      expect(latestTabletop(inbox1, 'cafe-table-connect4')).toMatchObject({
+        propId: 'cafe-table-connect4',
+        gameId: 'connect4',
+        status: 'waiting',
+      });
+
+      inbox1.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_add_bot', propId: 'cafe-table-connect4' })
+      );
+      const startedC4 = latestTabletop(inbox1, 'cafe-table-connect4');
+      expect(startedC4?.status).toBe('playing');
+      expect(startedC4?.seats[1]?.isBot).toBe(true);
+
+      inbox1.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_move', propId: 'cafe-table-connect4', col: 3 })
+      );
+      const afterP1Move = latestTabletop(inbox1, 'cafe-table-connect4');
+      expect(afterP1Move?.board?.[5 * CONNECT4_COLS + 3]).toBe(1);
+      expect(afterP1Move?.turnIndex).toBe(1);
+
+      // Advance 500ms -> Café Bot replies automatically and returns turn to P1
+      inbox1.length = 0;
+      vi.advanceTimersByTime(500);
+      const afterBotMove = latestTabletop(inbox1, 'cafe-table-connect4');
+      expect(afterBotMove?.board?.filter((v) => v === 2)).toHaveLength(1);
+      expect(afterBotMove?.turnIndex).toBe(0);
+
+      // 2. Turn timeout auto-resolves stalled Connect 4 turn so match never hangs
+      const discsBeforeTimeout = afterBotMove?.board?.filter((v) => v !== 0).length ?? 0;
+      inbox1.length = 0;
+      vi.advanceTimersByTime(TABLETOP_TURN_MS + 50);
+      const afterTimeout = latestTabletop(inbox1, 'cafe-table-connect4');
+      expect((afterTimeout?.board?.filter((v) => v !== 0).length ?? 0)).toBeGreaterThan(
+        discsBeforeTimeout
+      );
+
+      // Leave Connect 4 before starting 2P Card Duel
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_leave', propId: 'cafe-table-connect4' })
+      );
+
+      // 3. 2P Card Duel: P1 beats P2 in 2 rounds (sun vs frost) and both receive Sunbeam rewards
+      inbox1.length = 0;
+      inbox2.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_join', propId: 'cafe-table-duel' })
+      );
+      srv.roomManager.handleClientRawMessage(
+        conn2,
+        JSON.stringify({ type: 'tabletop_join', propId: 'cafe-table-duel' })
+      );
+      expect(latestTabletop(inbox1, 'cafe-table-duel')).toMatchObject({
+        propId: 'cafe-table-duel',
+        gameId: 'card-duel',
+        status: 'playing',
+        duelRound: 1,
+        duelScores: [0, 0],
+      });
+
+      // Round 1: sun > frost
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_move', propId: 'cafe-table-duel', element: 'sun' })
+      );
+      srv.roomManager.handleClientRawMessage(
+        conn2,
+        JSON.stringify({ type: 'tabletop_move', propId: 'cafe-table-duel', element: 'frost' })
+      );
+      expect(latestTabletop(inbox1, 'cafe-table-duel')).toMatchObject({
+        status: 'playing',
+        duelRound: 2,
+        duelScores: [1, 0],
+      });
+
+      // Round 2: sun > frost -> P1 wins 2-0
+      inbox1.length = 0;
+      inbox2.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tabletop_move', propId: 'cafe-table-duel', element: 'sun' })
+      );
+      srv.roomManager.handleClientRawMessage(
+        conn2,
+        JSON.stringify({ type: 'tabletop_move', propId: 'cafe-table-duel', element: 'frost' })
+      );
+
+      expect(latestTabletop(inbox1, 'cafe-table-duel')).toMatchObject({
+        status: 'finished',
+        winnerIndex: 0,
+        duelScores: [2, 0],
+      });
+
+      const econ1 = inbox1.find((m) => m.type === 'economy_update');
+      const econ2 = inbox2.find((m) => m.type === 'economy_update');
+      expect(econ1).toBeDefined();
+      expect(econ2).toBeDefined();
+      if (!econ1 || econ1.type !== 'economy_update' || !econ2 || econ2.type !== 'economy_update') {
+        throw new Error('Expected economy_update for both duel players');
+      }
+      expect(econ1.economy.sunbeams).toBe(STARTING_SUNBEAMS + TABLETOP_WIN_REWARD);
+      expect(econ1.toast).toContain(`+${TABLETOP_WIN_REWARD} ☀`);
+      expect(econ2.economy.sunbeams).toBe(STARTING_SUNBEAMS + TABLETOP_PARTICIPATION_REWARD);
+      expect(econ2.toast).toContain(`+${TABLETOP_PARTICIPATION_REWARD} ☀`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs Quick-Sketch Easel with private secret, stroke sync, and Plaza Chat guessing rewards', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    try {
+      const srv = bootServer();
+      const drawer: AuthUser = { ...TEST_USER, id: 'discord-sketch-1', username: 'ArtistA' };
+      const guesser: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-sketch-2',
+        username: 'GuesserB',
+        avatarId: 'breeze',
+      };
+      const inbox1: ServerMessage[] = [];
+      const inbox2: ServerMessage[] = [];
+      const conn1 = srv.roomManager.addPlayer(drawer, (m) => inbox1.push(m));
+      const conn2 = srv.roomManager.addPlayer(guesser, (m) => inbox2.push(m));
+
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'sketch_join', propId: 'plaza-sketch-easel' })
+      );
+      srv.roomManager.handleClientRawMessage(
+        conn2,
+        JSON.stringify({ type: 'sketch_join', propId: 'plaza-sketch-easel' })
+      );
+
+      inbox1.length = 0;
+      inbox2.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'sketch_start', propId: 'plaza-sketch-easel' })
+      );
+
+      const secretMsg = inbox1.find((m) => m.type === 'sketch_secret');
+      expect(secretMsg).toBeDefined();
+      if (!secretMsg || secretMsg.type !== 'sketch_secret') {
+        throw new Error('Expected private sketch_secret for drawer');
+      }
+      expect(inbox2.some((m) => m.type === 'sketch_secret')).toBe(false);
+
+      const secretWord = secretMsg.word;
+      const guesserState = inbox2.find((m) => m.type === 'sketch_state');
+      expect(guesserState).toBeDefined();
+      if (!guesserState || guesserState.type !== 'sketch_state') {
+        throw new Error('Expected sketch_state broadcast');
+      }
+      expect(guesserState.sketch.status).toBe('drawing');
+      expect(guesserState.sketch.wordHint).toBe(maskSketchWord(secretWord));
+
+      // Drawer sends a stroke -> broadcast in sketch_state.strokes
+      inbox2.length = 0;
+      const stroke = {
+        x1: 0.1,
+        y1: 0.2,
+        x2: 0.6,
+        y2: 0.7,
+        color: '#f59e0b',
+        size: 4,
+      };
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'sketch_stroke', propId: 'plaza-sketch-easel', ...stroke })
+      );
+      const strokeState = inbox2.find((m) => m.type === 'sketch_state');
+      expect(strokeState).toBeDefined();
+      if (!strokeState || strokeState.type !== 'sketch_state') {
+        throw new Error('Expected sketch_state after stroke');
+      }
+      expect(strokeState.sketch.strokes).toEqual([stroke]);
+
+      // Guesser solves the word via regular room chat -> completes round & grants Sunbeams
+      inbox1.length = 0;
+      inbox2.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn2,
+        JSON.stringify({ type: 'chat', text: `I think it is ${secretWord}!`, scope: 'room' })
+      );
+
+      const endState = inbox2.find((m) => m.type === 'sketch_state');
+      expect(endState).toBeDefined();
+      if (!endState || endState.type !== 'sketch_state') {
+        throw new Error('Expected sketch_state on round end');
+      }
+      expect(endState.sketch.status).toBe('round_end');
+      expect(endState.sketch.lastWinnerName).toBe('GuesserB');
+      expect(endState.sketch.wordHint).toBe(secretWord);
+
+      const guesserEcon = inbox2.find((m) => m.type === 'economy_update');
+      const drawerEcon = inbox1.find((m) => m.type === 'economy_update');
+      expect(guesserEcon).toBeDefined();
+      expect(drawerEcon).toBeDefined();
+      if (
+        !guesserEcon ||
+        guesserEcon.type !== 'economy_update' ||
+        !drawerEcon ||
+        drawerEcon.type !== 'economy_update'
+      ) {
+        throw new Error('Expected economy_update for guesser and drawer');
+      }
+      expect(guesserEcon.economy.sunbeams).toBe(STARTING_SUNBEAMS + SKETCH_GUESS_REWARD);
+      expect(guesserEcon.toast).toContain(`+${SKETCH_GUESS_REWARD} ☀`);
+      expect(drawerEcon.economy.sunbeams).toBe(STARTING_SUNBEAMS + SKETCH_DRAW_REWARD);
+      expect(drawerEcon.toast).toContain(`+${SKETCH_DRAW_REWARD} ☀`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs 30s Fountain Tile-Flip Mini-GATE with live step scoring and completion rewards', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    try {
+      const srv = bootServer();
+      const runner1: AuthUser = { ...TEST_USER, id: 'discord-flip-1', username: 'DasherA' };
+      const runner2: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-flip-2',
+        username: 'DasherB',
+        avatarId: 'pixel',
+      };
+      const inbox1: ServerMessage[] = [];
+      const inbox2: ServerMessage[] = [];
+      const conn1 = srv.roomManager.addPlayer(runner1, (m) => inbox1.push(m));
+      const conn2 = srv.roomManager.addPlayer(runner2, (m) => inbox2.push(m));
+
+      const latestTileFlip = (inbox: ServerMessage[]) => {
+        for (let i = inbox.length - 1; i >= 0; i -= 1) {
+          const msg = inbox[i];
+          if (msg?.type === 'tile_flip_state') {
+            return msg.tileFlip;
+          }
+        }
+        return undefined;
+      };
+
+      const stepOnto = (connId: string, targetX: number, targetY: number) => {
+        for (let i = 0; i < 4; i += 1) {
+          vi.advanceTimersByTime(1000);
+          srv.roomManager.handleClientRawMessage(
+            connId,
+            JSON.stringify({ type: 'move', x: targetX, y: targetY, facing: 'down' })
+          );
+          const pos = srv.room.getClient(connId)?.player;
+          if (pos && Math.hypot(pos.x - targetX, pos.y - targetY) < 20) {
+            break;
+          }
+        }
+      };
+
+      inbox1.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        conn1,
+        JSON.stringify({ type: 'tile_flip_start', propId: 'plaza-tile-flip' })
+      );
+
+      const started = latestTileFlip(inbox1);
+      expect(started).toBeDefined();
+      expect(started?.active).toBe(true);
+      expect(started?.tiles).toHaveLength(8);
+      for (const pad of started?.tiles ?? []) {
+        expect(Math.hypot(pad.x - 600, pad.y - 400)).toBeCloseTo(98, 0);
+      }
+      const litTiles = (started?.tiles ?? []).filter((t) => t.state !== 'idle');
+      expect(litTiles).toHaveLength(3);
+
+      const starTile = litTiles.find((t) => t.state === 'star');
+      const goldTile = litTiles.find((t) => t.state === 'gold');
+      expect(starTile).toBeDefined();
+      expect(goldTile).toBeDefined();
+
+      // DasherA steps onto the star tile (+2)
+      inbox1.length = 0;
+      stepOnto(conn1, starTile!.x, starTile!.y);
+      const afterStar = latestTileFlip(inbox1);
+      expect(afterStar?.scores.find((s) => s.connectionId === conn1)?.score).toBe(2);
+
+      // DasherB steps onto the gold tile (+1)
+      inbox2.length = 0;
+      stepOnto(conn2, goldTile!.x, goldTile!.y);
+      const afterGold = latestTileFlip(inbox2);
+      expect(afterGold?.scores.find((s) => s.connectionId === conn2)?.score).toBe(1);
+
+      // Advance past 30s duration -> finishes Mini-GATE and awards Sunbeams
+      inbox1.length = 0;
+      inbox2.length = 0;
+      vi.advanceTimersByTime(TILE_FLIP_DURATION_MS);
+
+      const finished = latestTileFlip(inbox1);
+      expect(finished).toBeDefined();
+      expect(finished?.active).toBe(false);
+      expect(finished?.winnerName).toBe('DasherA');
+
+      const winnerEcon = inbox1.find((m) => m.type === 'economy_update');
+      const runnerUpEcon = inbox2.find((m) => m.type === 'economy_update');
+      expect(winnerEcon).toBeDefined();
+      expect(runnerUpEcon).toBeDefined();
+      if (
+        !winnerEcon ||
+        winnerEcon.type !== 'economy_update' ||
+        !runnerUpEcon ||
+        runnerUpEcon.type !== 'economy_update'
+      ) {
+        throw new Error('Expected economy_update for Tile-Flip participants');
+      }
+      expect(winnerEcon.economy.sunbeams).toBe(STARTING_SUNBEAMS + TILE_FLIP_WIN_REWARD);
+      expect(winnerEcon.toast).toContain(`+${TILE_FLIP_WIN_REWARD} ☀`);
+      expect(runnerUpEcon.economy.sunbeams).toBe(
+        STARTING_SUNBEAMS + TILE_FLIP_PARTICIPANT_REWARD
+      );
+      expect(runnerUpEcon.toast).toContain(`+${TILE_FLIP_PARTICIPANT_REWARD} ☀`);
     } finally {
       vi.useRealTimers();
     }

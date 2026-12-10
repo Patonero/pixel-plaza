@@ -9,6 +9,14 @@ import type {
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
+  ArcadeGameId,
+  DuelElement,
+  SketchSessionState,
+  SketchStrokeSegment,
+  TabletopSessionState,
+  TileFlipState,
+} from '@shared/minigames';
+import type {
   ArcadeScoreEntry,
   AuthUser,
   ChatMessage,
@@ -41,6 +49,12 @@ export interface LiveEntityCoord {
   reconcileNonce?: number;
 }
 
+const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => ({
+  'star-catch': [],
+  'meteor-dodge': [],
+  'synth-tap': [],
+});
+
 export interface PlazaSocketState {
   status: ConnectionStatus;
   roomId: RoomId;
@@ -48,6 +62,7 @@ export interface PlazaSocketState {
   rooms: RoomSummary[];
   jukeboxTrack: JukeboxTrackId;
   arcadeHighScores: ArcadeScoreEntry[];
+  arcadeScoresByGame: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   celebration: RoomCelebrationState | null;
   treatEvents: TreatGiftEvent[];
   economyPush: PlayerEconomyState | null;
@@ -55,6 +70,10 @@ export interface PlazaSocketState {
   brews: BrewStationState[];
   brewEvents: BrewCompletedEvent[];
   jamNotes: JamNoteEvent[];
+  tabletops: TabletopSessionState[];
+  sketch: SketchSessionState | null;
+  sketchSecret: string | null;
+  tileFlip: TileFlipState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -74,7 +93,7 @@ export interface PlazaSocketState {
   }) => void;
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   sendJukebox: (track: JukeboxTrackId) => void;
-  sendArcadeScore: (score: number) => void;
+  sendArcadeScore: (score: number, gameId?: ArcadeGameId) => void;
   openStall: (
     matId: string,
     title: string,
@@ -93,6 +112,16 @@ export interface PlazaSocketState {
   startBrew: (propId: string, recipeId: BrewRecipeId) => void;
   stirBrew: (propId: string) => void;
   sendJamNote: (propId: string, instrument: JamInstrumentId, noteIndex: number) => void;
+  joinTabletop: (propId: string) => void;
+  leaveTabletop: (propId: string) => void;
+  addTabletopBot: (propId: string) => void;
+  sendTabletopMove: (propId: string, move: { col?: number; element?: DuelElement }) => void;
+  joinSketch: (propId: string) => void;
+  leaveSketch: (propId: string) => void;
+  startSketchRound: (propId: string) => void;
+  sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
+  clearSketch: (propId: string) => void;
+  startTileFlip: (propId: string) => void;
 }
 
 export function usePlazaSocket(
@@ -105,6 +134,9 @@ export function usePlazaSocket(
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
   const [arcadeHighScores, setArcadeHighScores] = useState<ArcadeScoreEntry[]>([]);
+  const [arcadeScoresByGame, setArcadeScoresByGame] = useState<
+    Record<ArcadeGameId, ArcadeScoreEntry[]>
+  >(createEmptyArcadeScores);
   const [celebration, setCelebration] = useState<RoomCelebrationState | null>(null);
   const [treatEvents, setTreatEvents] = useState<TreatGiftEvent[]>([]);
   const [economyPush, setEconomyPush] = useState<PlayerEconomyState | null>(null);
@@ -112,6 +144,10 @@ export function usePlazaSocket(
   const [brews, setBrews] = useState<BrewStationState[]>([]);
   const [brewEvents, setBrewEvents] = useState<BrewCompletedEvent[]>([]);
   const [jamNotes, setJamNotes] = useState<JamNoteEvent[]>([]);
+  const [tabletops, setTabletops] = useState<TabletopSessionState[]>([]);
+  const [sketch, setSketch] = useState<SketchSessionState | null>(null);
+  const [sketchSecret, setSketchSecret] = useState<string | null>(null);
+  const [tileFlip, setTileFlip] = useState<TileFlipState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -146,6 +182,12 @@ export function usePlazaSocket(
       setBrews([]);
       setBrewEvents([]);
       setJamNotes([]);
+      setArcadeHighScores([]);
+      setArcadeScoresByGame(createEmptyArcadeScores());
+      setTabletops([]);
+      setSketch(null);
+      setSketchSecret(null);
+      setTileFlip(null);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -207,6 +249,12 @@ export function usePlazaSocket(
             setJukeboxTrack(msg.jukeboxTrack ?? 'off');
             soundEngine.setJukeboxTrack(msg.jukeboxTrack ?? 'off');
             setArcadeHighScores(msg.arcadeHighScores ?? []);
+            setArcadeScoresByGame(
+              msg.arcadeScoresByGame ?? {
+                ...createEmptyArcadeScores(),
+                'star-catch': msg.arcadeHighScores ?? [],
+              }
+            );
             setCelebration(
               msg.celebration && msg.celebration.endsAt > Date.now() ? msg.celebration : null
             );
@@ -215,6 +263,10 @@ export function usePlazaSocket(
             setBrews(msg.brews ?? []);
             setBrewEvents([]);
             setJamNotes([]);
+            setTabletops(msg.tabletops ?? []);
+            setSketch(msg.sketch ?? null);
+            setSketchSecret(null);
+            setTileFlip(msg.tileFlip ?? null);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -234,7 +286,15 @@ export function usePlazaSocket(
             );
             break;
           case 'arcade_leaderboard':
-            setArcadeHighScores(msg.scores);
+            if (!msg.gameId || msg.gameId === 'star-catch') {
+              setArcadeHighScores(msg.scores);
+            }
+            if (msg.scoresByGame) {
+              setArcadeScoresByGame(msg.scoresByGame);
+            } else {
+              const gameId: ArcadeGameId = msg.gameId ?? 'star-catch';
+              setArcadeScoresByGame((prev) => ({ ...prev, [gameId]: msg.scores }));
+            }
             break;
           case 'player_join':
             if (msg.player.provider !== 'npc') soundEngine.playJoinChime();
@@ -337,6 +397,23 @@ export function usePlazaSocket(
             );
             break;
           }
+          case 'room_tabletops':
+            setTabletops(msg.tabletops);
+            break;
+          case 'sketch_state':
+            setSketch(msg.sketch);
+            if (msg.sketch.status !== 'drawing') setSketchSecret(null);
+            break;
+          case 'sketch_secret':
+            setSketchSecret(msg.word);
+            break;
+          case 'tile_flip_state':
+            setTileFlip(msg.tileFlip);
+            if (!msg.tileFlip.active && msg.tileFlip.winnerName) {
+              soundEngine.playRewardChime();
+              showToast(`⚡ Tile-Flip Winner: ${msg.tileFlip.winnerName}!`);
+            }
+            break;
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -398,7 +475,8 @@ export function usePlazaSocket(
       switchRoom: (targetRoomId: RoomId, spawn?: { x: number; y: number }) =>
         send({ type: 'switch_room', roomId: targetRoomId, spawnX: spawn?.x, spawnY: spawn?.y }),
       sendJukebox: (track: JukeboxTrackId) => send({ type: 'jukebox', track }),
-      sendArcadeScore: (score: number) => send({ type: 'arcade_score', score }),
+      sendArcadeScore: (score: number, gameId?: ArcadeGameId) =>
+        send({ type: 'arcade_score', score, ...(gameId ? { gameId } : {}) }),
       openStall: (
         matId: string,
         title: string,
@@ -428,6 +506,18 @@ export function usePlazaSocket(
       },
       sendJamNote: (propId: string, instrument: JamInstrumentId, noteIndex: number) =>
         send({ type: 'jam_note', propId, instrument, noteIndex }),
+      joinTabletop: (propId: string) => send({ type: 'tabletop_join', propId }),
+      leaveTabletop: (propId: string) => send({ type: 'tabletop_leave', propId }),
+      addTabletopBot: (propId: string) => send({ type: 'tabletop_add_bot', propId }),
+      sendTabletopMove: (propId: string, move: { col?: number; element?: DuelElement }) =>
+        send({ type: 'tabletop_move', propId, ...move }),
+      joinSketch: (propId: string) => send({ type: 'sketch_join', propId }),
+      leaveSketch: (propId: string) => send({ type: 'sketch_leave', propId }),
+      startSketchRound: (propId: string) => send({ type: 'sketch_start', propId }),
+      sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) =>
+        send({ type: 'sketch_stroke', propId, ...stroke }),
+      clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
+      startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
     };
   }, []);
 
@@ -438,6 +528,7 @@ export function usePlazaSocket(
     rooms,
     jukeboxTrack,
     arcadeHighScores,
+    arcadeScoresByGame,
     celebration,
     treatEvents,
     economyPush,
@@ -445,6 +536,10 @@ export function usePlazaSocket(
     brews,
     brewEvents,
     jamNotes,
+    tabletops,
+    sketch,
+    sketchSecret,
+    tileFlip,
     pendingTradeInvite,
     activeTrade,
     selfId,

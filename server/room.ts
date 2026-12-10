@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
+import { RoomMinigameController } from './minigames.js';
+import type { ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
   BREW_HELPER_STIR_REDUCTION_MS,
@@ -508,13 +510,19 @@ export class PlazaRoom {
   private chatHistory: ChatMessage[] = [];
   private jukeboxTrack: JukeboxTrackId = 'off';
   private arcadeHighScores: ArcadeScoreEntry[] = [];
+  private arcadeScoresByGame: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   private celebration: RoomCelebrationState | null = null;
-  private onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+  private onRecordArcadeScore?: (
+    username: string,
+    score: number,
+    gameId?: ArcadeGameId
+  ) => ArcadeScoreEntry[];
   private getInitialHeldItem?: (userId: string) => PocketItemId | null;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private getInitialStalls?: () => MarketStallState[];
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
   private onBrewComplete?: (info: BrewCompleteInfo) => void;
+  readonly minigames: RoomMinigameController;
   private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -525,25 +533,49 @@ export class PlazaRoom {
     roomId?: RoomId;
     enableNpcLoop?: boolean;
     initialArcadeScores?: ArcadeScoreEntry[];
-    onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+    initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
+    onRecordArcadeScore?: (
+      username: string,
+      score: number,
+      gameId?: ArcadeGameId
+    ) => ArcadeScoreEntry[];
     getInitialHeldItem?: (userId: string) => PocketItemId | null;
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
     getInitialStalls?: () => MarketStallState[];
     onPlayerMove?: (connectionId: string, x: number, y: number) => void;
     onBrewComplete?: (info: BrewCompleteInfo) => void;
+    onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
     this.roomName = def.name;
     this.tagline = def.tagline;
     this.npcs = createSeededNpcs(this.roomId);
-    this.arcadeHighScores = options?.initialArcadeScores ?? [];
+    const starCatchScores =
+      options?.initialArcadeScoresByGame?.['star-catch'] ?? options?.initialArcadeScores ?? [];
+    this.arcadeScoresByGame = {
+      'star-catch': [...starCatchScores],
+      'meteor-dodge': [...(options?.initialArcadeScoresByGame?.['meteor-dodge'] ?? [])],
+      'synth-tap': [...(options?.initialArcadeScoresByGame?.['synth-tap'] ?? [])],
+    };
+    this.arcadeHighScores = this.arcadeScoresByGame['star-catch'];
     this.onRecordArcadeScore = options?.onRecordArcadeScore;
     this.getInitialHeldItem = options?.getInitialHeldItem;
     this.onPlayerAction = options?.onPlayerAction;
     this.getInitialStalls = options?.getInitialStalls;
     this.onPlayerMove = options?.onPlayerMove;
     this.onBrewComplete = options?.onBrewComplete;
+    this.minigames = new RoomMinigameController({
+      roomId: this.roomId,
+      getProp: (propId) => getRoomDefinition(this.roomId).props.find((p) => p.id === propId),
+      sendToClient: (connId, payload) => {
+        this.clients.get(connId)?.send(payload);
+      },
+      broadcast: (payload) => this.broadcast(payload),
+      onRewardUser: (userId, baseSunbeams, toast) => {
+        options?.onMinigameReward?.(userId, baseSunbeams, toast);
+      },
+    });
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -578,6 +610,7 @@ export class PlazaRoom {
       }
     }
     this.activeBrews.clear();
+    this.minigames.stopAllTimers();
   }
 
   getActiveBrews(): BrewStationState[] {
@@ -727,10 +760,14 @@ export class PlazaRoom {
       rooms: options?.rooms ?? [this.getSummary()],
       jukeboxTrack: this.jukeboxTrack,
       arcadeHighScores: this.arcadeHighScores,
+      arcadeScoresByGame: this.arcadeScoresByGame,
       celebration:
         this.celebration && this.celebration.endsAt > Date.now() ? this.celebration : null,
       stalls: this.getInitialStalls?.() ?? [],
       brews: this.getActiveBrews(),
+      tabletops: this.minigames.getTabletops(),
+      sketch: this.minigames.getSketch(),
+      tileFlip: this.minigames.getTileFlip(),
     });
 
     this.broadcastExcept(connectionId, {
@@ -747,6 +784,7 @@ export class PlazaRoom {
     this.clients.delete(connectionId);
     this.dirtyMoves.delete(connectionId);
     this.clearTalkingClient(connectionId);
+    this.minigames.handleDisconnect(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
@@ -968,6 +1006,13 @@ export class PlazaRoom {
         }
 
         this.onPlayerMove?.(connectionId, resolved.x, resolved.y);
+        this.minigames.handlePlayerStep(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          resolved.x,
+          resolved.y
+        );
         break;
       }
       case 'chat': {
@@ -1007,6 +1052,12 @@ export class PlazaRoom {
         } else {
           this.pushChat(chatMessage);
           this.broadcast({ type: 'chat', message: chatMessage });
+          this.minigames.handleChatGuess(
+            connectionId,
+            client.user.id,
+            client.player.username,
+            cleanText
+          );
         }
 
         // Chat-triggered expressive emote (WEBFISHING / FFXIV charm with zero extra commands)
@@ -1082,17 +1133,19 @@ export class PlazaRoom {
         break;
       }
       case 'arcade_score': {
+        const gameId: ArcadeGameId = msg.gameId ?? 'star-catch';
         if (this.onRecordArcadeScore) {
-          this.arcadeHighScores = this.onRecordArcadeScore(
+          this.arcadeScoresByGame[gameId] = this.onRecordArcadeScore(
             client.player.username,
-            msg.score
+            msg.score,
+            gameId
           );
         } else {
-          const existing = this.arcadeHighScores.find(
-            (e) => e.username === client.player.username
-          );
+          const list = this.arcadeScoresByGame[gameId];
+          const existing = list.find((e) => e.username === client.player.username);
           if (!existing) {
-            this.arcadeHighScores.push({
+            list.push({
+              gameId,
               username: client.player.username,
               score: msg.score,
               updatedAt: Date.now(),
@@ -1101,13 +1154,16 @@ export class PlazaRoom {
             existing.score = msg.score;
             existing.updatedAt = Date.now();
           }
-          this.arcadeHighScores = [...this.arcadeHighScores]
+          this.arcadeScoresByGame[gameId] = [...list]
             .sort((a, b) => b.score - a.score)
             .slice(0, 5);
         }
+        this.arcadeHighScores = this.arcadeScoresByGame['star-catch'];
         this.broadcast({
           type: 'arcade_leaderboard',
-          scores: this.arcadeHighScores,
+          gameId,
+          scores: this.arcadeScoresByGame[gameId],
+          scoresByGame: this.arcadeScoresByGame,
         });
         this.onPlayerAction?.(client.user.id, { kind: 'arcade_score', score: msg.score });
         break;
@@ -1258,6 +1314,71 @@ export class PlazaRoom {
             timestamp: now,
           },
         });
+        break;
+      }
+      case 'tabletop_join': {
+        this.minigames.joinTabletop(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          msg.propId
+        );
+        break;
+      }
+      case 'tabletop_leave': {
+        this.minigames.leaveTabletop(connectionId, msg.propId);
+        break;
+      }
+      case 'tabletop_add_bot': {
+        this.minigames.addBot(connectionId, msg.propId);
+        break;
+      }
+      case 'tabletop_move': {
+        this.minigames.handleMove(connectionId, msg.propId, {
+          col: msg.col,
+          element: msg.element,
+        });
+        break;
+      }
+      case 'sketch_join': {
+        this.minigames.joinSketch(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          msg.propId
+        );
+        break;
+      }
+      case 'sketch_leave': {
+        this.minigames.leaveSketch(connectionId, msg.propId);
+        break;
+      }
+      case 'sketch_start': {
+        this.minigames.startSketchRound(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          msg.propId
+        );
+        break;
+      }
+      case 'sketch_stroke': {
+        this.minigames.addStroke(connectionId, msg.propId, {
+          x1: msg.x1,
+          y1: msg.y1,
+          x2: msg.x2,
+          y2: msg.y2,
+          color: msg.color,
+          size: msg.size,
+        });
+        break;
+      }
+      case 'sketch_clear': {
+        this.minigames.clearSketch(connectionId, msg.propId);
+        break;
+      }
+      case 'tile_flip_start': {
+        this.minigames.startTileFlip(msg.propId);
         break;
       }
       case 'switch_room':
@@ -1427,10 +1548,16 @@ export class RoomManager {
   constructor(options?: {
     enableNpcLoop?: boolean;
     initialArcadeScores?: ArcadeScoreEntry[];
-    onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+    initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
+    onRecordArcadeScore?: (
+      username: string,
+      score: number,
+      gameId?: ArcadeGameId
+    ) => ArcadeScoreEntry[];
     getInitialHeldItem?: (userId: string) => PocketItemId | null;
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
     onBrewComplete?: (info: BrewCompleteInfo) => void;
+    onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
   }) {
     this.onPlayerAction = options?.onPlayerAction;
     for (const roomId of ROOM_IDS) {
@@ -1440,12 +1567,14 @@ export class RoomManager {
           roomId,
           enableNpcLoop: options?.enableNpcLoop,
           initialArcadeScores: options?.initialArcadeScores,
+          initialArcadeScoresByGame: options?.initialArcadeScoresByGame,
           onRecordArcadeScore: options?.onRecordArcadeScore,
           getInitialHeldItem: options?.getInitialHeldItem,
           onPlayerAction: options?.onPlayerAction,
           getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
           onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
           onBrewComplete: options?.onBrewComplete,
+          onMinigameReward: options?.onMinigameReward,
         })
       );
     }

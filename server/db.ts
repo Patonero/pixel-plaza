@@ -35,6 +35,7 @@ import {
   type SpeciesId,
   type UserCodexEntry,
 } from '../shared/codex.js';
+import type { ArcadeGameId } from '../shared/minigames.js';
 import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 
@@ -207,6 +208,15 @@ export class ProfileStore {
         score INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS arcade_game_scores (
+        game_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (game_id, username)
+      );
+      INSERT OR IGNORE INTO arcade_game_scores (game_id, username, score, updated_at)
+        SELECT 'star-catch', username, score, updated_at FROM arcade_scores;
       CREATE TABLE IF NOT EXISTS friendships (
         user_id TEXT NOT NULL,
         friend_id TEXT NOT NULL,
@@ -276,14 +286,14 @@ export class ProfileStore {
         updated_at = excluded.updated_at
     `);
     this.topScoresStmt = this.db.prepare(
-      'SELECT username, score, updated_at FROM arcade_scores ORDER BY score DESC, updated_at ASC LIMIT ?'
+      'SELECT game_id, username, score, updated_at FROM arcade_game_scores WHERE game_id = ? ORDER BY score DESC, updated_at ASC LIMIT ?'
     );
     this.recordScoreStmt = this.db.prepare(`
-      INSERT INTO arcade_scores (username, score, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(username) DO UPDATE SET
-        score = MAX(arcade_scores.score, excluded.score),
-        updated_at = CASE WHEN excluded.score > arcade_scores.score THEN excluded.updated_at ELSE arcade_scores.updated_at END
+      INSERT INTO arcade_game_scores (game_id, username, score, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(game_id, username) DO UPDATE SET
+        score = MAX(arcade_game_scores.score, excluded.score),
+        updated_at = CASE WHEN excluded.score > arcade_game_scores.score THEN excluded.updated_at ELSE arcade_game_scores.updated_at END
     `);
     this.listFriendsStmt = this.db.prepare(
       'SELECT friend_id, friend_name, friend_avatar, created_at FROM friendships WHERE user_id = ? ORDER BY created_at DESC'
@@ -417,23 +427,48 @@ export class ProfileStore {
     return this.listGuestbook(entry.roomId);
   }
 
-  getTopArcadeScores(limit = 5): ArcadeScoreEntry[] {
-    const rows = this.topScoresStmt.all(limit) as Array<{
+  getArcadeHighScores(
+    limit = 5,
+    gameId: ArcadeGameId = 'star-catch'
+  ): ArcadeScoreEntry[] {
+    const rows = this.topScoresStmt.all(gameId, limit) as Array<{
+      game_id: string;
       username: string;
       score: number;
       updated_at: number;
     }>;
     return rows.map((r) => ({
+      gameId: r.game_id as ArcadeGameId,
       username: r.username,
       score: Number(r.score),
       updatedAt: Number(r.updated_at),
     }));
   }
 
-  recordArcadeScore(username: string, score: number): ArcadeScoreEntry[] {
+  getTopArcadeScores(
+    limit = 5,
+    gameId: ArcadeGameId = 'star-catch'
+  ): ArcadeScoreEntry[] {
+    return this.getArcadeHighScores(limit, gameId);
+  }
+
+  getAllArcadeHighScores(limit = 5): Record<ArcadeGameId, ArcadeScoreEntry[]> {
+    return {
+      'star-catch': this.getArcadeHighScores(limit, 'star-catch'),
+      'meteor-dodge': this.getArcadeHighScores(limit, 'meteor-dodge'),
+      'synth-tap': this.getArcadeHighScores(limit, 'synth-tap'),
+    };
+  }
+
+  recordArcadeScore(
+    username: string,
+    score: number,
+    gameId: ArcadeGameId = 'star-catch',
+    limit = 5
+  ): ArcadeScoreEntry[] {
     const clamped = Math.max(0, Math.min(999, Math.floor(score)));
-    this.recordScoreStmt.run(username.slice(0, 24), clamped, Date.now());
-    return this.getTopArcadeScores(5);
+    this.recordScoreStmt.run(gameId, username.slice(0, 24), clamped, Date.now());
+    return this.getArcadeHighScores(limit, gameId);
   }
 
   getProfile(userId: string): StoredProfile | null {

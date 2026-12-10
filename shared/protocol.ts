@@ -19,6 +19,14 @@ import {
   type JamNoteEvent,
 } from './activities.js';
 import {
+  ARCADE_GAME_IDS,
+  DUEL_ELEMENTS,
+  type ArcadeGameId,
+  type SketchSessionState,
+  type TabletopSessionState,
+  type TileFlipState,
+} from './minigames.js';
+import {
   POCKET_ITEM_IDS,
   STALL_MAX_LISTINGS,
   STALL_MAX_PRICE,
@@ -69,6 +77,7 @@ export const JUKEBOX_TRACK_IDS = JUKEBOX_TRACKS.map((t) => t.id) as [
 ];
 
 export interface ArcadeScoreEntry {
+  gameId?: ArcadeGameId;
   username: string;
   score: number;
   updatedAt: number;
@@ -268,6 +277,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('arcade_score'),
+    gameId: z.enum(ARCADE_GAME_IDS).optional(),
     score: z.number().int().min(0).max(999),
   }),
   z.object({
@@ -359,6 +369,54 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     instrument: z.enum(JAM_INSTRUMENT_IDS),
     noteIndex: z.number().int().min(0).max(7),
   }),
+  z.object({
+    type: z.literal('tabletop_join'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('tabletop_leave'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('tabletop_add_bot'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('tabletop_move'),
+    propId: z.string().trim().min(1).max(40),
+    col: z.number().int().min(0).max(6).optional(),
+    element: z.enum(DUEL_ELEMENTS).optional(),
+  }),
+  z.object({
+    type: z.literal('sketch_join'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('sketch_leave'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('sketch_start'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('sketch_stroke'),
+    propId: z.string().trim().min(1).max(40),
+    x1: z.number().min(0).max(1),
+    y1: z.number().min(0).max(1),
+    x2: z.number().min(0).max(1),
+    y2: z.number().min(0).max(1),
+    color: z.string().trim().min(3).max(20),
+    size: z.number().min(1).max(16),
+  }),
+  z.object({
+    type: z.literal('sketch_clear'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('tile_flip_start'),
+    propId: z.string().trim().min(1).max(40),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -382,9 +440,13 @@ export type ServerMessage =
     rooms: RoomSummary[];
     jukeboxTrack?: JukeboxTrackId;
     arcadeHighScores?: ArcadeScoreEntry[];
+    arcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
     celebration?: RoomCelebrationState | null;
     stalls?: MarketStallState[];
     brews?: BrewStationState[];
+    tabletops?: TabletopSessionState[];
+    sketch?: SketchSessionState | null;
+    tileFlip?: TileFlipState | null;
   }
   | {
     type: 'rooms_update';
@@ -397,7 +459,9 @@ export type ServerMessage =
   }
   | {
     type: 'arcade_leaderboard';
+    gameId?: ArcadeGameId;
     scores: ArcadeScoreEntry[];
+    scoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   }
   | {
     type: 'player_join';
@@ -479,6 +543,23 @@ export type ServerMessage =
   | {
     type: 'jam_note';
     note: JamNoteEvent;
+  }
+  | {
+    type: 'room_tabletops';
+    tabletops: TabletopSessionState[];
+  }
+  | {
+    type: 'sketch_state';
+    sketch: SketchSessionState;
+  }
+  | {
+    type: 'sketch_secret';
+    propId: string;
+    word: string;
+  }
+  | {
+    type: 'tile_flip_state';
+    tileFlip: TileFlipState;
   }
   | {
     type: 'trade_invite';

@@ -7,6 +7,11 @@ import type {
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
+  SketchSessionState,
+  TabletopSessionState,
+  TileFlipState,
+} from '@shared/minigames';
+import type {
   ChatScope,
   Direction,
   MarketStallState,
@@ -60,6 +65,9 @@ interface PlazaCanvasProps {
   brews?: readonly BrewStationState[];
   brewEvents?: readonly BrewCompletedEvent[];
   jamNotes?: readonly JamNoteEvent[];
+  tabletops?: readonly TabletopSessionState[];
+  sketch?: SketchSessionState | null;
+  tileFlip?: TileFlipState | null;
   jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
   activeErrandNpcId?: string | null;
@@ -915,6 +923,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawOptions.brews = cur.brews;
       drawOptions.brewEvents = cur.brewEvents;
       drawOptions.jamNotes = cur.jamNotes;
+      drawOptions.tabletops = cur.tabletops;
+      drawOptions.sketch = cur.sketch;
+      drawOptions.tileFlip = cur.tileFlip;
       drawOptions.wallNow = wallNow;
 
       ctx.save();

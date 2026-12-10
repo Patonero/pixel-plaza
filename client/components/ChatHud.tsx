@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type { TileFlipState } from '@shared/minigames';
 import {
   FOUNTAIN_WISH_COST,
   getErrandDef,
@@ -42,6 +43,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   Music,
+  Palette,
   Radio,
   ScrollText,
   Send,
@@ -53,6 +55,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
 import { useDismissible } from '../hooks/useUiHelpers';
@@ -108,6 +111,7 @@ interface ChatHudProps {
   onAbandonErrand?: () => void;
   stalls?: readonly MarketStallState[];
   brews?: readonly BrewStationState[];
+  tileFlip?: TileFlipState | null;
   selfId?: string | null;
   pendingTradeInvite?: TradeInviteState | null;
   onRespondTradeInvite?: (tradeId: string, accept: boolean) => void;
@@ -158,6 +162,7 @@ export function ChatHud({
   onAbandonErrand,
   stalls,
   brews,
+  tileFlip,
   selfId,
   pendingTradeInvite,
   onRespondTradeInvite,
@@ -174,6 +179,22 @@ export function ChatHud({
   const [celebrationVisible, setCelebrationVisible] = useState(() =>
     Boolean(celebration && celebration.endsAt > Date.now())
   );
+  const [tileFlipSecsLeft, setTileFlipSecsLeft] = useState(() =>
+    tileFlip?.active ? Math.max(0, Math.ceil((tileFlip.endsAt - Date.now()) / 1000)) : 0
+  );
+
+  useEffect(() => {
+    if (!tileFlip?.active) {
+      setTileFlipSecsLeft(0);
+      return;
+    }
+    const update = () => {
+      setTileFlipSecsLeft(Math.max(0, Math.ceil((tileFlip.endsAt - Date.now()) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [tileFlip?.active, tileFlip?.endsAt]);
 
   useEffect(() => {
     if (!celebration) {
@@ -214,6 +235,10 @@ export function ChatHud({
   const canHelpStirNearbyBrew = Boolean(
     nearbyBrew && nearbyBrew.hostConnectionId !== selfId
   );
+
+  const topTileScores = tileFlip?.active
+    ? [...tileFlip.scores].sort((a, b) => b.score - a.score).slice(0, 3)
+    : [];
 
   const handleCopyInvite = async () => {
     const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
@@ -644,12 +669,31 @@ export function ChatHud({
         </div>
       </div>
 
-      {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
-      {(toast || loreBanner) && (
-        <div className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-slate-900/92 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md">
-          {toast ?? loreBanner}
+      {/* Live Tile-Flip Mini-GATE Pill (non-blocking) */}
+      {tileFlip?.active && (
+        <div className="pointer-events-none fixed left-1/2 top-16 z-20 -translate-x-1/2">
+          <div className="inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/90 px-3.5 py-1.5 text-xs font-bold text-amber-100 shadow-xl shadow-black/40 backdrop-blur-md">
+            <span className="shrink-0 font-extrabold text-amber-200">⚡ Tile-Flip</span>
+            <span className="shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-black tabular-nums text-amber-200">
+              {tileFlipSecsLeft}s
+            </span>
+            {topTileScores.length > 0 && (
+              <span className="truncate text-[11px] font-semibold text-slate-200">
+                {topTileScores.map((s) => `${s.username} ${s.score}`).join(' · ')}
+              </span>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Bottom-Center Contextual Stack (docked cleanly above chat bar, never occluding center canvas) */}
+      <div className="pointer-events-none fixed bottom-20 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
+        {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
+        {(toast || loreBanner) && (
+          <div className="max-w-md rounded-2xl border border-amber-300/35 bg-slate-900/92 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md">
+            {toast ?? loreBanner}
+          </div>
+        )}
 
       {/* Incoming Trade Invite pill (bottom-center stack so TargetFrame never occludes it) */}
       {pendingTradeInvite && (
@@ -818,6 +862,24 @@ export function ChatHud({
                 <span>Jam</span>
               </>
             )}
+            {nearbyProp.kind === 'tabletop' && (
+              <>
+                <Gamepad2 className="h-3.5 w-3.5 text-amber-300" />
+                <span>Play</span>
+              </>
+            )}
+            {nearbyProp.kind === 'sketch_easel' && (
+              <>
+                <Palette className="h-3.5 w-3.5 text-cyan-300" />
+                <span>Sketch</span>
+              </>
+            )}
+            {nearbyProp.kind === 'tile_flip' && (
+              <>
+                <Zap className="h-3.5 w-3.5 text-amber-300" />
+                <span>Tile-Flip</span>
+              </>
+            )}
           </button>
         </div>
       ) : nearbyNpc ? (
@@ -835,6 +897,7 @@ export function ChatHud({
           </button>
         </div>
       ) : null}
+      </div>
 
       {/* BOTTOM DOCK */}
       <div className="flex flex-col items-start gap-2.5">
