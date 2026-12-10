@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AvatarId, NameColorId } from '@shared/avatars';
-import { EMOTES, type AuthUser, type ChatMessage, type EmoteId, type RoomSummary } from '@shared/protocol';
+import { EMOTES, type AuthUser, type ChatMessage, type ChatScope, type EmoteId, type RoomSummary } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
-import { ChevronDown, Compass, MessageCircle, Send, Users } from 'lucide-react';
+import {
+  ChevronDown,
+  Compass,
+  Globe,
+  MessageCircle,
+  Radio,
+  Send,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
 import { AvatarPortrait } from './AvatarPortrait';
 import { AvatarPickerPopover } from './AvatarPickerPopover';
@@ -15,9 +25,13 @@ interface ChatHudProps {
   onlineCount: number;
   status: ConnectionStatus;
   chatMessages: ChatMessage[];
+  chatScope: ChatScope;
+  muted: boolean;
   showControlsHint: boolean;
   toast: string | null;
   onSendChat: (text: string) => void;
+  onToggleChatScope: () => void;
+  onToggleMute: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
@@ -33,9 +47,13 @@ export function ChatHud({
   onlineCount,
   status,
   chatMessages,
+  chatScope,
+  muted,
   showControlsHint,
   toast,
   onSendChat,
+  onToggleChatScope,
+  onToggleMute,
   onSendEmote,
   onSelectAvatar,
   onUpdateProfile,
@@ -209,23 +227,39 @@ export function ChatHud({
           </div>
         </div>
 
-        {/* Top-Right: Avatar Switcher Chip */}
+        {/* Top-Right: Mute Toggle + Avatar Switcher Chip */}
         <div className="pointer-events-auto relative flex flex-col items-end">
-          <button
-            type="button"
-            onClick={() => setPickerOpen((prev) => !prev)}
-            className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
-          >
-            <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
-              <AvatarPortrait avatarId={user.avatarId} size={32} />
-            </div>
-            <span className="max-w-[110px] truncate">{user.username}</span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 text-slate-400 transition ${
-                pickerOpen ? 'rotate-180' : ''
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              title={muted ? 'Unmute chimes' : 'Mute chimes'}
+              aria-label={muted ? 'Unmute chimes' : 'Mute chimes'}
+              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                muted
+                  ? 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-slate-800/90 hover:text-white'
+                  : 'border-white/15 bg-slate-900/80 text-emerald-300 hover:border-white/30 hover:bg-slate-800/90'
               }`}
-            />
-          </button>
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPickerOpen((prev) => !prev)}
+              className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
+            >
+              <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
+                <AvatarPortrait avatarId={user.avatarId} size={32} />
+              </div>
+              <span className="max-w-[110px] truncate">{user.username}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition ${
+                  pickerOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
 
           {pickerOpen && (
             <AvatarPickerPopover
@@ -270,6 +304,11 @@ export function ChatHud({
               <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2 text-xs">
                 {chatMessages.map((msg) => (
                   <div key={msg.id} className="leading-snug text-slate-100">
+                    {msg.scope === 'nearby' && (
+                      <span className="mr-1 rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-indigo-200">
+                        Nearby
+                      </span>
+                    )}
                     <span
                       className={`mr-1.5 font-bold ${
                         msg.provider === 'discord'
@@ -303,15 +342,45 @@ export function ChatHud({
         <div className="pointer-events-auto mx-auto flex w-full max-w-xl flex-wrap items-center justify-center gap-2 sm:flex-nowrap">
           <form
             onSubmit={handleSubmit}
-            className="flex flex-1 items-center gap-2 rounded-full border border-white/15 bg-slate-900/85 p-1.5 pl-4 shadow-xl backdrop-blur-md focus-within:border-emerald-400/70"
+            className="flex flex-1 items-center gap-2 rounded-full border border-white/15 bg-slate-900/85 p-1.5 pl-2 shadow-xl backdrop-blur-md focus-within:border-emerald-400/70"
           >
+            <button
+              type="button"
+              onClick={onToggleChatScope}
+              title={
+                chatScope === 'nearby'
+                  ? 'Nearby mode: only players inside the dotted ring hear you (click for Room)'
+                  : 'Room mode: everyone in this room hears you (click for Nearby)'
+              }
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                chatScope === 'nearby'
+                  ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
+                  : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              {chatScope === 'nearby' ? (
+                <>
+                  <Radio className="h-3 w-3" />
+                  Nearby
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3 w-3" />
+                  Room
+                </>
+              )}
+            </button>
             <input
               ref={inputRef}
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               maxLength={160}
-              placeholder="Say something to the plaza…"
+              placeholder={
+                chatScope === 'nearby'
+                  ? 'Say something to nearby avatars…'
+                  : 'Say something to the room…'
+              }
               className="w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
             />
             <button

@@ -3,6 +3,7 @@ import { AVATAR_IDS, NAME_COLOR_IDS, type AvatarId, type NameColorId } from './a
 import { ROOM_IDS, type RoomId } from './world.js';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
+export type ChatScope = 'room' | 'nearby';
 
 export const EMOTES = [
   { id: 'wave', emoji: '👋', label: 'Wave', shortcut: '1' },
@@ -44,6 +45,7 @@ export interface PlayerState {
   lastMessage?: {
     text: string;
     timestamp: number;
+    scope?: ChatScope;
   } | null;
   lastEmote?: {
     emote: EmoteId;
@@ -65,6 +67,7 @@ export interface ChatMessage {
   provider: 'discord' | 'guest' | 'npc';
   avatarId: AvatarId;
   text: string;
+  scope?: ChatScope;
   timestamp: number;
 }
 
@@ -78,6 +81,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('chat'),
     text: z.string().trim().min(1).max(160),
+    scope: z.enum(['room', 'nearby']).optional(),
   }),
   z.object({
     type: z.literal('emote'),

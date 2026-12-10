@@ -3,6 +3,7 @@ import type { AvatarId, NameColorId } from '@shared/avatars';
 import type {
   AuthUser,
   ChatMessage,
+  ChatScope,
   ClientMessage,
   Direction,
   EmoteId,
@@ -11,6 +12,7 @@ import type {
   ServerMessage,
 } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
+import { soundEngine } from '../audio/chimes';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -24,7 +26,7 @@ export interface PlazaSocketState {
   chatMessages: ChatMessage[];
   toast: string | null;
   sendMove: (x: number, y: number, facing: Direction) => void;
-  sendChat: (text: string) => void;
+  sendChat: (text: string, scope?: ChatScope) => void;
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
   sendProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
@@ -42,6 +44,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   const [toast, setToast] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const selfIdRef = useRef<string | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -86,6 +89,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
 
         switch (msg.type) {
           case 'welcome':
+            selfIdRef.current = msg.selfId;
             setRoomId(msg.roomId);
             setRoomName(msg.roomName);
             setRooms(msg.rooms);
@@ -97,6 +101,9 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             setRooms(msg.rooms);
             break;
           case 'player_join':
+            if (msg.player.provider !== 'npc') {
+              soundEngine.playJoinChime();
+            }
             setPlayers((prev) => {
               const filtered = prev.filter((p) => p.id !== msg.player.id);
               return [...filtered, msg.player];
@@ -135,6 +142,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             );
             break;
           case 'chat':
+            soundEngine.playChatPop(msg.message.playerId === selfIdRef.current);
             setChatMessages((prev) => [...prev.slice(-49), msg.message]);
             setPlayers((prev) =>
               prev.map((p) =>
@@ -144,6 +152,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
                       lastMessage: {
                         text: msg.message.text,
                         timestamp: msg.message.timestamp,
+                        scope: msg.message.scope,
                       },
                     }
                   : p
@@ -151,6 +160,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             );
             break;
           case 'emote':
+            soundEngine.playEmoteChime();
             setPlayers((prev) =>
               prev.map((p) =>
                 p.id === msg.id
@@ -208,10 +218,10 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   );
 
   const sendChat = useCallback(
-    (text: string) => {
+    (text: string, scope: ChatScope = 'room') => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      sendRaw({ type: 'chat', text: trimmed.slice(0, 160) });
+      sendRaw({ type: 'chat', text: trimmed.slice(0, 160), scope });
     },
     [sendRaw]
   );

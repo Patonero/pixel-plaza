@@ -151,7 +151,7 @@ describe('PlazaRoom realtime logic', () => {
   });
 
   it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
-    const northPortal = findTriggeredPortal('sunbeam-plaza', 600, 52);
+    const northPortal = findTriggeredPortal('sunbeam-plaza', 600, 66);
     expect(northPortal?.targetRoomId).toBe('rooftop-lounge');
 
     const eastPortal = findTriggeredPortal('sunbeam-plaza', 1148, 400);
@@ -192,6 +192,42 @@ describe('PlazaRoom realtime logic', () => {
       expect(rooftopWelcome.roomName).toBe('Rooftop Lounge');
       expect(rooftopWelcome.players.some((p) => p.username === 'Lyra')).toBe(true);
     }
+  });
+
+  it('delivers Nearby proximity chat only to avatars within 260px', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxSender: ServerMessage[] = [];
+    const inboxNear: ServerMessage[] = [];
+    const inboxFar: ServerMessage[] = [];
+
+    const idSender = room.addPlayer(TEST_USER, (m) => inboxSender.push(m), {
+      spawn: { x: 400, y: 400 },
+    });
+    room.addPlayer(
+      { ...TEST_USER, id: 'guest-near', username: 'NearFriend', provider: 'guest' },
+      (m) => inboxNear.push(m),
+      { spawn: { x: 520, y: 420 } } // ~122px away (inside 260px)
+    );
+    room.addPlayer(
+      { ...TEST_USER, id: 'guest-far', username: 'FarFriend', provider: 'guest' },
+      (m) => inboxFar.push(m),
+      { spawn: { x: 1050, y: 700 } } // ~715px away (outside 260px)
+    );
+
+    room.handleClientRawMessage(
+      idSender,
+      JSON.stringify({ type: 'chat', text: 'Quiet whisper!', scope: 'nearby' })
+    );
+
+    expect(
+      inboxSender.some((m) => m.type === 'chat' && m.message.text === 'Quiet whisper!' && m.message.scope === 'nearby')
+    ).toBe(true);
+    expect(
+      inboxNear.some((m) => m.type === 'chat' && m.message.text === 'Quiet whisper!' && m.message.scope === 'nearby')
+    ).toBe(true);
+    expect(
+      inboxFar.some((m) => m.type === 'chat' && m.message.text === 'Quiet whisper!')
+    ).toBe(false);
   });
 });
 
