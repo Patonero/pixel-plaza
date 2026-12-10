@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AvatarId, NameColorId } from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
+import type { RoomId } from '@shared/world';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { LandingOverlay } from './components/LandingOverlay';
@@ -17,6 +18,7 @@ export function App() {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [showControlsHint, setShowControlsHint] = useState(true);
+  const [roomFading, setRoomFading] = useState(false);
 
   const socket = usePlazaSocket(user);
 
@@ -100,6 +102,18 @@ export function App() {
     [socket]
   );
 
+  const handleSwitchRoom = useCallback(
+    (targetRoomId: RoomId, spawn?: { x: number; y: number }) => {
+      if (targetRoomId === socket.roomId) return;
+      setRoomFading(true);
+      window.setTimeout(() => {
+        socket.switchRoom(targetRoomId, spawn);
+        window.setTimeout(() => setRoomFading(false), 180);
+      }, 150);
+    },
+    [socket]
+  );
+
   const handleLogout = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
@@ -113,11 +127,20 @@ export function App() {
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
       {/* Live 2D world is always rendered — acts as a live preview behind login */}
       <PlazaCanvas
+        roomId={socket.roomId}
         players={socket.players}
         selfId={socket.selfId}
         previewMode={!user}
         onMove={socket.sendMove}
+        onSwitchRoom={handleSwitchRoom}
         onFirstMove={handleFirstMove}
+      />
+
+      {/* Smooth fade transition when walking through portals or switching rooms */}
+      <div
+        className={`pointer-events-none fixed inset-0 z-30 bg-slate-950 transition-opacity duration-200 ${
+          roomFading ? 'opacity-90' : 'opacity-0'
+        }`}
       />
 
       {!loadingAuth && !user && (
@@ -131,7 +154,9 @@ export function App() {
       {user && (
         <ChatHud
           user={user}
+          roomId={socket.roomId}
           roomName={socket.roomName}
+          rooms={socket.rooms}
           onlineCount={socket.players.length}
           status={socket.status}
           chatMessages={socket.chatMessages}
@@ -141,6 +166,7 @@ export function App() {
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
+          onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
         />
       )}

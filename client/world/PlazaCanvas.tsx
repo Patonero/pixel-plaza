@@ -1,19 +1,25 @@
 import { useEffect, useRef } from 'react';
 import type { Direction, PlayerState } from '@shared/protocol';
 import {
+  PLAYER_RADIUS,
   PLAYER_SPEED,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  findTriggeredPortal,
+  getRoomDefinition,
   resolveCollisions,
+  type RoomId,
 } from '@shared/world';
 import { drawAvatarSprite } from './drawAvatar';
-import { drawPlazaForegroundEffects, drawPlazaGround } from './drawPlaza';
+import { drawRoomForegroundEffects, drawRoomGround } from './drawPlaza';
 
 interface PlazaCanvasProps {
+  roomId: RoomId;
   players: PlayerState[];
   selfId: string | null;
   previewMode?: boolean;
   onMove: (x: number, y: number, facing: Direction) => void;
+  onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   onFirstMove?: () => void;
 }
 
@@ -80,21 +86,27 @@ function isTypingInField(): boolean {
 }
 
 export function PlazaCanvas({
+  roomId,
   players,
   selfId,
   previewMode = false,
   onMove,
+  onSwitchRoom,
   onFirstMove,
 }: PlazaCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const roomIdRef = useRef<RoomId>(roomId);
   const playersRef = useRef<PlayerState[]>(players);
   const selfIdRef = useRef<string | null>(selfId);
   const onMoveRef = useRef(onMove);
+  const onSwitchRoomRef = useRef(onSwitchRoom);
   const onFirstMoveRef = useRef(onFirstMove);
 
+  roomIdRef.current = roomId;
   playersRef.current = players;
   selfIdRef.current = selfId;
   onMoveRef.current = onMove;
+  onSwitchRoomRef.current = onSwitchRoom;
   onFirstMoveRef.current = onFirstMove;
 
   useEffect(() => {
@@ -110,6 +122,8 @@ export function PlazaCanvas({
     const ripples: ClickRipple[] = [];
     const camera = { x: 600, y: 400 };
     let lastSendTime = 0;
+    let portalCooldownUntil = performance.now() + 900;
+    let lastRoomId: RoomId = roomIdRef.current;
     let hasMovedOnce = false;
     let animId = 0;
     let lastFrameTime = performance.now();
@@ -161,7 +175,12 @@ export function PlazaCanvas({
     const handlePointerDown = (e: PointerEvent) => {
       if (previewMode || e.button !== 0) return;
       const worldPt = screenToWorld(e.clientX, e.clientY);
-      const resolved = resolveCollisions(worldPt.x, worldPt.y);
+      const resolved = resolveCollisions(
+        worldPt.x,
+        worldPt.y,
+        PLAYER_RADIUS,
+        roomIdRef.current
+      );
       clickTarget = resolved;
       ripples.push({ x: resolved.x, y: resolved.y, createdAt: performance.now() });
       if (!hasMovedOnce) {
@@ -191,6 +210,15 @@ export function PlazaCanvas({
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
+
+      const currentRoomId = roomIdRef.current;
+      if (currentRoomId !== lastRoomId) {
+        lastRoomId = currentRoomId;
+        entities.clear();
+        clickTarget = null;
+        ripples.length = 0;
+        portalCooldownUntil = now + 1500;
+      }
 
       const activePlayers =
         previewMode && playersRef.current.length === 0
@@ -244,7 +272,9 @@ export function PlazaCanvas({
             const ny = moveY / len;
             const next = resolveCollisions(
               selfEntity.x + nx * PLAYER_SPEED * dt,
-              selfEntity.y + ny * PLAYER_SPEED * dt
+              selfEntity.y + ny * PLAYER_SPEED * dt,
+              PLAYER_RADIUS,
+              currentRoomId
             );
             selfEntity.x = next.x;
             selfEntity.y = next.y;
@@ -268,7 +298,12 @@ export function PlazaCanvas({
             const step = PLAYER_SPEED * dt;
 
             if (dist <= Math.max(4, step)) {
-              const finalPos = resolveCollisions(clickTarget.x, clickTarget.y);
+              const finalPos = resolveCollisions(
+                clickTarget.x,
+                clickTarget.y,
+                PLAYER_RADIUS,
+                currentRoomId
+              );
               selfEntity.x = finalPos.x;
               selfEntity.y = finalPos.y;
               clickTarget = null;
@@ -281,7 +316,9 @@ export function PlazaCanvas({
               const prevY = selfEntity.y;
               const next = resolveCollisions(
                 selfEntity.x + nx * step,
-                selfEntity.y + ny * step
+                selfEntity.y + ny * step,
+                PLAYER_RADIUS,
+                currentRoomId
               );
               selfEntity.x = next.x;
               selfEntity.y = next.y;
@@ -313,6 +350,19 @@ export function PlazaCanvas({
           } else if (wasMoving) {
             onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
             lastSendTime = now;
+          }
+
+          // Check walkable room portals (Krug: walk right through, zero confirmation modals)
+          if (now >= portalCooldownUntil) {
+            const portal = findTriggeredPortal(currentRoomId, selfEntity.x, selfEntity.y);
+            if (portal) {
+              portalCooldownUntil = now + 2000;
+              clickTarget = null;
+              onSwitchRoomRef.current(portal.targetRoomId, {
+                x: portal.spawnX,
+                y: portal.spawnY,
+              });
+            }
           }
         }
       }
@@ -372,15 +422,15 @@ export function PlazaCanvas({
       const dpr = window.devicePixelRatio || 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Cozy outer meadow backdrop
-      ctx.fillStyle = '#2d5738';
+      // Room-matched outer backdrop
+      ctx.fillStyle = getRoomDefinition(currentRoomId).backdropColor;
       ctx.fillRect(0, 0, viewW, viewH);
 
       const { offsetX, offsetY } = getCanvasTransform();
       ctx.save();
       ctx.translate(offsetX, offsetY);
 
-      drawPlazaGround(ctx, now);
+      drawRoomGround(ctx, now, currentRoomId);
 
       // Subtle hover target reticle (Krug: unmistakable click affordance)
       if (!previewMode && hoverWorld) {
@@ -476,7 +526,7 @@ export function PlazaCanvas({
         });
       }
 
-      drawPlazaForegroundEffects(ctx, now);
+      drawRoomForegroundEffects(ctx, now, currentRoomId);
       ctx.restore();
 
       animId = requestAnimationFrame(frame);

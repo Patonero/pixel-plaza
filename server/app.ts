@@ -8,7 +8,8 @@ import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAuthRouter } from './auth.js';
 import { ProfileStore } from './db.js';
-import { PlazaRoom } from './room.js';
+import { PlazaRoom, RoomManager } from './room.js';
+import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -27,6 +28,7 @@ export interface PlazaServerInstance {
   httpServer: http.Server;
   wss: WebSocketServer;
   room: PlazaRoom;
+  roomManager: RoomManager;
   profiles: ProfileStore;
   close: () => Promise<void>;
 }
@@ -36,14 +38,16 @@ export function createPlazaServer(
   options?: { enableNpcLoop?: boolean; staticDir?: string; databasePath?: string }
 ): PlazaServerInstance {
   const app = new Hono();
-  const room = new PlazaRoom({ enableNpcLoop: options?.enableNpcLoop ?? true });
+  const roomManager = new RoomManager({ enableNpcLoop: options?.enableNpcLoop ?? true });
+  const room = roomManager.getDefaultRoom();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
 
   app.get('/api/health', (c) => {
     return c.json({
       ok: true,
       room: room.roomName,
-      online: room.getAllPlayers().length,
+      online: roomManager.getTotalOnline(),
+      rooms: roomManager.getRoomSummaries(),
       discordConfigured: config.isDiscordConfigured,
     });
   });
@@ -105,26 +109,31 @@ export function createPlazaServer(
     });
   });
 
-  wss.on('connection', (ws: WebSocket, _req: http.IncomingMessage, user: AuthUser) => {
+  wss.on('connection', (ws: WebSocket, req: http.IncomingMessage, user: AuthUser) => {
     const send = (payload: ServerMessage) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
       }
     };
 
-    const connectionId = room.addPlayer(user, send);
+    const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+    const requestedRoom = url.searchParams.get('room');
+    const initialRoom: RoomId =
+      requestedRoom && isValidRoomId(requestedRoom) ? requestedRoom : 'sunbeam-plaza';
+
+    const connectionId = roomManager.addPlayer(user, send, initialRoom);
 
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
-      room.handleClientRawMessage(connectionId, text);
+      roomManager.handleClientRawMessage(connectionId, text);
     });
 
     ws.on('close', () => {
-      room.removePlayer(connectionId);
+      roomManager.removePlayer(connectionId);
     });
 
     ws.on('error', () => {
-      room.removePlayer(connectionId);
+      roomManager.removePlayer(connectionId);
     });
   });
 
@@ -133,9 +142,10 @@ export function createPlazaServer(
     httpServer,
     wss,
     room,
+    roomManager,
     profiles,
     close: async () => {
-      room.stopNpcLoop();
+      roomManager.stopAll();
       for (const client of wss.clients) {
         client.terminate();
       }
