@@ -8,6 +8,7 @@ import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
+import { createCodexRouter } from './codex.js';
 import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
 import { PlazaRoom, RoomManager } from './room.js';
@@ -101,6 +102,7 @@ export function createPlazaServer(
   app.route('/api/auth', createAuthRouter(config, profiles));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager));
   app.route('/api/economy', createEconomyRouter(config, profiles, roomManager));
+  app.route('/api/codex', createCodexRouter(config, profiles, roomManager));
 
   // Serve built client assets when dist/client exists
   const staticDir = options?.staticDir ?? path.resolve(process.cwd(), 'dist', 'client');

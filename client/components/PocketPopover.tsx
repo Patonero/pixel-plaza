@@ -5,6 +5,7 @@ import {
   type PlayerEconomyState,
   type PocketItemId,
 } from '@shared/economy';
+import { BookOpen } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 
 const SHOP_ITEMS = POCKET_ITEMS.filter(
@@ -15,6 +16,7 @@ interface PocketPopoverProps {
   economy: PlayerEconomyState;
   onUseItem: (itemId: PocketItemId) => void;
   onBuyItem: (itemId: PocketItemId) => void;
+  onOpenCodex?: () => void;
   onClose: () => void;
 }
 
@@ -22,6 +24,7 @@ export function PocketPopover({
   economy,
   onUseItem,
   onBuyItem,
+  onOpenCodex,
   onClose,
 }: PocketPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -36,7 +39,7 @@ export function PocketPopover({
       ? Math.min(100, Math.round((clampedDaily / economy.dailyCap) * 100))
       : 0;
 
-  const slotCount = economy.pocket.length > 12 ? 16 : 12;
+  const slotCount = Math.max(12, Math.ceil(economy.pocket.length / 4) * 4);
   const hoveredSlot = hoveredId
     ? economy.pocket.find((s) => s.itemId === hoveredId) ?? null
     : null;
@@ -47,30 +50,46 @@ export function PocketPopover({
       ref={containerRef}
       className="absolute right-0 top-full z-20 mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl sm:w-80"
     >
-      {/* Header: Title + Sunbeam Balance + Pocket/Shop Switch */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      {/* Header: Title + Sunbeam Balance + Codex + Pocket/Shop Switch */}
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5">
           <span className="text-xs font-bold text-white">Pocket</span>
           <span className="inline-flex items-center rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-amber-200">
             ☀ {economy.sunbeams}
           </span>
         </div>
 
-        <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-[11px] font-semibold">
-          {(['pocket', 'shop'] as const).map((t) => (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenCodex && (
             <button
-              key={t}
               type="button"
-              onClick={() => setTab(t)}
-              className={`cursor-pointer rounded-lg px-2.5 py-1 capitalize transition ${
-                tab === t
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              onClick={() => {
+                onClose();
+                onOpenCodex();
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-amber-300/25 bg-amber-400/10 px-2 py-1 text-[11px] font-semibold text-amber-200 transition hover:border-amber-300/50 hover:bg-amber-400/20 hover:text-amber-100"
             >
-              {t}
+              <BookOpen className="h-3 w-3" />
+              <span>Codex</span>
             </button>
-          ))}
+          )}
+
+          <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-[11px] font-semibold">
+            {(['pocket', 'shop'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`cursor-pointer rounded-lg px-2 py-1 capitalize transition ${
+                  tab === t
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -94,7 +113,7 @@ export function PocketPopover({
 
       {tab === 'pocket' ? (
         <>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto pr-0.5">
             {Array.from({ length: slotCount }, (_, idx) => {
               const slot = economy.pocket[idx];
               if (!slot) {

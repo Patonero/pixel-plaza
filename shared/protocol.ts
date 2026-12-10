@@ -169,6 +169,13 @@ export interface TradeInviteState {
   fromName: string;
 }
 
+export interface FishingVisualState {
+  spotId: string;
+  bobberX: number;
+  bobberY: number;
+  biting?: boolean;
+}
+
 export interface PlayerState {
   id: string;
   username: string;
@@ -179,6 +186,7 @@ export interface PlayerState {
   statusText?: string | null;
   nameColor?: NameColorId;
   heldItemId?: PocketItemId | null;
+  fishing?: FishingVisualState | null;
   x: number;
   y: number;
   facing: Direction;
@@ -311,6 +319,17 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('trade_cancel'),
     tradeId: z.string().trim().min(1).max(64),
   }),
+  z.object({
+    type: z.literal('fishing_state'),
+    fishing: z
+      .object({
+        spotId: z.string().trim().min(1).max(40),
+        bobberX: z.number().finite(),
+        bobberY: z.number().finite(),
+        biting: z.boolean().optional(),
+      })
+      .nullable(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -396,6 +415,11 @@ export type ServerMessage =
     type: 'player_held_item';
     id: string;
     heldItemId: PocketItemId | null;
+  }
+  | {
+    type: 'player_fishing';
+    id: string;
+    fishing: FishingVisualState | null;
   }
   | {
     type: 'economy_update';

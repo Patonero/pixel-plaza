@@ -49,6 +49,15 @@ const MILO_SCREEN_WAYPOINTS = [
   [350, 245],
 ];
 
+async function getSunbeams(page, timeoutMs = 6000) {
+  const pill = page.locator('button[title="Sunbeams"]');
+  await pill.waitFor({ timeout: timeoutMs });
+  const text = (await pill.innerText()).trim();
+  const value = Number.parseInt(text, 10);
+  assert(!Number.isNaN(value), `Expected numeric Sunbeam balance, got "${text}"`);
+  return value;
+}
+
 async function expectSunbeams(page, expected, timeoutMs = 6000) {
   const pill = page.locator('button[title="Sunbeams"]');
   await pill.waitFor({ timeout: timeoutMs });
@@ -87,6 +96,101 @@ async function walkAndTalkToMilo(page) {
     await page.waitForTimeout(350);
   }
   throw new Error('Could not target and walk to Milo from Sunbeam Plaza waypoints');
+}
+
+async function catchFishOnPier(page) {
+  const fishingDialog = page.getByRole('dialog', { name: /Pier Edge/i });
+  const waitingLabel = fishingDialog.getByText(/Waiting…/i);
+  const hookBtn = fishingDialog.getByRole('button', { name: /^Hook!/i });
+  const reelBtn = fishingDialog.getByRole('button', { name: /^Reel!/i });
+  const fishAgainBtn = fishingDialog.getByRole('button', { name: /^Fish Again$/i });
+  const castAgainBtn = fishingDialog.getByRole('button', { name: /^Cast Again$/i });
+  const doneBtn = fishingDialog.getByRole('button', { name: /^Done$/i });
+
+  // Click Pier Edge fishing spot (world 560, 650 -> screen 600, 650) -> walks up and casts
+  await page.mouse.click(600, 650);
+  await fishingDialog.waitFor({ timeout: 8000 });
+  await waitUntil(
+    async () => (await waitingLabel.isVisible()) || (await hookBtn.isVisible()),
+    'FishingOverlay should enter Waiting or Hook state',
+    5000
+  );
+
+  let shotSaved = false;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await hookBtn.waitFor({ timeout: 6000 });
+    await hookBtn.click();
+    await reelBtn.waitFor({ timeout: 4000 });
+
+    if (!shotSaved) {
+      await saveShot(page, 'e2e-p23-fishing.png');
+      shotSaved = true;
+    }
+
+    const reelDeadline = Date.now() + 18000;
+    while (Date.now() < reelDeadline) {
+      if (await fishAgainBtn.isVisible()) break;
+      if (await castAgainBtn.isVisible()) break;
+
+      const barState = await page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
+        if (!dialog || dialog.querySelector('button[disabled]')) return null;
+        const zone = dialog.querySelector('div[style*="width"]');
+        const cursor = dialog.querySelector('div[class*="w-1.5"][class*="bg-white"]');
+        if (!zone || !cursor) return null;
+        const zoneLeft = Number.parseFloat(zone.style.left);
+        const zoneWidth = Number.parseFloat(zone.style.width);
+        const cursorLeft = Number.parseFloat(cursor.style.left);
+        if (Number.isNaN(zoneLeft) || Number.isNaN(zoneWidth) || Number.isNaN(cursorLeft)) {
+          return { ready: false };
+        }
+        const zoneCenter = zoneLeft + zoneWidth / 2;
+        const inSweetSpot = Math.abs(cursorLeft - zoneCenter) <= Math.max(2, zoneWidth * 0.38);
+        return { ready: true, inSweetSpot, zoneLeft };
+      });
+
+      if (barState?.ready && barState.inSweetSpot) {
+        const prevZoneLeft = barState.zoneLeft;
+        await page.keyboard.press('Space');
+        // Wait briefly for the zone to shift or phase to transition so we don't double-fire
+        const settleDeadline = Date.now() + 140;
+        while (Date.now() < settleDeadline) {
+          if (await fishAgainBtn.isVisible()) break;
+          if (await castAgainBtn.isVisible()) break;
+          const nextZoneLeft = await page.evaluate(() => {
+            const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
+            const zone = dialog?.querySelector('div[style*="width"]');
+            return zone ? Number.parseFloat(zone.style.left) : Number.NaN;
+          });
+          if (Number.isNaN(nextZoneLeft) || Math.abs(nextZoneLeft - prevZoneLeft) > 0.1) {
+            break;
+          }
+          await page.waitForTimeout(20);
+        }
+      } else {
+        await page.waitForTimeout(25);
+      }
+    }
+
+    if (await fishAgainBtn.isVisible()) {
+      await doneBtn.waitFor({ timeout: 4000 });
+      return { fishingDialog, doneBtn };
+    }
+
+    if (await castAgainBtn.isVisible()) {
+      await castAgainBtn.click();
+      await waitUntil(
+        async () => (await waitingLabel.isVisible()) || (await hookBtn.isVisible()),
+        'FishingOverlay should restart Waiting or Hook after Cast Again',
+        5000
+      );
+      continue;
+    }
+
+    throw new Error('Timed out reeling fish before reaching catch result or Cast Again');
+  }
+
+  throw new Error('Failed to catch a fish within 4 pier attempts');
 }
 
 async function main() {
@@ -355,7 +459,7 @@ async function main() {
     await page.getByRole('button', { name: /Invite/i }).click();
     await page.getByRole('button', { name: /Copied!/i }).waitFor({ timeout: 3000 });
 
-    // 8. Illustrated District Atlas -> jump to Harbor Boardwalk & Lantern Market
+    // 8. Illustrated District Atlas -> jump to Harbor Boardwalk
     await page.getByRole('button', { name: /^Map$/i }).click();
     await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
     await saveShot(page, 'e2e-6-atlas.png');
@@ -364,7 +468,69 @@ async function main() {
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-7-harbor.png');
 
+    // 8b. P2.3 Playable Pier Fishing Minigame in Harbor Boardwalk
+    const beforeFish = await getSunbeams(page);
+    const { fishingDialog, doneBtn } = await catchFishOnPier(page);
+    await fishingDialog.getByText('NEW!', { exact: true }).waitFor({ timeout: 4000 });
+    assert(await doneBtn.isVisible(), 'Catch result Done button should be visible');
+    const fishRewardText = (await fishingDialog.getByText(/^\+\d+\s*☀$/).innerText()).trim();
+    const fishRewardMatch = fishRewardText.match(/\+(\d+)/);
+    const fishGranted = fishRewardMatch ? Number.parseInt(fishRewardMatch[1], 10) : 0;
+    assert(fishGranted > 0, `Expected positive fish Sunbeam reward, got "${fishRewardText}"`);
+    await expectSunbeams(page, beforeFish + fishGranted);
+    const afterFish = await getSunbeams(page);
+    assert(
+      afterFish > beforeFish,
+      `Expected Sunbeams to increase after fishing (${beforeFish} -> ${afterFish})`
+    );
+    await doneBtn.click();
+    await fishingDialog.waitFor({ state: 'hidden', timeout: 4000 });
+    console.log(
+      `[e2e] 8b. P2.3 Pier Fishing minigame catch, NEW! discovery & reward (${beforeFish} -> ${afterFish} Sunbeams, +${fishGranted}) OK`
+    );
+
+    // 8c. P2.3 Cozy Library Museum & Silhouette Codex donation
     await page.getByRole('button', { name: /^Map$/i }).click();
+    const atlasHeading = page.getByRole('heading', { name: 'PixelPlaza Atlas' });
+    await atlasHeading.waitFor({ timeout: 4000 });
+    await page.getByRole('button', { name: /Cozy Library/i }).click();
+    await atlasHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await waitUntil(
+      () => page.url().includes('room=cozy-library'),
+      'URL should switch to room=cozy-library',
+      6000
+    );
+    await page.getByRole('button', { name: /Cozy Library/i }).first().waitFor({ timeout: 6000 });
+    await page.waitForTimeout(350);
+
+    // Click Museum Display (world 600, 175 -> screen 640, 175) -> walks up & opens Cozy Library Museum
+    const beforeDonate = await getSunbeams(page);
+    await page.mouse.click(640, 175);
+    const museumHeading = page.getByRole('heading', { name: 'Cozy Library Museum' });
+    await museumHeading.waitFor({ timeout: 8000 });
+    const donateBtn = page.getByRole('button', { name: /Donate \+30☀/i }).first();
+    await donateBtn.waitFor({ timeout: 4000 });
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-p23-museum.png');
+
+    await donateBtn.click();
+    await page.getByText('★ BraveE2E').waitFor({ timeout: 5000 });
+    await page.getByText('1/12 donated').waitFor({ timeout: 5000 });
+    await expectSunbeams(page, beforeDonate + 30);
+    const afterDonate = await getSunbeams(page);
+    assert(
+      afterDonate > beforeDonate,
+      `Expected Sunbeams to increase after museum donation (${beforeDonate} -> ${afterDonate})`
+    );
+    await page.keyboard.press('Escape');
+    await museumHeading.waitFor({ state: 'hidden', timeout: 3000 });
+    console.log(
+      `[e2e] 8c. P2.3 Cozy Library Museum & Codex donation (${beforeDonate} -> ${afterDonate} Sunbeams, ★ BraveE2E plaque) OK`
+    );
+
+    // Jump to Lantern Market via Atlas
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await atlasHeading.waitFor({ timeout: 4000 });
     await page.getByRole('button', { name: /Lantern Market/i }).click();
     await page.getByText(/Welcome to Lantern Market/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
@@ -405,21 +571,22 @@ async function main() {
     await page.waitForTimeout(200);
     await saveShot(page, 'e2e-p22-stall.png');
 
-    // 1-click buy Warm Cocoa for 10 ☀ (BraveE2E 45 -> 35 ☀, SunnyPeer 30 -> 39 ☀ after 5% / 1 ☀ stall fee)
+    // 1-click buy Warm Cocoa for 10 ☀ (BraveE2E -10 ☀, SunnyPeer 30 -> 39 ☀ after 5% / 1 ☀ stall fee)
+    const beforeStallBuy = await getSunbeams(page);
     const stallBuyBtn = page
       .locator('div.rounded-xl', { hasText: 'Warm Cocoa' })
       .getByRole('button', { name: /10/ });
     await stallBuyBtn.waitFor({ timeout: 4000 });
     await stallBuyBtn.click();
     await stallBrowseHeading.waitFor({ state: 'hidden', timeout: 5000 });
-    await expectSunbeams(page, 35);
+    await expectSunbeams(page, beforeStallBuy - 10);
     await expectSunbeams(peerPage, 39);
     await peerPage.close();
     console.log(
-      '[e2e] 9b. P2.2 Lantern Market Pop-Up Stall open, RO sign browse & buy (BraveE2E 45 -> 35, SunnyPeer 30 -> 39 Sunbeams; 1 ☀ fee) OK'
+      `[e2e] 9b. P2.2 Lantern Market Pop-Up Stall open, RO sign browse & buy (BraveE2E ${beforeStallBuy} -> ${beforeStallBuy - 10}, SunnyPeer 30 -> 39 Sunbeams; 1 ☀ fee) OK`
     );
 
-    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (35 -> 10 Sunbeams)
+    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (-25 Sunbeams)
     await page.getByRole('button', { name: /^Map$/i }).click();
     await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
@@ -427,15 +594,18 @@ async function main() {
     await page.getByText(/Welcome to Sunbeam Plaza/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
 
-    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (35 -> 10 Sunbeams)
+    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (-25 Sunbeams)
+    const beforeWish = await getSunbeams(page);
     await page.mouse.move(640, 472);
     await page.waitForTimeout(150);
     await page.mouse.click(640, 472);
     await page.getByText(/BraveE2E's Wish/i).waitFor({ timeout: 6000 });
-    await expectSunbeams(page, 10);
+    await expectSunbeams(page, beforeWish - 25);
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p2-fountain-wish.png');
-    console.log('[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (35 -> 10 Sunbeams) OK');
+    console.log(
+      `[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (${beforeWish} -> ${beforeWish - 25} Sunbeams) OK`
+    );
 
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);

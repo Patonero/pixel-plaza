@@ -652,6 +652,26 @@ export class PlazaRoom {
     this.broadcast({ type: 'rooms_update', rooms });
   }
 
+  hasNearbyHumanForUser(userId: string, radius: number): boolean {
+    const rSq = radius * radius;
+    const userClients: ConnectedClient[] = [];
+    for (const client of this.clients.values()) {
+      if (client.user.id === userId) {
+        userClients.push(client);
+      }
+    }
+    if (userClients.length === 0) return false;
+    for (const other of this.clients.values()) {
+      if (other.user.id === userId) continue;
+      for (const self of userClients) {
+        const dx = other.player.x - self.player.x;
+        const dy = other.player.y - self.player.y;
+        if (dx * dx + dy * dy <= rSq) return true;
+      }
+    }
+    return false;
+  }
+
   getConnectionIdsForUser(userId: string): string[] {
     const ids: string[] = [];
     for (const client of this.clients.values()) {
@@ -777,16 +797,18 @@ export class PlazaRoom {
         let targetY = msg.y;
         let clampedBySpeed = false;
 
-        const dx = targetX - client.player.x;
-        const dy = targetY - client.player.y;
+        const prevX = client.player.x;
+        const prevY = client.player.y;
+        const dx = targetX - prevX;
+        const dy = targetY - prevY;
         const dist = Math.hypot(dx, dy);
         // Generous burst tolerance (1.45x + 36px) avoids legitimate lag snap-back while blocking teleports
         const maxDist = PLAYER_SPEED * elapsedSec * 1.45 + 36;
 
         if (!msg.seated && dist > maxDist) {
           const ratio = maxDist / dist;
-          targetX = client.player.x + dx * ratio;
-          targetY = client.player.y + dy * ratio;
+          targetX = prevX + dx * ratio;
+          targetY = prevY + dy * ratio;
           clampedBySpeed = true;
         }
 
@@ -798,6 +820,19 @@ export class PlazaRoom {
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
         client.player.seated = Boolean(msg.seated);
+
+        if (
+          client.player.fishing &&
+          !msg.seated &&
+          Math.hypot(resolved.x - prevX, resolved.y - prevY) > 2
+        ) {
+          client.player.fishing = null;
+          this.broadcast({
+            type: 'player_fishing',
+            id: connectionId,
+            fishing: null,
+          });
+        }
 
         const prevDirty = this.dirtyMoves.get(connectionId);
         this.dirtyMoves.set(connectionId, {
@@ -953,6 +988,30 @@ export class PlazaRoom {
           scores: this.arcadeHighScores,
         });
         this.onPlayerAction?.(client.user.id, { kind: 'arcade_score', score: msg.score });
+        break;
+      }
+      case 'fishing_state': {
+        if (msg.fishing === null) {
+          client.player.fishing = null;
+          this.broadcast({ type: 'player_fishing', id: connectionId, fishing: null });
+          break;
+        }
+        const spot = getRoomDefinition(this.roomId).props.find(
+          (p) => p.id === msg.fishing!.spotId && p.kind === 'fishing_spot'
+        );
+        if (!spot) break;
+        const clamped = {
+          spotId: spot.id,
+          bobberX: Math.max(0, Math.min(1200, Math.round(msg.fishing.bobberX))),
+          bobberY: Math.max(0, Math.min(800, Math.round(msg.fishing.bobberY))),
+          biting: Boolean(msg.fishing.biting),
+        };
+        client.player.fishing = clamped;
+        this.broadcast({
+          type: 'player_fishing',
+          id: connectionId,
+          fishing: clamped,
+        });
         break;
       }
       case 'switch_room':
@@ -1304,6 +1363,20 @@ export class RoomManager {
       }
     }
     return null;
+  }
+
+  hasNearbyHuman(userId: string, radius: number): boolean {
+    for (const room of this.rooms.values()) {
+      if (room.hasNearbyHumanForUser(userId, radius)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getUserRoomId(userId: string): RoomId | null {
+    const found = this.findUserRoom(userId);
+    return found ? found.room.roomId : null;
   }
 
   setUserHeldItem(userId: string, heldItemId: PocketItemId | null): void {

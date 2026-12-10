@@ -31,6 +31,8 @@ import {
   Check,
   ChevronDown,
   Compass,
+  Fish,
+  Flower2,
   Footprints,
   Gamepad2,
   Globe,
@@ -42,6 +44,7 @@ import {
   ScrollText,
   Send,
   Sparkles,
+  Sprout,
   Store,
   Sun,
   Users,
@@ -82,6 +85,7 @@ interface ChatHudProps {
   onCycleJukebox: () => void;
   onOpenAtlas: () => void;
   onOpenQuestJournal?: () => void;
+  onOpenCodex?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onRefreshFriends: () => void;
   onStopFollow: () => void;
@@ -134,6 +138,7 @@ export function ChatHud({
   onCycleJukebox,
   onOpenAtlas,
   onOpenQuestJournal,
+  onOpenCodex,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -608,6 +613,7 @@ export function ChatHud({
               economy={economy}
               onUseItem={onUsePocketItem}
               onBuyItem={onBuyShopItem}
+              onOpenCodex={onOpenCodex}
               onClose={() => setPocketOpen(false)}
             />
           )}
@@ -758,6 +764,30 @@ export function ChatHud({
                       : `Browse ${occupyingNearbyStall.title}`
                     : 'Open Stall'}
                 </span>
+              </>
+            )}
+            {nearbyProp.kind === 'fishing_spot' && (
+              <>
+                <Fish className="h-3.5 w-3.5 text-sky-300" />
+                <span>Fish · {nearbyProp.label}</span>
+              </>
+            )}
+            {nearbyProp.kind === 'forage_spot' && (
+              <>
+                <Flower2 className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Forage</span>
+              </>
+            )}
+            {nearbyProp.kind === 'planter_box' && (
+              <>
+                <Sprout className="h-3.5 w-3.5 text-lime-300" />
+                <span>Tend Planter</span>
+              </>
+            )}
+            {nearbyProp.kind === 'museum_case' && (
+              <>
+                <BookOpen className="h-3.5 w-3.5 text-amber-300" />
+                <span>Museum</span>
               </>
             )}
           </button>

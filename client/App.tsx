@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
+  getSpeciesDef,
+  type CodexOverviewState,
+  type SpeciesDef,
+  type SpeciesId,
+} from '@shared/codex';
+import {
   COZY_ERRANDS,
   getErrandDef,
   getErrandForNpc,
@@ -27,7 +33,13 @@ import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
+import {
+  FishingOverlay,
+  type FishingAttemptInfo,
+  type FishingCatchResult,
+} from './components/FishingOverlay';
 import { GuestbookModal } from './components/GuestbookModal';
+import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
 import { StallModal } from './components/StallModal';
@@ -42,6 +54,12 @@ const AUTH_NOTICES: Record<string, string> = {
 function getInitialRoomFromUrl(): RoomId {
   const r = new URLSearchParams(window.location.search).get('room');
   return r && isValidRoomId(r) ? r : 'sunbeam-plaza';
+}
+
+function getBobberPoint(prop: InteractiveProp): { x: number; y: number } {
+  if (prop.id === 'plaza-fountain-fish') return { x: 582, y: 400 };
+  if (prop.id === 'meadow-pond-fish') return { x: 354, y: 580 };
+  return { x: prop.x, y: prop.y + 62 };
 }
 
 interface MeResponse {
@@ -68,6 +86,14 @@ export function App() {
   const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
     null
   );
+  const [codex, setCodex] = useState<CodexOverviewState>({ discovered: [], museum: [] });
+  const [museumModalMode, setMuseumModalMode] = useState<'museum' | 'codex' | null>(null);
+  const [activeFishing, setActiveFishing] = useState<{
+    prop: InteractiveProp;
+    bobberX: number;
+    bobberY: number;
+    attempt: FishingAttemptInfo;
+  } | null>(null);
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [economy, setEconomy] = useState<PlayerEconomyState | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
@@ -249,6 +275,27 @@ export function App() {
     };
   }, [user?.id]);
 
+  const refreshCodex = useCallback(async () => {
+    try {
+      const res = await fetch('/api/codex');
+      if (!res.ok) return;
+      const data = (await res.json()) as { codex?: CodexOverviewState };
+      if (data.codex) setCodex(data.codex);
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setCodex({ discovered: [], museum: [] });
+      setActiveFishing(null);
+      setMuseumModalMode(null);
+      return;
+    }
+    void refreshCodex();
+  }, [user?.id, refreshCodex]);
+
   useEffect(() => {
     if (socket.economyPush) setEconomy(socket.economyPush);
   }, [socket.economyPush]);
@@ -363,6 +410,149 @@ export function App() {
     [handleSwitchRoom]
   );
 
+  const sendFishingState = socket.sendFishingState;
+  const startFishing = useCallback(
+    async (prop: InteractiveProp) => {
+      try {
+        const res = await fetch('/api/codex/fish/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ spotId: prop.id }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | (FishingAttemptInfo & { error?: string })
+          | null;
+        if (!res.ok || !data?.attemptId) {
+          if (data?.error) showToast(data.error);
+          return;
+        }
+        const bobber = getBobberPoint(prop);
+        setActiveFishing({
+          prop,
+          bobberX: bobber.x,
+          bobberY: bobber.y,
+          attempt: {
+            attemptId: data.attemptId,
+            hitsNeeded: data.hitsNeeded,
+            zoneWidth: data.zoneWidth,
+            barSpeed: data.barSpeed,
+            hasLuckBoost: data.hasLuckBoost,
+          },
+        });
+        sendFishingState({
+          spotId: prop.id,
+          bobberX: bobber.x,
+          bobberY: bobber.y,
+          biting: false,
+        });
+      } catch {
+        showToast('Action failed.');
+      }
+    },
+    [sendFishingState, showToast]
+  );
+
+  const handleCompleteFishing = useCallback(
+    async (attemptId: string, perfect: boolean): Promise<FishingCatchResult | null> => {
+      sendFishingState(null);
+      try {
+        const res = await fetch('/api/codex/fish/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attemptId, perfect }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          species?: SpeciesDef;
+          isNewDiscovery?: boolean;
+          granted?: number;
+          economy?: PlayerEconomyState;
+          codex?: CodexOverviewState;
+          error?: string;
+        } | null;
+        if (!res.ok || !data?.species) {
+          if (data?.error) showToast(data.error);
+          return null;
+        }
+        if (data.economy) setEconomy(data.economy);
+        if (data.codex) setCodex(data.codex);
+        return {
+          species: data.species,
+          isNewDiscovery: Boolean(data.isNewDiscovery),
+          granted: data.granted ?? 0,
+        };
+      } catch {
+        showToast('Action failed.');
+        return null;
+      }
+    },
+    [sendFishingState, showToast]
+  );
+
+  const handleForage = useCallback(
+    async (prop: InteractiveProp) => {
+      try {
+        const res = await fetch('/api/codex/forage', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ propId: prop.id }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          species?: SpeciesDef;
+          isNewDiscovery?: boolean;
+          granted?: number;
+          economy?: PlayerEconomyState;
+          codex?: CodexOverviewState;
+          error?: string;
+        } | null;
+        if (!res.ok || !data?.species) {
+          if (data?.error) showToast(data.error);
+          return;
+        }
+        if (data.economy) setEconomy(data.economy);
+        if (data.codex) setCodex(data.codex);
+        soundEngine.playRewardChime();
+        const badge = data.isNewDiscovery ? ' · NEW!' : '';
+        showToast(`${data.species.emoji} ${data.species.name} (+${data.granted ?? 0} ☀)${badge}`);
+      } catch {
+        showToast('Action failed.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleDonateMuseum = useCallback(
+    async (speciesId: SpeciesId) => {
+      try {
+        const res = await fetch('/api/codex/museum/donate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ speciesId }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          granted?: number;
+          unlockedCharm?: boolean;
+          economy?: PlayerEconomyState;
+          codex?: CodexOverviewState;
+          error?: string;
+        } | null;
+        if (!res.ok) {
+          if (data?.error) showToast(data.error);
+          return;
+        }
+        if (data?.economy) setEconomy(data.economy);
+        if (data?.codex) setCodex(data.codex);
+        soundEngine.playCatchFanfare();
+        const sp = getSpeciesDef(speciesId);
+        const charmSuffix = data?.unlockedCharm ? ' · ☀️ Sunbeam Charm!' : '';
+        showToast(`Donated ${sp.emoji} ${sp.name} (+${data?.granted ?? 0} ☀)${charmSuffix}`);
+      } catch {
+        showToast('Action failed.');
+      }
+    },
+    [showToast]
+  );
+
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
       if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
@@ -385,9 +575,40 @@ export function App() {
       } else if (prop.kind === 'market_mat') {
         const occupied = socket.stalls.find((s) => s.matId === prop.id);
         setStallModal({ mode: occupied ? 'browse' : 'setup', matId: prop.id });
+      } else if (prop.kind === 'fishing_spot') {
+        if (!activeFishing) void startFishing(prop);
+      } else if (prop.kind === 'forage_spot' || prop.kind === 'planter_box') {
+        void handleForage(prop);
+      } else if (prop.kind === 'museum_case') {
+        void refreshCodex();
+        setMuseumModalMode('museum');
       }
     },
-    [handleCycleJukebox, postEconomyAction, socket.stalls]
+    [
+      handleCycleJukebox,
+      postEconomyAction,
+      socket.stalls,
+      activeFishing,
+      startFishing,
+      handleForage,
+      refreshCodex,
+    ]
+  );
+
+  const sendMove = socket.sendMove;
+  const handleCanvasMove = useCallback(
+    (x: number, y: number, facing: Direction, seated?: boolean) => {
+      sendMove(x, y, facing, seated);
+      if (
+        activeFishing &&
+        Math.hypot(x - activeFishing.prop.x, y - activeFishing.prop.y) >
+          activeFishing.prop.radius + 36
+      ) {
+        setActiveFishing(null);
+        sendFishingState(null);
+      }
+    },
+    [sendMove, activeFishing, sendFishingState]
   );
 
   const handleSelectStall = useCallback((stall: MarketStallState) => {
@@ -483,6 +704,7 @@ export function App() {
 
   useEffect(() => {
     setStallModal(null);
+    setActiveFishing(null);
   }, [socket.roomId]);
 
   return (
@@ -506,7 +728,7 @@ export function App() {
         stalls={socket.stalls}
         previewMode={!user}
         sitRequest={sitRequest}
-        onMove={socket.sendMove}
+        onMove={handleCanvasMove}
         onSwitchRoom={handleSwitchRoom}
         onSelectPlayer={handleSelectTarget}
         onInteractNpc={handleInteractNpc}
@@ -552,8 +774,8 @@ export function App() {
           stalls={socket.stalls}
           selfId={socket.selfId}
           pendingTradeInvite={socket.pendingTradeInvite}
-          nearbyProp={nearbyProp}
-          nearbyNpc={nearbyNpc}
+          nearbyProp={activeFishing ? null : nearbyProp}
+          nearbyNpc={activeFishing ? null : nearbyNpc}
           loreBanner={loreBanner}
           moderatedCount={moderatedCount}
           toast={socket.toast}
@@ -572,6 +794,10 @@ export function App() {
           onUsePocketItem={handleUsePocketItem}
           onBuyShopItem={handleBuyShopItem}
           onAbandonErrand={handleAbandonErrand}
+          onOpenCodex={() => {
+            void refreshCodex();
+            setMuseumModalMode('codex');
+          }}
           onRespondTradeInvite={socket.respondTrade}
           onManageOwnStall={handleSelectStall}
           onCloseOwnStall={socket.closeStall}
@@ -740,6 +966,38 @@ export function App() {
           onLock={socket.lockTrade}
           onConfirm={socket.confirmTrade}
           onCancel={socket.cancelTrade}
+        />
+      )}
+
+      {user && activeFishing && (
+        <FishingOverlay
+          key={activeFishing.attempt.attemptId}
+          spotLabel={activeFishing.prop.label}
+          attempt={activeFishing.attempt}
+          onBiteStateChange={(biting) =>
+            sendFishingState({
+              spotId: activeFishing.prop.id,
+              bobberX: activeFishing.bobberX,
+              bobberY: activeFishing.bobberY,
+              biting,
+            })
+          }
+          onComplete={handleCompleteFishing}
+          onFishAgain={() => void startFishing(activeFishing.prop)}
+          onClose={() => {
+            setActiveFishing(null);
+            sendFishingState(null);
+          }}
+        />
+      )}
+
+      {user && museumModalMode && economy && (
+        <MuseumModal
+          mode={museumModalMode}
+          codex={codex}
+          economy={economy}
+          onDonate={handleDonateMuseum}
+          onClose={() => setMuseumModalMode(null)}
         />
       )}
 

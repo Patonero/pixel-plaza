@@ -76,7 +76,11 @@ export type PropKind =
   | 'landmark'
   | 'guestbook'
   | 'wish_fountain'
-  | 'market_mat';
+  | 'market_mat'
+  | 'fishing_spot'
+  | 'forage_spot'
+  | 'planter_box'
+  | 'museum_case';
 
 export interface InteractiveProp {
   id: string;
@@ -251,6 +255,30 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         loreLine: 'Built over the town’s first campfire.',
       },
       {
+        id: 'plaza-fountain-fish',
+        kind: 'fishing_spot',
+        label: 'Fountain Rim',
+        x: 534,
+        y: 400,
+        radius: 66,
+      },
+      {
+        id: 'sakura-forage',
+        kind: 'forage_spot',
+        label: 'Sakura Petals',
+        x: 918,
+        y: 122,
+        radius: 58,
+      },
+      {
+        id: 'sakura-planter',
+        kind: 'planter_box',
+        label: 'Sakura Planter',
+        x: 992,
+        y: 238,
+        radius: 60,
+      },
+      {
         id: 'plaza-guestbook',
         kind: 'guestbook',
         label: 'Plaza Guestbook',
@@ -407,6 +435,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     ],
     obstacles: [
       { kind: 'rect', id: 'fireplace', x: 150, y: 88, width: 160, height: 48 },
+      { kind: 'rect', id: 'museum-case', x: 538, y: 153, width: 124, height: 44 },
       { kind: 'rect', id: 'bookshelf-1', x: 785, y: 98, width: 130, height: 42 },
       { kind: 'rect', id: 'bookshelf-2', x: 960, y: 98, width: 130, height: 42 },
       { kind: 'rect', id: 'bookshelf-3', x: 865, y: 205, width: 155, height: 42 },
@@ -479,6 +508,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 295,
         radius: 68,
       },
+      {
+        id: 'library-museum-case',
+        kind: 'museum_case',
+        label: 'Museum Display',
+        x: 600,
+        y: 175,
+        radius: 76,
+      },
     ],
   },
   'harbor-boardwalk': {
@@ -536,6 +573,22 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 555,
         radius: 72,
         loreLine: 'Rung at dusk for lucky silverfish.',
+      },
+      {
+        id: 'harbor-pier-fish-west',
+        kind: 'fishing_spot',
+        label: 'Sunset Pier',
+        x: 245,
+        y: 650,
+        radius: 72,
+      },
+      {
+        id: 'harbor-pier-fish-east',
+        kind: 'fishing_spot',
+        label: 'Pier Edge',
+        x: 560,
+        y: 650,
+        radius: 72,
       },
     ],
   },
@@ -717,6 +770,30 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 280,
         radius: 72,
         loreLine: 'Lantern Grove lies past the southern ridge.',
+      },
+      {
+        id: 'meadow-pond-fish',
+        kind: 'fishing_spot',
+        label: 'Meadow Pond',
+        x: 416,
+        y: 580,
+        radius: 70,
+      },
+      {
+        id: 'meadow-firefly-forage',
+        kind: 'forage_spot',
+        label: 'Wildflower Patch',
+        x: 720,
+        y: 565,
+        radius: 64,
+      },
+      {
+        id: 'meadow-planter',
+        kind: 'planter_box',
+        label: 'Meadow Planter',
+        x: 245,
+        y: 185,
+        radius: 62,
       },
     ],
   },
