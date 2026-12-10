@@ -1,0 +1,26 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: '🚀 Launch, Ops & Observability'
+      labels:
+        - launch
+    - title: '✨ Phase 2 — Activities, Economy & Minigames'
+      labels:
+        - phase-2
+    - title: '⚔️ Phase 3 — Combat & Cozy Clubs'
+      labels:
+        - phase-3
+    - title: '🏡 Phase 4 — Housing, Fashion & Scale'
+      labels:
+        - phase-4
+    - title: '🐛 Bug Fixes'
+      labels:
+        - bug
+    - title: '🌟 Enhancements'
+      labels:
+        - enhancement
+    - title: '📦 Other Changes'
+      labels:
+        - '*'

@@ -97,3 +97,20 @@ Backups are written to `/data/backups/pixel-plaza-<ISO-timestamp>.sqlite` (or pa
 ```bash
 flyctl ssh sftp get /data/backups/pixel-plaza-<timestamp>.sqlite ./backup.sqlite -a <app>
 ```
+
+## 6. Automated Releases & Changelogs (GitHub Actions)
+
+PixelPlaza uses **tagged releases (`v*`)** so merging PRs to `main` never restarts the live world while friends are playing:
+
+1. Create a scoped Fly deploy token and store it as the `FLY_API_TOKEN` GitHub repository secret:
+   ```bash
+   flyctl tokens create deploy -x 999999h -a <app>
+   gh secret set FLY_API_TOKEN
+   ```
+2. Tag and push a release from `main` whenever you are ready to ship:
+   ```bash
+   git checkout main && git pull
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+3. `.github/workflows/deploy.yml` verifies `typecheck`, `test`, and `build`, deploys to Fly.io (`flyctl deploy --remote-only --ha=false`), and publishes a categorized **GitHub Release** changelog automatically. You can also trigger a manual deploy anytime via **Actions → Release & Deploy to Fly.io → Run workflow**.
