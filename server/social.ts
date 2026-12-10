@@ -1,0 +1,124 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { AVATAR_IDS } from '../shared/avatars.js';
+import type { FriendEntry } from '../shared/protocol.js';
+import { isValidRoomId } from '../shared/world.js';
+import type { AppConfig } from './config.js';
+import type { ProfileStore } from './db.js';
+import { sanitizeChatText } from './moderation.js';
+import type { RoomManager } from './room.js';
+import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
+
+const AddFriendSchema = z.object({
+  friendId: z.string().trim().min(1).max(64),
+  username: z.string().trim().min(1).max(24),
+  avatarId: z.enum(AVATAR_IDS),
+});
+
+const GuestbookPostSchema = z.object({
+  note: z.string().trim().min(1).max(80),
+  sticker: z.enum(['☕', '⭐', '🌸']).default('☕'),
+});
+
+function baseUserId(id: string): string {
+  return id.split('#')[0] ?? id;
+}
+
+export function createSocialRouter(
+  config: AppConfig,
+  profiles: ProfileStore,
+  roomManager: RoomManager
+): Hono {
+  const social = new Hono();
+
+  const getUser = (cookieHeader: string | undefined) => {
+    const cookies = parseCookies(cookieHeader);
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+  };
+
+  social.get('/friends', (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ friends: [] });
+
+    const stored = profiles.listFriends(user.id);
+    const onlineLookup = roomManager.getOnlinePresenceMap();
+
+    const friends: FriendEntry[] = stored.map((f) => {
+      const live = onlineLookup.get(f.friendId);
+      return {
+        friendId: f.friendId,
+        username: live?.username ?? f.username,
+        avatarId: live?.avatarId ?? f.avatarId,
+        online: Boolean(live),
+        roomId: live?.roomId,
+        roomName: live?.roomName,
+        x: live?.x,
+        y: live?.y,
+      };
+    });
+
+    // Sort online friends to the top
+    friends.sort((a, b) => Number(b.online) - Number(a.online));
+    return c.json({ friends });
+  });
+
+  social.post('/friends', async (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = AddFriendSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: 'Invalid friend payload' }, 400);
+
+    const cleanFriendId = baseUserId(parsed.data.friendId);
+    if (cleanFriendId === user.id) {
+      return c.json({ error: 'Cannot add yourself' }, 400);
+    }
+
+    profiles.addFriend(user.id, cleanFriendId, parsed.data.username, parsed.data.avatarId);
+    return c.json({ ok: true, friendId: cleanFriendId });
+  });
+
+  social.delete('/friends/:friendId', (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+    const friendId = baseUserId(c.req.param('friendId'));
+    profiles.removeFriend(user.id, friendId);
+    return c.json({ ok: true });
+  });
+
+  social.get('/guestbook/:roomId', (c) => {
+    const roomId = c.req.param('roomId');
+    if (!isValidRoomId(roomId)) return c.json({ error: 'Unknown room' }, 404);
+    return c.json({ entries: profiles.listGuestbook(roomId) });
+  });
+
+  social.post('/guestbook/:roomId', async (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+
+    const roomId = c.req.param('roomId');
+    if (!isValidRoomId(roomId)) return c.json({ error: 'Unknown room' }, 404);
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = GuestbookPostSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: 'Invalid guestbook note' }, 400);
+
+    const note = sanitizeChatText(parsed.data.note).slice(0, 80);
+    if (!note) return c.json({ error: 'Empty note' }, 400);
+
+    const entries = profiles.addGuestbookEntry({
+      id: crypto.randomUUID(),
+      roomId,
+      username: user.username,
+      avatarId: user.avatarId,
+      note,
+      sticker: parsed.data.sticker,
+      createdAt: Date.now(),
+    });
+    return c.json({ entries });
+  });
+
+  return social;
+}

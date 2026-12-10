@@ -28,11 +28,13 @@ interface PlazaCanvasProps {
   selfId: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
   hiddenPlayerIds?: ReadonlySet<string>;
+  followTargetId?: string | null;
   previewMode?: boolean;
   sitRequest?: { x: number; y: number; facing: Direction; nonce: number } | null;
   onMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   onSelectPlayer?: (player: PlayerState | null) => void;
+  onStopFollow?: () => void;
   onNearbyPropChange?: (prop: InteractiveProp | null) => void;
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
@@ -148,6 +150,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (MOVE_KEYS.has(key)) {
         pressedKeys.add(key);
         waypoints = [];
+        if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       }
     };
 
@@ -172,6 +175,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       onSelectPlayer?.(null);
+      if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       const selfEnt = selfId ? entities.get(selfId) : null;
       const path = selfEnt
         ? findPath(roomId, { x: selfEnt.x, y: selfEnt.y }, worldPt)
@@ -335,6 +339,27 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
             lastSendTime = now;
           }
+        } else if (cur.followTargetId) {
+          const targetEnt = entities.get(cur.followTargetId);
+          if (targetEnt) {
+            const dx = targetEnt.x - selfEntity.x;
+            const dy = targetEnt.y - selfEntity.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 44) {
+              selfEntity.seated = false;
+              const step = Math.min(dist - 38, PLAYER_SPEED * dt);
+              const next = resolveCollisions(
+                selfEntity.x + (dx / dist) * step,
+                selfEntity.y + (dy / dist) * step,
+                PLAYER_RADIUS,
+                cur.roomId
+              );
+              selfEntity.x = next.x;
+              selfEntity.y = next.y;
+              selfEntity.facing = vectorToDirection(dx, dy);
+              isMoving = true;
+            }
+          }
         }
 
         const wasMoving = selfEntity.isMoving;
@@ -483,6 +508,22 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.ellipse(dest.x, dest.y, 5, 2.8, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+      }
+
+      if (!previewMode && cur.followTargetId && selfEntity) {
+        const targetEnt = entities.get(cur.followTargetId);
+        if (targetEnt) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 6]);
+          ctx.beginPath();
+          ctx.moveTo(selfEntity.x, selfEntity.y + 8);
+          ctx.lineTo(targetEnt.x, targetEnt.y + 8);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
       }
 
       // Y-sorted avatars

@@ -7,16 +7,19 @@ import {
   type ChatMessage,
   type ChatScope,
   type EmoteId,
+  type FriendEntry,
   type JukeboxTrackId,
   type RoomSummary,
 } from '@shared/protocol';
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
   Armchair,
+  BookHeart,
   BookOpen,
   Check,
   ChevronDown,
   Compass,
+  Footprints,
   Gamepad2,
   Globe,
   Link2,
@@ -39,6 +42,8 @@ interface ChatHudProps {
   roomId: RoomId;
   roomName: string;
   rooms: RoomSummary[];
+  friends: FriendEntry[];
+  followingName: string | null;
   onlineCount: number;
   status: ConnectionStatus;
   chatMessages: ChatMessage[];
@@ -56,6 +61,9 @@ interface ChatHudProps {
   onPropInteract: (prop: InteractiveProp) => void;
   onCycleJukebox: () => void;
   onOpenAtlas: () => void;
+  onJoinFriend: (friend: FriendEntry) => void;
+  onRefreshFriends: () => void;
+  onStopFollow: () => void;
   onResetModeration: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
@@ -73,6 +81,8 @@ export function ChatHud({
   roomId,
   roomName,
   rooms,
+  friends,
+  followingName,
   onlineCount,
   status,
   chatMessages,
@@ -90,6 +100,9 @@ export function ChatHud({
   onPropInteract,
   onCycleJukebox,
   onOpenAtlas,
+  onJoinFriend,
+  onRefreshFriends,
+  onStopFollow,
   onResetModeration,
   onSendEmote,
   onSelectAvatar,
@@ -100,6 +113,7 @@ export function ChatHud({
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
+  const [navTab, setNavTab] = useState<'rooms' | 'friends'>('rooms');
   const [chatOpen, setChatOpen] = useState(true);
   const [inviteCopied, setInviteCopied] = useState(false);
 
@@ -175,8 +189,12 @@ export function ChatHud({
         <div ref={roomMenuRef} className="pointer-events-auto relative flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setRoomsOpen((prev) => !prev)}
-            title="Switch rooms"
+            onClick={() => {
+              const next = !roomsOpen;
+              setRoomsOpen(next);
+              if (next) onRefreshFriends();
+            }}
+            title="Switch rooms or join friends"
             className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
           >
             <span
@@ -237,41 +255,112 @@ export function ChatHud({
             )}
           </button>
 
-          {roomsOpen && rooms.length > 0 && (
-            <div className="absolute left-0 top-full mt-2 w-64 rounded-2xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
-              <div className="mb-1.5 flex items-center gap-1.5 px-2 pt-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                <Compass className="h-3.5 w-3.5 text-emerald-400" />
-                Jump to Room
+          {roomsOpen && (
+            <div className="absolute left-0 top-full mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/50 backdrop-blur-xl">
+              <div className="mb-2 flex items-center justify-between">
+                <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setNavTab('rooms')}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                      navTab === 'rooms'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Compass className="h-3 w-3" />
+                    Rooms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNavTab('friends');
+                      onRefreshFriends();
+                    }}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                      navTab === 'friends'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Users className="h-3 w-3" />
+                    Friends ({friends.length})
+                  </button>
+                </div>
               </div>
-              <div className="space-y-1">
-                {rooms.map((r) => {
-                  const isCurrent = r.id === roomId;
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => {
-                        setRoomsOpen(false);
-                        if (!isCurrent) onSwitchRoom(r.id);
-                      }}
-                      className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${
-                        isCurrent
-                          ? 'bg-emerald-400/15 text-white ring-1 ring-emerald-400/40'
-                          : 'text-slate-200 hover:bg-white/10'
-                      }`}
-                    >
-                      <div>
-                        <p className="text-xs font-bold">{r.name}</p>
-                        <p className="text-[11px] text-slate-400">{r.tagline}</p>
+
+              {navTab === 'rooms' ? (
+                <div className="max-h-64 space-y-1 overflow-y-auto">
+                  {rooms.map((r) => {
+                    const isCurrent = r.id === roomId;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => {
+                          setRoomsOpen(false);
+                          if (!isCurrent) onSwitchRoom(r.id);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${
+                          isCurrent
+                            ? 'bg-emerald-400/15 text-white ring-1 ring-emerald-400/40'
+                            : 'text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <div>
+                          <p className="text-xs font-bold">{r.name}</p>
+                          <p className="text-[11px] text-slate-400">{r.tagline}</p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
+                          <Users className="h-3 w-3" />
+                          {r.onlineCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                  {friends.length === 0 ? (
+                    <p className="px-2 py-4 text-center text-xs text-slate-400">
+                      Click any player on the plaza to add them as a friend!
+                    </p>
+                  ) : (
+                    friends.map((f) => (
+                      <div
+                        key={f.friendId}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-white/5 px-2.5 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              f.online ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-white">{f.username}</p>
+                            <p className="truncate text-[10px] text-slate-400">
+                              {f.online ? f.roomName : 'Offline'}
+                            </p>
+                          </div>
+                        </div>
+                        {f.online && f.roomId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoomsOpen(false);
+                              onJoinFriend(f);
+                            }}
+                            className="shrink-0 cursor-pointer rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-400"
+                          >
+                            Join
+                          </button>
+                        )}
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
-                        <Users className="h-3 w-3" />
-                        {r.onlineCount}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -368,6 +457,23 @@ export function ChatHud({
         </div>
       )}
 
+      {/* Active Follow Tether pill */}
+      {followingName && (
+        <div className="pointer-events-auto mx-auto mb-1">
+          <button
+            type="button"
+            onClick={onStopFollow}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-300/40 bg-slate-900/90 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition hover:bg-slate-800"
+          >
+            <Footprints className="h-3.5 w-3.5" />
+            <span>Following {followingName}</span>
+            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200">
+              Stop
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Contextual Krug Interactive Prop Prompt (only appears when near a bench, jukebox, or arcade!) */}
       {nearbyProp && (
         <div className="pointer-events-auto mx-auto mb-1">
@@ -404,6 +510,12 @@ export function ChatHud({
               <>
                 <BookOpen className="h-3.5 w-3.5 text-amber-300" />
                 <span>Inspect {nearbyProp.label}</span>
+              </>
+            )}
+            {nearbyProp.kind === 'guestbook' && (
+              <>
+                <BookHeart className="h-3.5 w-3.5 text-rose-300" />
+                <span>Sign {nearbyProp.label}</span>
               </>
             )}
           </button>

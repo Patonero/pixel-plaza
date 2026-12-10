@@ -159,7 +159,14 @@ async function main() {
     await page.getByText(/Welcome to Lantern Market/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-8-market.png');
-    console.log('[e2e] 6. Multi-room switches, Atlas, Harbor Boardwalk, Lantern Market & Invite OK');
+
+    // 9. P1.3 Social: Rooms | Friends tab in top-left popover renders cleanly
+    await page.getByRole('button', { name: /Lantern Market/i }).first().click();
+    await page.getByRole('button', { name: /Friends/i }).click();
+    await page.getByText(/Click any player on the plaza to add them as a friend/i).waitFor({ timeout: 3000 });
+    await saveShot(page, 'e2e-9-friends-tab.png');
+    await page.keyboard.press('Escape');
+    console.log('[e2e] 6. Multi-room switches, Atlas, Districts, Invite & Friends tab OK');
 
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);

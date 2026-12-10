@@ -69,7 +69,7 @@ export interface PortalDefinition {
   edge: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark';
+export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark' | 'guestbook';
 
 export interface InteractiveProp {
   id: string;
@@ -234,6 +234,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 468,
         radius: 64,
         loreLine: 'Sunbeam Fountain — built where the town’s very first campfire once burned.',
+      },
+      {
+        id: 'plaza-guestbook',
+        kind: 'guestbook',
+        label: 'Plaza Guestbook',
+        x: 382,
+        y: 256,
+        radius: 66,
       },
       {
         id: 'sakura-bench',
@@ -447,6 +455,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 156,
         radius: 68,
         loreLine: 'Every rare fish, flower, and boss trophy found by townsfolk will be archived here.',
+      },
+      {
+        id: 'library-guestbook',
+        kind: 'guestbook',
+        label: 'Library Ledger',
+        x: 420,
+        y: 295,
+        radius: 68,
       },
     ],
   },
