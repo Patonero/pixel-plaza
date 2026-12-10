@@ -19,6 +19,7 @@ import {
 } from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
 import { ProfileStore } from '../server/db.js';
+import { sanitizeChatText } from '../server/moderation.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
@@ -289,6 +290,11 @@ describe('PlazaRoom realtime logic', () => {
           m.scores[0]?.score === 27
       )
     ).toBe(true);
+  });
+
+  it('sanitizes profanity cleanly while leaving normal words intact', () => {
+    expect(sanitizeChatText('Hello classic plaza!')).toBe('Hello classic plaza!');
+    expect(sanitizeChatText('Oh shit that was wild')).toBe('Oh **** that was wild');
   });
 });
 

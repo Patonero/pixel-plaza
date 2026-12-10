@@ -1,13 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import { JUKEBOX_TRACKS, type AuthUser, type ChatScope, type Direction } from '@shared/protocol';
-import type { InteractiveProp, RoomId } from '@shared/world';
+import { JUKEBOX_TRACKS, type AuthUser, type ChatScope, type Direction, type PlayerState } from '@shared/protocol';
+import { isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
+import { PlayerCard } from './components/PlayerCard';
+
+function readStoredList(key: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function getInitialRoomFromUrl(): RoomId {
+  const params = new URLSearchParams(window.location.search);
+  const r = params.get('room');
+  return r && isValidRoomId(r) ? r : 'sunbeam-plaza';
+}
 
 interface MeResponse {
   user: AuthUser | null;
@@ -21,10 +38,18 @@ export function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [showControlsHint, setShowControlsHint] = useState(true);
   const [roomFading, setRoomFading] = useState(false);
+  const [initialRoom] = useState<RoomId>(() => getInitialRoomFromUrl());
   const [chatScope, setChatScope] = useState<ChatScope>('room');
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [nearbyProp, setNearbyProp] = useState<InteractiveProp | null>(null);
   const [arcadeOpen, setArcadeOpen] = useState(false);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const [mutedPlayerIds, setMutedPlayerIds] = useState<string[]>(() =>
+    readStoredList('pp_muted_players')
+  );
+  const [hiddenPlayerIds, setHiddenPlayerIds] = useState<string[]>(() =>
+    readStoredList('pp_hidden_players')
+  );
   const [sitRequest, setSitRequest] = useState<{
     x: number;
     y: number;
@@ -32,7 +57,17 @@ export function App() {
     nonce: number;
   } | null>(null);
 
-  const socket = usePlazaSocket(user);
+  const socket = usePlazaSocket(user, initialRoom);
+
+  // Sync URL ?room= parameter cleanly so browser URL always doubles as an invite link
+  useEffect(() => {
+    if (!user) return;
+    const desired =
+      socket.roomId === 'sunbeam-plaza' ? '/' : `/?room=${encodeURIComponent(socket.roomId)}`;
+    if (`${window.location.pathname}${window.location.search}` !== desired) {
+      window.history.replaceState({}, '', desired);
+    }
+  }, [user, socket.roomId]);
 
   // Unlock Web Audio cleanly on first pointer or keyboard gesture
   useEffect(() => {
@@ -52,10 +87,14 @@ export function App() {
       setAuthNotice(
         'Discord OAuth is not configured in .env yet — you can jump in as a Guest right now!'
       );
-      window.history.replaceState({}, '', '/');
+      params.delete('auth');
+      const nextSearch = params.toString();
+      window.history.replaceState({}, '', nextSearch ? `/?${nextSearch}` : '/');
     } else if (authParam === 'discord_failed') {
       setAuthNotice('Discord sign-in was cancelled or failed. Try again or enter as Guest.');
-      window.history.replaceState({}, '', '/');
+      params.delete('auth');
+      const nextSearch = params.toString();
+      window.history.replaceState({}, '', nextSearch ? `/?${nextSearch}` : '/');
     }
 
     fetch('/api/auth/me')
@@ -193,6 +232,43 @@ export function App() {
     [handleCycleJukebox]
   );
 
+  const handleToggleMutePlayer = useCallback((playerId: string) => {
+    setMutedPlayerIds((prev) => {
+      const next = prev.includes(playerId)
+        ? prev.filter((id) => id !== playerId)
+        : [...prev, playerId];
+      try {
+        window.localStorage.setItem('pp_muted_players', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleToggleHidePlayer = useCallback((playerId: string) => {
+    setHiddenPlayerIds((prev) => {
+      const next = prev.includes(playerId)
+        ? prev.filter((id) => id !== playerId)
+        : [...prev, playerId];
+      try {
+        window.localStorage.setItem('pp_hidden_players', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleResetModeration = useCallback(() => {
+    setMutedPlayerIds([]);
+    setHiddenPlayerIds([]);
+    try {
+      window.localStorage.removeItem('pp_muted_players');
+      window.localStorage.removeItem('pp_hidden_players');
+    } catch {}
+  }, []);
+
+  const handleSelectPlayer = useCallback((player: PlayerState | null) => {
+    setSelectedPlayerId(player?.id ?? null);
+  }, []);
+
   const handleLogout = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
@@ -202,6 +278,14 @@ export function App() {
     window.setTimeout(() => setShowControlsHint(false), 1800);
   }, []);
 
+  const visibleChatMessages = socket.chatMessages.filter(
+    (m) => !mutedPlayerIds.includes(m.playerId) && !hiddenPlayerIds.includes(m.playerId)
+  );
+  const selectedPlayer = selectedPlayerId
+    ? (socket.players.find((p) => p.id === selectedPlayerId) ?? null)
+    : null;
+  const moderatedCount = new Set([...mutedPlayerIds, ...hiddenPlayerIds]).size;
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
       {/* Live 2D world is always rendered — acts as a live preview behind login */}
@@ -210,10 +294,13 @@ export function App() {
         chatScope={chatScope}
         players={socket.players}
         selfId={socket.selfId}
+        mutedPlayerIds={mutedPlayerIds}
+        hiddenPlayerIds={hiddenPlayerIds}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={socket.sendMove}
         onSwitchRoom={handleSwitchRoom}
+        onSelectPlayer={handleSelectPlayer}
         onNearbyPropChange={setNearbyProp}
         onPropInteract={handlePropInteract}
         onFirstMove={handleFirstMove}
@@ -242,11 +329,12 @@ export function App() {
           rooms={socket.rooms}
           onlineCount={socket.players.length}
           status={socket.status}
-          chatMessages={socket.chatMessages}
+          chatMessages={visibleChatMessages}
           chatScope={chatScope}
           muted={muted}
           jukeboxTrack={socket.jukeboxTrack}
           nearbyProp={nearbyProp}
+          moderatedCount={moderatedCount}
           showControlsHint={showControlsHint}
           toast={socket.toast}
           onSendChat={handleSendChat}
@@ -254,11 +342,24 @@ export function App() {
           onToggleMute={handleToggleMute}
           onPropInteract={handlePropInteract}
           onCycleJukebox={handleCycleJukebox}
+          onResetModeration={handleResetModeration}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
           onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
+        />
+      )}
+
+      {user && selectedPlayer && (
+        <PlayerCard
+          player={selectedPlayer}
+          isMuted={mutedPlayerIds.includes(selectedPlayer.id)}
+          isHidden={hiddenPlayerIds.includes(selectedPlayer.id)}
+          onWave={() => socket.sendEmote('wave')}
+          onToggleMute={() => handleToggleMutePlayer(selectedPlayer.id)}
+          onToggleHide={() => handleToggleHidePlayer(selectedPlayer.id)}
+          onClose={() => setSelectedPlayerId(null)}
         />
       )}
 

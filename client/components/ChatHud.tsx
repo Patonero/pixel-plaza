@@ -13,10 +13,12 @@ import {
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
   Armchair,
+  Check,
   ChevronDown,
   Compass,
   Gamepad2,
   Globe,
+  Link2,
   MessageCircle,
   Music,
   Radio,
@@ -41,6 +43,7 @@ interface ChatHudProps {
   muted: boolean;
   jukeboxTrack: JukeboxTrackId;
   nearbyProp: InteractiveProp | null;
+  moderatedCount: number;
   showControlsHint: boolean;
   toast: string | null;
   onSendChat: (text: string) => void;
@@ -48,6 +51,7 @@ interface ChatHudProps {
   onToggleMute: () => void;
   onPropInteract: (prop: InteractiveProp) => void;
   onCycleJukebox: () => void;
+  onResetModeration: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: {
@@ -71,6 +75,7 @@ export function ChatHud({
   muted,
   jukeboxTrack,
   nearbyProp,
+  moderatedCount,
   showControlsHint,
   toast,
   onSendChat,
@@ -78,6 +83,7 @@ export function ChatHud({
   onToggleMute,
   onPropInteract,
   onCycleJukebox,
+  onResetModeration,
   onSendEmote,
   onSelectAvatar,
   onUpdateProfile,
@@ -88,6 +94,18 @@ export function ChatHud({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
+  const [inviteCopied, setInviteCopied] = useState(false);
+
+  const handleCopyInvite = async () => {
+    const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+    } catch {
+      // Clipboard API may be unavailable on non-HTTPS origins; URL is already synced in address bar
+    }
+    setInviteCopied(true);
+    window.setTimeout(() => setInviteCopied(false), 1800);
+  };
   const inputRef = useRef<HTMLInputElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const roomMenuRef = useRef<HTMLDivElement | null>(null);
@@ -157,8 +175,8 @@ export function ChatHud({
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-4">
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu */}
-        <div ref={roomMenuRef} className="pointer-events-auto relative">
+        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu + Copy Invite */}
+        <div ref={roomMenuRef} className="pointer-events-auto relative flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setRoomsOpen((prev) => !prev)}
@@ -190,8 +208,31 @@ export function ChatHud({
             )}
           </button>
 
+          <button
+            type="button"
+            onClick={handleCopyInvite}
+            title="Copy shareable room invite link"
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
+              inviteCopied
+                ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
+            }`}
+          >
+            {inviteCopied ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                <span>Copied!</span>
+              </>
+            ) : (
+              <>
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Invite</span>
+              </>
+            )}
+          </button>
+
           {roomsOpen && rooms.length > 0 && (
-            <div className="mt-2 w-64 rounded-2xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
+            <div className="absolute left-0 top-full mt-2 w-64 rounded-2xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
               <div className="mb-1.5 flex items-center gap-1.5 px-2 pt-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <Compass className="h-3.5 w-3.5 text-emerald-400" />
                 Jump to Room
@@ -368,13 +409,25 @@ export function ChatHud({
                   <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
                   Plaza Chat
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setChatOpen(false)}
-                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-white"
-                >
-                  Hide
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {moderatedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={onResetModeration}
+                      title="Unmute and show all players"
+                      className="cursor-pointer rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/25"
+                    >
+                      {moderatedCount} filtered · Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setChatOpen(false)}
+                    className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-white"
+                  >
+                    Hide
+                  </button>
+                </div>
               </div>
               <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2 text-xs">
                 {chatMessages.map((msg) => (

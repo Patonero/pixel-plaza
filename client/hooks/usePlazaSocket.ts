@@ -43,9 +43,12 @@ export interface PlazaSocketState {
   sendArcadeScore: (score: number) => void;
 }
 
-export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
+export function usePlazaSocket(
+  user: AuthUser | null,
+  initialRoom: RoomId = 'sunbeam-plaza'
+): PlazaSocketState {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
-  const [roomId, setRoomId] = useState<RoomId>('sunbeam-plaza');
+  const [roomId, setRoomId] = useState<RoomId>(initialRoom);
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
@@ -82,7 +85,9 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
       setStatus(isReconnect ? 'reconnecting' : 'connecting');
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(
+        `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(initialRoom)}`
+      );
       wsRef.current = ws;
 
       ws.addEventListener('open', () => {
@@ -241,7 +246,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
       }
       soundEngine.setJukeboxTrack('off');
     };
-  }, [user?.id, showToast]);
+  }, [user?.id, initialRoom, showToast]);
 
   const sendRaw = useCallback((payload: ClientMessage) => {
     const ws = wsRef.current;
