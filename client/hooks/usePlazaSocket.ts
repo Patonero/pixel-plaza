@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type {
   ArcadeScoreEntry,
@@ -9,6 +9,7 @@ import type {
   Direction,
   EmoteId,
   JukeboxTrackId,
+  PlayerMoveDelta,
   PlayerState,
   RoomSummary,
   ServerMessage,
@@ -17,6 +18,14 @@ import type { RoomId } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
+export interface LiveEntityCoord {
+  x: number;
+  y: number;
+  facing: Direction;
+  seated: boolean;
+  reconcileNonce?: number;
+}
 
 export interface PlazaSocketState {
   status: ConnectionStatus;
@@ -27,6 +36,7 @@ export interface PlazaSocketState {
   arcadeHighScores: ArcadeScoreEntry[];
   selfId: string | null;
   players: PlayerState[];
+  liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
   chatMessages: ChatMessage[];
   toast: string | null;
   sendMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
@@ -61,6 +71,8 @@ export function usePlazaSocket(
   const wsRef = useRef<WebSocket | null>(null);
   const selfIdRef = useRef<string | null>(null);
   const currentRoomRef = useRef<RoomId>(initialRoom);
+  const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
+  const reconcileCounterRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -82,6 +94,17 @@ export function usePlazaSocket(
     let cancelled = false;
     const patchPlayer = (id: string, patch: Partial<PlayerState>) =>
       setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+
+    const applyMoveDelta = (m: PlayerMoveDelta) => {
+      const isSelfReconcile = m.id === selfIdRef.current;
+      liveCoordsRef.current.set(m.id, {
+        x: m.x,
+        y: m.y,
+        facing: m.facing,
+        seated: Boolean(m.seated),
+        ...(isSelfReconcile ? { reconcileNonce: ++reconcileCounterRef.current } : {}),
+      });
+    };
 
     const connect = (isReconnect = false) => {
       if (cancelled) return;
@@ -109,6 +132,15 @@ export function usePlazaSocket(
           case 'welcome':
             selfIdRef.current = msg.selfId;
             currentRoomRef.current = msg.roomId;
+            liveCoordsRef.current.clear();
+            for (const p of msg.players) {
+              liveCoordsRef.current.set(p.id, {
+                x: p.x,
+                y: p.y,
+                facing: p.facing,
+                seated: Boolean(p.seated),
+              });
+            }
             setRoomId(msg.roomId);
             setRoomName(msg.roomName);
             setRooms(msg.rooms);
@@ -136,18 +168,25 @@ export function usePlazaSocket(
             break;
           case 'player_join':
             if (msg.player.provider !== 'npc') soundEngine.playJoinChime();
+            liveCoordsRef.current.set(msg.player.id, {
+              x: msg.player.x,
+              y: msg.player.y,
+              facing: msg.player.facing,
+              seated: Boolean(msg.player.seated),
+            });
             setPlayers((prev) => [...prev.filter((p) => p.id !== msg.player.id), msg.player]);
             break;
           case 'player_leave':
+            liveCoordsRef.current.delete(msg.id);
             setPlayers((prev) => prev.filter((p) => p.id !== msg.id));
             break;
           case 'player_move':
-            patchPlayer(msg.id, {
-              x: msg.x,
-              y: msg.y,
-              facing: msg.facing,
-              seated: Boolean(msg.seated),
-            });
+            applyMoveDelta(msg);
+            break;
+          case 'player_moves':
+            for (const delta of msg.moves) {
+              applyMoveDelta(delta);
+            }
             break;
           case 'player_avatar':
             patchPlayer(msg.id, { avatarId: msg.avatarId, avatarCustom: null });
@@ -236,6 +275,7 @@ export function usePlazaSocket(
     arcadeHighScores,
     selfId,
     players,
+    liveCoordsRef,
     chatMessages,
     toast,
     ...actions,

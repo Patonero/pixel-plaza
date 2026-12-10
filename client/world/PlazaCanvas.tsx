@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import type { ChatScope, Direction, PlayerState } from '@shared/protocol';
+import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import {
   PLAYER_RADIUS,
   PLAYER_SPEED,
@@ -23,6 +24,7 @@ interface PlazaCanvasProps {
   roomId: RoomId;
   chatScope?: ChatScope;
   players: PlayerState[];
+  liveCoordsRef?: RefObject<Map<string, LiveEntityCoord>>;
   selfId: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
   hiddenPlayerIds?: ReadonlySet<string>;
@@ -104,6 +106,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let lastRoomId: RoomId = propsRef.current.roomId;
     let lastNearbyPropId: string | null = null;
     let lastHandledSitNonce = -1;
+    let lastReconcileNonce = 0;
     let hasMovedOnce = false;
     let animId = 0;
     let lastFrameTime = performance.now();
@@ -216,27 +219,36 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const activePlayers =
         previewMode && cur.players.length === 0 ? PREVIEW_NPCS : cur.players;
 
-      // Sync render entities with roster
+      // Sync render entities with roster + zero-React-churn liveCoordsRef
+      const liveCoords = cur.liveCoordsRef?.current;
       const liveIds = new Set<string>();
       for (const p of activePlayers) {
         liveIds.add(p.id);
+        const live = liveCoords?.get(p.id);
         const existing = entities.get(p.id);
         if (!existing) {
+          const sx = live?.x ?? p.x;
+          const sy = live?.y ?? p.y;
           entities.set(p.id, {
-            x: p.x,
-            y: p.y,
-            targetX: p.x,
-            targetY: p.y,
-            facing: p.facing,
+            x: sx,
+            y: sy,
+            targetX: sx,
+            targetY: sy,
+            facing: live?.facing ?? p.facing,
             walkPhase: 0,
             isMoving: false,
-            seated: Boolean(p.seated),
+            seated: live?.seated ?? Boolean(p.seated),
           });
         } else if (p.id !== cur.selfId) {
-          existing.targetX = p.x;
-          existing.targetY = p.y;
-          existing.facing = p.facing;
-          existing.seated = Boolean(p.seated);
+          existing.targetX = live?.x ?? p.x;
+          existing.targetY = live?.y ?? p.y;
+          existing.facing = live?.facing ?? p.facing;
+          existing.seated = live?.seated ?? Boolean(p.seated);
+        } else if (live?.reconcileNonce && live.reconcileNonce !== lastReconcileNonce) {
+          lastReconcileNonce = live.reconcileNonce;
+          existing.x = live.x;
+          existing.y = live.y;
+          waypoints = [];
         }
       }
       for (const id of entities.keys()) {

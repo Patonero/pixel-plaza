@@ -10,12 +10,14 @@ import {
   type Direction,
   type EmoteId,
   type JukeboxTrackId,
+  type PlayerMoveDelta,
   type PlayerState,
   type RoomSummary,
   type ServerMessage,
 } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
+  PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
   getRoomDefinition,
@@ -32,6 +34,7 @@ interface ConnectedClient {
   player: PlayerState;
   send: SendFn;
   chatTimestamps: number[];
+  lastMoveAt: number;
 }
 
 interface SeededNpc {
@@ -45,6 +48,7 @@ interface SeededNpc {
 const MAX_CHAT_HISTORY = 50;
 const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
+const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 
 function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null {
   let parsedJson: unknown;
@@ -303,6 +307,8 @@ export class PlazaRoom {
   private jukeboxTrack: JukeboxTrackId = 'off';
   private arcadeHighScores: ArcadeScoreEntry[] = [];
   private onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+  private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
@@ -323,7 +329,13 @@ export class PlazaRoom {
 
     if (options?.enableNpcLoop !== false) {
       this.startNpcLoop();
+      this.startTickLoop();
     }
+  }
+
+  startTickLoop(intervalMs = ROOM_TICK_MS): void {
+    if (this.tickTimer) return;
+    this.tickTimer = setInterval(() => this.flushMovementTick(), intervalMs);
   }
 
   startNpcLoop(intervalMs = 4500): void {
@@ -332,9 +344,34 @@ export class PlazaRoom {
   }
 
   stopNpcLoop(): void {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
     if (this.npcTimer) {
       clearInterval(this.npcTimer);
       this.npcTimer = null;
+    }
+  }
+
+  flushMovementTick(): void {
+    if (this.dirtyMoves.size === 0 || this.clients.size === 0) {
+      this.dirtyMoves.clear();
+      return;
+    }
+    const entries = Array.from(this.dirtyMoves.values());
+    this.dirtyMoves.clear();
+
+    for (const client of this.clients.values()) {
+      const batch: PlayerMoveDelta[] = [];
+      for (const entry of entries) {
+        if (entry.delta.id !== client.connectionId || entry.forceSelf) {
+          batch.push(entry.delta);
+        }
+      }
+      if (batch.length > 0) {
+        client.send({ type: 'player_moves', moves: batch });
+      }
     }
   }
 
@@ -406,6 +443,7 @@ export class PlazaRoom {
       player,
       send,
       chatTimestamps: [],
+      lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
 
@@ -433,6 +471,7 @@ export class PlazaRoom {
     const existing = this.clients.get(connectionId);
     if (!existing) return null;
     this.clients.delete(connectionId);
+    this.dirtyMoves.delete(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
@@ -460,20 +499,46 @@ export class PlazaRoom {
 
     switch (msg.type) {
       case 'move': {
+        const now = Date.now();
+        const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
+        client.lastMoveAt = now;
+
+        let targetX = msg.x;
+        let targetY = msg.y;
+        let clampedBySpeed = false;
+
+        const dx = targetX - client.player.x;
+        const dy = targetY - client.player.y;
+        const dist = Math.hypot(dx, dy);
+        // Generous burst tolerance (1.45x + 36px) avoids legitimate lag snap-back while blocking teleports
+        const maxDist = PLAYER_SPEED * elapsedSec * 1.45 + 36;
+
+        if (!msg.seated && dist > maxDist) {
+          const ratio = maxDist / dist;
+          targetX = client.player.x + dx * ratio;
+          targetY = client.player.y + dy * ratio;
+          clampedBySpeed = true;
+        }
+
         const resolved = msg.seated
-          ? { x: Math.round(msg.x * 10) / 10, y: Math.round(msg.y * 10) / 10 }
-          : resolveCollisions(msg.x, msg.y, PLAYER_RADIUS, this.roomId);
+          ? { x: Math.round(targetX * 10) / 10, y: Math.round(targetY * 10) / 10 }
+          : resolveCollisions(targetX, targetY, PLAYER_RADIUS, this.roomId);
+
         client.player.x = resolved.x;
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
         client.player.seated = Boolean(msg.seated);
-        this.broadcastExcept(connectionId, {
-          type: 'player_move',
-          id: connectionId,
-          x: resolved.x,
-          y: resolved.y,
-          facing: msg.facing,
-          seated: Boolean(msg.seated),
+
+        const prevDirty = this.dirtyMoves.get(connectionId);
+        this.dirtyMoves.set(connectionId, {
+          delta: {
+            id: connectionId,
+            x: resolved.x,
+            y: resolved.y,
+            facing: msg.facing,
+            seated: Boolean(msg.seated),
+          },
+          forceSelf: clampedBySpeed || Boolean(prevDirty?.forceSelf),
         });
         break;
       }
@@ -631,12 +696,14 @@ export class PlazaRoom {
       npc.player.y = resolved.y;
       npc.player.facing = facing;
 
-      this.broadcast({
-        type: 'player_move',
-        id: npc.player.id,
-        x: resolved.x,
-        y: resolved.y,
-        facing,
+      this.dirtyMoves.set(npc.player.id, {
+        delta: {
+          id: npc.player.id,
+          x: resolved.x,
+          y: resolved.y,
+          facing,
+        },
+        forceSelf: true,
       });
     }
 
