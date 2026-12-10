@@ -496,3 +496,269 @@ export function findNearestProp(
   }
   return nearest;
 }
+
+// === LIGHTWEIGHT A* CLICK-TO-MOVE PATHFINDING ===
+
+export interface WorldPoint {
+  x: number;
+  y: number;
+}
+
+const NAV_CELL = 20;
+const NAV_COLS = Math.floor(WORLD_WIDTH / NAV_CELL);
+const NAV_ROWS = Math.floor(WORLD_HEIGHT / NAV_CELL);
+const NAV_DIRS: readonly [number, number, number][] = [
+  [1, 0, 1],
+  [-1, 0, 1],
+  [0, 1, 1],
+  [0, -1, 1],
+  [1, 1, Math.SQRT2],
+  [1, -1, Math.SQRT2],
+  [-1, 1, Math.SQRT2],
+  [-1, -1, Math.SQRT2],
+];
+
+const walkGridCache = new Map<RoomId, Uint8Array>();
+
+function isPointBlocked(
+  x: number,
+  y: number,
+  roomId: RoomId,
+  radius: number = PLAYER_RADIUS + 2
+): boolean {
+  if (
+    x < WORLD_PADDING ||
+    x > WORLD_WIDTH - WORLD_PADDING ||
+    y < WORLD_PADDING ||
+    y > WORLD_HEIGHT - WORLD_PADDING
+  ) {
+    return true;
+  }
+  for (const obs of getRoomDefinition(roomId).obstacles) {
+    if (obs.kind === 'circle') {
+      const dx = x - obs.x;
+      const dy = y - obs.y;
+      const minDist = obs.radius + radius;
+      if (dx * dx + dy * dy < minDist * minDist) return true;
+    } else {
+      const cx = Math.max(obs.x, Math.min(x, obs.x + obs.width));
+      const cy = Math.max(obs.y, Math.min(y, obs.y + obs.height));
+      const dx = x - cx;
+      const dy = y - cy;
+      if (dx * dx + dy * dy < radius * radius) return true;
+    }
+  }
+  return false;
+}
+
+export function hasLineOfSight(
+  roomId: RoomId,
+  from: WorldPoint,
+  to: WorldPoint
+): boolean {
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  const steps = Math.max(1, Math.ceil(dist / 10));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    if (
+      isPointBlocked(
+        from.x + (to.x - from.x) * t,
+        from.y + (to.y - from.y) * t,
+        roomId,
+        PLAYER_RADIUS + 1
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getWalkGrid(roomId: RoomId): Uint8Array {
+  const cached = walkGridCache.get(roomId);
+  if (cached) return cached;
+  const grid = new Uint8Array(NAV_COLS * NAV_ROWS);
+  for (let r = 0; r < NAV_ROWS; r++) {
+    for (let c = 0; c < NAV_COLS; c++) {
+      grid[r * NAV_COLS + c] = isPointBlocked(
+        c * NAV_CELL + NAV_CELL / 2,
+        r * NAV_CELL + NAV_CELL / 2,
+        roomId
+      )
+        ? 1
+        : 0;
+    }
+  }
+  walkGridCache.set(roomId, grid);
+  return grid;
+}
+
+function snapWalkable(grid: Uint8Array, col: number, row: number): [number, number] | null {
+  const cc = Math.max(0, Math.min(NAV_COLS - 1, col));
+  const cr = Math.max(0, Math.min(NAV_ROWS - 1, row));
+  if (grid[cr * NAV_COLS + cc] === 0) return [cc, cr];
+  for (let rad = 1; rad <= 5; rad++) {
+    let best: [number, number] | null = null;
+    let bestD = Infinity;
+    for (let dr = -rad; dr <= rad; dr++) {
+      for (let dc = -rad; dc <= rad; dc++) {
+        if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
+        const nc = cc + dc;
+        const nr = cr + dr;
+        if (nc < 0 || nc >= NAV_COLS || nr < 0 || nr >= NAV_ROWS) continue;
+        if (grid[nr * NAV_COLS + nc] === 0) {
+          const d = dc * dc + dr * dr;
+          if (d < bestD) {
+            bestD = d;
+            best = [nc, nr];
+          }
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+function smoothWaypoints(
+  roomId: RoomId,
+  start: WorldPoint,
+  points: WorldPoint[]
+): WorldPoint[] {
+  if (points.length <= 1) return points;
+  const out: WorldPoint[] = [];
+  let anchor = start;
+  let i = 0;
+  while (i < points.length) {
+    let furthest = i;
+    for (let j = points.length - 1; j > i; j--) {
+      if (hasLineOfSight(roomId, anchor, points[j]!)) {
+        furthest = j;
+        break;
+      }
+    }
+    const chosen = points[furthest]!;
+    out.push(chosen);
+    anchor = chosen;
+    i = furthest + 1;
+  }
+  return out;
+}
+
+export function findPath(
+  roomId: RoomId,
+  from: WorldPoint,
+  to: WorldPoint
+): WorldPoint[] {
+  const goal = resolveCollisions(to.x, to.y, PLAYER_RADIUS, roomId);
+  if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return [];
+  if (hasLineOfSight(roomId, from, goal)) return [goal];
+
+  const grid = getWalkGrid(roomId);
+  const startCell = snapWalkable(grid, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
+  const goalCell = snapWalkable(grid, Math.floor(goal.x / NAV_CELL), Math.floor(goal.y / NAV_CELL));
+  if (!startCell || !goalCell) return [goal];
+
+  const total = NAV_COLS * NAV_ROWS;
+  const startIdx = startCell[1] * NAV_COLS + startCell[0];
+  const goalIdx = goalCell[1] * NAV_COLS + goalCell[0];
+  if (startIdx === goalIdx) return [goal];
+
+  const gScore = new Float32Array(total).fill(Infinity);
+  const fScore = new Float32Array(total).fill(Infinity);
+  const cameFrom = new Int32Array(total).fill(-1);
+  const closed = new Uint8Array(total);
+  const heap: number[] = [startIdx];
+
+  const heuristic = (c: number, r: number) =>
+    Math.hypot(goalCell[0] - c, goalCell[1] - r);
+
+  gScore[startIdx] = 0;
+  fScore[startIdx] = heuristic(startCell[0], startCell[1]);
+
+  const heapPush = (idx: number) => {
+    heap.push(idx);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (fScore[heap[p]!]! <= fScore[heap[i]!]!) break;
+      const tmp = heap[p]!;
+      heap[p] = heap[i]!;
+      heap[i] = tmp;
+      i = p;
+    }
+  };
+
+  const heapPop = (): number => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      const n = heap.length;
+      while (true) {
+        let best = i;
+        const l = i * 2 + 1;
+        const r = l + 1;
+        if (l < n && fScore[heap[l]!]! < fScore[heap[best]!]!) best = l;
+        if (r < n && fScore[heap[r]!]! < fScore[heap[best]!]!) best = r;
+        if (best === i) break;
+        const tmp = heap[i]!;
+        heap[i] = heap[best]!;
+        heap[best] = tmp;
+        i = best;
+      }
+    }
+    return top;
+  };
+
+  let found = false;
+  while (heap.length > 0) {
+    const cur = heapPop();
+    if (closed[cur]) continue;
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+    closed[cur] = 1;
+
+    const cc = cur % NAV_COLS;
+    const cr = (cur - cc) / NAV_COLS;
+    const curG = gScore[cur]!;
+
+    for (const [dc, dr, cost] of NAV_DIRS) {
+      const nc = cc + dc;
+      const nr = cr + dr;
+      if (nc < 0 || nc >= NAV_COLS || nr < 0 || nr >= NAV_ROWS) continue;
+      const nIdx = nr * NAV_COLS + nc;
+      if (closed[nIdx] || grid[nIdx]) continue;
+      // Prevent corner-cutting diagonally past blocked orthogonal cells
+      if (dc !== 0 && dr !== 0 && (grid[cr * NAV_COLS + nc] || grid[nr * NAV_COLS + cc])) {
+        continue;
+      }
+
+      const nextG = curG + cost;
+      if (nextG < gScore[nIdx]!) {
+        cameFrom[nIdx] = cur;
+        gScore[nIdx] = nextG;
+        fScore[nIdx] = nextG + heuristic(nc, nr);
+        heapPush(nIdx);
+      }
+    }
+  }
+
+  if (!found) return [goal];
+
+  const rawPoints: WorldPoint[] = [];
+  let trace = goalIdx;
+  while (trace !== -1 && trace !== startIdx) {
+    const c = trace % NAV_COLS;
+    const r = (trace - c) / NAV_COLS;
+    rawPoints.push({ x: c * NAV_CELL + NAV_CELL / 2, y: r * NAV_CELL + NAV_CELL / 2 });
+    trace = cameFrom[trace]!;
+  }
+  rawPoints.reverse();
+  rawPoints[rawPoints.length - 1] = goal;
+
+  return smoothWaypoints(roomId, from, rawPoints);
+}

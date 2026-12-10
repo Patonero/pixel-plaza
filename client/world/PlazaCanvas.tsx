@@ -7,11 +7,13 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   findNearestProp,
+  findPath,
   findTriggeredPortal,
   getRoomDefinition,
   resolveCollisions,
   type InteractiveProp,
   type RoomId,
+  type WorldPoint,
 } from '@shared/world';
 import { vectorToDirection } from './canvasUtils';
 import { drawAvatarSprite } from './drawAvatar';
@@ -95,8 +97,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let viewW = window.innerWidth;
     let viewH = window.innerHeight;
     let dpr = window.devicePixelRatio || 1;
-    let clickTarget: { x: number; y: number } | null = null;
-    let hoverWorld: { x: number; y: number } | null = null;
+    let waypoints: WorldPoint[] = [];
+    let hoverWorld: WorldPoint | null = null;
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: RoomId = propsRef.current.roomId;
@@ -142,7 +144,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
       if (MOVE_KEYS.has(key)) {
         pressedKeys.add(key);
-        clickTarget = null;
+        waypoints = [];
       }
     };
 
@@ -167,10 +169,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       onSelectPlayer?.(null);
-      const resolved = resolveCollisions(worldPt.x, worldPt.y, PLAYER_RADIUS, roomId);
-      clickTarget = resolved;
-      ripples.push({ x: resolved.x, y: resolved.y, createdAt: performance.now() });
-      if (!hasMovedOnce) {
+      const selfEnt = selfId ? entities.get(selfId) : null;
+      const path = selfEnt
+        ? findPath(roomId, { x: selfEnt.x, y: selfEnt.y }, worldPt)
+        : [resolveCollisions(worldPt.x, worldPt.y, PLAYER_RADIUS, roomId)];
+      waypoints = path;
+      const dest = path[path.length - 1];
+      if (dest) {
+        ripples.push({ x: dest.x, y: dest.y, createdAt: performance.now() });
+      }
+      if (!hasMovedOnce && path.length > 0) {
         hasMovedOnce = true;
         onFirstMove?.();
       }
@@ -200,7 +208,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (cur.roomId !== lastRoomId) {
         lastRoomId = cur.roomId;
         entities.clear();
-        clickTarget = null;
+        waypoints = [];
         ripples.length = 0;
         portalCooldownUntil = now + 1500;
       }
@@ -240,7 +248,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (selfEntity) {
         if (cur.sitRequest && cur.sitRequest.nonce !== lastHandledSitNonce) {
           lastHandledSitNonce = cur.sitRequest.nonce;
-          clickTarget = null;
+          waypoints = [];
           selfEntity.x = cur.sitRequest.x;
           selfEntity.y = cur.sitRequest.y;
           selfEntity.facing = cur.sitRequest.facing;
@@ -275,41 +283,45 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             hasMovedOnce = true;
             cur.onFirstMove?.();
           }
-        } else if (clickTarget) {
+        } else if (waypoints.length > 0) {
           selfEntity.seated = false;
-          const dx = clickTarget.x - selfEntity.x;
-          const dy = clickTarget.y - selfEntity.y;
-          const dist = Math.hypot(dx, dy);
-          const step = PLAYER_SPEED * dt;
+          let remaining = PLAYER_SPEED * dt;
+          while (waypoints.length > 0 && remaining > 0) {
+            const target = waypoints[0]!;
+            const dx = target.x - selfEntity.x;
+            const dy = target.y - selfEntity.y;
+            const dist = Math.hypot(dx, dy);
 
-          if (dist <= Math.max(4, step)) {
-            const finalPos = resolveCollisions(
-              clickTarget.x,
-              clickTarget.y,
-              PLAYER_RADIUS,
-              cur.roomId
-            );
-            selfEntity.x = finalPos.x;
-            selfEntity.y = finalPos.y;
-            clickTarget = null;
+            if (dist <= Math.max(4, remaining)) {
+              const snapped = resolveCollisions(target.x, target.y, PLAYER_RADIUS, cur.roomId);
+              selfEntity.x = snapped.x;
+              selfEntity.y = snapped.y;
+              if (dist > 0.1) selfEntity.facing = vectorToDirection(dx, dy);
+              waypoints.shift();
+              remaining -= dist;
+              isMoving = true;
+            } else {
+              const prevX = selfEntity.x;
+              const prevY = selfEntity.y;
+              const next = resolveCollisions(
+                selfEntity.x + (dx / dist) * remaining,
+                selfEntity.y + (dy / dist) * remaining,
+                PLAYER_RADIUS,
+                cur.roomId
+              );
+              selfEntity.x = next.x;
+              selfEntity.y = next.y;
+              selfEntity.facing = vectorToDirection(dx, dy);
+              isMoving = true;
+              if (Math.hypot(next.x - prevX, next.y - prevY) < remaining * 0.12) {
+                waypoints = [];
+              }
+              break;
+            }
+          }
+          if (waypoints.length === 0) {
             cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
             lastSendTime = now;
-          } else {
-            const prevX = selfEntity.x;
-            const prevY = selfEntity.y;
-            const next = resolveCollisions(
-              selfEntity.x + (dx / dist) * step,
-              selfEntity.y + (dy / dist) * step,
-              PLAYER_RADIUS,
-              cur.roomId
-            );
-            selfEntity.x = next.x;
-            selfEntity.y = next.y;
-            selfEntity.facing = vectorToDirection(dx, dy);
-            isMoving = true;
-            if (Math.hypot(next.x - prevX, next.y - prevY) < step * 0.15) {
-              clickTarget = null;
-            }
           }
         }
 
@@ -337,7 +349,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const portal = findTriggeredPortal(cur.roomId, selfEntity.x, selfEntity.y);
           if (portal) {
             portalCooldownUntil = now + 2000;
-            clickTarget = null;
+            waypoints = [];
             cur.onSwitchRoom(portal.targetRoomId, { x: portal.spawnX, y: portal.spawnY });
           }
         }
@@ -440,11 +452,25 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.stroke();
       }
 
-      if (!previewMode && clickTarget) {
-        ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+      if (!previewMode && waypoints.length > 0 && selfEntity) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 6]);
         ctx.beginPath();
-        ctx.ellipse(clickTarget.x, clickTarget.y, 5, 2.8, 0, 0, Math.PI * 2);
+        ctx.moveTo(selfEntity.x, selfEntity.y + 8);
+        for (const wp of waypoints) {
+          ctx.lineTo(wp.x, wp.y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const dest = waypoints[waypoints.length - 1]!;
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
+        ctx.beginPath();
+        ctx.ellipse(dest.x, dest.y, 5, 2.8, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
 
       // Y-sorted avatars
