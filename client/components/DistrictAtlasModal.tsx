@@ -115,7 +115,13 @@ export function DistrictAtlasModal({
                       className="h-3 w-3 shrink-0 rounded-full"
                       style={{ backgroundColor: def.accentColor }}
                     />
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-slate-200">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        online > 0
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'bg-white/5 text-slate-400'
+                      }`}
+                    >
                       <Users className="h-3 w-3" />
                       {online}
                     </span>

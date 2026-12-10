@@ -79,6 +79,7 @@ export interface PlazaSocketState {
   confirmTrade: (tradeId: string) => void;
   cancelTrade: (tradeId: string) => void;
   sendFishingState: (fishing: FishingVisualState | null) => void;
+  sendNpcInteract: (npcId: string | null) => void;
 }
 
 export function usePlazaSocket(
@@ -375,6 +376,7 @@ export function usePlazaSocket(
       cancelTrade: (tradeId: string) => send({ type: 'trade_cancel', tradeId }),
       sendFishingState: (fishing: FishingVisualState | null) =>
         send({ type: 'fishing_state', fishing }),
+      sendNpcInteract: (npcId: string | null) => send({ type: 'npc_interact', npcId }),
     };
   }, []);
 

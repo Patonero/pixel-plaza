@@ -235,12 +235,18 @@ async function main() {
     await page.getByPlaceholder('Nickname').fill('BraveE2E');
     await page.getByRole('button', { name: /^Enter$/i }).click();
 
-    await page.getByRole('button', { name: /Sunbeam Plaza/i }).waitFor({ timeout: 8000 });
+    const plazaPill = page.getByRole('button', { name: /Sunbeam Plaza/i });
+    await plazaPill.waitFor({ timeout: 8000 });
+    await waitUntil(
+      async () => ((await plazaPill.innerText()).match(/\d+/)?.[0] ?? '') === '1',
+      'Room pill should display human-only count of 1 (excluding NPCs)',
+      4000
+    );
     await expectSunbeams(page, 35);
     const pocketBtn = page.getByRole('button', { name: 'Pocket' });
     await pocketBtn.waitFor({ timeout: 6000 });
     assert(await pocketBtn.isVisible(), 'Pocket button should be visible');
-    console.log('[e2e] 2. Joined Sunbeam Plaza as BraveE2E (35 Sunbeams + Pocket visible)');
+    console.log('[e2e] 2. Joined Sunbeam Plaza as BraveE2E (human count 1, 35 Sunbeams + Pocket visible)');
 
     // 3. Click 2D canvas to walk + switch to Nearby chat mode + chat + emote
     await page.mouse.click(540, 480);
@@ -343,6 +349,11 @@ async function main() {
     await peerPage.getByPlaceholder('Nickname').fill('SunnyPeer');
     await peerPage.getByRole('button', { name: /^Enter$/i }).click();
     await peerPage.getByRole('button', { name: /Sunbeam Plaza/i }).waitFor({ timeout: 8000 });
+    await waitUntil(
+      async () => ((await plazaPill.innerText()).match(/\d+/)?.[0] ?? '') === '2',
+      'Room pill should update human-only count to 2 when SunnyPeer joins',
+      4000
+    );
     await expectSunbeams(peerPage, 35);
     // Walk SunnyPeer to a clear open spot west of the fountain (world 470, 400 -> screen 510, 400)
     await peerPage.mouse.click(510, 400);
