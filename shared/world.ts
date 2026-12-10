@@ -4,6 +4,14 @@ export const WORLD_PADDING = 36;
 export const PLAYER_RADIUS = 16;
 export const PLAYER_SPEED = 195; // pixels per second
 
+export const ROOM_IDS = [
+  'sunbeam-plaza',
+  'rooftop-lounge',
+  'cozy-library',
+] as const;
+
+export type RoomId = (typeof ROOM_IDS)[number];
+
 export interface ZoneDefinition {
   id: string;
   label: string;
@@ -32,6 +40,31 @@ export interface RectObstacle {
 }
 
 export type Obstacle = CircleObstacle | RectObstacle;
+
+export interface PortalDefinition {
+  id: string;
+  label: string;
+  targetRoomId: RoomId;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  accent: string;
+  edge: 'top' | 'bottom' | 'left' | 'right';
+}
+
+export interface RoomDefinition {
+  id: RoomId;
+  name: string;
+  tagline: string;
+  backdropColor: string;
+  defaultSpawn: { x: number; y: number };
+  zones: readonly ZoneDefinition[];
+  obstacles: readonly Obstacle[];
+  portals: readonly PortalDefinition[];
+}
 
 export const PLAZA_ZONES: readonly ZoneDefinition[] = [
   {
@@ -82,22 +115,138 @@ export const PLAZA_ZONES: readonly ZoneDefinition[] = [
 ] as const;
 
 export const PLAZA_OBSTACLES: readonly Obstacle[] = [
-  // Central fountain basin
   { kind: 'circle', id: 'fountain-basin', x: 600, y: 400, radius: 58 },
-  // Campfire stone ring
   { kind: 'circle', id: 'campfire-pit', x: 255, y: 620, radius: 30 },
-  // Café counter
   { kind: 'rect', id: 'cafe-counter', x: 118, y: 95, width: 175, height: 52 },
-  // Café bistro tables
   { kind: 'circle', id: 'cafe-table-1', x: 335, y: 175, radius: 22 },
   { kind: 'circle', id: 'cafe-table-2', x: 245, y: 225, radius: 22 },
-  // Sakura trees
   { kind: 'circle', id: 'sakura-tree-1', x: 855, y: 145, radius: 26 },
   { kind: 'circle', id: 'sakura-tree-2', x: 1035, y: 135, radius: 26 },
   { kind: 'circle', id: 'sakura-tree-3', x: 1050, y: 245, radius: 24 },
-  // Arcade cabinets row
   { kind: 'rect', id: 'arcade-cabinets', x: 845, y: 535, width: 220, height: 48 },
 ];
+
+export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
+  'sunbeam-plaza': {
+    id: 'sunbeam-plaza',
+    name: 'Sunbeam Plaza',
+    tagline: 'Sunny town square',
+    backdropColor: '#2d5738',
+    defaultSpawn: { x: 600, y: 520 },
+    zones: PLAZA_ZONES,
+    obstacles: PLAZA_OBSTACLES,
+    portals: [
+      {
+        id: 'plaza-to-rooftop',
+        label: '↑ Rooftop Lounge',
+        targetRoomId: 'rooftop-lounge',
+        x: 600,
+        y: 52,
+        width: 150,
+        height: 44,
+        spawnX: 600,
+        spawnY: 685,
+        accent: '#818cf8',
+        edge: 'top',
+      },
+      {
+        id: 'plaza-to-library',
+        label: 'Cozy Library →',
+        targetRoomId: 'cozy-library',
+        x: 1148,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 118,
+        spawnY: 400,
+        accent: '#f59e0b',
+        edge: 'right',
+      },
+    ],
+  },
+  'rooftop-lounge': {
+    id: 'rooftop-lounge',
+    name: 'Rooftop Lounge',
+    tagline: 'Twilight skyline deck',
+    backdropColor: '#0f172a',
+    defaultSpawn: { x: 600, y: 560 },
+    zones: [
+      { id: 'dj-booth', label: 'Lo-Fi DJ Booth', x: 95, y: 90, width: 280, height: 190, accent: '#a855f7' },
+      { id: 'skyline-sofas', label: 'Skyline Sofas', x: 800, y: 90, width: 300, height: 190, accent: '#38bdf8' },
+      { id: 'stargaze-pool', label: 'Reflection Pool', x: 480, y: 275, width: 240, height: 220, accent: '#818cf8' },
+      { id: 'lantern-bar', label: 'Lantern Bar', x: 100, y: 510, width: 280, height: 190, accent: '#f472b6' },
+      { id: 'telescope-deck', label: 'Telescope Deck', x: 820, y: 510, width: 280, height: 190, accent: '#facc15' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'rooftop-pool', x: 600, y: 385, radius: 52 },
+      { kind: 'rect', id: 'dj-console', x: 130, y: 115, width: 175, height: 50 },
+      { kind: 'rect', id: 'skyline-couch', x: 845, y: 110, width: 210, height: 46 },
+      { kind: 'rect', id: 'bar-counter', x: 130, y: 545, width: 165, height: 48 },
+      { kind: 'circle', id: 'telescope-stand', x: 985, y: 590, radius: 26 },
+    ],
+    portals: [
+      {
+        id: 'rooftop-to-plaza',
+        label: '↓ Sunbeam Plaza',
+        targetRoomId: 'sunbeam-plaza',
+        x: 600,
+        y: 748,
+        width: 150,
+        height: 44,
+        spawnX: 600,
+        spawnY: 118,
+        accent: '#4ade80',
+        edge: 'bottom',
+      },
+    ],
+  },
+  'cozy-library': {
+    id: 'cozy-library',
+    name: 'Cozy Library',
+    tagline: 'Warm reading hall',
+    backdropColor: '#261811',
+    defaultSpawn: { x: 240, y: 400 },
+    zones: [
+      { id: 'hearth', label: 'Hearth Nook', x: 110, y: 80, width: 280, height: 195, accent: '#f97316' },
+      { id: 'stacks', label: 'Grand Stacks', x: 760, y: 80, width: 340, height: 210, accent: '#eab308' },
+      { id: 'reading-rug', label: 'Reading Lounge', x: 460, y: 290, width: 280, height: 220, accent: '#fb7185' },
+      { id: 'study-tables', label: 'Study Desks', x: 120, y: 525, width: 410, height: 190, accent: '#22c55e' },
+      { id: 'tea-bar', label: 'Tea Corner', x: 830, y: 525, width: 270, height: 190, accent: '#f59e0b' },
+    ],
+    obstacles: [
+      { kind: 'rect', id: 'fireplace', x: 150, y: 88, width: 160, height: 48 },
+      { kind: 'rect', id: 'bookshelf-1', x: 785, y: 98, width: 130, height: 42 },
+      { kind: 'rect', id: 'bookshelf-2', x: 960, y: 98, width: 130, height: 42 },
+      { kind: 'rect', id: 'bookshelf-3', x: 865, y: 205, width: 155, height: 42 },
+      { kind: 'rect', id: 'study-desk-1', x: 155, y: 560, width: 130, height: 52 },
+      { kind: 'rect', id: 'study-desk-2', x: 350, y: 560, width: 130, height: 52 },
+      { kind: 'rect', id: 'tea-counter', x: 885, y: 558, width: 165, height: 50 },
+    ],
+    portals: [
+      {
+        id: 'library-to-plaza',
+        label: '← Sunbeam Plaza',
+        targetRoomId: 'sunbeam-plaza',
+        x: 52,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 1082,
+        spawnY: 400,
+        accent: '#4ade80',
+        edge: 'left',
+      },
+    ],
+  },
+};
+
+export function isValidRoomId(value: string): value is RoomId {
+  return (ROOM_IDS as readonly string[]).includes(value);
+}
+
+export function getRoomDefinition(roomId: RoomId): RoomDefinition {
+  return ROOM_DEFINITIONS[roomId] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
+}
 
 export function clampToWorld(x: number, y: number): { x: number; y: number } {
   return {
@@ -109,13 +258,14 @@ export function clampToWorld(x: number, y: number): { x: number; y: number } {
 export function resolveCollisions(
   targetX: number,
   targetY: number,
-  radius: number = PLAYER_RADIUS
+  radius: number = PLAYER_RADIUS,
+  roomId: RoomId = 'sunbeam-plaza'
 ): { x: number; y: number } {
+  const obstacles = getRoomDefinition(roomId).obstacles;
   let { x, y } = clampToWorld(targetX, targetY);
 
-  // Two passes cleanly resolve adjacent obstacle edges
   for (let pass = 0; pass < 2; pass++) {
-    for (const obs of PLAZA_OBSTACLES) {
+    for (const obs of obstacles) {
       if (obs.kind === 'circle') {
         const dx = x - obs.x;
         const dy = y - obs.y;
@@ -123,10 +273,8 @@ export function resolveCollisions(
         const distSq = dx * dx + dy * dy;
         if (distSq < minDist * minDist) {
           const dist = Math.sqrt(distSq) || 0.001;
-          const nx = dx / dist;
-          const ny = dy / dist;
-          x = obs.x + nx * minDist;
-          y = obs.y + ny * minDist;
+          x = obs.x + (dx / dist) * minDist;
+          y = obs.y + (dy / dist) * minDist;
         }
       } else {
         const closestX = Math.max(obs.x, Math.min(x, obs.x + obs.width));
@@ -137,7 +285,6 @@ export function resolveCollisions(
 
         if (distSq < radius * radius) {
           if (distSq === 0) {
-            // Inside rect: push out along nearest edge
             const leftDist = x - obs.x;
             const rightDist = obs.x + obs.width - x;
             const topDist = y - obs.y;
@@ -164,11 +311,48 @@ export function resolveCollisions(
   return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
 }
 
-export function getSpawnPoint(seed?: number): { x: number; y: number } {
-  const angle = (seed ?? Math.random()) * Math.PI * 2;
-  const dist = 110 + ((seed ?? Math.random()) * 35);
+export function getSpawnPoint(
+  seed?: number,
+  roomId: RoomId = 'sunbeam-plaza'
+): { x: number; y: number } {
+  const def = getRoomDefinition(roomId);
+  if (roomId === 'sunbeam-plaza') {
+    const angle = (seed ?? Math.random()) * Math.PI * 2;
+    const dist = 110 + (seed ?? Math.random()) * 35;
+    return resolveCollisions(
+      600 + Math.cos(angle) * dist,
+      400 + Math.sin(angle) * dist,
+      PLAYER_RADIUS,
+      roomId
+    );
+  }
+  const jitterX = ((seed ?? Math.random()) - 0.5) * 60;
+  const jitterY = ((seed ?? Math.random()) - 0.5) * 40;
   return resolveCollisions(
-    600 + Math.cos(angle) * dist,
-    400 + Math.sin(angle) * dist
+    def.defaultSpawn.x + jitterX,
+    def.defaultSpawn.y + jitterY,
+    PLAYER_RADIUS,
+    roomId
   );
+}
+
+export function findTriggeredPortal(
+  roomId: RoomId,
+  x: number,
+  y: number
+): PortalDefinition | null {
+  const portals = getRoomDefinition(roomId).portals;
+  for (const portal of portals) {
+    const halfW = portal.width / 2;
+    const halfH = portal.height / 2;
+    if (
+      x >= portal.x - halfW &&
+      x <= portal.x + halfW &&
+      y >= portal.y - halfH &&
+      y <= portal.y + halfH
+    ) {
+      return portal;
+    }
+  }
+  return null;
 }

@@ -6,14 +6,23 @@ import {
   type Direction,
   type EmoteId,
   type PlayerState,
+  type RoomSummary,
   type ServerMessage,
 } from '../shared/protocol.js';
-import { getSpawnPoint, resolveCollisions } from '../shared/world.js';
+import {
+  PLAYER_RADIUS,
+  ROOM_IDS,
+  getRoomDefinition,
+  getSpawnPoint,
+  resolveCollisions,
+  type RoomId,
+} from '../shared/world.js';
 
 export type SendFn = (payload: ServerMessage) => void;
 
 interface ConnectedClient {
   connectionId: string;
+  user: AuthUser;
   player: PlayerState;
   send: SendFn;
   chatTimestamps: number[];
@@ -31,7 +40,120 @@ const MAX_CHAT_HISTORY = 50;
 const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
 
-function createSeededNpcs(): SeededNpc[] {
+function createSeededNpcs(roomId: RoomId): SeededNpc[] {
+  if (roomId === 'rooftop-lounge') {
+    return [
+      {
+        player: {
+          id: 'npc-lyra',
+          username: 'Lyra',
+          provider: 'npc',
+          avatarId: 'pixel',
+          statusText: 'Spinning lo-fi beats',
+          x: 245,
+          y: 205,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 245, y: 205 },
+          { x: 350, y: 250 },
+          { x: 210, y: 245 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'The skyline view up here hits different at twilight.',
+          'Spinning chill synth waves all night!',
+          'Head south anytime to drop back into Sunbeam Plaza.',
+        ],
+        emotes: ['sparkle', 'party', 'wave'],
+      },
+      {
+        player: {
+          id: 'npc-orion',
+          username: 'Orion',
+          provider: 'npc',
+          avatarId: 'breeze',
+          statusText: 'Spotting constellations',
+          x: 915,
+          y: 590,
+          facing: 'right',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 915, y: 590 },
+          { x: 870, y: 530 },
+          { x: 930, y: 650 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Clear skies over the Telescope Deck tonight!',
+          'You can also quick-jump rooms from the top-left pill.',
+        ],
+        emotes: ['sparkle', 'heart'],
+      },
+    ];
+  }
+
+  if (roomId === 'cozy-library') {
+    return [
+      {
+        player: {
+          id: 'npc-bram',
+          username: 'Bram',
+          provider: 'npc',
+          avatarId: 'cinder',
+          statusText: 'Head Librarian',
+          x: 235,
+          y: 195,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 235, y: 195 },
+          { x: 345, y: 235 },
+          { x: 195, y: 255 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Welcome to the Cozy Library! Pull up a chair by the hearth.',
+          'Quiet vibes, warm fire, and fresh herbal tea in the corner.',
+          'Step through the west archway to head back to the plaza.',
+        ],
+        emotes: ['wave', 'heart', 'sparkle'],
+      },
+      {
+        player: {
+          id: 'npc-clover',
+          username: 'Clover',
+          provider: 'npc',
+          avatarId: 'sprout',
+          statusText: 'Steeping chamomile',
+          x: 840,
+          y: 610,
+          facing: 'left',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 840, y: 610 },
+          { x: 760, y: 560 },
+          { x: 830, y: 660 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Hot tea is always ready at the Tea Corner!',
+          'Best spot in PixelPlaza for a calm chat.',
+        ],
+        emotes: ['heart', 'wave'],
+      },
+    ];
+  }
+
+  // Default: sunbeam-plaza
   return [
     {
       player: {
@@ -39,6 +161,7 @@ function createSeededNpcs(): SeededNpc[] {
         username: 'Milo',
         provider: 'npc',
         avatarId: 'mochi',
+        statusText: 'Café Barista',
         x: 285,
         y: 185,
         facing: 'down',
@@ -53,7 +176,7 @@ function createSeededNpcs(): SeededNpc[] {
       waypointIndex: 0,
       lines: [
         'Fresh oat lattes at the Café Terrace!',
-        'Click anywhere or use WASD to wander around.',
+        'Try walking north to the Rooftop Lounge or east to the Library!',
         'Love the vibe in Sunbeam Plaza today.',
       ],
       emotes: ['wave', 'heart', 'sparkle'],
@@ -64,6 +187,7 @@ function createSeededNpcs(): SeededNpc[] {
         username: 'Pip',
         provider: 'npc',
         avatarId: 'sprout',
+        statusText: 'Sakura watcher',
         x: 890,
         y: 235,
         facing: 'left',
@@ -78,7 +202,7 @@ function createSeededNpcs(): SeededNpc[] {
       waypointIndex: 0,
       lines: [
         'The sakura petals are drifting nicely today.',
-        'Switch avatars anytime from the top-right chip!',
+        'Switch avatars or set a status from the top-right chip!',
         'No quests, no combat—just good company.',
       ],
       emotes: ['sparkle', 'wave', 'laugh'],
@@ -89,6 +213,7 @@ function createSeededNpcs(): SeededNpc[] {
         username: 'Nova',
         provider: 'npc',
         avatarId: 'cosmo',
+        statusText: 'Campfire regular',
         x: 325,
         y: 615,
         facing: 'left',
@@ -111,25 +236,57 @@ function createSeededNpcs(): SeededNpc[] {
   ];
 }
 
+function createInitialSeedChat(roomId: RoomId): ChatMessage {
+  if (roomId === 'rooftop-lounge') {
+    return {
+      id: 'welcome-rooftop',
+      playerId: 'npc-lyra',
+      username: 'Lyra',
+      provider: 'npc',
+      avatarId: 'pixel',
+      text: 'Welcome to the Rooftop Lounge! Enjoy the skyline.',
+      timestamp: Date.now(),
+    };
+  }
+  if (roomId === 'cozy-library') {
+    return {
+      id: 'welcome-library',
+      playerId: 'npc-bram',
+      username: 'Bram',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Welcome to the Cozy Library. Make yourself comfortable!',
+      timestamp: Date.now(),
+    };
+  }
+  return {
+    id: 'welcome-seed',
+    playerId: 'npc-milo',
+    username: 'Milo',
+    provider: 'npc',
+    avatarId: 'mochi',
+    text: 'Welcome to Sunbeam Plaza! Walk around or explore the portals.',
+    timestamp: Date.now(),
+  };
+}
+
 export class PlazaRoom {
-  readonly roomName = 'Sunbeam Plaza';
+  readonly roomId: RoomId;
+  readonly roomName: string;
+  readonly tagline: string;
   private clients = new Map<string, ConnectedClient>();
   private npcs: SeededNpc[];
   private chatHistory: ChatMessage[] = [];
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
-  constructor(options?: { enableNpcLoop?: boolean }) {
-    this.npcs = createSeededNpcs();
-    this.chatHistory.push({
-      id: 'welcome-seed',
-      playerId: 'npc-milo',
-      username: 'Milo',
-      provider: 'npc',
-      avatarId: 'mochi',
-      text: 'Welcome to Sunbeam Plaza! Walk around and say hi.',
-      timestamp: Date.now(),
-    });
+  constructor(options?: { roomId?: RoomId; enableNpcLoop?: boolean }) {
+    this.roomId = options?.roomId ?? 'sunbeam-plaza';
+    const def = getRoomDefinition(this.roomId);
+    this.roomName = def.name;
+    this.tagline = def.tagline;
+    this.npcs = createSeededNpcs(this.roomId);
+    this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
       this.startNpcLoop();
@@ -158,13 +315,38 @@ export class PlazaRoom {
     return [...this.chatHistory];
   }
 
-  addPlayer(user: AuthUser, send: SendFn): string {
-    // Allow multiple browser tabs even with the same session by giving each connection a unique presence ID
-    const connectionId = this.clients.has(user.id)
-      ? `${user.id}#${crypto.randomUUID().slice(0, 4)}`
-      : user.id;
+  getClient(connectionId: string): ConnectedClient | undefined {
+    return this.clients.get(connectionId);
+  }
 
-    const spawn = getSpawnPoint();
+  getSummary(): RoomSummary {
+    return {
+      id: this.roomId,
+      name: this.roomName,
+      tagline: this.tagline,
+      onlineCount: this.getAllPlayers().length,
+    };
+  }
+
+  addPlayer(
+    user: AuthUser,
+    send: SendFn,
+    options?: {
+      connectionId?: string;
+      spawn?: { x: number; y: number };
+      rooms?: RoomSummary[];
+    }
+  ): string {
+    const connectionId =
+      options?.connectionId ??
+      (this.clients.has(user.id)
+        ? `${user.id}#${crypto.randomUUID().slice(0, 4)}`
+        : user.id);
+
+    const spawn = options?.spawn
+      ? resolveCollisions(options.spawn.x, options.spawn.y, PLAYER_RADIUS, this.roomId)
+      : getSpawnPoint(undefined, this.roomId);
+
     const player: PlayerState = {
       id: connectionId,
       username: user.username,
@@ -182,6 +364,7 @@ export class PlazaRoom {
 
     const client: ConnectedClient = {
       connectionId,
+      user: { ...user },
       player,
       send,
       chatTimestamps: [],
@@ -190,10 +373,12 @@ export class PlazaRoom {
 
     send({
       type: 'welcome',
+      roomId: this.roomId,
       roomName: this.roomName,
       selfId: connectionId,
       players: this.getAllPlayers(),
       chatHistory: this.getChatHistory(),
+      rooms: options?.rooms ?? [this.getSummary()],
     });
 
     this.broadcastExcept(connectionId, {
@@ -204,12 +389,19 @@ export class PlazaRoom {
     return connectionId;
   }
 
-  removePlayer(connectionId: string): void {
-    if (!this.clients.delete(connectionId)) return;
+  removePlayer(connectionId: string): ConnectedClient | null {
+    const existing = this.clients.get(connectionId);
+    if (!existing) return null;
+    this.clients.delete(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
     });
+    return existing;
+  }
+
+  broadcastRoomsUpdate(rooms: RoomSummary[]): void {
+    this.broadcast({ type: 'rooms_update', rooms });
   }
 
   handleClientRawMessage(connectionId: string, rawText: string): void {
@@ -233,7 +425,7 @@ export class PlazaRoom {
     const msg = result.data;
     switch (msg.type) {
       case 'move': {
-        const resolved = resolveCollisions(msg.x, msg.y);
+        const resolved = resolveCollisions(msg.x, msg.y, PLAYER_RADIUS, this.roomId);
         client.player.x = resolved.x;
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
@@ -285,6 +477,7 @@ export class PlazaRoom {
       }
       case 'avatar': {
         client.player.avatarId = msg.avatarId;
+        client.user.avatarId = msg.avatarId;
         this.broadcast({
           type: 'player_avatar',
           id: connectionId,
@@ -294,10 +487,13 @@ export class PlazaRoom {
       }
       case 'profile': {
         if (msg.statusText !== undefined) {
-          client.player.statusText = msg.statusText.length > 0 ? msg.statusText : null;
+          const clean = msg.statusText.length > 0 ? msg.statusText : null;
+          client.player.statusText = clean;
+          client.user.statusText = clean;
         }
         if (msg.nameColor !== undefined) {
           client.player.nameColor = msg.nameColor;
+          client.user.nameColor = msg.nameColor;
         }
         this.broadcast({
           type: 'player_profile',
@@ -307,17 +503,19 @@ export class PlazaRoom {
         });
         break;
       }
+      case 'switch_room':
+        // Handled by RoomManager
+        break;
     }
   }
 
   tickNpc(): void {
-    if (this.clients.size === 0) return;
+    if (this.clients.size === 0 || this.npcs.length === 0) return;
 
     this.npcTickCount += 1;
     const npc = this.npcs[this.npcTickCount % this.npcs.length];
     if (!npc) return;
 
-    // Stroll to next waypoint
     npc.waypointIndex = (npc.waypointIndex + 1) % npc.waypoints.length;
     const target = npc.waypoints[npc.waypointIndex];
     if (target) {
@@ -329,7 +527,7 @@ export class PlazaRoom {
       } else {
         facing = dy >= 0 ? 'down' : 'up';
       }
-      const resolved = resolveCollisions(target.x, target.y);
+      const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
       npc.player.x = resolved.x;
       npc.player.y = resolved.y;
       npc.player.facing = facing;
@@ -343,7 +541,6 @@ export class PlazaRoom {
       });
     }
 
-    // Occasionally pop an emote or cozy line (never spammy)
     if (this.npcTickCount % 4 === 0) {
       const line = npc.lines[Math.floor(Math.random() * npc.lines.length)];
       if (line) {
@@ -392,6 +589,127 @@ export class PlazaRoom {
       if (client.connectionId !== excludedId) {
         client.send(payload);
       }
+    }
+  }
+}
+
+export class RoomManager {
+  private rooms = new Map<RoomId, PlazaRoom>();
+  private playerRooms = new Map<string, RoomId>();
+
+  constructor(options?: { enableNpcLoop?: boolean }) {
+    for (const roomId of ROOM_IDS) {
+      this.rooms.set(
+        roomId,
+        new PlazaRoom({ roomId, enableNpcLoop: options?.enableNpcLoop })
+      );
+    }
+  }
+
+  getRoom(roomId: RoomId): PlazaRoom {
+    return this.rooms.get(roomId) ?? this.rooms.get('sunbeam-plaza')!;
+  }
+
+  getDefaultRoom(): PlazaRoom {
+    return this.getRoom('sunbeam-plaza');
+  }
+
+  getRoomSummaries(): RoomSummary[] {
+    return ROOM_IDS.map((id) => this.getRoom(id).getSummary());
+  }
+
+  getTotalOnline(): number {
+    return ROOM_IDS.reduce(
+      (sum, id) => sum + this.getRoom(id).getAllPlayers().length,
+      0
+    );
+  }
+
+  addPlayer(
+    user: AuthUser,
+    send: SendFn,
+    roomId: RoomId = 'sunbeam-plaza'
+  ): string {
+    const connectionId = this.playerRooms.has(user.id)
+      ? `${user.id}#${crypto.randomUUID().slice(0, 4)}`
+      : user.id;
+
+    const room = this.getRoom(roomId);
+    this.playerRooms.set(connectionId, roomId);
+    room.addPlayer(user, send, {
+      connectionId,
+      rooms: this.getRoomSummaries(),
+    });
+    this.broadcastRoomsUpdate();
+    return connectionId;
+  }
+
+  switchRoom(
+    connectionId: string,
+    targetRoomId: RoomId,
+    spawn?: { x: number; y: number }
+  ): boolean {
+    const currentRoomId = this.playerRooms.get(connectionId);
+    if (!currentRoomId || currentRoomId === targetRoomId) return false;
+
+    const currentRoom = this.getRoom(currentRoomId);
+    const removed = currentRoom.removePlayer(connectionId);
+    if (!removed) return false;
+
+    const nextRoom = this.getRoom(targetRoomId);
+    this.playerRooms.set(connectionId, targetRoomId);
+    nextRoom.addPlayer(removed.user, removed.send, {
+      connectionId,
+      spawn,
+      rooms: this.getRoomSummaries(),
+    });
+    this.broadcastRoomsUpdate();
+    return true;
+  }
+
+  removePlayer(connectionId: string): void {
+    const roomId = this.playerRooms.get(connectionId);
+    if (!roomId) return;
+    this.playerRooms.delete(connectionId);
+    this.getRoom(roomId).removePlayer(connectionId);
+    this.broadcastRoomsUpdate();
+  }
+
+  handleClientRawMessage(connectionId: string, rawText: string): void {
+    const roomId = this.playerRooms.get(connectionId);
+    if (!roomId) return;
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      this.getRoom(roomId).handleClientRawMessage(connectionId, rawText);
+      return;
+    }
+
+    const parsed = ClientMessageSchema.safeParse(parsedJson);
+    if (parsed.success && parsed.data.type === 'switch_room') {
+      const spawn =
+        parsed.data.spawnX !== undefined && parsed.data.spawnY !== undefined
+          ? { x: parsed.data.spawnX, y: parsed.data.spawnY }
+          : undefined;
+      this.switchRoom(connectionId, parsed.data.roomId, spawn);
+      return;
+    }
+
+    this.getRoom(roomId).handleClientRawMessage(connectionId, rawText);
+  }
+
+  stopAll(): void {
+    for (const room of this.rooms.values()) {
+      room.stopNpcLoop();
+    }
+  }
+
+  private broadcastRoomsUpdate(): void {
+    const summaries = this.getRoomSummaries();
+    for (const room of this.rooms.values()) {
+      room.broadcastRoomsUpdate(summaries);
     }
   }
 }

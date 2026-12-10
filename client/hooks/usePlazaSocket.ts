@@ -7,14 +7,18 @@ import type {
   Direction,
   EmoteId,
   PlayerState,
+  RoomSummary,
   ServerMessage,
 } from '@shared/protocol';
+import type { RoomId } from '@shared/world';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
 export interface PlazaSocketState {
   status: ConnectionStatus;
+  roomId: RoomId;
   roomName: string;
+  rooms: RoomSummary[];
   selfId: string | null;
   players: PlayerState[];
   chatMessages: ChatMessage[];
@@ -24,11 +28,14 @@ export interface PlazaSocketState {
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
   sendProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
+  switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
 }
 
 export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
+  const [roomId, setRoomId] = useState<RoomId>('sunbeam-plaza');
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -79,10 +86,15 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
 
         switch (msg.type) {
           case 'welcome':
+            setRoomId(msg.roomId);
             setRoomName(msg.roomName);
+            setRooms(msg.rooms);
             setSelfId(msg.selfId);
             setPlayers(msg.players);
             setChatMessages(msg.chatHistory);
+            break;
+          case 'rooms_update':
+            setRooms(msg.rooms);
             break;
           case 'player_join':
             setPlayers((prev) => {
@@ -229,9 +241,23 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     [sendRaw]
   );
 
+  const switchRoom = useCallback(
+    (targetRoomId: RoomId, spawn?: { x: number; y: number }) => {
+      sendRaw({
+        type: 'switch_room',
+        roomId: targetRoomId,
+        spawnX: spawn?.x,
+        spawnY: spawn?.y,
+      });
+    },
+    [sendRaw]
+  );
+
   return {
     status,
+    roomId,
     roomName,
+    rooms,
     selfId,
     players,
     chatMessages,
@@ -241,5 +267,6 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     sendEmote,
     sendAvatar,
     sendProfile,
+    switchRoom,
   };
 }

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AvatarId, NameColorId } from '@shared/avatars';
-import { EMOTES, type AuthUser, type ChatMessage, type EmoteId } from '@shared/protocol';
-import { ChevronDown, MessageCircle, Send, Users } from 'lucide-react';
+import { EMOTES, type AuthUser, type ChatMessage, type EmoteId, type RoomSummary } from '@shared/protocol';
+import type { RoomId } from '@shared/world';
+import { ChevronDown, Compass, MessageCircle, Send, Users } from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
 import { AvatarPortrait } from './AvatarPortrait';
 import { AvatarPickerPopover } from './AvatarPickerPopover';
 
 interface ChatHudProps {
   user: AuthUser;
+  roomId: RoomId;
   roomName: string;
+  rooms: RoomSummary[];
   onlineCount: number;
   status: ConnectionStatus;
   chatMessages: ChatMessage[];
@@ -18,12 +21,15 @@ interface ChatHudProps {
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
+  onSwitchRoom: (roomId: RoomId) => void;
   onLogout: () => void;
 }
 
 export function ChatHud({
   user,
+  roomId,
   roomName,
+  rooms,
   onlineCount,
   status,
   chatMessages,
@@ -33,13 +39,34 @@ export function ChatHud({
   onSendEmote,
   onSelectAvatar,
   onUpdateProfile,
+  onSwitchRoom,
   onLogout,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [roomsOpen, setRoomsOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
+  const roomMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!roomsOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (roomMenuRef.current && !roomMenuRef.current.contains(e.target as Node)) {
+        setRoomsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRoomsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [roomsOpen]);
 
   // Auto-scroll chat drawer when new messages arrive
   useEffect(() => {
@@ -88,25 +115,75 @@ export function ChatHud({
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-4">
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Room & Online Pill (Krug Trunk Test) */}
-        <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${
-              status === 'connected'
-                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                : 'animate-pulse bg-amber-400'
-            }`}
-          />
-          <span>{roomName}</span>
-          <span className="text-white/25">·</span>
-          <span className="inline-flex items-center gap-1 text-slate-300">
-            <Users className="h-3.5 w-3.5" />
-            {onlineCount}
-          </span>
-          {status === 'reconnecting' && (
-            <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] text-amber-200">
-              Reconnecting…
+        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu */}
+        <div ref={roomMenuRef} className="pointer-events-auto relative">
+          <button
+            type="button"
+            onClick={() => setRoomsOpen((prev) => !prev)}
+            title="Switch rooms"
+            className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                status === 'connected'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                  : 'animate-pulse bg-amber-400'
+              }`}
+            />
+            <span>{roomName}</span>
+            <span className="text-white/25">·</span>
+            <span className="inline-flex items-center gap-1 text-slate-300">
+              <Users className="h-3.5 w-3.5" />
+              {onlineCount}
             </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-slate-400 transition ${
+                roomsOpen ? 'rotate-180' : ''
+              }`}
+            />
+            {status === 'reconnecting' && (
+              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] text-amber-200">
+                Reconnecting…
+              </span>
+            )}
+          </button>
+
+          {roomsOpen && rooms.length > 0 && (
+            <div className="mt-2 w-64 rounded-2xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
+              <div className="mb-1.5 flex items-center gap-1.5 px-2 pt-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <Compass className="h-3.5 w-3.5 text-emerald-400" />
+                Jump to Room
+              </div>
+              <div className="space-y-1">
+                {rooms.map((r) => {
+                  const isCurrent = r.id === roomId;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setRoomsOpen(false);
+                        if (!isCurrent) onSwitchRoom(r.id);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${
+                        isCurrent
+                          ? 'bg-emerald-400/15 text-white ring-1 ring-emerald-400/40'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <div>
+                        <p className="text-xs font-bold">{r.name}</p>
+                        <p className="text-[11px] text-slate-400">{r.tagline}</p>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
+                        <Users className="h-3 w-3" />
+                        {r.onlineCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 

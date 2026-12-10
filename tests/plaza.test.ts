@@ -2,11 +2,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
-import { resolveCollisions, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH } from '../shared/world.js';
+import {
+  findTriggeredPortal,
+  resolveCollisions,
+  WORLD_HEIGHT,
+  WORLD_PADDING,
+  WORLD_WIDTH,
+} from '../shared/world.js';
 import { AVATAR_PRESETS, NAME_COLORS, isValidAvatarId, isValidNameColorId } from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
 import { ProfileStore } from '../server/db.js';
-import { PlazaRoom } from '../server/room.js';
+import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from '../server/config.js';
@@ -142,6 +148,50 @@ describe('PlazaRoom realtime logic', () => {
 
     room.removePlayer(idB);
     expect(inboxA.some((m) => m.type === 'player_leave' && m.id === idB)).toBe(true);
+  });
+
+  it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
+    const northPortal = findTriggeredPortal('sunbeam-plaza', 600, 52);
+    expect(northPortal?.targetRoomId).toBe('rooftop-lounge');
+
+    const eastPortal = findTriggeredPortal('sunbeam-plaza', 1148, 400);
+    expect(eastPortal?.targetRoomId).toBe('cozy-library');
+
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const idA = manager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    manager.addPlayer(
+      { ...TEST_USER, id: 'guest-stay', username: 'StayInPlaza', provider: 'guest' },
+      (m) => inboxB.push(m)
+    );
+
+    // Switch player A to Rooftop Lounge via WS message
+    manager.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'switch_room', roomId: 'rooftop-lounge', spawnX: 600, spawnY: 685 })
+    );
+
+    // Player B in Sunbeam Plaza sees A leave & receives updated room counts
+    expect(inboxB.some((m) => m.type === 'player_leave' && m.id === idA)).toBe(true);
+    expect(
+      inboxB.some(
+        (m) =>
+          m.type === 'rooms_update' &&
+          m.rooms.find((r) => r.id === 'rooftop-lounge')?.onlineCount === 3
+      )
+    ).toBe(true);
+
+    // Player A receives a fresh welcome in Rooftop Lounge with Lyra & Orion NPCs
+    const rooftopWelcome = [...inboxA]
+      .reverse()
+      .find((m) => m.type === 'welcome' && m.roomId === 'rooftop-lounge');
+    expect(rooftopWelcome).toBeDefined();
+    if (rooftopWelcome?.type === 'welcome') {
+      expect(rooftopWelcome.roomName).toBe('Rooftop Lounge');
+      expect(rooftopWelcome.players.some((p) => p.username === 'Lyra')).toBe(true);
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AVATAR_IDS, NAME_COLOR_IDS, type AvatarId, type NameColorId } from './avatars.js';
+import { ROOM_IDS, type RoomId } from './world.js';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
@@ -50,6 +51,13 @@ export interface PlayerState {
   } | null;
 }
 
+export interface RoomSummary {
+  id: RoomId;
+  name: string;
+  tagline: string;
+  onlineCount: number;
+}
+
 export interface ChatMessage {
   id: string;
   playerId: string;
@@ -84,6 +92,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     statusText: z.string().trim().max(40).optional(),
     nameColor: z.enum(NAME_COLOR_IDS).optional(),
   }),
+  z.object({
+    type: z.literal('switch_room'),
+    roomId: z.enum(ROOM_IDS),
+    spawnX: z.number().finite().optional(),
+    spawnY: z.number().finite().optional(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -91,10 +105,16 @@ export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ServerMessage =
   | {
       type: 'welcome';
+      roomId: RoomId;
       roomName: string;
       selfId: string;
       players: PlayerState[];
       chatHistory: ChatMessage[];
+      rooms: RoomSummary[];
+    }
+  | {
+      type: 'rooms_update';
+      rooms: RoomSummary[];
     }
   | {
       type: 'player_join';
