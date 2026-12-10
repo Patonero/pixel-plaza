@@ -177,10 +177,19 @@ export function MuseumModal({
                     >
                       {species.rarity}
                     </span>
-                    {disc && disc.caughtCount > 0 && (
-                      <span className="text-[10px] font-bold tabular-nums text-slate-300">
-                        ×{disc.caughtCount}
-                      </span>
+                    {disc && (disc.caughtCount > 0 || (disc.bestSizeCm ?? 0) > 0) && (
+                      <div className="flex shrink-0 items-center gap-1 text-[10px] font-bold tabular-nums">
+                        {disc.bestSizeCm && disc.bestSizeCm > 0 ? (
+                          <span className="text-sky-200/90">
+                            {disc.bestSizeCm} cm
+                          </span>
+                        ) : null}
+                        {disc.caughtCount > 0 && (
+                          <span className="text-slate-300">
+                            ×{disc.caughtCount}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 

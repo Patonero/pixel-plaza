@@ -1,3 +1,4 @@
+import type { FishingRodId } from '@shared/codex';
 import type { FishingVisualState, MarketStallState } from '@shared/protocol';
 import {
   WORLD_HEIGHT,
@@ -13,6 +14,50 @@ const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
 const SAKURA_PLANTER_COLORS = ['#f9a8d4', '#fbcfe8', '#f472b6', '#fda4af', '#fbcfe8'] as const;
 const MEADOW_PLANTER_COLORS = ['#fef08a', '#c084fc', '#7dd3fc', '#fb7185', '#fde047'] as const;
 const HARBOR_FISHING_SPOTS_X = [245, 560] as const;
+
+interface RodVisualStyle {
+  readonly grip: string;
+  readonly shaft: string;
+  readonly reel: string | null;
+  readonly trim: string | null;
+  readonly line: string;
+  readonly tipGlow: 'none' | 'starlight' | 'sunbeam';
+}
+
+const ROD_VISUAL_STYLES: Record<FishingRodId, RodVisualStyle> = {
+  'bamboo-rod': {
+    grip: '#78350f',
+    shaft: '#b45309',
+    reel: null,
+    trim: null,
+    line: 'rgba(248, 250, 252, 0.88)',
+    tipGlow: 'none',
+  },
+  'cedar-rod': {
+    grip: '#451a03',
+    shaft: '#7c2d12',
+    reel: '#f59e0b',
+    trim: null,
+    line: 'rgba(254, 243, 199, 0.9)',
+    tipGlow: 'none',
+  },
+  'starlight-rod': {
+    grip: '#0c4a6e',
+    shaft: '#0284c7',
+    reel: '#e0f2fe',
+    trim: null,
+    line: '#bae6fd',
+    tipGlow: 'starlight',
+  },
+  'sunbeam-rod': {
+    grip: '#92400e',
+    shaft: '#f59e0b',
+    reel: '#fef08a',
+    trim: '#fef08a',
+    line: '#fef08a',
+    tipGlow: 'sunbeam',
+  },
+};
 
 const SEASONAL_PARTICLES = Array.from({ length: 24 }, (_, i) => ({
   x: (i * 113) % WORLD_WIDTH,
@@ -1662,21 +1707,47 @@ export function drawFishingLineAndBobber(
     }
   }
 
-  // Delicate brown fishing rod grip & slender shaft
+  const rodStyle =
+    ROD_VISUAL_STYLES[fishing.rodId ?? 'bamboo-rod'] ?? ROD_VISUAL_STYLES['bamboo-rod'];
+  const rodDx = tipX - handX;
+  const rodDy = tipY - handY;
+
+  // Styled fishing rod grip, optional trim/reel accent, and slender shaft
   ctx.lineCap = 'round';
-  ctx.strokeStyle = '#5c2e16';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = rodStyle.grip;
+  ctx.lineWidth = 3.3;
   ctx.beginPath();
   ctx.moveTo(handX, handY);
-  ctx.lineTo(handX + (tipX - handX) * 0.32, handY + (tipY - handY) * 0.32);
+  ctx.lineTo(handX + rodDx * 0.32, handY + rodDy * 0.32);
   ctx.stroke();
 
-  ctx.strokeStyle = '#a16207';
-  ctx.lineWidth = 1.9;
+  ctx.strokeStyle = rodStyle.shaft;
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.moveTo(handX + (tipX - handX) * 0.28, handY + (tipY - handY) * 0.28);
+  ctx.moveTo(handX + rodDx * 0.28, handY + rodDy * 0.28);
   ctx.lineTo(tipX, tipY);
   ctx.stroke();
+
+  if (rodStyle.trim) {
+    ctx.strokeStyle = rodStyle.trim;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(handX + rodDx * 0.29, handY + rodDy * 0.29);
+    ctx.lineTo(handX + rodDx * 0.37, handY + rodDy * 0.37);
+    ctx.stroke();
+  }
+
+  if (rodStyle.reel) {
+    const reelX = handX + rodDx * 0.27;
+    const reelY = handY + rodDy * 0.27 + 2.2;
+    ctx.fillStyle = rodStyle.reel;
+    ctx.beginPath();
+    ctx.arc(reelX, reelY, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
 
   // Gentle parabolic fishing line from rod tip to bobber
   const midX = (tipX + bx) * 0.5;
@@ -1684,12 +1755,44 @@ export function drawFishingLineAndBobber(
     ? 3.5 + Math.sin(time * 0.045) * 1.8
     : Math.min(20, 7 + dist * 0.14);
   const midY = (tipY + by) * 0.5 + sag;
-  ctx.strokeStyle = 'rgba(241, 245, 249, 0.86)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = rodStyle.line;
+  ctx.lineWidth = rodStyle.tipGlow === 'none' ? 1.2 : 1.35;
   ctx.beginPath();
   ctx.moveTo(tipX, tipY);
   ctx.quadraticCurveTo(midX, midY, bx, by - 4);
   ctx.stroke();
+
+  // Upgraded rod-tip gleam (starlight cyan sparkle / sunbeam pulsing golden star)
+  if (rodStyle.tipGlow === 'starlight') {
+    const pulse = 0.6 + 0.4 * Math.sin(time * 0.007);
+    ctx.globalAlpha = 0.32 * pulse;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.78 + 0.22 * pulse;
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  } else if (rodStyle.tipGlow === 'sunbeam') {
+    const pulse = 0.65 + 0.35 * Math.sin(time * 0.008);
+    ctx.globalAlpha = 0.34 * pulse;
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(time * 0.0018);
+    ctx.globalAlpha = 0.8 + 0.2 * pulse;
+    ctx.fillStyle = '#fef08a';
+    drawFourPointStarPath(ctx, 4.6 + pulse * 1.6);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
 
   // Classic red-and-white floating bobber
   ctx.fillStyle = '#ffffff';

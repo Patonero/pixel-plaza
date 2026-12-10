@@ -14,7 +14,7 @@ export const TRADE_MAX_ITEMS = 6;
 export const TRADE_MAX_SUNBEAMS = 9999;
 export const TRADE_RANGE = 220;
 
-export type ItemCategory = 'consumable' | 'toy' | 'keepsake';
+export type ItemCategory = 'consumable' | 'toy' | 'keepsake' | 'gear';
 export type HeldVisualId = 'cocoa' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
 export type TreatKind = 'cocoa' | 'blossom';
 
@@ -26,6 +26,7 @@ export interface ItemDef {
   description: string;
   tradable: boolean;
   bindOnPickup?: boolean;
+  uniqueOwned?: boolean;
   shopPrice?: number;
   heldVisual?: HeldVisualId;
   useEmote?: 'wave' | 'heart' | 'laugh' | 'sparkle' | 'party';
@@ -153,6 +154,40 @@ export const POCKET_ITEMS = [
     tradable: false,
     bindOnPickup: true,
     heldVisual: 'sparkler',
+  },
+  // Fishing Rod Gear Upgrades (non-tradable personal proficiency gear!)
+  {
+    id: 'cedar-rod',
+    name: 'Cedar Rod',
+    emoji: '🎣',
+    category: 'gear',
+    description: 'Wider bar · +18% reel',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 45,
+  },
+  {
+    id: 'starlight-rod',
+    name: 'Starlight Rod',
+    emoji: '✨',
+    category: 'gear',
+    description: 'Steady line · +14% luck',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 95,
+  },
+  {
+    id: 'sunbeam-rod',
+    name: 'Sunbeam Rod',
+    emoji: '☀️',
+    category: 'gear',
+    description: 'Master rod · +25% ☀',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 165,
   },
   // Collectible Fish & Forage specimens (tradable in Stalls/P2P + donatable to Cozy Library Museum!)
   {

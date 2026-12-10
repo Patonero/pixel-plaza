@@ -192,6 +192,12 @@ class SoundEngine {
     this.tone(ctx, 1318.51, now + 0.075, 0.16, 0.05, 'sine'); // E6
   }
 
+  playReelTick(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    this.tone(ctx, 820, ctx.currentTime, 0.032, 0.018, 'triangle');
+  }
+
   playCatchFanfare(): void {
     const ctx = this.readyContext();
     if (!ctx) return;

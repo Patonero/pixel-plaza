@@ -127,7 +127,8 @@ export function PocketPopover({
               }
 
               const item = getPocketItemDef(slot.itemId);
-              const equipped = economy.equippedItemId === slot.itemId;
+              const isGear = item.category === 'gear';
+              const equipped = !isGear && economy.equippedItemId === slot.itemId;
 
               return (
                 <button
@@ -142,7 +143,7 @@ export function PocketPopover({
                   onBlur={() =>
                     setHoveredId((cur) => (cur === slot.itemId ? null : cur))
                   }
-                  aria-label={`${item.name}${equipped ? ' (Held)' : ''}`}
+                  aria-label={`${item.name}${isGear ? ' (Gear)' : equipped ? ' (Held)' : ''}`}
                   aria-pressed={equipped}
                   className={`relative flex h-14 cursor-pointer items-center justify-center rounded-xl border transition active:scale-95 ${
                     equipped
@@ -173,13 +174,19 @@ export function PocketPopover({
                 <p className="truncate text-[11px] font-semibold text-white">
                   {hoveredItem.name}
                 </p>
-                <span className="shrink-0 text-[10px] font-semibold text-amber-200/90">
-                  {hoveredItem.category === 'consumable'
-                    ? 'Use'
-                    : economy.equippedItemId === hoveredItem.id
-                      ? 'Unequip'
-                      : 'Hold'}
-                </span>
+                {hoveredItem.category === 'gear' ? (
+                  <span className="shrink-0 rounded-md border border-sky-300/25 bg-sky-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                    Gear
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[10px] font-semibold text-amber-200/90">
+                    {hoveredItem.category === 'consumable'
+                      ? 'Use'
+                      : economy.equippedItemId === hoveredItem.id
+                        ? 'Unequip'
+                        : 'Hold'}
+                  </span>
+                )}
               </div>
               <p className="truncate text-[10px] text-slate-400">
                 {hoveredItem.description}
@@ -190,6 +197,10 @@ export function PocketPopover({
       ) : (
         <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
           {SHOP_ITEMS.map((item) => {
+            const ownedUnique =
+              'uniqueOwned' in item &&
+              Boolean(item.uniqueOwned) &&
+              economy.pocket.some((s) => s.itemId === item.id);
             const canAfford = economy.sunbeams >= item.shopPrice;
             return (
               <div
@@ -205,18 +216,28 @@ export function PocketPopover({
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={!canAfford}
-                  onClick={() => onBuyItem(item.id)}
-                  className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold tabular-nums transition ${
-                    canAfford
-                      ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-95'
-                      : 'cursor-not-allowed bg-white/8 text-slate-500'
-                  }`}
-                >
-                  ☀ {item.shopPrice}
-                </button>
+                {ownedUnique ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="shrink-0 cursor-default rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
+                  >
+                    Owned ✓
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!canAfford}
+                    onClick={() => onBuyItem(item.id)}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold tabular-nums transition ${
+                      canAfford
+                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-95'
+                        : 'cursor-not-allowed bg-white/8 text-slate-500'
+                    }`}
+                  >
+                    ☀ {item.shopPrice}
+                  </button>
+                )}
               </div>
             );
           })}

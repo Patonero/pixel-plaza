@@ -433,10 +433,15 @@ export function App() {
           bobberY: bobber.y,
           attempt: {
             attemptId: data.attemptId,
-            hitsNeeded: data.hitsNeeded,
-            zoneWidth: data.zoneWidth,
-            barSpeed: data.barSpeed,
+            rodId: data.rodId,
+            rodName: data.rodName,
             hasLuckBoost: data.hasLuckBoost,
+            sizeTier: data.sizeTier,
+            catcherWidth: data.catcherWidth,
+            fishSpeed: data.fishSpeed,
+            fishPauseMs: data.fishPauseMs,
+            fillRate: data.fillRate,
+            drainRate: data.drainRate,
           },
         });
         sendFishingState({
@@ -444,6 +449,7 @@ export function App() {
           bobberX: bobber.x,
           bobberY: bobber.y,
           biting: false,
+          rodId: data.rodId,
         });
       } catch {
         showToast('Action failed.');
@@ -464,7 +470,11 @@ export function App() {
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
           species?: SpeciesDef;
+          sizeCm?: number;
+          sizeTier?: FishingCatchResult['sizeTier'];
+          rodName?: string;
           isNewDiscovery?: boolean;
+          isNewRecord?: boolean;
           granted?: number;
           economy?: PlayerEconomyState;
           codex?: CodexOverviewState;
@@ -478,7 +488,11 @@ export function App() {
         if (data.codex) setCodex(data.codex);
         return {
           species: data.species,
+          sizeCm: data.sizeCm ?? 0,
+          sizeTier: data.sizeTier ?? 'normal',
+          rodName: data.rodName ?? 'Bamboo Rod',
           isNewDiscovery: Boolean(data.isNewDiscovery),
+          isNewRecord: Boolean(data.isNewRecord),
           granted: data.granted ?? 0,
         };
       } catch {
@@ -980,6 +994,7 @@ export function App() {
               bobberX: activeFishing.bobberX,
               bobberY: activeFishing.bobberY,
               biting,
+              rodId: activeFishing.attempt.rodId,
             })
           }
           onComplete={handleCompleteFishing}

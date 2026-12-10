@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SpeciesDef, SpeciesRarity } from '@shared/codex';
+import type {
+  FishingStruggleParams,
+  FishSizeTier,
+  SpeciesDef,
+  SpeciesRarity,
+} from '@shared/codex';
 import { Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../audio/chimes';
 
-export interface FishingAttemptInfo {
-  attemptId: string;
-  hitsNeeded: number;
-  zoneWidth: number;
-  barSpeed: number;
-  hasLuckBoost: boolean;
-}
+export type FishingAttemptInfo = FishingStruggleParams;
 
 export interface FishingCatchResult {
   species: SpeciesDef;
+  sizeCm: number;
+  sizeTier: FishSizeTier;
+  rodName: string;
   isNewDiscovery: boolean;
+  isNewRecord: boolean;
   granted: number;
 }
 
@@ -27,12 +30,25 @@ export interface FishingOverlayProps {
 }
 
 type FishingPhase = 'waiting' | 'bite' | 'reeling' | 'result' | 'escaped';
+type EscapeReason = 'got-away' | 'snapped';
 
-const WAIT_MIN_MS = 1100;
-const WAIT_RANGE_MS = 700;
-const BITE_WINDOW_MS = 2400;
-const MAX_MISSES = 3;
-const HIT_TOLERANCE = 0.025;
+const WAIT_MIN_MS = 1200;
+const WAIT_RANGE_MS = 800;
+const BITE_WINDOW_MS = 2600;
+
+const INITIAL_CATCHER_LEFT = 0.36;
+const INITIAL_FISH_POS = 0.42;
+const INITIAL_PROGRESS = 0.28;
+const OVERLAP_MARGIN = 0.025;
+const REEL_ACCEL = 1.65;
+const DRIFT_ACCEL = -1.45;
+const VEL_DAMPING = 3.4;
+const EDGE_BOUNCE = 0.25;
+const TENSION_THRESHOLD = 0.22;
+const PERFECT_FLOOR = 0.2;
+const REEL_TICK_MS = 420;
+const FISH_MIN_POS = 0.06;
+const FISH_MAX_POS = 0.94;
 
 const RARITY_STYLES: Record<
   SpeciesRarity,
@@ -60,21 +76,32 @@ const RARITY_STYLES: Record<
   },
 };
 
-function pickZoneCenter(zoneWidth: number, prevCenter?: number): number {
-  const half = Math.min(0.42, Math.max(0.05, zoneWidth / 2));
-  const min = Math.min(0.5, half + 0.08);
-  const max = Math.max(0.5, 1 - half - 0.08);
-  if (max <= min) return 0.5;
+const CATCHER_OVERLAP_CLASS =
+  'pointer-events-none absolute inset-y-1 rounded-xl border border-emerald-200/85 bg-gradient-to-b from-emerald-400/55 via-teal-400/45 to-emerald-500/55 shadow-[0_0_16px_rgba(52,211,153,0.55)] transition-colors duration-100';
+const CATCHER_OUTSIDE_CLASS =
+  'pointer-events-none absolute inset-y-1 rounded-xl border border-amber-300/70 bg-gradient-to-b from-amber-400/35 via-rose-400/30 to-amber-500/35 shadow-[0_0_12px_rgba(251,146,60,0.35)] transition-colors duration-100';
 
-  let next = min + Math.random() * (max - min);
-  if (prevCenter !== undefined && max - min > 0.14) {
-    for (let i = 0; i < 6; i += 1) {
-      if (Math.abs(next - prevCenter) >= 0.14) break;
-      next = min + Math.random() * (max - min);
-    }
-  }
-  return next;
-}
+const FISH_BUBBLE_OVERLAP_CLASS =
+  'flex h-7 w-7 items-center justify-center rounded-full border border-emerald-200/80 bg-emerald-400/25 shadow-[0_0_14px_rgba(52,211,153,0.75)] transition-colors duration-100';
+const FISH_BUBBLE_OUTSIDE_CLASS =
+  'flex h-7 w-7 items-center justify-center rounded-full border border-amber-300/75 bg-amber-400/20 shadow-[0_0_14px_rgba(251,191,36,0.55)] transition-colors duration-100';
+
+const TRACK_CALM_CLASS =
+  'relative h-10 overflow-hidden rounded-2xl border border-sky-300/20 bg-slate-950/85 transition-colors duration-150';
+const TRACK_TENSE_CLASS =
+  'relative h-10 overflow-hidden rounded-2xl border border-rose-400/85 bg-slate-950/85 shadow-[0_0_18px_rgba(244,63,94,0.35)] transition-colors duration-150';
+
+const PROGRESS_OVERLAP_CLASS =
+  'h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300 shadow-[0_0_10px_rgba(52,211,153,0.65)] transition-colors duration-150';
+const PROGRESS_DRIFT_CLASS =
+  'h-full rounded-full bg-gradient-to-r from-amber-400 to-sky-300 transition-colors duration-150';
+const PROGRESS_TENSE_CLASS =
+  'h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 shadow-[0_0_10px_rgba(244,63,94,0.65)] transition-colors duration-150';
+
+const REEL_BTN_IDLE_CLASS =
+  'flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-300 px-4 py-2.5 text-sm font-black text-slate-950 shadow-lg shadow-emerald-950/50 transition hover:brightness-105 disabled:cursor-default disabled:opacity-65';
+const REEL_BTN_HELD_CLASS =
+  'flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 px-4 py-2.5 text-sm font-black text-slate-950 shadow-[0_0_22px_rgba(52,211,153,0.55)] scale-[0.985] transition disabled:cursor-default disabled:opacity-65';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -83,6 +110,10 @@ function isEditableTarget(target: EventTarget | null): boolean {
     target.tagName === 'TEXTAREA' ||
     target.isContentEditable
   );
+}
+
+function playReelTickSafe(): void {
+  soundEngine.playReelTick();
 }
 
 export function FishingOverlay({
@@ -94,22 +125,27 @@ export function FishingOverlay({
   onClose,
 }: FishingOverlayProps) {
   const [phase, setPhase] = useState<FishingPhase>('waiting');
-  const [hits, setHits] = useState(0);
-  const [misses, setMisses] = useState(0);
-  const [zoneCenter, setZoneCenter] = useState(() => pickZoneCenter(attempt.zoneWidth));
   const [completing, setCompleting] = useState(false);
   const [result, setResult] = useState<FishingCatchResult | null>(null);
-  const [flash, setFlash] = useState<'hit' | 'miss' | null>(null);
+  const [escapeReason, setEscapeReason] = useState<EscapeReason>('got-away');
 
-  const posRef = useRef(0);
-  const hitsRef = useRef(0);
-  const missesRef = useRef(0);
-  const zoneCenterRef = useRef(zoneCenter);
-  const completingRef = useRef(false);
+  const phaseRef = useRef<FishingPhase>(phase);
+  phaseRef.current = phase;
+
   const activeAttemptIdRef = useRef(attempt.attemptId);
-  const flashTimerRef = useRef<number | null>(null);
-  const cursorElRef = useRef<HTMLDivElement | null>(null);
+  const completingRef = useRef(false);
+  const pointerHeldRef = useRef(false);
+  const keyHeldRef = useRef(false);
+
   const biteBarElRef = useRef<HTMLDivElement | null>(null);
+  const trackElRef = useRef<HTMLDivElement | null>(null);
+  const tensionWashElRef = useRef<HTMLDivElement | null>(null);
+  const catcherElRef = useRef<HTMLDivElement | null>(null);
+  const fishElRef = useRef<HTMLDivElement | null>(null);
+  const fishBubbleElRef = useRef<HTMLDivElement | null>(null);
+  const fishIconElRef = useRef<HTMLSpanElement | null>(null);
+  const progressElRef = useRef<HTMLDivElement | null>(null);
+  const reelBtnElRef = useRef<HTMLButtonElement | null>(null);
 
   const onBiteRef = useRef(onBiteStateChange);
   onBiteRef.current = onBiteStateChange;
@@ -118,34 +154,17 @@ export function FishingOverlay({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const triggerFlash = useCallback((kind: 'hit' | 'miss') => {
-    setFlash(kind);
-    if (flashTimerRef.current !== null) {
-      window.clearTimeout(flashTimerRef.current);
-    }
-    flashTimerRef.current = window.setTimeout(() => {
-      setFlash(null);
-      flashTimerRef.current = null;
-    }, kind === 'miss' ? 260 : 200);
-  }, []);
-
-  // Reset attempt state and start bobber wait whenever a new attempt arrives
+  // Reset attempt state and start calm bobber wait whenever a new attempt arrives
   useEffect(() => {
     activeAttemptIdRef.current = attempt.attemptId;
-    const initialCenter = pickZoneCenter(attempt.zoneWidth);
-    posRef.current = 0;
-    hitsRef.current = 0;
-    missesRef.current = 0;
-    zoneCenterRef.current = initialCenter;
     completingRef.current = false;
+    pointerHeldRef.current = false;
+    keyHeldRef.current = false;
 
     setPhase('waiting');
-    setHits(0);
-    setMisses(0);
-    setZoneCenter(initialCenter);
     setCompleting(false);
     setResult(null);
-    setFlash(null);
+    setEscapeReason('got-away');
 
     soundEngine.playCastSplash();
 
@@ -158,26 +177,20 @@ export function FishingOverlay({
 
     return () => {
       window.clearTimeout(waitTimer);
-      if (flashTimerRef.current !== null) {
-        window.clearTimeout(flashTimerRef.current);
-        flashTimerRef.current = null;
-      }
     };
-  }, [attempt.attemptId, attempt.zoneWidth]);
+  }, [attempt.attemptId]);
 
-  // Sync bobber biting animation on canvas ONLY when biting state flips during active phases
+  // Sync bobber biting state cleanly on transitions into/out of 'bite'
   const prevBitingRef = useRef(false);
   useEffect(() => {
     const biting = phase === 'bite';
     if (biting !== prevBitingRef.current) {
       prevBitingRef.current = biting;
-      if (phase === 'bite' || phase === 'reeling') {
-        onBiteRef.current(biting);
-      }
+      onBiteRef.current(biting);
     }
   }, [phase]);
 
-  // Bite window countdown (2.4s generous hook window)
+  // Bite window countdown (2.6s generous hook window)
   useEffect(() => {
     if (phase !== 'bite') return;
     soundEngine.playBiteChime();
@@ -197,6 +210,7 @@ export function FishingOverlay({
     rafId = window.requestAnimationFrame(tick);
 
     const expireTimer = window.setTimeout(() => {
+      setEscapeReason('got-away');
       setPhase((curr) => (curr === 'bite' ? 'escaped' : curr));
     }, BITE_WINDOW_MS);
 
@@ -206,92 +220,263 @@ export function FishingOverlay({
     };
   }, [phase]);
 
-  // Smooth 60fps triangle-wave cursor oscillation during reeling
+  const handleHook = useCallback(() => {
+    if (phaseRef.current !== 'bite') return;
+    pointerHeldRef.current = false;
+    keyHeldRef.current = false;
+    setPhase('reeling');
+  }, []);
+
+  // 60fps tactile tug-of-war struggle loop (direct DOM refs — zero 60fps React re-renders)
   useEffect(() => {
-    if (phase !== 'reeling' || completing) return;
+    if (phase !== 'reeling') return;
 
-    const startedAt = performance.now();
+    const attemptId = attempt.attemptId;
+    const catcherWidth = Math.min(0.56, Math.max(0.18, attempt.catcherWidth));
+    const maxCatcherLeft = Math.max(0, 1 - catcherWidth);
+
+    let catcherLeft = Math.min(maxCatcherLeft, Math.max(0, INITIAL_CATCHER_LEFT));
+    let catcherVel = 0;
+
+    let fishPos = INITIAL_FISH_POS;
+    let fishTarget = INITIAL_FISH_POS;
+    let fishPauseLeft = 0.35;
+    let fishSurgeMult = 1;
+    let fishFacing = 1;
+    let lastSwimDir = Math.random() < 0.5 ? -1 : 1;
+
+    let progress = INITIAL_PROGRESS;
+    let hadEscape = false;
+    let lastTickAt = 0;
+
+    let prevOverlapping: boolean | null = null;
+    let prevTense: boolean | null = null;
+    let prevHolding: boolean | null = null;
+    let prevFacing: number | null = null;
+
+    let lastNow = performance.now();
     let rafId = 0;
+    let stopped = false;
 
-    const tick = (now: number) => {
-      const elapsedSec = (now - startedAt) / 1000;
-      const cycle = (elapsedSec * attempt.barSpeed) % 1;
-      const pos = cycle < 0.5 ? cycle * 2 : (1 - cycle) * 2;
-      posRef.current = pos;
-      if (cursorElRef.current) {
-        cursorElRef.current.style.left = `${pos * 100}%`;
+    const finishCatch = async () => {
+      if (completingRef.current) return;
+      completingRef.current = true;
+      pointerHeldRef.current = false;
+      keyHeldRef.current = false;
+      setCompleting(true);
+
+      try {
+        const catchResult = await onCompleteRef.current(attemptId, !hadEscape);
+        if (activeAttemptIdRef.current !== attemptId) return;
+        if (catchResult) {
+          soundEngine.playCatchFanfare();
+          setResult(catchResult);
+          setPhase('result');
+        } else {
+          setEscapeReason('got-away');
+          setPhase('escaped');
+        }
+      } catch {
+        if (activeAttemptIdRef.current !== attemptId) return;
+        setEscapeReason('got-away');
+        setPhase('escaped');
+      } finally {
+        if (activeAttemptIdRef.current === attemptId) {
+          completingRef.current = false;
+          setCompleting(false);
+        }
       }
-      rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [phase, completing, attempt.barSpeed]);
+    const tick = (now: number) => {
+      if (stopped) return;
+      const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
+      lastNow = now;
 
-  const handleHook = useCallback(() => {
-    if (phase !== 'bite') return;
-    const startCenter = pickZoneCenter(attempt.zoneWidth);
-    posRef.current = 0;
-    zoneCenterRef.current = startCenter;
-    setZoneCenter(startCenter);
-    setPhase('reeling');
-  }, [phase, attempt.zoneWidth]);
+      const holding = pointerHeldRef.current || keyHeldRef.current;
 
-  const handleReel = useCallback(async () => {
-    if (phase !== 'reeling' || completingRef.current) return;
+      // 1. Player catcher bar physics (smooth thrust + drift + damping + soft edge bounce)
+      const accel = holding ? REEL_ACCEL : DRIFT_ACCEL;
+      catcherVel += accel * dt;
+      catcherVel *= Math.exp(-VEL_DAMPING * dt);
+      catcherLeft += catcherVel * dt;
 
-    const pos = posRef.current;
-    const isHit = Math.abs(pos - zoneCenterRef.current) <= attempt.zoneWidth / 2 + HIT_TOLERANCE;
+      if (catcherLeft < 0) {
+        catcherLeft = 0;
+        catcherVel = Math.abs(catcherVel) * EDGE_BOUNCE;
+      } else if (catcherLeft > maxCatcherLeft) {
+        catcherLeft = maxCatcherLeft;
+        catcherVel = -Math.abs(catcherVel) * EDGE_BOUNCE;
+      }
 
-    if (isHit) {
-      const nextHits = hitsRef.current + 1;
-      hitsRef.current = nextHits;
-      setHits(nextHits);
-      triggerFlash('hit');
-      soundEngine.playEmoteChime();
-
-      if (nextHits >= attempt.hitsNeeded) {
-        completingRef.current = true;
-        setCompleting(true);
-        const attemptId = attempt.attemptId;
-        const perfect = missesRef.current === 0;
-        try {
-          const catchResult = await onCompleteRef.current(attemptId, perfect);
-          if (activeAttemptIdRef.current !== attemptId) return;
-          if (catchResult) {
-            soundEngine.playCatchFanfare();
-            setResult(catchResult);
-            setPhase('result');
-          } else {
-            setPhase('escaped');
+      // 2. Living fish tug-of-war AI (back-and-forth darts + organic easing + calm pauses)
+      if (fishPauseLeft > 0) {
+        fishPauseLeft -= dt;
+        if (fishPauseLeft <= 0) {
+          let dir = -lastSwimDir;
+          if (fishPos < 0.22) {
+            dir = 1;
+          } else if (fishPos > 0.78) {
+            dir = -1;
+          } else if (Math.random() < 0.22) {
+            dir = lastSwimDir;
           }
-        } catch {
-          if (activeAttemptIdRef.current !== attemptId) return;
-          setPhase('escaped');
-        } finally {
-          if (activeAttemptIdRef.current === attemptId) {
-            completingRef.current = false;
-            setCompleting(false);
+          lastSwimDir = dir;
+
+          const maxStep = dir > 0 ? FISH_MAX_POS - fishPos : fishPos - FISH_MIN_POS;
+          const minStep = Math.min(maxStep, 0.16);
+          const span = Math.max(0, Math.min(maxStep, 0.52) - minStep);
+          const step = minStep + Math.random() * span;
+          fishTarget = Math.min(FISH_MAX_POS, Math.max(FISH_MIN_POS, fishPos + dir * step));
+
+          const isLively =
+            attempt.fishSpeed >= 0.28 ||
+            attempt.sizeTier === 'big' ||
+            attempt.sizeTier === 'trophy';
+          fishSurgeMult = isLively && Math.random() < 0.3 ? 1.18 + Math.random() * 0.12 : 1;
+
+          if (Math.abs(fishTarget - fishPos) > 0.005) {
+            fishFacing = fishTarget > fishPos ? 1 : -1;
           }
         }
       } else {
-        const nextCenter = pickZoneCenter(attempt.zoneWidth, zoneCenterRef.current);
-        zoneCenterRef.current = nextCenter;
-        setZoneCenter(nextCenter);
+        const diff = fishTarget - fishPos;
+        const dist = Math.abs(diff);
+        if (dist <= 0.008) {
+          fishPos = fishTarget;
+          fishPauseLeft = (attempt.fishPauseMs / 1000) * (0.65 + Math.random() * 0.7);
+        } else {
+          const ease = dist < 0.05 ? 0.35 + 0.65 * (dist / 0.05) : 1;
+          const move = Math.min(dist, attempt.fishSpeed * fishSurgeMult * ease * dt);
+          fishPos += Math.sign(diff) * move;
+        }
       }
-      return;
-    }
 
-    const nextMisses = missesRef.current + 1;
-    missesRef.current = nextMisses;
-    setMisses(nextMisses);
-    triggerFlash('miss');
-    if (nextMisses >= MAX_MISSES) {
-      setPhase('escaped');
-    }
-  }, [phase, attempt.attemptId, attempt.hitsNeeded, attempt.zoneWidth, triggerFlash]);
+      // 3. Overlap check & progress gauge
+      const overlapping =
+        fishPos >= catcherLeft - OVERLAP_MARGIN &&
+        fishPos <= catcherLeft + catcherWidth + OVERLAP_MARGIN;
 
-  // Keyboard shortcuts: Escape closes, Space (or E in bite) hooks/reels
+      if (overlapping) {
+        progress = Math.min(1, progress + attempt.fillRate * dt);
+        if (now - lastTickAt >= REEL_TICK_MS) {
+          lastTickAt = now;
+          playReelTickSafe();
+        }
+      } else {
+        progress = Math.max(0, progress - attempt.drainRate * dt);
+        if (progress < PERFECT_FLOOR) {
+          hadEscape = true;
+        }
+      }
+
+      const tense = progress < TENSION_THRESHOLD;
+
+      // 4. Direct DOM mutations (zero React state allocations)
+      if (catcherElRef.current) {
+        catcherElRef.current.style.left = `${catcherLeft * 100}%`;
+        if (overlapping !== prevOverlapping) {
+          catcherElRef.current.className = overlapping
+            ? CATCHER_OVERLAP_CLASS
+            : CATCHER_OUTSIDE_CLASS;
+          catcherElRef.current.dataset.overlapping = overlapping ? 'true' : 'false';
+        }
+      }
+
+      if (fishElRef.current) {
+        fishElRef.current.style.left = `${fishPos * 100}%`;
+      }
+      if (fishBubbleElRef.current && overlapping !== prevOverlapping) {
+        fishBubbleElRef.current.className = overlapping
+          ? FISH_BUBBLE_OVERLAP_CLASS
+          : FISH_BUBBLE_OUTSIDE_CLASS;
+      }
+      if (fishIconElRef.current && fishFacing !== prevFacing) {
+        fishIconElRef.current.style.transform =
+          fishFacing > 0 ? 'scaleX(-1)' : 'scaleX(1)';
+        prevFacing = fishFacing;
+      }
+
+      if (trackElRef.current && tense !== prevTense) {
+        trackElRef.current.className = tense ? TRACK_TENSE_CLASS : TRACK_CALM_CLASS;
+      }
+      if (tensionWashElRef.current && tense !== prevTense) {
+        tensionWashElRef.current.style.opacity = tense ? '1' : '0';
+      }
+
+      if (progressElRef.current) {
+        progressElRef.current.style.width = `${progress * 100}%`;
+        if (tense !== prevTense || overlapping !== prevOverlapping) {
+          progressElRef.current.className = tense
+            ? PROGRESS_TENSE_CLASS
+            : overlapping
+              ? PROGRESS_OVERLAP_CLASS
+              : PROGRESS_DRIFT_CLASS;
+        }
+      }
+
+      if (reelBtnElRef.current && holding !== prevHolding) {
+        reelBtnElRef.current.className = holding
+          ? REEL_BTN_HELD_CLASS
+          : REEL_BTN_IDLE_CLASS;
+        prevHolding = holding;
+      }
+
+      prevOverlapping = overlapping;
+      prevTense = tense;
+
+      // 5. Win / snap transitions
+      if (progress >= 1) {
+        stopped = true;
+        void finishCatch();
+        return;
+      }
+      if (progress <= 0) {
+        stopped = true;
+        pointerHeldRef.current = false;
+        keyHeldRef.current = false;
+        setEscapeReason('snapped');
+        setPhase('escaped');
+        return;
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const onWindowRelease = () => {
+      pointerHeldRef.current = false;
+    };
+    const onWindowBlur = () => {
+      pointerHeldRef.current = false;
+      keyHeldRef.current = false;
+    };
+
+    window.addEventListener('pointerup', onWindowRelease);
+    window.addEventListener('pointercancel', onWindowRelease);
+    window.addEventListener('blur', onWindowBlur);
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      stopped = true;
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerup', onWindowRelease);
+      window.removeEventListener('pointercancel', onWindowRelease);
+      window.removeEventListener('blur', onWindowBlur);
+      pointerHeldRef.current = false;
+      keyHeldRef.current = false;
+    };
+  }, [
+    phase,
+    attempt.attemptId,
+    attempt.catcherWidth,
+    attempt.fishSpeed,
+    attempt.fishPauseMs,
+    attempt.fillRate,
+    attempt.drainRate,
+    attempt.sizeTier,
+  ]);
+
+  // Keyboard controls: Escape closes, Space/E hooks in bite, hold Space reels in reeling
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -299,43 +484,69 @@ export function FishingOverlay({
         onCloseRef.current();
         return;
       }
-      if (e.repeat || isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target)) return;
 
       const isSpace = e.code === 'Space' || e.key === ' ';
       const isE = e.key === 'e' || e.key === 'E';
 
-      if (phase === 'bite' && (isSpace || isE)) {
+      if (phaseRef.current === 'bite' && !e.repeat && (isSpace || isE)) {
         e.preventDefault();
         handleHook();
-      } else if (phase === 'reeling' && isSpace) {
+      } else if (phaseRef.current === 'reeling' && isSpace) {
         e.preventDefault();
-        void handleReel();
+        if (!completingRef.current) {
+          keyHeldRef.current = true;
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const isSpace = e.code === 'Space' || e.key === ' ';
+      if (isSpace) {
+        keyHeldRef.current = false;
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, handleHook, handleReel]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [handleHook]);
 
-  const zoneLeftPct = Math.max(0, (zoneCenter - attempt.zoneWidth / 2) * 100);
-  const zoneWidthPct = Math.min(100, attempt.zoneWidth * 100);
+  const isPremiumRod =
+    attempt.rodId === 'starlight-rod' || attempt.rodId === 'sunbeam-rod';
+  const clampedCatcherWidth = Math.min(0.56, Math.max(0.18, attempt.catcherWidth));
+  const initialCatcherLeftPct =
+    Math.min(Math.max(0, 1 - clampedCatcherWidth), INITIAL_CATCHER_LEFT) * 100;
+  const catcherWidthPct = clampedCatcherWidth * 100;
   const rarityStyle = result ? RARITY_STYLES[result.species.rarity] : null;
 
   return (
     <div
       role="dialog"
       aria-label={spotLabel}
-      className="pointer-events-auto fixed left-1/2 top-16 z-30 w-[340px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-3xl border border-sky-300/30 bg-slate-900/94 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-xl"
+      className="pointer-events-auto fixed left-1/2 top-16 z-30 w-[370px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-3xl border border-sky-300/30 bg-slate-900/94 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-xl"
     >
       {/* Header */}
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="mb-3 flex items-center justify-between gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm font-extrabold text-white">
             🐟 {spotLabel}
           </span>
+          <span
+            className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+              isPremiumRod
+                ? 'border-amber-300/50 bg-amber-400/20 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.22)]'
+                : 'border-sky-300/25 bg-sky-400/10 text-sky-200'
+            }`}
+          >
+            🎣 {attempt.rodName}
+          </span>
           {attempt.hasLuckBoost && (
-            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300/45 bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-200">
-              <Sparkles className="h-3 w-3" />
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300/45 bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+              <Sparkles className="h-2.5 w-2.5" />
               +Luck
             </span>
           )}
@@ -354,7 +565,7 @@ export function FishingOverlay({
       {phase === 'waiting' && (
         <div className="space-y-2.5 py-1">
           <div className="relative h-2.5 overflow-hidden rounded-full border border-sky-300/20 bg-slate-950/80">
-            <div className="h-full w-full animate-pulse bg-gradient-to-r from-sky-500/20 via-cyan-400/75 to-sky-500/20" />
+            <div className="h-full w-full animate-pulse bg-gradient-to-r from-sky-500/20 via-cyan-300/75 to-sky-500/20" />
           </div>
           <div className="flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide text-sky-200/90">
             <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-cyan-300" />
@@ -391,80 +602,87 @@ export function FishingOverlay({
         </div>
       )}
 
-      {/* Phase 3: Reeling */}
+      {/* Phase 3: Reeling (Tug-of-War Struggle) */}
       {phase === 'reeling' && (
         <div className="space-y-2.5">
-          <div
-            className={`relative h-7 overflow-hidden rounded-full border bg-slate-950/80 transition-colors duration-150 ${
-              flash === 'miss'
-                ? 'border-rose-400/90 ring-2 ring-rose-500/50'
-                : flash === 'hit'
-                  ? 'border-emerald-300/90 ring-2 ring-emerald-400/45'
-                  : 'border-white/15'
-            }`}
-          >
-            {/* Sweet-spot zone */}
+          {/* Water Track */}
+          <div ref={trackElRef} className={TRACK_CALM_CLASS}>
+            {/* Subtle water depth sheen */}
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-400/10 via-transparent to-cyan-950/40" />
+            <div className="pointer-events-none absolute inset-x-3 top-1/2 h-px bg-gradient-to-r from-transparent via-sky-300/20 to-transparent" />
+
+            {/* Tension warning pulse wash (opacity toggled via ref when progress < 22%) */}
             <div
-              style={{ left: `${zoneLeftPct}%`, width: `${zoneWidthPct}%` }}
-              className="absolute inset-y-0 border-x border-emerald-200/80 bg-gradient-to-r from-emerald-400/55 via-amber-300/75 to-emerald-400/55 shadow-[0_0_16px_rgba(52,211,153,0.55)] transition-[left] duration-150 ease-out"
+              ref={tensionWashElRef}
+              style={{ opacity: 0 }}
+              className="pointer-events-none absolute inset-0 animate-pulse bg-rose-500/20 transition-opacity duration-150"
+            />
+
+            {/* Player Catcher Bar */}
+            <div
+              ref={catcherElRef}
+              data-fishing-catcher=""
+              data-overlapping="true"
+              style={{
+                left: `${initialCatcherLeftPct}%`,
+                width: `${catcherWidthPct}%`,
+              }}
+              className={CATCHER_OVERLAP_CLASS}
             >
-              <div className="absolute inset-y-1 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-white/70" />
+              <div className="absolute inset-x-2 top-1 h-1 rounded-full bg-white/30" />
             </div>
 
-            {/* Miss red wash */}
-            {flash === 'miss' && (
-              <div className="pointer-events-none absolute inset-0 bg-rose-500/25" />
-            )}
-
-            {/* 60fps cursor marker */}
+            {/* Living Fish Marker */}
             <div
-              ref={cursorElRef}
-              className="pointer-events-none absolute inset-y-0.5 left-0 w-1.5 -translate-x-1/2 rounded-full bg-white shadow-[0_0_12px_rgba(255,255,255,0.95)]"
+              ref={fishElRef}
+              data-fishing-fish=""
+              style={{ left: `${INITIAL_FISH_POS * 100}%` }}
+              className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+            >
+              <div ref={fishBubbleElRef} className={FISH_BUBBLE_OVERLAP_CLASS}>
+                <span
+                  ref={fishIconElRef}
+                  className="inline-block select-none text-base leading-none"
+                  style={{ transform: 'scaleX(-1)' }}
+                >
+                  🐟
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Catch Progress Gauge */}
+          <div className="h-2.5 overflow-hidden rounded-full border border-white/10 bg-slate-950/90">
+            <div
+              ref={progressElRef}
+              data-fishing-progress=""
+              style={{ width: `${INITIAL_PROGRESS * 100}%` }}
+              className={PROGRESS_OVERLAP_CLASS}
             />
           </div>
 
-          {/* Progress pips & remaining misses */}
-          <div className="flex items-center justify-between px-0.5">
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center gap-1">
-                {Array.from({ length: attempt.hitsNeeded }).map((_, i) => (
-                  <span
-                    key={i}
-                    className={`h-2.5 w-2.5 rounded-full transition-all ${
-                      i < hits
-                        ? 'scale-110 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                        : 'bg-white/15'
-                    }`}
-                  />
-                ))}
-              </div>
-              <span className="text-xs font-bold tabular-nums text-emerald-200">
-                {hits}/{attempt.hitsNeeded}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1" aria-label={`Attempts left ${MAX_MISSES - misses}`}>
-              {Array.from({ length: MAX_MISSES }).map((_, i) => {
-                const intact = i < MAX_MISSES - misses;
-                return (
-                  <span
-                    key={i}
-                    className={`h-2 w-2 rounded-full transition-colors ${
-                      intact ? 'bg-sky-300/80' : 'bg-rose-500/45'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
+          {/* Hold to Reel Control */}
           <button
+            ref={reelBtnElRef}
             type="button"
             disabled={completing}
-            onClick={() => void handleReel()}
-            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-300 px-4 py-2.5 text-sm font-black text-slate-950 shadow-lg shadow-emerald-950/50 transition hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-65"
+            onPointerDown={(e) => {
+              if (completing) return;
+              e.preventDefault();
+              pointerHeldRef.current = true;
+            }}
+            onPointerUp={() => {
+              pointerHeldRef.current = false;
+            }}
+            onPointerLeave={() => {
+              pointerHeldRef.current = false;
+            }}
+            onPointerCancel={() => {
+              pointerHeldRef.current = false;
+            }}
+            className={REEL_BTN_IDLE_CLASS}
           >
-            <span>{completing ? 'Reeling…' : 'Reel!'}</span>
+            <span>{completing ? 'Reeling…' : 'Hold to Reel'}</span>
             {!completing && (
               <kbd className="rounded-md bg-slate-950/20 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-900">
                 Space
@@ -488,19 +706,37 @@ export function FishingOverlay({
                 <span className="truncate text-sm font-extrabold text-white">
                   {result.species.name}
                 </span>
-                {result.isNewDiscovery && (
+                {result.isNewDiscovery ? (
                   <span className="shrink-0 rounded-full bg-gradient-to-r from-amber-300 to-yellow-200 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.5)]">
                     NEW!
                   </span>
-                )}
+                ) : result.isNewRecord ? (
+                  <span className="shrink-0 rounded-full bg-gradient-to-r from-sky-300 to-cyan-200 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-950 shadow-[0_0_10px_rgba(56,189,248,0.45)]">
+                    PB!
+                  </span>
+                ) : null}
               </div>
+
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-white">
+                  {result.sizeCm} cm
+                </span>
                 <span
                   className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${rarityStyle.pill}`}
                 >
                   {rarityStyle.label}
                 </span>
-                <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-extrabold text-amber-200">
+                {result.sizeTier === 'trophy' && (
+                  <span className="rounded-full border border-amber-300/50 bg-amber-400/20 px-2 py-0.5 text-[11px] font-extrabold text-amber-200">
+                    Trophy 🏆
+                  </span>
+                )}
+                {result.sizeTier === 'big' && (
+                  <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-[11px] font-bold text-emerald-200">
+                    Big
+                  </span>
+                )}
+                <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-amber-200">
                   +{result.granted} ☀
                 </span>
               </div>
@@ -513,7 +749,7 @@ export function FishingOverlay({
               onClick={onFishAgain}
               className="cursor-pointer rounded-2xl bg-sky-400 px-3 py-2 text-xs font-black text-slate-950 transition hover:bg-sky-300 active:scale-[0.98]"
             >
-              Fish Again
+              Cast Again
             </button>
             <button
               type="button"
@@ -531,7 +767,7 @@ export function FishingOverlay({
         <div className="space-y-3">
           <div className="flex items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-950/60 py-3">
             <span className="rounded-full border border-slate-500/40 bg-slate-800/80 px-3 py-1 text-xs font-bold text-slate-300">
-              Slipped away
+              {escapeReason === 'snapped' ? 'Line snapped!' : 'Got away!'}
             </span>
           </div>
 

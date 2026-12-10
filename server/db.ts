@@ -240,6 +240,7 @@ export class ProfileStore {
         species_id TEXT NOT NULL,
         caught_count INTEGER NOT NULL DEFAULT 1,
         first_caught_at INTEGER NOT NULL,
+        best_size_cm INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, species_id)
       );
       CREATE TABLE IF NOT EXISTS museum_donations (
@@ -251,6 +252,11 @@ export class ProfileStore {
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
+    } catch {
+      // Column already exists
+    }
+    try {
+      this.db.exec('ALTER TABLE user_codex ADD COLUMN best_size_cm INTEGER NOT NULL DEFAULT 0;');
     } catch {
       // Column already exists
     }
@@ -323,16 +329,17 @@ export class ProfileStore {
         updated_at = excluded.updated_at
     `);
     this.listUserCodexStmt = this.db.prepare(
-      'SELECT species_id, caught_count, first_caught_at FROM user_codex WHERE user_id = ? ORDER BY first_caught_at ASC'
+      'SELECT species_id, caught_count, first_caught_at, best_size_cm FROM user_codex WHERE user_id = ? ORDER BY first_caught_at ASC'
     );
     this.getUserCodexEntryStmt = this.db.prepare(
-      'SELECT species_id FROM user_codex WHERE user_id = ? AND species_id = ?'
+      'SELECT species_id, best_size_cm FROM user_codex WHERE user_id = ? AND species_id = ?'
     );
     this.upsertUserCodexStmt = this.db.prepare(`
-      INSERT INTO user_codex (user_id, species_id, caught_count, first_caught_at)
-      VALUES (?, ?, 1, ?)
+      INSERT INTO user_codex (user_id, species_id, caught_count, first_caught_at, best_size_cm)
+      VALUES (?, ?, 1, ?, ?)
       ON CONFLICT(user_id, species_id) DO UPDATE SET
-        caught_count = user_codex.caught_count + 1
+        caught_count = user_codex.caught_count + 1,
+        best_size_cm = MAX(user_codex.best_size_cm, excluded.best_size_cm)
     `);
     this.ensureUserCodexStmt = this.db.prepare(`
       INSERT OR IGNORE INTO user_codex (user_id, species_id, caught_count, first_caught_at)
@@ -651,6 +658,10 @@ export class ProfileStore {
       return { ok: true, action: 'used', economy: this.saveEconomy(userId, economy, now) };
     }
 
+    if (def.category === 'gear' || !def.heldVisual) {
+      return { ok: true, action: 'equipped', economy };
+    }
+
     const next = economy.equippedItemId === itemId ? null : itemId;
     economy.equippedItemId = next;
     return {
@@ -673,10 +684,13 @@ export class ProfileStore {
       return { ok: false, error: 'This item is not sold at the stall.' };
     }
     const economy = this.getEconomy(userId, now);
+    const existing = economy.pocket.find((slot) => slot.itemId === itemId);
+    if (def.uniqueOwned && existing) {
+      return { ok: false, error: 'Already owned.' };
+    }
     if (economy.sunbeams < def.shopPrice) {
       return { ok: false, error: 'Not enough Sunbeams!' };
     }
-    const existing = economy.pocket.find((slot) => slot.itemId === itemId);
     if (existing) {
       if (existing.qty >= 99) {
         return { ok: false, error: 'Your pocket stack for this item is full!' };
@@ -953,14 +967,17 @@ export class ProfileStore {
       species_id: string;
       caught_count: number;
       first_caught_at: number;
+      best_size_cm: number;
     }>;
     const discovered: UserCodexEntry[] = [];
     for (const row of codexRows) {
       if (!isValidSpeciesId(row.species_id)) continue;
+      const bestSizeCm = Number(row.best_size_cm) || 0;
       discovered.push({
         speciesId: row.species_id,
         caughtCount: Number(row.caught_count),
         firstCaughtAt: Number(row.first_caught_at),
+        ...(bestSizeCm > 0 ? { bestSizeCm } : {}),
       });
     }
 
@@ -988,19 +1005,26 @@ export class ProfileStore {
     userId: string,
     speciesId: SpeciesId,
     baseSunbeams: number,
-    now: Date = new Date()
+    now: Date = new Date(),
+    sizeCm = 0
   ): {
     isNewDiscovery: boolean;
+    isNewRecord: boolean;
+    bestSizeCm: number;
     granted: number;
     economy: PlayerEconomyState;
     codex: CodexOverviewState;
   } {
+    const cleanSizeCm = Number.isFinite(sizeCm) && sizeCm > 0 ? Math.round(sizeCm) : 0;
     return this.runImmediateTransaction(() => {
       const existing = this.getUserCodexEntryStmt.get(userId, speciesId) as
-        | { species_id: string }
+        | { species_id: string; best_size_cm: number }
         | undefined;
       const isNewDiscovery = !existing;
-      this.upsertUserCodexStmt.run(userId, speciesId, now.getTime());
+      const prevBest = existing ? Number(existing.best_size_cm) || 0 : 0;
+      const isNewRecord = cleanSizeCm > 0 && (!existing || cleanSizeCm > prevBest);
+      const bestSizeCm = Math.max(prevBest, cleanSizeCm);
+      this.upsertUserCodexStmt.run(userId, speciesId, now.getTime(), cleanSizeCm);
 
       const current = this.getEconomy(userId, now);
       const { granted } = calculateSoftDailyReward(baseSunbeams, current.dailyEarned);
@@ -1011,7 +1035,7 @@ export class ProfileStore {
       }
       const economy = this.saveEconomy(userId, current, now);
       const codex = this.getCodexOverview(userId);
-      return { isNewDiscovery, granted, economy, codex };
+      return { isNewDiscovery, isNewRecord, bestSizeCm, granted, economy, codex };
     });
   }
 

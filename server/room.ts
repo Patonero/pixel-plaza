@@ -1005,6 +1005,7 @@ export class PlazaRoom {
           bobberX: Math.max(0, Math.min(1200, Math.round(msg.fishing.bobberX))),
           bobberY: Math.max(0, Math.min(800, Math.round(msg.fishing.bobberY))),
           biting: Boolean(msg.fishing.biting),
+          ...(msg.fishing.rodId ? { rodId: msg.fishing.rodId } : {}),
         };
         client.player.fishing = clamped;
         this.broadcast({

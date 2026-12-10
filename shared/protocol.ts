@@ -10,6 +10,7 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+import { FISHING_ROD_IDS, type FishingRodId } from './codex.js';
 import {
   POCKET_ITEM_IDS,
   STALL_MAX_LISTINGS,
@@ -174,6 +175,7 @@ export interface FishingVisualState {
   bobberX: number;
   bobberY: number;
   biting?: boolean;
+  rodId?: FishingRodId;
 }
 
 export interface PlayerState {
@@ -327,6 +329,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
         bobberX: z.number().finite(),
         bobberY: z.number().finite(),
         biting: z.boolean().optional(),
+        rodId: z.enum(FISHING_ROD_IDS).optional(),
       })
       .nullable(),
   }),

@@ -5,7 +5,12 @@ import {
   FISHING_LUCK_RADIUS,
   FORAGE_COOLDOWN_MS,
   SPECIES_IDS,
+  buildFishingStruggleParams,
+  getBestOwnedRod,
+  rollFishSize,
   rollSpeciesForHabitat,
+  type FishingRodDef,
+  type RolledFishSize,
   type SpeciesDef,
   type SpeciesId,
 } from '../shared/codex.js';
@@ -44,6 +49,8 @@ interface PendingFishingAttempt {
   attemptId: string;
   userId: string;
   species: SpeciesDef;
+  size: RolledFishSize;
+  rod: FishingRodDef;
   hasLuckBoost: boolean;
   createdAt: number;
 }
@@ -104,28 +111,23 @@ export function createCodexRouter(
       }
     }
 
+    const economy = profiles.getEconomy(user.id);
+    const rod = getBestOwnedRod(economy.pocket.map((s) => s.itemId));
     const hasLuckBoost = roomManager.hasNearbyHuman(user.id, FISHING_LUCK_RADIUS);
-    const species = rollSpeciesForHabitat(roomId, 'fish', hasLuckBoost);
+    const species = rollSpeciesForHabitat(roomId, 'fish', hasLuckBoost, Math.random, rod.luckBonus);
+    const size = rollFishSize(species, hasLuckBoost, rod.luckBonus);
     const attemptId = crypto.randomUUID();
     pendingFishingAttempts.set(user.id, {
       attemptId,
       userId: user.id,
       species,
+      size,
+      rod,
       hasLuckBoost,
       createdAt: now,
     });
 
-    const zoneWidth = hasLuckBoost
-      ? Math.min(0.42, species.zoneWidth + 0.06)
-      : species.zoneWidth;
-
-    return c.json({
-      attemptId,
-      hitsNeeded: species.hitsNeeded,
-      zoneWidth,
-      barSpeed: species.barSpeed,
-      hasLuckBoost,
-    });
+    return c.json(buildFishingStruggleParams(attemptId, species, size, rod, hasLuckBoost));
   });
 
   codex.post('/fish/complete', async (c) => {
@@ -146,8 +148,17 @@ export function createCodexRouter(
       return c.json({ error: 'Fishing attempt expired' }, 400);
     }
 
-    const baseSunbeams = attempt.species.rewardSunbeams + (parsed.data.perfect ? 4 : 0);
-    const res = profiles.recordDiscovery(user.id, attempt.species.id as SpeciesId, baseSunbeams);
+    const rawReward =
+      Math.round(
+        attempt.species.rewardSunbeams * attempt.size.rewardMult * attempt.rod.sunbeamBonusMult
+      ) + (parsed.data.perfect ? 4 : 0);
+    const res = profiles.recordDiscovery(
+      user.id,
+      attempt.species.id as SpeciesId,
+      rawReward,
+      new Date(),
+      attempt.size.sizeCm
+    );
 
     roomManager.triggerUserEmote(
       user.id,
@@ -159,7 +170,11 @@ export function createCodexRouter(
     return c.json({
       ok: true,
       species: attempt.species,
+      sizeCm: attempt.size.sizeCm,
+      sizeTier: attempt.size.sizeTier,
+      rodName: attempt.rod.name,
       isNewDiscovery: res.isNewDiscovery,
+      isNewRecord: res.isNewRecord,
       granted: res.granted,
       economy: res.economy,
       codex: res.codex,

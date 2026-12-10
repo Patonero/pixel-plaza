@@ -102,14 +102,16 @@ async function catchFishOnPier(page) {
   const fishingDialog = page.getByRole('dialog', { name: /Pier Edge/i });
   const waitingLabel = fishingDialog.getByText(/Waiting…/i);
   const hookBtn = fishingDialog.getByRole('button', { name: /^Hook!/i });
-  const reelBtn = fishingDialog.getByRole('button', { name: /^Reel!/i });
-  const fishAgainBtn = fishingDialog.getByRole('button', { name: /^Fish Again$/i });
+  const holdReelBtn = fishingDialog.getByRole('button', { name: /Hold to Reel/i });
   const castAgainBtn = fishingDialog.getByRole('button', { name: /^Cast Again$/i });
   const doneBtn = fishingDialog.getByRole('button', { name: /^Done$/i });
+  const rewardBadge = fishingDialog.getByText(/^\+\d+\s*☀$/);
+  const escapedBadge = fishingDialog.getByText(/Line snapped!|Got away!/i);
 
   // Click Pier Edge fishing spot (world 560, 650 -> screen 600, 650) -> walks up and casts
   await page.mouse.click(600, 650);
   await fishingDialog.waitFor({ timeout: 8000 });
+  await fishingDialog.getByText(/Bamboo Rod/i).waitFor({ timeout: 4000 });
   await waitUntil(
     async () => (await waitingLabel.isVisible()) || (await hookBtn.isVisible()),
     'FishingOverlay should enter Waiting or Hook state',
@@ -120,59 +122,63 @@ async function catchFishOnPier(page) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     await hookBtn.waitFor({ timeout: 6000 });
     await hookBtn.click();
-    await reelBtn.waitFor({ timeout: 4000 });
+    await holdReelBtn.waitFor({ timeout: 4000 });
 
+    // Let the tug-of-war struggle run a beat before capturing the active reeling screenshot
     if (!shotSaved) {
+      await page.waitForTimeout(260);
       await saveShot(page, 'e2e-p23-fishing.png');
       shotSaved = true;
     }
 
-    const reelDeadline = Date.now() + 18000;
-    while (Date.now() < reelDeadline) {
-      if (await fishAgainBtn.isVisible()) break;
-      if (await castAgainBtn.isVisible()) break;
+    let holdingSpace = false;
+    try {
+      const reelDeadline = Date.now() + 26000;
+      while (Date.now() < reelDeadline) {
+        if (await rewardBadge.isVisible()) break;
+        if (await escapedBadge.isVisible()) break;
 
-      const barState = await page.evaluate(() => {
-        const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
-        if (!dialog || dialog.querySelector('button[disabled]')) return null;
-        const zone = dialog.querySelector('div[style*="width"]');
-        const cursor = dialog.querySelector('div[class*="w-1.5"][class*="bg-white"]');
-        if (!zone || !cursor) return null;
-        const zoneLeft = Number.parseFloat(zone.style.left);
-        const zoneWidth = Number.parseFloat(zone.style.width);
-        const cursorLeft = Number.parseFloat(cursor.style.left);
-        if (Number.isNaN(zoneLeft) || Number.isNaN(zoneWidth) || Number.isNaN(cursorLeft)) {
-          return { ready: false };
-        }
-        const zoneCenter = zoneLeft + zoneWidth / 2;
-        const inSweetSpot = Math.abs(cursorLeft - zoneCenter) <= Math.max(2, zoneWidth * 0.38);
-        return { ready: true, inSweetSpot, zoneLeft };
-      });
-
-      if (barState?.ready && barState.inSweetSpot) {
-        const prevZoneLeft = barState.zoneLeft;
-        await page.keyboard.press('Space');
-        // Wait briefly for the zone to shift or phase to transition so we don't double-fire
-        const settleDeadline = Date.now() + 140;
-        while (Date.now() < settleDeadline) {
-          if (await fishAgainBtn.isVisible()) break;
-          if (await castAgainBtn.isVisible()) break;
-          const nextZoneLeft = await page.evaluate(() => {
-            const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
-            const zone = dialog?.querySelector('div[style*="width"]');
-            return zone ? Number.parseFloat(zone.style.left) : Number.NaN;
-          });
-          if (Number.isNaN(nextZoneLeft) || Math.abs(nextZoneLeft - prevZoneLeft) > 0.1) {
-            break;
+        const trackState = await page.evaluate(() => {
+          const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
+          if (!dialog) return null;
+          const catcher = dialog.querySelector('[data-fishing-catcher]');
+          const fish = dialog.querySelector('[data-fishing-fish]');
+          if (!catcher || !fish) return null;
+          const catcherLeft = Number.parseFloat(catcher.style.left);
+          const catcherWidth = Number.parseFloat(catcher.style.width);
+          const fishLeft = Number.parseFloat(fish.style.left);
+          if (
+            Number.isNaN(catcherLeft) ||
+            Number.isNaN(catcherWidth) ||
+            Number.isNaN(fishLeft)
+          ) {
+            return null;
           }
-          await page.waitForTimeout(20);
+          return {
+            fishCenter: fishLeft,
+            catcherCenter: catcherLeft + catcherWidth / 2,
+          };
+        });
+
+        if (trackState) {
+          const diff = trackState.fishCenter - trackState.catcherCenter;
+          if (diff > 1.5 && !holdingSpace) {
+            await page.keyboard.down('Space');
+            holdingSpace = true;
+          } else if (diff < -1.5 && holdingSpace) {
+            await page.keyboard.up('Space');
+            holdingSpace = false;
+          }
         }
-      } else {
-        await page.waitForTimeout(25);
+        await page.waitForTimeout(35);
+      }
+    } finally {
+      if (holdingSpace) {
+        await page.keyboard.up('Space');
       }
     }
 
-    if (await fishAgainBtn.isVisible()) {
+    if (await rewardBadge.isVisible()) {
       await doneBtn.waitFor({ timeout: 4000 });
       return { fishingDialog, doneBtn };
     }
@@ -187,7 +193,7 @@ async function catchFishOnPier(page) {
       continue;
     }
 
-    throw new Error('Timed out reeling fish before reaching catch result or Cast Again');
+    throw new Error('Timed out during tug-of-war struggle before catch result or escape');
   }
 
   throw new Error('Failed to catch a fish within 4 pier attempts');
@@ -468,10 +474,12 @@ async function main() {
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-7-harbor.png');
 
-    // 8b. P2.3 Playable Pier Fishing Minigame in Harbor Boardwalk
+    // 8b. P2.3 Playable Pier Fishing Tug-of-War Minigame in Harbor Boardwalk
     const beforeFish = await getSunbeams(page);
     const { fishingDialog, doneBtn } = await catchFishOnPier(page);
     await fishingDialog.getByText('NEW!', { exact: true }).waitFor({ timeout: 4000 });
+    const sizeText = (await fishingDialog.getByText(/^\d+\s*cm$/).innerText()).trim();
+    assert(/^\d+\s*cm$/.test(sizeText), `Expected fish size in cm, got "${sizeText}"`);
     assert(await doneBtn.isVisible(), 'Catch result Done button should be visible');
     const fishRewardText = (await fishingDialog.getByText(/^\+\d+\s*☀$/).innerText()).trim();
     const fishRewardMatch = fishRewardText.match(/\+(\d+)/);
@@ -486,7 +494,7 @@ async function main() {
     await doneBtn.click();
     await fishingDialog.waitFor({ state: 'hidden', timeout: 4000 });
     console.log(
-      `[e2e] 8b. P2.3 Pier Fishing minigame catch, NEW! discovery & reward (${beforeFish} -> ${afterFish} Sunbeams, +${fishGranted}) OK`
+      `[e2e] 8b. P2.3 Pier Fishing tug-of-war catch (${sizeText}), NEW! discovery & reward (${beforeFish} -> ${afterFish} Sunbeams, +${fishGranted}) OK`
     );
 
     // 8c. P2.3 Cozy Library Museum & Silhouette Codex donation
@@ -508,6 +516,7 @@ async function main() {
     await page.mouse.click(640, 175);
     const museumHeading = page.getByRole('heading', { name: 'Cozy Library Museum' });
     await museumHeading.waitFor({ timeout: 8000 });
+    await page.getByText(sizeText, { exact: true }).waitFor({ timeout: 4000 });
     const donateBtn = page.getByRole('button', { name: /Donate \+30☀/i }).first();
     await donateBtn.waitFor({ timeout: 4000 });
     await page.waitForTimeout(200);

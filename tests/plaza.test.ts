@@ -38,9 +38,17 @@ import {
   type PlayerEconomyState,
 } from '../shared/economy.js';
 import {
+  FISHING_RODS,
   MUSEUM_DONATION_REWARD,
+  buildFishingStruggleParams,
+  getBestOwnedRod,
+  getFishingRodDef,
+  getSpeciesDef,
+  rollFishSize,
   rollSpeciesForHabitat,
   type CodexOverviewState,
+  type FishingStruggleParams,
+  type FishSizeTier,
   type SpeciesDef,
   type SpeciesId,
 } from '../shared/codex.js';
@@ -1831,6 +1839,42 @@ describe('Codex species & habitat rolls', () => {
     }
     expect(boostedRareOrMythic).toBeGreaterThan(baseRareOrMythic);
   });
+
+  it('scales fish sizes, fishing rod progression, and tug-of-war struggle parameters with gear & size', () => {
+    // Rod progression resolves highest owned tier
+    expect(getBestOwnedRod([]).id).toBe('bamboo-rod');
+    expect(getBestOwnedRod(['warm-cocoa', 'cedar-rod']).id).toBe('cedar-rod');
+    expect(getBestOwnedRod(['cedar-rod', 'sunbeam-rod', 'starlight-rod']).id).toBe('sunbeam-rod');
+    expect(FISHING_RODS).toHaveLength(4);
+
+    // Size tiers span small -> normal -> big -> trophy within species bounds
+    const oarfish = getSpeciesDef('starlight-oarfish');
+    const sardine = getSpeciesDef('harbor-sardine');
+    const smallSize = rollFishSize(sardine, false, 0, () => 0.05);
+    const trophySize = rollFishSize(oarfish, true, 0.22, () => 0.96);
+    expect(smallSize.sizeTier).toBe('small');
+    expect(smallSize.sizeCm).toBeGreaterThanOrEqual(14);
+    expect(smallSize.sizeCm).toBeLessThanOrEqual(32);
+    expect(trophySize.sizeTier).toBe('trophy');
+    expect(trophySize.sizeCm).toBeGreaterThanOrEqual(140);
+    expect(trophySize.sizeCm).toBeLessThanOrEqual(290);
+    expect(trophySize.rewardMult).toBeGreaterThan(smallSize.rewardMult);
+
+    // Better fishing rod makes struggle easier (wider catcher, faster fill, slower drain)
+    const bamboo = getFishingRodDef('bamboo-rod');
+    const sunbeam = getFishingRodDef('sunbeam-rod');
+    const bambooStruggle = buildFishingStruggleParams('a1', oarfish, trophySize, bamboo, false);
+    const sunbeamStruggle = buildFishingStruggleParams('a2', oarfish, trophySize, sunbeam, false);
+    expect(sunbeamStruggle.catcherWidth).toBeGreaterThan(bambooStruggle.catcherWidth);
+    expect(sunbeamStruggle.fillRate).toBeGreaterThan(bambooStruggle.fillRate);
+    expect(sunbeamStruggle.drainRate).toBeLessThan(bambooStruggle.drainRate);
+
+    // Trophy mythic moves faster & drains faster than a small common fish on the same rod
+    const calmStruggle = buildFishingStruggleParams('a3', sardine, smallSize, bamboo, false);
+    expect(bambooStruggle.fishSpeed).toBeGreaterThan(calmStruggle.fishSpeed);
+    expect(bambooStruggle.fishPauseMs).toBeLessThan(calmStruggle.fishPauseMs);
+    expect(bambooStruggle.drainRate).toBeGreaterThan(calmStruggle.drainRate);
+  });
 });
 
 describe('ProfileStore Codex & Museum persistence', () => {
@@ -1850,24 +1894,26 @@ describe('ProfileStore Codex & Museum persistence', () => {
     try {
       storeA = new ProfileStore(dbFile);
 
-      // 1. First discovery adds specimen to Pocket, inserts user_codex, awards Sunbeams
-      const firstCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t1);
+      // 1. First discovery adds specimen to Pocket, inserts user_codex with bestSizeCm, awards Sunbeams
+      const firstCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t1, 20);
       expect(firstCatch.isNewDiscovery).toBe(true);
+      expect(firstCatch.isNewRecord).toBe(true);
       expect(firstCatch.granted).toBe(8);
       expect(firstCatch.economy.sunbeams).toBe(STARTING_SUNBEAMS + 8);
       expect(firstCatch.economy.dailyEarned).toBe(8);
       expect(firstCatch.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(1);
       expect(firstCatch.codex.discovered).toEqual([
-        { speciesId: 'harbor-sardine', caughtCount: 1, firstCaughtAt: t1.getTime() },
+        { speciesId: 'harbor-sardine', caughtCount: 1, firstCaughtAt: t1.getTime(), bestSizeCm: 20 },
       ]);
 
-      // Repeat discovery increments caughtCount and Pocket stack without changing firstCaughtAt
-      const secondCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t2);
+      // Repeat discovery with larger size updates bestSizeCm & sets isNewRecord without changing firstCaughtAt
+      const secondCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t2, 29);
       expect(secondCatch.isNewDiscovery).toBe(false);
+      expect(secondCatch.isNewRecord).toBe(true);
       expect(secondCatch.granted).toBe(8);
       expect(secondCatch.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(2);
       expect(secondCatch.codex.discovered).toEqual([
-        { speciesId: 'harbor-sardine', caughtCount: 2, firstCaughtAt: t1.getTime() },
+        { speciesId: 'harbor-sardine', caughtCount: 2, firstCaughtAt: t1.getTime(), bestSizeCm: 29 },
       ]);
 
       // Reject donating a specimen the player does not own
@@ -2066,21 +2112,22 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     });
     expect(missingPropRes.status).toBe(400);
 
-    // Alone in Harbor Boardwalk -> hasLuckBoost: false
+    // Alone in Harbor Boardwalk -> hasLuckBoost: false, starter bamboo-rod tug-of-war params
     const soloStartRes = await srv.app.request('/api/codex/fish/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
       body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
     });
     expect(soloStartRes.status).toBe(200);
-    const soloStart = (await soloStartRes.json()) as {
-      attemptId: string;
-      hasLuckBoost: boolean;
-      hitsNeeded: number;
-      zoneWidth: number;
-    };
+    const soloStart = (await soloStartRes.json()) as FishingStruggleParams;
     expect(soloStart.attemptId).toBeTruthy();
     expect(soloStart.hasLuckBoost).toBe(false);
+    expect(soloStart.rodId).toBe('bamboo-rod');
+    expect(soloStart.rodName).toBe('Bamboo Rod');
+    expect(soloStart.catcherWidth).toBeGreaterThanOrEqual(0.2);
+    expect(soloStart.fishSpeed).toBeGreaterThan(0);
+    expect(soloStart.fillRate).toBeGreaterThan(0);
+    expect(soloStart.drainRate).toBeGreaterThan(0);
 
     // Second human joins Harbor Boardwalk within 120px (65px away) -> hasLuckBoost: true
     const connB = srv.roomManager.addPlayer(fisherB, (m) => inboxB.push(m));
@@ -2095,14 +2142,12 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
       body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
     });
     expect(buddyStartRes.status).toBe(200);
-    const buddyStart = (await buddyStartRes.json()) as {
-      attemptId: string;
-      hasLuckBoost: boolean;
-    };
+    const buddyStart = (await buddyStartRes.json()) as FishingStruggleParams;
     expect(buddyStart.attemptId).toBeTruthy();
     expect(buddyStart.hasLuckBoost).toBe(true);
+    expect(buddyStart.rodId).toBe('bamboo-rod');
 
-    // Complete fishing attempt once -> unlocks codex, adds to Pocket, awards Sunbeams
+    // Complete fishing attempt once -> unlocks codex with sizeCm, adds to Pocket, awards Sunbeams
     const completeRes = await srv.app.request('/api/codex/fish/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
@@ -2112,22 +2157,33 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     const completeBody = (await completeRes.json()) as {
       ok: boolean;
       species: SpeciesDef;
+      sizeCm: number;
+      sizeTier: FishSizeTier;
+      rodName: string;
       isNewDiscovery: boolean;
+      isNewRecord: boolean;
       granted: number;
       economy: PlayerEconomyState;
       codex: CodexOverviewState;
     };
     expect(completeBody.ok).toBe(true);
     expect(completeBody.isNewDiscovery).toBe(true);
+    expect(completeBody.isNewRecord).toBe(true);
+    expect(completeBody.rodName).toBe('Bamboo Rod');
+    expect(completeBody.sizeCm).toBeGreaterThan(0);
+    expect(completeBody.sizeTier).toBe(buddyStart.sizeTier);
     expect(completeBody.species.category).toBe('fish');
     expect(completeBody.species.habitats).toContain('harbor-boardwalk');
-    expect(completeBody.granted).toBe(completeBody.species.rewardSunbeams + 4);
+    expect(completeBody.granted).toBeGreaterThanOrEqual(
+      Math.round(completeBody.species.rewardSunbeams * 0.95) + 4
+    );
     expect(completeBody.economy.sunbeams).toBe(STARTING_SUNBEAMS + completeBody.granted);
     expect(
       completeBody.economy.pocket.find((s) => s.itemId === completeBody.species.id)?.qty
     ).toBe(1);
     expect(completeBody.codex.discovered).toHaveLength(1);
     expect(completeBody.codex.discovered[0].speciesId).toBe(completeBody.species.id);
+    expect(completeBody.codex.discovered[0].bestSizeCm).toBe(completeBody.sizeCm);
 
     // Replaying the same attemptId fails with 400 and does not grant duplicate rewards
     const replayRes = await srv.app.request('/api/codex/fish/complete', {
@@ -2137,6 +2193,32 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     });
     expect(replayRes.status).toBe(400);
     expect(srv.profiles.getEconomy(fisherA.id).sunbeams).toBe(completeBody.economy.sunbeams);
+
+    // Purchasing a uniqueOwned Cedar Rod upgrades active fishing gear and blocks duplicate purchase
+    srv.profiles.awardSunbeams(fisherA.id, 60);
+    const buyRodRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ itemId: 'cedar-rod' }),
+    });
+    expect(buyRodRes.status).toBe(200);
+    const dupRodRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ itemId: 'cedar-rod' }),
+    });
+    expect(dupRodRes.status).toBe(400);
+    expect(((await dupRodRes.json()) as { error: string }).error).toBe('Already owned.');
+
+    const cedarStartRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    expect(cedarStartRes.status).toBe(200);
+    const cedarStart = (await cedarStartRes.json()) as FishingStruggleParams;
+    expect(cedarStart.rodId).toBe('cedar-rod');
+    expect(cedarStart.rodName).toBe('Cedar Rod');
   });
 
   it('enforces per-player forage cooldown while letting another player forage the same sakura-forage node immediately', async () => {
@@ -2289,6 +2371,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
       bobberX: 245,
       bobberY: 705,
       biting: true,
+      rodId: 'cedar-rod' as const,
     };
     srv.roomManager.handleClientRawMessage(
       connA,
