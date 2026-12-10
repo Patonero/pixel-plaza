@@ -109,15 +109,49 @@ Grounded in *Sky: Children of the Light*, *WEBFISHING*, *Palia*, *Gather.town*, 
 
 ---
 
-## 6. Cozy Combat & Non-Punitive PVE (*Lantern Grove*)
+## 6. Data-Driven Cozy Combat, Stances & Challenge Progression
 
-Adapted from *Palia*, *Toontown*, *Stardew Valley*, *Heartwood Online*, and *Fantasy Life*:
+Adapted from *Fantasy Life* (tool-driven role switching), *FFXIV* (readable boss choreography + prestige clears), *Palia* (positive-sum credit), and *Stardew Valley* (escalating optional dungeon challenge). Peaceful hubs (*Sunbeam Plaza*, *Rooftop Lounge*, *Cozy Library*, *Harbor Boardwalk*, *Lantern Market*) stay **100% combat-free**; challenge-seekers opt in through adventure portals.
 
-- **Opt-In Adventure Zones Only:** Combat never intrudes into peaceful hubs. Players step through the glowing **Lantern Grove** portal whenever they feel like adventuring.
-- **One-Button Bonk & Ground-Telegraphed Dodges:** No 12-slot MMO hotbars. Clicking a playful shadow-slime/lantern-wisp or pressing `Space` swings a cozy bonk arc (500ms cooldown). Critters telegraph every attack for `1.0–1.2s` with expanding amber/rose canvas floor shapes that players dodge using WASD or A* click-to-move.
-- **"One-Hit Tag" Shared Credit:** Every player who lands even a single bonk receives **100% full Sunbeam Token / codex rewards** on defeat—direct floating `+5 ☀` sparkles over each avatar with zero ground-loot clutter and zero kill-stealing.
-- **Zero-XP-Loss "Dizzy Faint" & Cheer-Revive:** Players get 3 ephemeral heart pips only while inside an adventure room. Taking 3 hits triggers a playful 5-second spinning-stars faint that wakes you safely at the zone's campfire—or any nearby player can click you (or pop a `❤️` emote) for an instant **Cheer Revive**!
-- **Cooperative Mini-Bosses:** Periodic room-wide cozy mini-boss (e.g., *Grumpy Moss Golem*) whose HP scales gently with nearby players and showers everyone with celebration confetti and bonus tokens.
+### 6.1 Tool-Driven Combat Stances (Zero Class Lock-In)
+Players swap freely between **3 distinct Combat Stances** via a 1-click Pocket/Loadout toggle (no character rerolling). Inside Adventure Zones, a compact **4-slot contextual bar** (`1–4` + `Space` Dodge-Roll with brief i-frames) slides up cleanly; in social rooms it stays completely hidden.
+
+| Stance | Fantasy | `1` Primary | `2` Signature | `3` Tactical / Defense | `4` Burst Ultimate |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Lantern Blade** | Crisp melee & timed parry | 3-hit lantern slash arc | Whirlwind cleave | **Timed Parry Ward** (blocks hit + counter-stuns) | Solar Crescent Wave |
+| **Starbow** | Kiting & area control | Aimed starlight bolt | Piercing comet beam | Briar Snare circle | Starfall Barrage |
+| **Hearth Mender** | Support & battle-cleric | Arcing ember wisps | Warmth Pulse (AoE heal + shield) | Breeze Haste aura | Revival Lantern (instant team Cheer-Revive) |
+
+### 6.2 Scannable Gear & Stat Progression (Adventure-Scoped)
+- **3 Readable Stats:** **Power** (damage/heals), **Haste** (cooldowns/attack speed), **Spirit** (shield strength & ultimate charge).
+- **3 Gear Slots:** **Weapon** (sets Stance + Power), **Charm** (passives/Haste, often crafted by artisans), **Cloak** (Spirit + visual canvas cape).
+- **Mastery Ranks:** Each Stance tracks independent mastery XP from adventure clears, unlocking cosmetic trails and titles—never locking friends out of playing together.
+
+### 6.3 Reusable Data-Driven Engine (Zero Per-Boss One-Off Code)
+Following game design best practices and Ponytail minimalism, **all player skills, critters, bosses, and dungeons are declared as data** in `shared/combat.ts` and executed by one shared server simulation loop (`server/combatEngine.ts`):
+
+1. **Unified `AbilityDef` Schema** (powers *both* player kits and enemy/boss attacks):
+   ```ts
+   interface AbilityDef {
+     id: string;
+     shape: 'arc' | 'circle' | 'ring' | 'line' | 'cone' | 'self';
+     range: number;
+     radius: number;
+     telegraphMs: number;    // 0 for instant player hits; 800–1400ms painted canvas shapes for enemy attacks
+     cooldownMs: number;
+     effects: EffectDef[];   // composed from 6 atomic primitives
+     visual: string;         // reusable canvas particle/color preset
+   }
+   ```
+2. **6 Atomic `EffectDef` Primitives:** `damage`, `heal`, `shield`, `haste`, `snare`, and `parry_window`. Every stance skill, Café buff pastry, and boss debuff composes strictly from these 6 primitives—no bespoke per-skill conditionals.
+3. **Phase-Driven `EnemyDef` & `BossPhaseDef`:** A boss is ~40 lines of data defining base stats, HP-threshold phases (e.g., `100%` / `65%` / `30%`), and ordered/weighted `AbilityDef` pattern sequences (`cone-swipe → expanding-ring → safe-pillar-beam → summon-wisps`). Adding a new boss requires **zero new engine code**.
+4. **Template-Backed `DungeonDef` & Difficulty Modifiers:** Dungeons reuse existing `RoomDefinition` templates (`encounter`, `switch-puzzle`, `campfire-rest`, `boss-arena`) lazily instanced by `RoomManager` (`dungeon:<dungeonId>:<partyId>`). Difficulty tiers (**Normal** vs **Starlit Hard Mode**) apply purely data-driven modifier tables (`hpScale`, `telegraphSpeedScale`, `bonusPatterns`, `rewardTableId`).
+
+### 6.4 Escalating Challenge Tiers & Positive-Sum Rules
+- **Tier 1 — Lantern Grove (Open Co-op):** Drop-in critters + periodic world Mini-Boss; **One-Hit Tag** shared credit (every contributor gets 100% rewards, zero kill-stealing).
+- **Tier 2 — Sunken Lantern Crypt (1–4p Instanced Dungeon):** 3-room gauntlet (trash pack → co-op switch puzzle → multi-phase boss) with campfire checkpoints.
+- **Tier 3 — Eclipse Sanctum (Starlit Hard Mode Boss Gauntlet):** Tight telegraph timing, multi-mechanic phase choreography, and **Bind-on-Pickup Prestige Rewards** (glowing weapon trails, animated cloaks, Boss Trophy statues for Personal Lofts, and Challenge Titles).
+- **Zero-Toxicity Defeat Loop:** No XP loss, no gear breakage, no corpse runs. Hitting 0 hearts triggers a playful **Dizzy Faint**; teammates can **Cheer-Revive** you mid-fight, or a full wipe resets cleanly at the dungeon campfire.
 
 ---
 
@@ -144,11 +178,31 @@ Adapted from *Palia*, *Toontown*, *Stardew Valley*, *Heartwood Online*, and *Fan
 
 ---
 
-## 8. Cozy Economy, Errands & Anti-Grind Loops
+## 8. Ragnarok-Inspired Bounded P2P Economy & Lantern Market
 
-- **Sunbeam Tokens (`☀`) + Morning Routine Soft Cap:** Earned server-side from daily visits, prop interactions, errands, fishing, arcade rounds, and adventure bonks—front-loaded with a gentle soft cap (`~120 ☀/day`) so casual 10-minute visitors and active chatters progress fairly without AFK bot farms.
-- **1-Click NPC Cozy Errands:** Wandering NPCs (`Milo`, `Pip`, `Nova`, `Lyra`, `Bram`) occasionally display a crisp `!` bubble offering a 1-sentence social errand (*"Wave to someone on the Rooftop!"*, *"Deliver an oat latte to Bram"*). One click accepts; arrival auto-completes.
-- **Horizontal Cosmetic & Communal Sinks:** Spend Sunbeams on locked Wardrobe swatches/accessories, Loft furniture unlocks, **Fountain Wishes** (`25 ☀` triggers a 60s room-wide celebration), and **Soulbound Treat Gifting** (`10 ☀` sends a floating cocoa/blossom treat on `PlayerCard`). **No open P2P item trading, no auction house, no pay-to-win, no power gear.**
+Grounded in the cozy MMO economy consensus (*Ragnarok Online* Prontera stalls + *FFXIV* housing/consumable markets + *Palia* anti-RMT guardrails): **celebrate social trading and shopkeeper roleplay while keeping core endgame prestige earned, never bought.**
+
+### 8.1 What Is Tradable vs. Account-Bound (The Sweet Spot)
+| Category | Tradable? | Examples | Why |
+| :--- | :---: | :--- | :--- |
+| **Crafted Decor & Furniture** | ✅ Yes (P2P + Stalls) | Chairs, lanterns, rugs, wallpaper, Loft props | Fuels a joyful *FFXIV*/*Habbo*-style decorator economy |
+| **Café Buff Food & Potions** | ✅ Yes (P2P + Stalls) | *Starlight Latte* (`+15% Haste`), *Hearth Cocoa* (`+1 Shield`) | Connects cozy chefs & gatherers directly to dungeon runners! |
+| **Gathering Mats, Dyes & Collectibles** | ✅ Yes (P2P + Stalls) | Plushies, rare fish, dyes, Charm crafting mats | Rewards exploration & lets friends complete sets together |
+| **Endgame Weapons, Boss Trophies & Titles** | 🔒 Account-Bound (BoP) | Tier 3 Hard-Mode weapons, Boss Statues, Challenge Titles, Codex | Preserves the prestige of hard clears and removes RMT/bot-farm incentives |
+
+### 8.2 Trading Mechanics (Prontera Vibes, Zero Undercut-Bot Spam)
+- **Lantern Market Pop-Up Stalls (*Ragnarok Online* Vending):** Walk onto any open market mat in *Lantern Market* → `[E] Open Stall`. Set a short shop title (`"Milo's Lattes & Charms"`) and list up to **6 fixed-price items**. Your avatar sits cozily behind a wooden stall with a **clickable floating overhead sign**—other players stroll through the cobblestones window-shopping and buy in 1 click!
+- **Safe 2-Step Face-to-Face P2P Trade:** Click any nearby player's avatar → **Trade** on `PlayerCard.tsx`. Opens a compact dual-pane window supporting **items and/or Sunbeams** with a classic **Lock → Confirm** two-step handshake (any change unlocks both sides immediately, eliminating scam swaps).
+- **No Global Automated Auction House:** Intentionally omitted to avoid 1-token undercut bots and cold spreadsheet pricing wars—trading stays spatial, social, and alive inside *Lantern Market*.
+
+### 8.3 Currencies, Errands & Healthy Sinks
+- **Sunbeam Tokens (`☀`) + Soft Daily Bonus:** Earned server-side from daily check-ins, 1-click NPC Cozy Errands, fishing, arcade/minigames, and dungeon clears—front-loaded with a generous daily bonus (`~120 ☀/day` boosted, gentle taper after) so casual visitors stay competitive without AFK farms.
+- **1-Click NPC Cozy Errands:** Wandering NPCs (`Milo`, `Pip`, `Nova`, `Lyra`, `Bram`) display a crisp `!` bubble offering bite-sized social/exploration errands that auto-complete on arrival.
+- **Inflation Sinks & Goodwill:**
+  - **5% Market Stall Fee** on completed stall sales (light, predictable currency sink).
+  - **Catalog Cosmetics, Loft Expansions & Fountain Wishes** (`25 ☀` triggers a 60s room-wide celebration).
+  - **Soulbound Treat Gifting** (`10 ☀` on `PlayerCard` pops a cozy cocoa/blossom moment on canvas).
+  - **Zero pay-to-win, zero lootboxes, zero FOMO streak punishment.**
 
 ---
 
@@ -192,15 +246,17 @@ flowchart LR
 - [ ] **P1.2: Hub-and-Spoke Districts + Illustrated District Atlas** (*Harbor Boardwalk*, *Lantern Market*, *Whispering Meadow*, live crowd map, 1-line landmark lore, seasonal overlays)
 - [ ] **P1.3: Friends, Join-Friend Warp & Ephemeral Hangout Crews** (`friendships` SQLite table, `PlayerCard` actions, Follow tether, Discord mutual-server pill, room guestbooks)
 
-### Phase 2 — Cozy Activities, Minigames & Anti-Grind Economy
-- [ ] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily cap, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
-- [ ] **P2.2: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
-- [ ] **P2.3: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" held-cup sprites, room-synced pentatonic campfire/rooftop jamming)
-- [ ] **P2.4: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
+### Phase 2 — Cozy Activities, Minigames & Ragnarok-Style Economy
+- [ ] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily bonus, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
+- [ ] **P2.2: Bounded P2P Trading & Lantern Market Pop-Up Stalls** (safe 2-step Lock→Confirm face-to-face trade, RO-style floating-sign Vending stalls with 5% fee, Bind-on-Pickup item flag)
+- [ ] **P2.3: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
+- [ ] **P2.4: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" dungeon-buff lattes & held-cup sprites, room-synced pentatonic jamming)
+- [ ] **P2.5: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
 
-### Phase 3 — Opt-In Cozy Combat & Clubs (Guilds)
-- [ ] **P3.1: Lantern Grove Opt-In Adventure Room** (One-button Bonk, 1.0–1.2s ground-telegraphed critters, One-Hit Tag shared credit, Dizzy Faint + Cheer Revive, scaling co-op Mini-Boss)
-- [ ] **P3.2: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
+### Phase 3 — Data-Driven Cozy Combat, Tiered Dungeons & Clubs (Guilds)
+- [ ] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 tool-driven Stances, 4-slot contextual bar + `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
+- [ ] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
+- [ ] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)
