@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AvatarId, NameColorId } from '@shared/avatars';
-import type { AuthUser } from '@shared/protocol';
+import type { AuthUser, ChatScope } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
+import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { LandingOverlay } from './components/LandingOverlay';
@@ -19,8 +20,21 @@ export function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [showControlsHint, setShowControlsHint] = useState(true);
   const [roomFading, setRoomFading] = useState(false);
+  const [chatScope, setChatScope] = useState<ChatScope>('room');
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
 
   const socket = usePlazaSocket(user);
+
+  // Unlock Web Audio cleanly on first pointer or keyboard gesture
+  useEffect(() => {
+    const unlock = () => soundEngine.unlock();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -105,6 +119,7 @@ export function App() {
   const handleSwitchRoom = useCallback(
     (targetRoomId: RoomId, spawn?: { x: number; y: number }) => {
       if (targetRoomId === socket.roomId) return;
+      soundEngine.playPortalWhoosh();
       setRoomFading(true);
       window.setTimeout(() => {
         socket.switchRoom(targetRoomId, spawn);
@@ -112,6 +127,26 @@ export function App() {
       }, 150);
     },
     [socket]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      soundEngine.setMuted(next);
+      if (!next) soundEngine.unlock();
+      return next;
+    });
+  }, []);
+
+  const handleToggleChatScope = useCallback(() => {
+    setChatScope((prev) => (prev === 'room' ? 'nearby' : 'room'));
+  }, []);
+
+  const handleSendChat = useCallback(
+    (text: string) => {
+      socket.sendChat(text, chatScope);
+    },
+    [socket, chatScope]
   );
 
   const handleLogout = useCallback(async () => {
@@ -128,6 +163,7 @@ export function App() {
       {/* Live 2D world is always rendered — acts as a live preview behind login */}
       <PlazaCanvas
         roomId={socket.roomId}
+        chatScope={chatScope}
         players={socket.players}
         selfId={socket.selfId}
         previewMode={!user}
@@ -160,9 +196,13 @@ export function App() {
           onlineCount={socket.players.length}
           status={socket.status}
           chatMessages={socket.chatMessages}
+          chatScope={chatScope}
+          muted={muted}
           showControlsHint={showControlsHint}
           toast={socket.toast}
-          onSendChat={socket.sendChat}
+          onSendChat={handleSendChat}
+          onToggleChatScope={handleToggleChatScope}
+          onToggleMute={handleToggleMute}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}

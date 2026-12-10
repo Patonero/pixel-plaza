@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import type { Direction, PlayerState } from '@shared/protocol';
+import type { ChatScope, Direction, PlayerState } from '@shared/protocol';
 import {
   PLAYER_RADIUS,
   PLAYER_SPEED,
+  PROXIMITY_CHAT_RADIUS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   findTriggeredPortal,
@@ -15,6 +16,7 @@ import { drawRoomForegroundEffects, drawRoomGround } from './drawPlaza';
 
 interface PlazaCanvasProps {
   roomId: RoomId;
+  chatScope?: ChatScope;
   players: PlayerState[];
   selfId: string | null;
   previewMode?: boolean;
@@ -87,6 +89,7 @@ function isTypingInField(): boolean {
 
 export function PlazaCanvas({
   roomId,
+  chatScope = 'room',
   players,
   selfId,
   previewMode = false,
@@ -96,6 +99,7 @@ export function PlazaCanvas({
 }: PlazaCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const roomIdRef = useRef<RoomId>(roomId);
+  const chatScopeRef = useRef<ChatScope>(chatScope);
   const playersRef = useRef<PlayerState[]>(players);
   const selfIdRef = useRef<string | null>(selfId);
   const onMoveRef = useRef(onMove);
@@ -103,6 +107,7 @@ export function PlazaCanvas({
   const onFirstMoveRef = useRef(onFirstMove);
 
   roomIdRef.current = roomId;
+  chatScopeRef.current = chatScope;
   playersRef.current = players;
   selfIdRef.current = selfId;
   onMoveRef.current = onMove;
@@ -432,6 +437,24 @@ export function PlazaCanvas({
 
       drawRoomGround(ctx, now, currentRoomId);
 
+      // Subtle proximity chat earshot ring when Nearby chat mode is active
+      if (!previewMode && chatScopeRef.current === 'nearby' && currentSelfId) {
+        const selfEnt = entities.get(currentSelfId);
+        if (selfEnt) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(129, 140, 248, 0.08)';
+          ctx.strokeStyle = 'rgba(165, 180, 252, 0.55)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([7, 7]);
+          ctx.beginPath();
+          ctx.arc(selfEnt.x, selfEnt.y, PROXIMITY_CHAT_RADIUS, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
+
       // Subtle hover target reticle (Krug: unmistakable click affordance)
       if (!previewMode && hoverWorld) {
         if (
@@ -501,7 +524,11 @@ export function PlazaCanvas({
 
         const speech =
           p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
-            ? { text: p.lastMessage.text, ageMs: wallNow - p.lastMessage.timestamp }
+            ? {
+                text: p.lastMessage.text,
+                ageMs: wallNow - p.lastMessage.timestamp,
+                scope: p.lastMessage.scope,
+              }
             : null;
         const emote =
           p.lastEmote && wallNow - p.lastEmote.timestamp < 3200

@@ -3,6 +3,7 @@ import {
   ClientMessageSchema,
   type AuthUser,
   type ChatMessage,
+  type ChatScope,
   type Direction,
   type EmoteId,
   type PlayerState,
@@ -11,6 +12,7 @@ import {
 } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
+  PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
   getRoomDefinition,
   getSpawnPoint,
@@ -449,6 +451,7 @@ export class PlazaRoom {
         }
         client.chatTimestamps.push(now);
 
+        const scope: ChatScope = msg.scope ?? 'room';
         const chatMessage: ChatMessage = {
           id: crypto.randomUUID(),
           playerId: connectionId,
@@ -456,12 +459,23 @@ export class PlazaRoom {
           provider: client.player.provider,
           avatarId: client.player.avatarId,
           text: msg.text,
+          scope,
           timestamp: now,
         };
 
-        client.player.lastMessage = { text: msg.text, timestamp: now };
-        this.pushChat(chatMessage);
-        this.broadcast({ type: 'chat', message: chatMessage });
+        client.player.lastMessage = { text: msg.text, timestamp: now, scope };
+        if (scope === 'nearby') {
+          this.broadcastWithinRadius(
+            client.player.x,
+            client.player.y,
+            PROXIMITY_CHAT_RADIUS,
+            connectionId,
+            { type: 'chat', message: chatMessage }
+          );
+        } else {
+          this.pushChat(chatMessage);
+          this.broadcast({ type: 'chat', message: chatMessage });
+        }
         break;
       }
       case 'emote': {
@@ -587,6 +601,27 @@ export class PlazaRoom {
   private broadcastExcept(excludedId: string, payload: ServerMessage): void {
     for (const client of this.clients.values()) {
       if (client.connectionId !== excludedId) {
+        client.send(payload);
+      }
+    }
+  }
+
+  private broadcastWithinRadius(
+    originX: number,
+    originY: number,
+    radius: number,
+    senderId: string,
+    payload: ServerMessage
+  ): void {
+    const rSq = radius * radius;
+    for (const client of this.clients.values()) {
+      if (client.connectionId === senderId) {
+        client.send(payload);
+        continue;
+      }
+      const dx = client.player.x - originX;
+      const dy = client.player.y - originY;
+      if (dx * dx + dy * dy <= rSq) {
         client.send(payload);
       }
     }

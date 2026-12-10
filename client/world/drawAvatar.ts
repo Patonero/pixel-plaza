@@ -4,7 +4,7 @@ import {
   type AvatarId,
   type NameColorId,
 } from '@shared/avatars';
-import { getEmoteEmoji, type Direction, type EmoteId } from '@shared/protocol';
+import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
 
 export interface DrawAvatarOptions {
   x: number;
@@ -20,7 +20,7 @@ export interface DrawAvatarOptions {
   provider?: 'discord' | 'guest' | 'npc';
   isSelf?: boolean;
   scale?: number;
-  speech?: { text: string; ageMs: number } | null;
+  speech?: { text: string; ageMs: number; scope?: ChatScope } | null;
   emote?: { emote: EmoteId; ageMs: number } | null;
 }
 
@@ -210,16 +210,17 @@ export function drawAvatarSprite(
     ctx.restore();
   }
 
-  // Floating Emote
+  // Floating Emote (nudge to side when a speech bubble is also visible so neither overlaps)
   if (opts.emote && opts.emote.ageMs < 3200) {
     const progress = opts.emote.ageMs / 3200;
     const alpha = progress < 0.75 ? 1 : 1 - (progress - 0.75) / 0.25;
     const rise = progress * 24;
     const popScale = progress < 0.12 ? 0.5 + (progress / 0.12) * 0.65 : 1.05;
+    const hasSpeech = Boolean(opts.speech && opts.speech.ageMs < 7500);
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
-    ctx.translate(0, -40 - rise);
+    ctx.translate(hasSpeech ? 24 : 0, (hasSpeech ? -26 : -40) - rise);
     ctx.scale(popScale, popScale);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
@@ -241,7 +242,13 @@ export function drawAvatarSprite(
   if (opts.speech && opts.speech.ageMs < 7500) {
     const progress = opts.speech.ageMs / 7500;
     const alpha = progress < 0.85 ? 1 : 1 - (progress - 0.85) / 0.15;
-    drawSpeechBubble(ctx, opts.speech.text, -40 + bob, Math.max(0, alpha));
+    drawSpeechBubble(
+      ctx,
+      opts.speech.text,
+      -40 + bob,
+      Math.max(0, alpha),
+      opts.speech.scope === 'nearby'
+    );
   }
 
   ctx.restore();
@@ -368,7 +375,8 @@ function drawSpeechBubble(
   ctx: CanvasRenderingContext2D,
   text: string,
   anchorY: number,
-  alpha: number
+  alpha: number,
+  isNearby = false
 ): void {
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -409,11 +417,15 @@ function drawSpeechBubble(
   ctx.fill();
 
   // Bubble body
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.fillStyle = isNearby
+    ? 'rgba(238, 242, 255, 0.96)'
+    : 'rgba(255, 255, 255, 0.96)';
   drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 11);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = isNearby
+    ? 'rgba(99, 102, 241, 0.55)'
+    : 'rgba(15, 23, 42, 0.14)';
+  ctx.lineWidth = isNearby ? 1.8 : 1.2;
   ctx.stroke();
 
   // Pointer triangle
@@ -422,7 +434,9 @@ function drawSpeechBubble(
   ctx.lineTo(0, boxY + boxH + 6);
   ctx.lineTo(5, boxY + boxH - 1);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.fillStyle = isNearby
+    ? 'rgba(238, 242, 255, 0.96)'
+    : 'rgba(255, 255, 255, 0.96)';
   ctx.fill();
 
   // Text

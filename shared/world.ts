@@ -3,6 +3,7 @@ export const WORLD_HEIGHT = 800;
 export const WORLD_PADDING = 36;
 export const PLAYER_RADIUS = 16;
 export const PLAYER_SPEED = 195; // pixels per second
+export const PROXIMITY_CHAT_RADIUS = 260; // pixels for Nearby chat mode
 
 export const ROOM_IDS = [
   'sunbeam-plaza',
@@ -141,11 +142,11 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         label: '↑ Rooftop Lounge',
         targetRoomId: 'rooftop-lounge',
         x: 600,
-        y: 52,
+        y: 66,
         width: 150,
         height: 44,
         spawnX: 600,
-        spawnY: 685,
+        spawnY: 645,
         accent: '#818cf8',
         edge: 'top',
       },
@@ -190,11 +191,11 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         label: '↓ Sunbeam Plaza',
         targetRoomId: 'sunbeam-plaza',
         x: 600,
-        y: 748,
+        y: 716,
         width: 150,
         height: 44,
         spawnX: 600,
-        spawnY: 118,
+        spawnY: 132,
         accent: '#4ade80',
         edge: 'bottom',
       },
