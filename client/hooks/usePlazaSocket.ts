@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AvatarId } from '@shared/avatars';
+import type { AvatarId, NameColorId } from '@shared/avatars';
 import type {
   AuthUser,
   ChatMessage,
@@ -23,6 +23,7 @@ export interface PlazaSocketState {
   sendChat: (text: string) => void;
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
+  sendProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
 }
 
 export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
@@ -105,6 +106,19 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             setPlayers((prev) =>
               prev.map((p) =>
                 p.id === msg.id ? { ...p, avatarId: msg.avatarId } : p
+              )
+            );
+            break;
+          case 'player_profile':
+            setPlayers((prev) =>
+              prev.map((p) =>
+                p.id === msg.id
+                  ? {
+                      ...p,
+                      statusText: msg.statusText,
+                      nameColor: msg.nameColor,
+                    }
+                  : p
               )
             );
             break;
@@ -204,6 +218,17 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     [sendRaw]
   );
 
+  const sendProfile = useCallback(
+    (patch: { statusText?: string; nameColor?: NameColorId }) => {
+      sendRaw({
+        type: 'profile',
+        statusText: patch.statusText,
+        nameColor: patch.nameColor,
+      });
+    },
+    [sendRaw]
+  );
+
   return {
     status,
     roomName,
@@ -215,5 +240,6 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     sendChat,
     sendEmote,
     sendAvatar,
+    sendProfile,
   };
 }

@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAuthRouter } from './auth.js';
+import { ProfileStore } from './db.js';
 import { PlazaRoom } from './room.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
@@ -26,15 +27,17 @@ export interface PlazaServerInstance {
   httpServer: http.Server;
   wss: WebSocketServer;
   room: PlazaRoom;
+  profiles: ProfileStore;
   close: () => Promise<void>;
 }
 
 export function createPlazaServer(
   config: AppConfig,
-  options?: { enableNpcLoop?: boolean; staticDir?: string }
+  options?: { enableNpcLoop?: boolean; staticDir?: string; databasePath?: string }
 ): PlazaServerInstance {
   const app = new Hono();
   const room = new PlazaRoom({ enableNpcLoop: options?.enableNpcLoop ?? true });
+  const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
 
   app.get('/api/health', (c) => {
     return c.json({
@@ -45,7 +48,7 @@ export function createPlazaServer(
     });
   });
 
-  app.route('/api/auth', createAuthRouter(config));
+  app.route('/api/auth', createAuthRouter(config, profiles));
 
   // Serve built client assets when dist/client exists
   const staticDir = options?.staticDir ?? path.resolve(process.cwd(), 'dist', 'client');
@@ -80,15 +83,25 @@ export function createPlazaServer(
     }
 
     const cookies = parseCookies(req.headers.cookie);
-    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
-    if (!user) {
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    if (!sessionUser) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
     }
 
+    const saved = profiles.getProfile(sessionUser.id);
+    const hydratedUser: AuthUser = saved
+      ? {
+          ...sessionUser,
+          avatarId: saved.avatarId,
+          statusText: saved.statusText,
+          nameColor: saved.nameColor,
+        }
+      : sessionUser;
+
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req, user);
+      wss.emit('connection', ws, req, hydratedUser);
     });
   });
 
@@ -120,6 +133,7 @@ export function createPlazaServer(
     httpServer,
     wss,
     room,
+    profiles,
     close: async () => {
       room.stopNpcLoop();
       for (const client of wss.clients) {
@@ -127,6 +141,7 @@ export function createPlazaServer(
       }
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      profiles.close();
     },
   };
 }

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { AuthUser } from '../shared/protocol.js';
-import { isValidAvatarId } from '../shared/avatars.js';
+import { isValidAvatarId, isValidNameColorId } from '../shared/avatars.js';
 
 export const SESSION_COOKIE_NAME = 'pp_session';
 export const OAUTH_STATE_COOKIE_NAME = 'pp_oauth_state';
@@ -79,6 +79,11 @@ export function verifySession(token: string | undefined, secret: string): AuthUs
       provider: u.provider,
       discordAvatarUrl: u.discordAvatarUrl ?? null,
       avatarId: u.avatarId,
+      statusText: typeof u.statusText === 'string' ? u.statusText.slice(0, 40) : null,
+      nameColor:
+        typeof u.nameColor === 'string' && isValidNameColorId(u.nameColor)
+          ? u.nameColor
+          : 'default',
     };
   } catch {
     return null;

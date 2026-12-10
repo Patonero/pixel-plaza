@@ -467,6 +467,8 @@ export function PlazaCanvas({
           isMoving: ent.isMoving,
           time: now,
           username: p.username,
+          statusText: p.statusText,
+          nameColor: p.nameColor,
           provider: p.provider,
           isSelf: p.id === currentSelfId,
           speech,

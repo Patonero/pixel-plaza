@@ -1,4 +1,9 @@
-import { getAvatarPreset, type AvatarId } from '@shared/avatars';
+import {
+  getAvatarPreset,
+  getNameColorHex,
+  type AvatarId,
+  type NameColorId,
+} from '@shared/avatars';
 import { getEmoteEmoji, type Direction, type EmoteId } from '@shared/protocol';
 
 export interface DrawAvatarOptions {
@@ -10,6 +15,8 @@ export interface DrawAvatarOptions {
   isMoving: boolean;
   time: number; // ms
   username?: string;
+  statusText?: string | null;
+  nameColor?: NameColorId;
   provider?: 'discord' | 'guest' | 'npc';
   isSelf?: boolean;
   scale?: number;
@@ -185,13 +192,21 @@ export function drawAvatarSprite(
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle =
-      opts.provider === 'discord'
-        ? '#c7d2fe'
-        : opts.provider === 'npc'
-          ? '#fde68a'
-          : '#f8fafc';
+    ctx.fillStyle = getNameColorHex(opts.nameColor, opts.provider);
     ctx.fillText(label, 0, pillY + pillH / 2 + 0.5);
+
+    // Optional short status subtitle under nameplate
+    if (opts.statusText) {
+      ctx.font = '500 10px "Plus Jakarta Sans", system-ui, sans-serif';
+      const statusLabel = opts.statusText.slice(0, 40);
+      const sw = ctx.measureText(statusLabel).width + 10;
+      const sy = pillY + pillH + 3;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+      drawRoundedRect(ctx, -sw / 2, sy, sw, 15, 7.5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.92)';
+      ctx.fillText(statusLabel, 0, sy + 7.8);
+    }
     ctx.restore();
   }
 

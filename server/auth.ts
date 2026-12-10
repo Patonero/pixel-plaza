@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { AVATAR_IDS, isValidAvatarId, pickRandomAvatarId, type AvatarId } from '../shared/avatars.js';
+import {
+  AVATAR_IDS,
+  NAME_COLOR_IDS,
+  isValidAvatarId,
+  pickRandomAvatarId,
+  type AvatarId,
+} from '../shared/avatars.js';
 import type { AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
+import type { ProfileStore } from './db.js';
 import {
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -21,6 +28,12 @@ const GuestRequestSchema = z.object({
 
 const AvatarUpdateSchema = z.object({
   avatarId: z.enum(AVATAR_IDS),
+});
+
+const ProfileUpdateSchema = z.object({
+  avatarId: z.enum(AVATAR_IDS).optional(),
+  statusText: z.string().trim().max(40).nullable().optional(),
+  nameColor: z.enum(NAME_COLOR_IDS).optional(),
 });
 
 const GUEST_ADJECTIVES = ['Sunny', 'Cozy', 'Breezy', 'Pixel', 'Starry', 'Mellow', 'Lucky'];
@@ -53,12 +66,26 @@ interface DiscordUserResponse {
   avatar?: string | null;
 }
 
-export function createAuthRouter(config: AppConfig): Hono {
+export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hono {
   const auth = new Hono();
 
   auth.get('/me', (c) => {
     const cookies = parseCookies(c.req.header('cookie'));
-    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    let user: AuthUser | null = sessionUser;
+
+    if (sessionUser) {
+      const saved = profiles.getProfile(sessionUser.id);
+      if (saved) {
+        user = {
+          ...sessionUser,
+          avatarId: saved.avatarId,
+          statusText: saved.statusText,
+          nameColor: saved.nameColor,
+        };
+      }
+    }
+
     return c.json({
       user,
       discordConfigured: config.isDiscordConfigured,
@@ -89,7 +116,18 @@ export function createAuthRouter(config: AppConfig): Hono {
       avatarId: desiredAvatar && isValidAvatarId(desiredAvatar)
         ? desiredAvatar
         : pickRandomAvatarId(),
+      statusText: null,
+      nameColor: 'default',
     };
+
+    profiles.upsertProfile({
+      userId: user.id,
+      provider: user.provider,
+      username: user.username,
+      avatarId: user.avatarId,
+      statusText: null,
+      nameColor: 'default',
+    });
 
     c.header(
       'Set-Cookie',
@@ -117,9 +155,61 @@ export function createAuthRouter(config: AppConfig): Hono {
       return c.json({ error: 'Invalid avatar preset' }, 400);
     }
 
+    const stored = profiles.updatePreferences(user.id, user, {
+      avatarId: parsed.data.avatarId,
+    });
+
     const updated: AuthUser = {
       ...user,
+      avatarId: stored.avatarId,
+      statusText: stored.statusText,
+      nameColor: stored.nameColor,
+    };
+
+    c.header(
+      'Set-Cookie',
+      getSessionCookieHeader(updated, config.sessionSecret, config.isProduction)
+    );
+    return c.json({ user: updated });
+  });
+
+  auth.patch('/profile', async (c) => {
+    const cookies = parseCookies(c.req.header('cookie'));
+    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    if (!user) {
+      return c.json({ error: 'Not signed in' }, 401);
+    }
+
+    let rawBody: unknown = {};
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON' }, 400);
+    }
+
+    const parsed = ProfileUpdateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid profile update' }, 400);
+    }
+
+    const normalizedStatus =
+      parsed.data.statusText === undefined
+        ? undefined
+        : parsed.data.statusText === null || parsed.data.statusText.length === 0
+          ? null
+          : parsed.data.statusText;
+
+    const stored = profiles.updatePreferences(user.id, user, {
       avatarId: parsed.data.avatarId,
+      statusText: normalizedStatus,
+      nameColor: parsed.data.nameColor,
+    });
+
+    const updated: AuthUser = {
+      ...user,
+      avatarId: stored.avatarId,
+      statusText: stored.statusText,
+      nameColor: stored.nameColor,
     };
 
     c.header(
@@ -209,12 +299,29 @@ export function createAuthRouter(config: AppConfig): Hono {
         ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=64`
         : null;
 
+      const discordUserId = `discord-${discordUser.id}`;
+      const saved = profiles.getProfile(discordUserId);
+      const avatarId = saved?.avatarId ?? deterministicAvatarFromId(discordUser.id);
+      const statusText = saved?.statusText ?? null;
+      const nameColor = saved?.nameColor ?? 'default';
+
+      profiles.upsertProfile({
+        userId: discordUserId,
+        provider: 'discord',
+        username: displayName,
+        avatarId,
+        statusText,
+        nameColor,
+      });
+
       const user: AuthUser = {
-        id: `discord-${discordUser.id}`,
+        id: discordUserId,
         username: displayName,
         provider: 'discord',
         discordAvatarUrl,
-        avatarId: deterministicAvatarFromId(discordUser.id),
+        avatarId,
+        statusText,
+        nameColor,
       };
 
       c.header(

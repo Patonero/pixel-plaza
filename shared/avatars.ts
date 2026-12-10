@@ -110,3 +110,35 @@ export function pickRandomAvatarId(): AvatarId {
   const index = Math.floor(Math.random() * AVATAR_IDS.length);
   return AVATAR_IDS[index] ?? 'sprout';
 }
+
+export const NAME_COLORS = [
+  { id: 'default', label: 'Classic', hex: '#f8fafc' },
+  { id: 'amber', label: 'Gold', hex: '#fde68a' },
+  { id: 'mint', label: 'Mint', hex: '#86efac' },
+  { id: 'sky', label: 'Sky', hex: '#7dd3fc' },
+  { id: 'rose', label: 'Rose', hex: '#fda4af' },
+  { id: 'lavender', label: 'Lavender', hex: '#d8b4fe' },
+] as const;
+
+export type NameColorId = (typeof NAME_COLORS)[number]['id'];
+
+export const NAME_COLOR_IDS = NAME_COLORS.map((c) => c.id) as [
+  NameColorId,
+  ...NameColorId[],
+];
+
+export function isValidNameColorId(value: string): value is NameColorId {
+  return (NAME_COLOR_IDS as readonly string[]).includes(value);
+}
+
+export function getNameColorHex(
+  id: NameColorId | undefined,
+  provider?: 'discord' | 'guest' | 'npc'
+): string {
+  if (!id || id === 'default') {
+    if (provider === 'discord') return '#c7d2fe';
+    if (provider === 'npc') return '#fde68a';
+    return '#f8fafc';
+  }
+  return NAME_COLORS.find((c) => c.id === id)?.hex ?? '#f8fafc';
+}

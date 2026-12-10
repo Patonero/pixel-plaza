@@ -1,5 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { AVATAR_PRESETS, type AvatarId } from '@shared/avatars';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  AVATAR_PRESETS,
+  NAME_COLORS,
+  type AvatarId,
+  type NameColorId,
+} from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
 import { Check, LogOut } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
@@ -7,6 +12,7 @@ import { AvatarPortrait } from './AvatarPortrait';
 interface AvatarPickerPopoverProps {
   user: AuthUser;
   onSelectAvatar: (avatarId: AvatarId) => void;
+  onUpdateProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
   onLogout: () => void;
   onClose: () => void;
 }
@@ -14,10 +20,17 @@ interface AvatarPickerPopoverProps {
 export function AvatarPickerPopover({
   user,
   onSelectAvatar,
+  onUpdateProfile,
   onLogout,
   onClose,
 }: AvatarPickerPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [statusDraft, setStatusDraft] = useState(user.statusText ?? '');
+  const [savedPing, setSavedPing] = useState(false);
+
+  useEffect(() => {
+    setStatusDraft(user.statusText ?? '');
+  }, [user.statusText]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -36,17 +49,32 @@ export function AvatarPickerPopover({
     };
   }, [onClose]);
 
+  const commitStatus = () => {
+    const trimmed = statusDraft.trim().slice(0, 40);
+    if (trimmed === (user.statusText ?? '')) return;
+    onUpdateProfile({ statusText: trimmed });
+    setSavedPing(true);
+    window.setTimeout(() => setSavedPing(false), 1200);
+  };
+
+  const handleStatusSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    commitStatus();
+  };
+
+  const activeColor = user.nameColor ?? 'default';
+
   return (
     <div
       ref={containerRef}
-      className="mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
+      className="mt-2 w-76 rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
       <div className="mb-2.5 flex items-center justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Switch Avatar
+            Your Look
           </p>
-          <p className="text-[11px] text-slate-400">1 click applies instantly</p>
+          <p className="text-[11px] text-slate-400">Saves automatically</p>
         </div>
         <span
           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -78,7 +106,7 @@ export function AvatarPickerPopover({
                   <Check className="h-3 w-3 stroke-[3]" />
                 </span>
               )}
-              <AvatarPortrait avatarId={preset.id} size={46} />
+              <AvatarPortrait avatarId={preset.id} size={44} />
               <span className="mt-1 text-xs font-semibold text-white">
                 {preset.name}
               </span>
@@ -87,6 +115,61 @@ export function AvatarPickerPopover({
           );
         })}
       </div>
+
+      {/* Nameplate Color (1-click curated swatches) */}
+      <div className="mt-3 border-t border-white/10 pt-2.5">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="text-[11px] font-semibold text-slate-300">Name color</span>
+          <span className="text-[10px] text-slate-400">
+            {NAME_COLORS.find((c) => c.id === activeColor)?.label}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {NAME_COLORS.map((swatch) => {
+            const selected = swatch.id === activeColor;
+            return (
+              <button
+                key={swatch.id}
+                type="button"
+                title={swatch.label}
+                aria-label={`Name color ${swatch.label}`}
+                onClick={() => onUpdateProfile({ nameColor: swatch.id })}
+                style={{ backgroundColor: swatch.hex }}
+                className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
+                  selected
+                    ? 'scale-110 border-white ring-2 ring-amber-300/50'
+                    : 'border-slate-800 hover:scale-105'
+                }`}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Short Status Line (auto-saves on Enter or blur) */}
+      <form onSubmit={handleStatusSubmit} className="mt-3 border-t border-white/10 pt-2.5">
+        <div className="mb-1 flex items-center justify-between">
+          <label
+            htmlFor="pp-status-input"
+            className="text-[11px] font-semibold text-slate-300"
+          >
+            Status
+          </label>
+          <span className="text-[10px] text-emerald-300">
+            {savedPing ? 'Saved!' : `${statusDraft.length}/40`}
+          </span>
+        </div>
+        <input
+          id="pp-status-input"
+          type="text"
+          value={statusDraft}
+          onChange={(e) => setStatusDraft(e.target.value)}
+          onBlur={commitStatus}
+          maxLength={40}
+          placeholder="Chilling by the campfire…"
+          className="w-full rounded-xl border border-white/12 bg-slate-950/75 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+        />
+      </form>
 
       <div className="mt-3 border-t border-white/10 pt-2.5">
         <button
