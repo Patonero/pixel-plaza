@@ -1,0 +1,132 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { getRequestListener } from '@hono/node-server';
+import { WebSocketServer, WebSocket } from 'ws';
+import type { AuthUser, ServerMessage } from '../shared/protocol.js';
+import type { AppConfig } from './config.js';
+import { createAuthRouter } from './auth.js';
+import { PlazaRoom } from './room.js';
+import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+export interface PlazaServerInstance {
+  app: Hono;
+  httpServer: http.Server;
+  wss: WebSocketServer;
+  room: PlazaRoom;
+  close: () => Promise<void>;
+}
+
+export function createPlazaServer(
+  config: AppConfig,
+  options?: { enableNpcLoop?: boolean; staticDir?: string }
+): PlazaServerInstance {
+  const app = new Hono();
+  const room = new PlazaRoom({ enableNpcLoop: options?.enableNpcLoop ?? true });
+
+  app.get('/api/health', (c) => {
+    return c.json({
+      ok: true,
+      room: room.roomName,
+      online: room.getAllPlayers().length,
+      discordConfigured: config.isDiscordConfigured,
+    });
+  });
+
+  app.route('/api/auth', createAuthRouter(config));
+
+  // Serve built client assets when dist/client exists
+  const staticDir = options?.staticDir ?? path.resolve(process.cwd(), 'dist', 'client');
+  if (fs.existsSync(staticDir)) {
+    app.get('*', (c) => {
+      const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
+      const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
+      let filePath = path.join(staticDir, safePath);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(staticDir, 'index.html');
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      const content = fs.readFileSync(filePath);
+      return new Response(content, {
+        headers: {
+          'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+        },
+      });
+    });
+  }
+
+  const requestListener = getRequestListener(app.fetch);
+  const httpServer = http.createServer(requestListener);
+
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    if (!user) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req, user);
+    });
+  });
+
+  wss.on('connection', (ws: WebSocket, _req: http.IncomingMessage, user: AuthUser) => {
+    const send = (payload: ServerMessage) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    const connectionId = room.addPlayer(user, send);
+
+    ws.on('message', (data) => {
+      const text = typeof data === 'string' ? data : data.toString('utf8');
+      room.handleClientRawMessage(connectionId, text);
+    });
+
+    ws.on('close', () => {
+      room.removePlayer(connectionId);
+    });
+
+    ws.on('error', () => {
+      room.removePlayer(connectionId);
+    });
+  });
+
+  return {
+    app,
+    httpServer,
+    wss,
+    room,
+    close: async () => {
+      room.stopNpcLoop();
+      for (const client of wss.clients) {
+        client.terminate();
+      }
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    },
+  };
+}

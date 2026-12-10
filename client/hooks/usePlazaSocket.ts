@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AvatarId } from '@shared/avatars';
+import type {
+  AuthUser,
+  ChatMessage,
+  ClientMessage,
+  Direction,
+  EmoteId,
+  PlayerState,
+  ServerMessage,
+} from '@shared/protocol';
+
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
+export interface PlazaSocketState {
+  status: ConnectionStatus;
+  roomName: string;
+  selfId: string | null;
+  players: PlayerState[];
+  chatMessages: ChatMessage[];
+  toast: string | null;
+  sendMove: (x: number, y: number, facing: Direction) => void;
+  sendChat: (text: string) => void;
+  sendEmote: (emote: EmoteId) => void;
+  sendAvatar: (avatarId: AvatarId) => void;
+}
+
+export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
+  const [status, setStatus] = useState<ConnectionStatus>('disconnected');
+  const [roomName, setRoomName] = useState('Sunbeam Plaza');
+  const [selfId, setSelfId] = useState<string | null>(null);
+  const [players, setPlayers] = useState<PlayerState[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setStatus('disconnected');
+      setSelfId(null);
+      setPlayers([]);
+      setChatMessages([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const connect = (isReconnect = false) => {
+      if (cancelled) return;
+      setStatus(isReconnect ? 'reconnecting' : 'connecting');
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.addEventListener('open', () => {
+        if (cancelled) return;
+        setStatus('connected');
+      });
+
+      ws.addEventListener('message', (event) => {
+        if (cancelled) return;
+        let msg: ServerMessage;
+        try {
+          msg = JSON.parse(String(event.data)) as ServerMessage;
+        } catch {
+          return;
+        }
+
+        switch (msg.type) {
+          case 'welcome':
+            setRoomName(msg.roomName);
+            setSelfId(msg.selfId);
+            setPlayers(msg.players);
+            setChatMessages(msg.chatHistory);
+            break;
+          case 'player_join':
+            setPlayers((prev) => {
+              const filtered = prev.filter((p) => p.id !== msg.player.id);
+              return [...filtered, msg.player];
+            });
+            break;
+          case 'player_leave':
+            setPlayers((prev) => prev.filter((p) => p.id !== msg.id));
+            break;
+          case 'player_move':
+            setPlayers((prev) =>
+              prev.map((p) =>
+                p.id === msg.id
+                  ? { ...p, x: msg.x, y: msg.y, facing: msg.facing }
+                  : p
+              )
+            );
+            break;
+          case 'player_avatar':
+            setPlayers((prev) =>
+              prev.map((p) =>
+                p.id === msg.id ? { ...p, avatarId: msg.avatarId } : p
+              )
+            );
+            break;
+          case 'chat':
+            setChatMessages((prev) => [...prev.slice(-49), msg.message]);
+            setPlayers((prev) =>
+              prev.map((p) =>
+                p.id === msg.message.playerId
+                  ? {
+                      ...p,
+                      lastMessage: {
+                        text: msg.message.text,
+                        timestamp: msg.message.timestamp,
+                      },
+                    }
+                  : p
+              )
+            );
+            break;
+          case 'emote':
+            setPlayers((prev) =>
+              prev.map((p) =>
+                p.id === msg.id
+                  ? {
+                      ...p,
+                      lastEmote: {
+                        emote: msg.emote,
+                        timestamp: msg.timestamp,
+                      },
+                    }
+                  : p
+              )
+            );
+            break;
+          case 'error':
+            showToast(msg.message);
+            break;
+        }
+      });
+
+      ws.addEventListener('close', () => {
+        if (cancelled) return;
+        wsRef.current = null;
+        setStatus('reconnecting');
+        reconnectTimerRef.current = window.setTimeout(() => connect(true), 1800);
+      });
+    };
+
+    connect(false);
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [user?.id, showToast]);
+
+  const sendRaw = useCallback((payload: ClientMessage) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const sendMove = useCallback(
+    (x: number, y: number, facing: Direction) => {
+      sendRaw({ type: 'move', x, y, facing });
+    },
+    [sendRaw]
+  );
+
+  const sendChat = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      sendRaw({ type: 'chat', text: trimmed.slice(0, 160) });
+    },
+    [sendRaw]
+  );
+
+  const sendEmote = useCallback(
+    (emote: EmoteId) => {
+      sendRaw({ type: 'emote', emote });
+    },
+    [sendRaw]
+  );
+
+  const sendAvatar = useCallback(
+    (avatarId: AvatarId) => {
+      sendRaw({ type: 'avatar', avatarId });
+    },
+    [sendRaw]
+  );
+
+  return {
+    status,
+    roomName,
+    selfId,
+    players,
+    chatMessages,
+    toast,
+    sendMove,
+    sendChat,
+    sendEmote,
+    sendAvatar,
+  };
+}

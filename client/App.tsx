@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { AvatarId } from '@shared/avatars';
+import type { AuthUser } from '@shared/protocol';
+import { PlazaCanvas } from './world/PlazaCanvas';
+import { usePlazaSocket } from './hooks/usePlazaSocket';
+import { LandingOverlay } from './components/LandingOverlay';
+import { ChatHud } from './components/ChatHud';
+
+interface MeResponse {
+  user: AuthUser | null;
+  discordConfigured: boolean;
+}
+
+export function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [discordConfigured, setDiscordConfigured] = useState(false);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [showControlsHint, setShowControlsHint] = useState(true);
+
+  const socket = usePlazaSocket(user);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authParam = params.get('auth');
+    if (authParam === 'discord_not_configured') {
+      setAuthNotice(
+        'Discord OAuth is not configured in .env yet — you can jump in as a Guest right now!'
+      );
+      window.history.replaceState({}, '', '/');
+    } else if (authParam === 'discord_failed') {
+      setAuthNotice('Discord sign-in was cancelled or failed. Try again or enter as Guest.');
+      window.history.replaceState({}, '', '/');
+    }
+
+    fetch('/api/auth/me')
+      .then((res) => res.json() as Promise<MeResponse>)
+      .then((data) => {
+        setUser(data.user);
+        setDiscordConfigured(Boolean(data.discordConfigured));
+      })
+      .catch(() => {
+        setAuthNotice('Could not reach the PixelPlaza server yet.');
+      })
+      .finally(() => {
+        setLoadingAuth(false);
+      });
+  }, []);
+
+  const handleGuestLogin = useCallback(async (username: string, avatarId: AvatarId) => {
+    const res = await fetch('/api/auth/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: username || undefined,
+        avatarId,
+      }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { user: AuthUser };
+    setUser(data.user);
+    setAuthNotice(null);
+    setShowControlsHint(true);
+  }, []);
+
+  const handleSelectAvatar = useCallback(
+    async (avatarId: AvatarId) => {
+      setUser((prev) => (prev ? { ...prev, avatarId } : prev));
+      socket.sendAvatar(avatarId);
+      await fetch('/api/auth/avatar', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarId }),
+      }).catch(() => {});
+    },
+    [socket]
+  );
+
+  const handleLogout = useCallback(async () => {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setUser(null);
+  }, []);
+
+  const handleFirstMove = useCallback(() => {
+    window.setTimeout(() => setShowControlsHint(false), 1800);
+  }, []);
+
+  return (
+    <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
+      {/* Live 2D world is always rendered — acts as a live preview behind login */}
+      <PlazaCanvas
+        players={socket.players}
+        selfId={socket.selfId}
+        previewMode={!user}
+        onMove={socket.sendMove}
+        onFirstMove={handleFirstMove}
+      />
+
+      {!loadingAuth && !user && (
+        <LandingOverlay
+          discordConfigured={discordConfigured}
+          authNotice={authNotice}
+          onGuestLogin={handleGuestLogin}
+        />
+      )}
+
+      {user && (
+        <ChatHud
+          user={user}
+          roomName={socket.roomName}
+          onlineCount={socket.players.length}
+          status={socket.status}
+          chatMessages={socket.chatMessages}
+          showControlsHint={showControlsHint}
+          toast={socket.toast}
+          onSendChat={socket.sendChat}
+          onSendEmote={socket.sendEmote}
+          onSelectAvatar={handleSelectAvatar}
+          onLogout={handleLogout}
+        />
+      )}
+    </main>
+  );
+}

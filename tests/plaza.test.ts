@@ -1,0 +1,169 @@
+import { describe, expect, it, afterEach } from 'vitest';
+import { resolveCollisions, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH } from '../shared/world.js';
+import { AVATAR_PRESETS, isValidAvatarId } from '../shared/avatars.js';
+import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
+import { PlazaRoom } from '../server/room.js';
+import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
+import type { AuthUser, ServerMessage } from '../shared/protocol.js';
+import type { AppConfig } from '../server/config.js';
+
+const TEST_SECRET = 'test-secret-for-pixel-plaza-unit-tests';
+
+const TEST_USER: AuthUser = {
+  id: 'discord-123456',
+  username: 'Vonn',
+  provider: 'discord',
+  discordAvatarUrl: null,
+  avatarId: 'cosmo',
+};
+
+describe('shared world & avatars', () => {
+  it('seeds 6 distinct starter avatars', () => {
+    expect(AVATAR_PRESETS).toHaveLength(6);
+    expect(isValidAvatarId('sprout')).toBe(true);
+    expect(isValidAvatarId('unknown')).toBe(false);
+  });
+
+  it('clamps out-of-bounds positions inside the plaza', () => {
+    const pos = resolveCollisions(-100, 9999);
+    expect(pos.x).toBeGreaterThanOrEqual(WORLD_PADDING);
+    expect(pos.x).toBeLessThanOrEqual(WORLD_WIDTH - WORLD_PADDING);
+    expect(pos.y).toBeGreaterThanOrEqual(WORLD_PADDING);
+    expect(pos.y).toBeLessThanOrEqual(WORLD_HEIGHT - WORLD_PADDING);
+  });
+
+  it('pushes avatars out of the central fountain obstacle', () => {
+    const pos = resolveCollisions(605, 400);
+    const dist = Math.hypot(pos.x - 600, pos.y - 400);
+    expect(dist).toBeGreaterThanOrEqual(73);
+  });
+});
+
+describe('HMAC session cookies', () => {
+  it('signs and verifies a valid user session', () => {
+    const token = signSession(TEST_USER, TEST_SECRET);
+    const verified = verifySession(token, TEST_SECRET);
+    expect(verified).toEqual(TEST_USER);
+  });
+
+  it('rejects tampered tokens or wrong secrets', () => {
+    const token = signSession(TEST_USER, TEST_SECRET);
+    expect(verifySession(`${token}tampered`, TEST_SECRET)).toBeNull();
+    expect(verifySession(token, 'wrong-secret')).toBeNull();
+  });
+});
+
+describe('PlazaRoom realtime logic', () => {
+  it('welcomes players with seeded NPCs and broadcasts movement, chat, emotes, and avatar swaps', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const idA = room.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    const idB = room.addPlayer(
+      { ...TEST_USER, id: 'guest-999', username: 'SunnyFox', provider: 'guest', avatarId: 'sprout' },
+      (m) => inboxB.push(m)
+    );
+
+    expect(inboxA[0]?.type).toBe('welcome');
+    if (inboxA[0]?.type === 'welcome') {
+      // 3 seeded NPCs + player A
+      expect(inboxA[0].players.length).toBe(4);
+    }
+
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'move', x: 450, y: 380, facing: 'right' })
+    );
+    expect(inboxB.some((m) => m.type === 'player_move' && m.id === idA)).toBe(true);
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'chat', text: 'Hey plaza!' }));
+    expect(inboxB.some((m) => m.type === 'chat' && m.message.text === 'Hey plaza!')).toBe(true);
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'emote', emote: 'wave' }));
+    expect(inboxB.some((m) => m.type === 'emote' && m.id === idA && m.emote === 'wave')).toBe(
+      true
+    );
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'avatar', avatarId: 'pixel' }));
+    expect(inboxB.some((m) => m.type === 'player_avatar' && m.avatarId === 'pixel')).toBe(true);
+
+    room.removePlayer(idB);
+    expect(inboxA.some((m) => m.type === 'player_leave' && m.id === idB)).toBe(true);
+  });
+});
+
+describe('HTTP Auth & API routes', () => {
+  let server: PlazaServerInstance | null = null;
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+  });
+
+  it('handles health, guest login, session verification, avatar updates, and Discord OAuth redirect', async () => {
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: true,
+      isProduction: false,
+    };
+
+    server = createPlazaServer(config, { enableNpcLoop: false, staticDir: '/nonexistent' });
+
+    // 1. Health check
+    const healthRes = await server.app.request('/api/health');
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as {
+      ok: boolean;
+      room: string;
+      discordConfigured: boolean;
+    };
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.room).toBe('Sunbeam Plaza');
+    expect(healthJson.discordConfigured).toBe(true);
+
+    // 2. Guest login issues a valid signed session cookie
+    const guestRes = await server.app.request('/api/auth/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'DemoTester', avatarId: 'mochi' }),
+    });
+    expect(guestRes.status).toBe(200);
+    const setCookie = guestRes.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
+    const cookiePair = setCookie.split(';')[0] ?? '';
+
+    // 3. /api/auth/me recognizes the cookie
+    const meRes = await server.app.request('/api/auth/me', {
+      headers: { Cookie: cookiePair },
+    });
+    const meJson = (await meRes.json()) as { user: AuthUser | null };
+    expect(meJson.user?.username).toBe('DemoTester');
+    expect(meJson.user?.avatarId).toBe('mochi');
+
+    // 4. PATCH /api/auth/avatar updates the signed session cookie
+    const avatarRes = await server.app.request('/api/auth/avatar', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+      body: JSON.stringify({ avatarId: 'pixel' }),
+    });
+    expect(avatarRes.status).toBe(200);
+    const avatarJson = (await avatarRes.json()) as { user: AuthUser };
+    expect(avatarJson.user.avatarId).toBe('pixel');
+
+    // 5. GET /api/auth/discord redirects to Discord OAuth2 authorize URL with CSRF state
+    const discordRes = await server.app.request('/api/auth/discord');
+    expect(discordRes.status).toBe(302);
+    const location = discordRes.headers.get('location') ?? '';
+    expect(location).toContain('https://discord.com/api/oauth2/authorize');
+    expect(location).toContain('client_id=demo-client-id');
+    expect(location).toContain('scope=identify');
+  });
+});

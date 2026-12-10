@@ -1,0 +1,506 @@
+import { useEffect, useRef } from 'react';
+import type { Direction, PlayerState } from '@shared/protocol';
+import {
+  PLAYER_SPEED,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  resolveCollisions,
+} from '@shared/world';
+import { drawAvatarSprite } from './drawAvatar';
+import { drawPlazaForegroundEffects, drawPlazaGround } from './drawPlaza';
+
+interface PlazaCanvasProps {
+  players: PlayerState[];
+  selfId: string | null;
+  previewMode?: boolean;
+  onMove: (x: number, y: number, facing: Direction) => void;
+  onFirstMove?: () => void;
+}
+
+interface RenderEntity {
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: Direction;
+  walkPhase: number;
+  isMoving: boolean;
+}
+
+interface ClickRipple {
+  x: number;
+  y: number;
+  createdAt: number;
+}
+
+const PREVIEW_NPCS: PlayerState[] = [
+  {
+    id: 'preview-milo',
+    username: 'Milo',
+    provider: 'npc',
+    avatarId: 'mochi',
+    x: 285,
+    y: 195,
+    facing: 'down',
+  },
+  {
+    id: 'preview-pip',
+    username: 'Pip',
+    provider: 'npc',
+    avatarId: 'sprout',
+    x: 745,
+    y: 320,
+    facing: 'left',
+  },
+  {
+    id: 'preview-nova',
+    username: 'Nova',
+    provider: 'npc',
+    avatarId: 'cosmo',
+    x: 335,
+    y: 615,
+    facing: 'left',
+  },
+  {
+    id: 'preview-pixel',
+    username: 'Pixel',
+    provider: 'npc',
+    avatarId: 'pixel',
+    x: 920,
+    y: 625,
+    facing: 'up',
+  },
+];
+
+function isTypingInField(): boolean {
+  const active = document.activeElement;
+  if (!active) return false;
+  const tag = active.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || (active as HTMLElement).isContentEditable;
+}
+
+export function PlazaCanvas({
+  players,
+  selfId,
+  previewMode = false,
+  onMove,
+  onFirstMove,
+}: PlazaCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playersRef = useRef<PlayerState[]>(players);
+  const selfIdRef = useRef<string | null>(selfId);
+  const onMoveRef = useRef(onMove);
+  const onFirstMoveRef = useRef(onFirstMove);
+
+  playersRef.current = players;
+  selfIdRef.current = selfId;
+  onMoveRef.current = onMove;
+  onFirstMoveRef.current = onFirstMove;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const entities = new Map<string, RenderEntity>();
+    const pressedKeys = new Set<string>();
+    let clickTarget: { x: number; y: number } | null = null;
+    let hoverWorld: { x: number; y: number } | null = null;
+    const ripples: ClickRipple[] = [];
+    const camera = { x: 600, y: 400 };
+    let lastSendTime = 0;
+    let hasMovedOnce = false;
+    let animId = 0;
+    let lastFrameTime = performance.now();
+
+    const getCanvasTransform = () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const offsetX = Math.round(width / 2 - camera.x);
+      const offsetY = Math.round(height / 2 - camera.y);
+      return { width, height, offsetX, offsetY };
+    };
+
+    const screenToWorld = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const { offsetX, offsetY } = getCanvasTransform();
+      return {
+        x: clientX - rect.left - offsetX,
+        y: clientY - rect.top - offsetY,
+      };
+    };
+
+    const handleResize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (previewMode || isTypingInField()) return;
+      const key = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        pressedKeys.add(key);
+        clickTarget = null;
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      pressedKeys.delete(e.key.toLowerCase());
+    };
+
+    const handleBlur = () => {
+      pressedKeys.clear();
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (previewMode || e.button !== 0) return;
+      const worldPt = screenToWorld(e.clientX, e.clientY);
+      const resolved = resolveCollisions(worldPt.x, worldPt.y);
+      clickTarget = resolved;
+      ripples.push({ x: resolved.x, y: resolved.y, createdAt: performance.now() });
+      if (!hasMovedOnce) {
+        hasMovedOnce = true;
+        onFirstMoveRef.current?.();
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (previewMode) return;
+      hoverWorld = screenToWorld(e.clientX, e.clientY);
+    };
+
+    const handlePointerLeave = () => {
+      hoverWorld = null;
+    };
+
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('pointermove', handlePointerMove);
+    canvas.addEventListener('pointerleave', handlePointerLeave);
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      const activePlayers =
+        previewMode && playersRef.current.length === 0
+          ? PREVIEW_NPCS
+          : playersRef.current;
+
+      // Sync render entity map with latest player roster
+      const liveIds = new Set<string>();
+      for (const p of activePlayers) {
+        liveIds.add(p.id);
+        const existing = entities.get(p.id);
+        if (!existing) {
+          entities.set(p.id, {
+            x: p.x,
+            y: p.y,
+            targetX: p.x,
+            targetY: p.y,
+            facing: p.facing,
+            walkPhase: 0,
+            isMoving: false,
+          });
+        } else if (p.id !== selfIdRef.current) {
+          existing.targetX = p.x;
+          existing.targetY = p.y;
+          existing.facing = p.facing;
+        }
+      }
+      for (const id of entities.keys()) {
+        if (!liveIds.has(id)) {
+          entities.delete(id);
+        }
+      }
+
+      // Update local player movement (WASD or click-to-walk)
+      const currentSelfId = selfIdRef.current;
+      if (!previewMode && currentSelfId) {
+        const selfEntity = entities.get(currentSelfId);
+        if (selfEntity) {
+          let moveX = 0;
+          let moveY = 0;
+
+          if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveY -= 1;
+          if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) moveY += 1;
+          if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveX -= 1;
+          if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveX += 1;
+
+          let isMoving = false;
+          if (moveX !== 0 || moveY !== 0) {
+            const len = Math.hypot(moveX, moveY) || 1;
+            const nx = moveX / len;
+            const ny = moveY / len;
+            const next = resolveCollisions(
+              selfEntity.x + nx * PLAYER_SPEED * dt,
+              selfEntity.y + ny * PLAYER_SPEED * dt
+            );
+            selfEntity.x = next.x;
+            selfEntity.y = next.y;
+            selfEntity.facing =
+              Math.abs(nx) > Math.abs(ny)
+                ? nx > 0
+                  ? 'right'
+                  : 'left'
+                : ny > 0
+                  ? 'down'
+                  : 'up';
+            isMoving = true;
+            if (!hasMovedOnce) {
+              hasMovedOnce = true;
+              onFirstMoveRef.current?.();
+            }
+          } else if (clickTarget) {
+            const dx = clickTarget.x - selfEntity.x;
+            const dy = clickTarget.y - selfEntity.y;
+            const dist = Math.hypot(dx, dy);
+            const step = PLAYER_SPEED * dt;
+
+            if (dist <= Math.max(4, step)) {
+              const finalPos = resolveCollisions(clickTarget.x, clickTarget.y);
+              selfEntity.x = finalPos.x;
+              selfEntity.y = finalPos.y;
+              clickTarget = null;
+              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+              lastSendTime = now;
+            } else {
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const prevX = selfEntity.x;
+              const prevY = selfEntity.y;
+              const next = resolveCollisions(
+                selfEntity.x + nx * step,
+                selfEntity.y + ny * step
+              );
+              selfEntity.x = next.x;
+              selfEntity.y = next.y;
+              selfEntity.facing =
+                Math.abs(nx) > Math.abs(ny)
+                  ? nx > 0
+                    ? 'right'
+                    : 'left'
+                  : ny > 0
+                    ? 'down'
+                    : 'up';
+              isMoving = true;
+
+              // Stop click-to-walk if blocked tightly against an obstacle
+              if (Math.hypot(next.x - prevX, next.y - prevY) < step * 0.15) {
+                clickTarget = null;
+              }
+            }
+          }
+
+          const wasMoving = selfEntity.isMoving;
+          selfEntity.isMoving = isMoving;
+          if (isMoving) {
+            selfEntity.walkPhase += dt * 13;
+            if (now - lastSendTime > 55) {
+              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+              lastSendTime = now;
+            }
+          } else if (wasMoving) {
+            onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+            lastSendTime = now;
+          }
+        }
+      }
+
+      // Smoothly interpolate remote players & NPCs
+      for (const [id, ent] of entities.entries()) {
+        if (id === currentSelfId) continue;
+        const dx = ent.targetX - ent.x;
+        const dy = ent.targetY - ent.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.8) {
+          const factor = 1 - Math.exp(-9 * dt);
+          ent.x += dx * factor;
+          ent.y += dy * factor;
+          ent.isMoving = true;
+          ent.walkPhase += dt * 11;
+        } else {
+          ent.x = ent.targetX;
+          ent.y = ent.targetY;
+          ent.isMoving = false;
+        }
+      }
+
+      // Update camera smoothly
+      const viewW = window.innerWidth;
+      const viewH = window.innerHeight;
+      let camTargetX = WORLD_WIDTH / 2;
+      let camTargetY = WORLD_HEIGHT / 2;
+
+      if (previewMode) {
+        camTargetX = WORLD_WIDTH / 2 + Math.sin(now * 0.00025) * 90;
+        camTargetY = WORLD_HEIGHT / 2 + Math.cos(now * 0.0002) * 55;
+      } else if (currentSelfId) {
+        const selfEnt = entities.get(currentSelfId);
+        if (selfEnt) {
+          camTargetX = selfEnt.x;
+          camTargetY = selfEnt.y;
+        }
+      }
+
+      if (viewW < WORLD_WIDTH) {
+        camTargetX = Math.max(viewW / 2, Math.min(WORLD_WIDTH - viewW / 2, camTargetX));
+      } else {
+        camTargetX = WORLD_WIDTH / 2;
+      }
+      if (viewH < WORLD_HEIGHT) {
+        camTargetY = Math.max(viewH / 2, Math.min(WORLD_HEIGHT - viewH / 2, camTargetY));
+      } else {
+        camTargetY = WORLD_HEIGHT / 2;
+      }
+
+      const camSmooth = 1 - Math.exp(-7 * dt);
+      camera.x += (camTargetX - camera.x) * camSmooth;
+      camera.y += (camTargetY - camera.y) * camSmooth;
+
+      // Render pass
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Cozy outer meadow backdrop
+      ctx.fillStyle = '#2d5738';
+      ctx.fillRect(0, 0, viewW, viewH);
+
+      const { offsetX, offsetY } = getCanvasTransform();
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+
+      drawPlazaGround(ctx, now);
+
+      // Subtle hover target reticle (Krug: unmistakable click affordance)
+      if (!previewMode && hoverWorld) {
+        if (
+          hoverWorld.x > 20 &&
+          hoverWorld.x < WORLD_WIDTH - 20 &&
+          hoverWorld.y > 20 &&
+          hoverWorld.y < WORLD_HEIGHT - 20
+        ) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(hoverWorld.x, hoverWorld.y, 12, 6, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Click-to-walk ripple feedback
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rip = ripples[i];
+        if (!rip) continue;
+        const age = now - rip.createdAt;
+        if (age > 550) {
+          ripples.splice(i, 1);
+          continue;
+        }
+        const progress = age / 550;
+        ctx.save();
+        ctx.strokeStyle = `rgba(254, 240, 138, ${1 - progress})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(
+          rip.x,
+          rip.y,
+          8 + progress * 22,
+          4 + progress * 11,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Active walk destination dot
+      if (!previewMode && clickTarget) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(clickTarget.x, clickTarget.y, 5, 2.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Depth-sorted avatars (painter's algorithm by Y)
+      const wallNow = Date.now();
+      const sortedPlayers = [...activePlayers].sort((a, b) => {
+        const ea = entities.get(a.id);
+        const eb = entities.get(b.id);
+        return (ea?.y ?? a.y) - (eb?.y ?? b.y);
+      });
+
+      for (const p of sortedPlayers) {
+        const ent = entities.get(p.id);
+        if (!ent) continue;
+
+        const speech =
+          p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
+            ? { text: p.lastMessage.text, ageMs: wallNow - p.lastMessage.timestamp }
+            : null;
+        const emote =
+          p.lastEmote && wallNow - p.lastEmote.timestamp < 3200
+            ? { emote: p.lastEmote.emote, ageMs: wallNow - p.lastEmote.timestamp }
+            : null;
+
+        drawAvatarSprite(ctx, {
+          x: ent.x,
+          y: ent.y,
+          avatarId: p.avatarId,
+          facing: ent.facing,
+          walkPhase: ent.walkPhase,
+          isMoving: ent.isMoving,
+          time: now,
+          username: p.username,
+          provider: p.provider,
+          isSelf: p.id === currentSelfId,
+          speech,
+          emote,
+        });
+      }
+
+      drawPlazaForegroundEffects(ctx, now);
+      ctx.restore();
+
+      animId = requestAnimationFrame(frame);
+    };
+
+    animId = requestAnimationFrame(frame);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+      canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('pointermove', handlePointerMove);
+      canvas.removeEventListener('pointerleave', handlePointerLeave);
+    };
+  }, [previewMode]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className={`fixed inset-0 block touch-none select-none ${
+        previewMode ? 'cursor-default' : 'cursor-pointer'
+      }`}
+      aria-label="Sunbeam Plaza 2D hangout world"
+    />
+  );
+}

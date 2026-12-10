@@ -1,0 +1,123 @@
+import { z } from 'zod';
+import { AVATAR_IDS, type AvatarId } from './avatars.js';
+
+export type Direction = 'up' | 'down' | 'left' | 'right';
+
+export const EMOTES = [
+  { id: 'wave', emoji: '👋', label: 'Wave', shortcut: '1' },
+  { id: 'heart', emoji: '❤️', label: 'Heart', shortcut: '2' },
+  { id: 'laugh', emoji: '😂', label: 'Haha', shortcut: '3' },
+  { id: 'sparkle', emoji: '✨', label: 'Vibe', shortcut: '4' },
+  { id: 'party', emoji: '🎉', label: 'Party', shortcut: '5' },
+] as const;
+
+export type EmoteId = (typeof EMOTES)[number]['id'];
+
+export const EMOTE_IDS = EMOTES.map((e) => e.id) as [EmoteId, ...EmoteId[]];
+
+export function getEmoteEmoji(id: EmoteId): string {
+  return EMOTES.find((e) => e.id === id)?.emoji ?? '👋';
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  provider: 'discord' | 'guest';
+  discordAvatarUrl?: string | null;
+  avatarId: AvatarId;
+}
+
+export interface PlayerState {
+  id: string;
+  username: string;
+  provider: 'discord' | 'guest' | 'npc';
+  discordAvatarUrl?: string | null;
+  avatarId: AvatarId;
+  x: number;
+  y: number;
+  facing: Direction;
+  lastMessage?: {
+    text: string;
+    timestamp: number;
+  } | null;
+  lastEmote?: {
+    emote: EmoteId;
+    timestamp: number;
+  } | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  playerId: string;
+  username: string;
+  provider: 'discord' | 'guest' | 'npc';
+  avatarId: AvatarId;
+  text: string;
+  timestamp: number;
+}
+
+export const ClientMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('move'),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    facing: z.enum(['up', 'down', 'left', 'right']),
+  }),
+  z.object({
+    type: z.literal('chat'),
+    text: z.string().trim().min(1).max(160),
+  }),
+  z.object({
+    type: z.literal('emote'),
+    emote: z.enum(EMOTE_IDS),
+  }),
+  z.object({
+    type: z.literal('avatar'),
+    avatarId: z.enum(AVATAR_IDS),
+  }),
+]);
+
+export type ClientMessage = z.infer<typeof ClientMessageSchema>;
+
+export type ServerMessage =
+  | {
+      type: 'welcome';
+      roomName: string;
+      selfId: string;
+      players: PlayerState[];
+      chatHistory: ChatMessage[];
+    }
+  | {
+      type: 'player_join';
+      player: PlayerState;
+    }
+  | {
+      type: 'player_leave';
+      id: string;
+    }
+  | {
+      type: 'player_move';
+      id: string;
+      x: number;
+      y: number;
+      facing: Direction;
+    }
+  | {
+      type: 'player_avatar';
+      id: string;
+      avatarId: AvatarId;
+    }
+  | {
+      type: 'chat';
+      message: ChatMessage;
+    }
+  | {
+      type: 'emote';
+      id: string;
+      emote: EmoteId;
+      timestamp: number;
+    }
+  | {
+      type: 'error';
+      message: string;
+    };

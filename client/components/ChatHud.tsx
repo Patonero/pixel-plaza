@@ -1,0 +1,264 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { AvatarId } from '@shared/avatars';
+import { EMOTES, type AuthUser, type ChatMessage, type EmoteId } from '@shared/protocol';
+import { ChevronDown, MessageCircle, Send, Users } from 'lucide-react';
+import type { ConnectionStatus } from '../hooks/usePlazaSocket';
+import { AvatarPortrait } from './AvatarPortrait';
+import { AvatarPickerPopover } from './AvatarPickerPopover';
+
+interface ChatHudProps {
+  user: AuthUser;
+  roomName: string;
+  onlineCount: number;
+  status: ConnectionStatus;
+  chatMessages: ChatMessage[];
+  showControlsHint: boolean;
+  toast: string | null;
+  onSendChat: (text: string) => void;
+  onSendEmote: (emote: EmoteId) => void;
+  onSelectAvatar: (avatarId: AvatarId) => void;
+  onLogout: () => void;
+}
+
+export function ChatHud({
+  user,
+  roomName,
+  onlineCount,
+  status,
+  chatMessages,
+  showControlsHint,
+  toast,
+  onSendChat,
+  onSendEmote,
+  onSelectAvatar,
+  onLogout,
+}: ChatHudProps) {
+  const [draft, setDraft] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(true);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-scroll chat drawer when new messages arrive
+  useEffect(() => {
+    if (chatOpen) {
+      logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatMessages, chatOpen]);
+
+  // Krug goodwill: Enter focuses chat; 1-5 triggers quick emotes when not typing
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      const active = document.activeElement;
+      const isTyping =
+        active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA';
+
+      if (e.key === 'Enter' && !isTyping) {
+        e.preventDefault();
+        inputRef.current?.focus();
+        return;
+      }
+
+      if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const match = EMOTES.find((em) => em.shortcut === e.key);
+        if (match) {
+          onSendEmote(match.id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, [onSendEmote]);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim()) {
+      inputRef.current?.blur();
+      return;
+    }
+    onSendChat(draft);
+    setDraft('');
+    inputRef.current?.blur();
+  };
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-4">
+      {/* TOP BAR */}
+      <div className="flex items-start justify-between gap-3">
+        {/* Top-Left: Room & Online Pill (Krug Trunk Test) */}
+        <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+          <span
+            className={`h-2.5 w-2.5 rounded-full ${
+              status === 'connected'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                : 'animate-pulse bg-amber-400'
+            }`}
+          />
+          <span>{roomName}</span>
+          <span className="text-white/25">·</span>
+          <span className="inline-flex items-center gap-1 text-slate-300">
+            <Users className="h-3.5 w-3.5" />
+            {onlineCount}
+          </span>
+          {status === 'reconnecting' && (
+            <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] text-amber-200">
+              Reconnecting…
+            </span>
+          )}
+        </div>
+
+        {/* Top-Center: Gentle scannable control hint that fades after first move */}
+        <div
+          className={`hidden transition-all duration-700 md:flex ${
+            showControlsHint ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0'
+          }`}
+        >
+          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/75 px-3.5 py-1.5 text-xs text-slate-200 backdrop-blur-md">
+            <span>
+              <strong className="text-white">Click</strong> or{' '}
+              <strong className="text-white">WASD</strong> to walk
+            </span>
+            <span className="text-white/25">·</span>
+            <span>
+              <strong className="text-white">Enter</strong> to chat
+            </span>
+            <span className="text-white/25">·</span>
+            <span>
+              <strong className="text-white">1–5</strong> emotes
+            </span>
+          </div>
+        </div>
+
+        {/* Top-Right: Avatar Switcher Chip */}
+        <div className="pointer-events-auto relative flex flex-col items-end">
+          <button
+            type="button"
+            onClick={() => setPickerOpen((prev) => !prev)}
+            className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
+          >
+            <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
+              <AvatarPortrait avatarId={user.avatarId} size={32} />
+            </div>
+            <span className="max-w-[110px] truncate">{user.username}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-slate-400 transition ${
+                pickerOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {pickerOpen && (
+            <AvatarPickerPopover
+              user={user}
+              onSelectAvatar={(id) => {
+                onSelectAvatar(id);
+              }}
+              onLogout={onLogout}
+              onClose={() => setPickerOpen(false)}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Transient non-blocking toast */}
+      {toast && (
+        <div className="mx-auto rounded-full border border-amber-300/30 bg-slate-900/90 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md">
+          {toast}
+        </div>
+      )}
+
+      {/* BOTTOM DOCK */}
+      <div className="flex flex-col items-start gap-2.5">
+        {/* Collapsible Chat Log (Bottom-Left) */}
+        <div className="pointer-events-auto w-full max-w-xs">
+          {chatOpen ? (
+            <div className="overflow-hidden rounded-2xl border border-white/12 bg-slate-900/72 shadow-xl backdrop-blur-md">
+              <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
+                  Plaza Chat
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(false)}
+                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  Hide
+                </button>
+              </div>
+              <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2 text-xs">
+                {chatMessages.map((msg) => (
+                  <div key={msg.id} className="leading-snug text-slate-100">
+                    <span
+                      className={`mr-1.5 font-bold ${
+                        msg.provider === 'discord'
+                          ? 'text-indigo-300'
+                          : msg.provider === 'npc'
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                      }`}
+                    >
+                      {msg.username}:
+                    </span>
+                    <span className="break-words text-slate-200">{msg.text}</span>
+                  </div>
+                ))}
+                <div ref={logEndRef} />
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setChatOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:bg-slate-800"
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
+              Chat ({chatMessages.length})
+            </button>
+          )}
+        </div>
+
+        {/* Bottom-Center: Single-line Chat Bar + Quick Emotes */}
+        <div className="pointer-events-auto mx-auto flex w-full max-w-xl flex-wrap items-center justify-center gap-2 sm:flex-nowrap">
+          <form
+            onSubmit={handleSubmit}
+            className="flex flex-1 items-center gap-2 rounded-full border border-white/15 bg-slate-900/85 p-1.5 pl-4 shadow-xl backdrop-blur-md focus-within:border-emerald-400/70"
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              maxLength={160}
+              placeholder="Say something to the plaza…"
+              className="w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              aria-label="Send chat message"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-emerald-500 text-slate-950 transition hover:bg-emerald-400"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+
+          {/* Quick Emotes (1–5) */}
+          <div className="flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/85 p-1 shadow-xl backdrop-blur-md">
+            {EMOTES.map((em) => (
+              <button
+                key={em.id}
+                type="button"
+                onClick={() => onSendEmote(em.id)}
+                title={`${em.label} (${em.shortcut})`}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base transition hover:scale-110 hover:bg-white/15 active:scale-95"
+              >
+                {em.emoji}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
