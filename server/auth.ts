@@ -8,7 +8,7 @@ import {
   pickRandomAvatarId,
   type AvatarId,
 } from '../shared/avatars.js';
-import type { AuthUser } from '../shared/protocol.js';
+import { AvatarCustomSchema, type AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
 import {
@@ -32,6 +32,7 @@ const AvatarUpdateSchema = z.object({
 
 const ProfileUpdateSchema = z.object({
   avatarId: z.enum(AVATAR_IDS).optional(),
+  avatarCustom: AvatarCustomSchema.optional(),
   statusText: z.string().trim().max(40).nullable().optional(),
   nameColor: z.enum(NAME_COLOR_IDS).optional(),
 });
@@ -80,6 +81,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
         user = {
           ...sessionUser,
           avatarId: saved.avatarId,
+          avatarCustom: saved.avatarCustom,
           statusText: saved.statusText,
           nameColor: saved.nameColor,
         };
@@ -116,6 +118,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       avatarId: desiredAvatar && isValidAvatarId(desiredAvatar)
         ? desiredAvatar
         : pickRandomAvatarId(),
+      avatarCustom: null,
       statusText: null,
       nameColor: 'default',
     };
@@ -125,6 +128,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       provider: user.provider,
       username: user.username,
       avatarId: user.avatarId,
+      avatarCustom: null,
       statusText: null,
       nameColor: 'default',
     });
@@ -157,11 +161,13 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
 
     const stored = profiles.updatePreferences(user.id, user, {
       avatarId: parsed.data.avatarId,
+      avatarCustom: null,
     });
 
     const updated: AuthUser = {
       ...user,
       avatarId: stored.avatarId,
+      avatarCustom: stored.avatarCustom,
       statusText: stored.statusText,
       nameColor: stored.nameColor,
     };
@@ -201,6 +207,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
 
     const stored = profiles.updatePreferences(user.id, user, {
       avatarId: parsed.data.avatarId,
+      avatarCustom: parsed.data.avatarCustom,
       statusText: normalizedStatus,
       nameColor: parsed.data.nameColor,
     });
@@ -208,6 +215,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
     const updated: AuthUser = {
       ...user,
       avatarId: stored.avatarId,
+      avatarCustom: stored.avatarCustom,
       statusText: stored.statusText,
       nameColor: stored.nameColor,
     };
@@ -302,6 +310,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       const discordUserId = `discord-${discordUser.id}`;
       const saved = profiles.getProfile(discordUserId);
       const avatarId = saved?.avatarId ?? deterministicAvatarFromId(discordUser.id);
+      const avatarCustom = saved?.avatarCustom ?? null;
       const statusText = saved?.statusText ?? null;
       const nameColor = saved?.nameColor ?? 'default';
 
@@ -310,6 +319,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
         provider: 'discord',
         username: displayName,
         avatarId,
+        avatarCustom,
         statusText,
         nameColor,
       });
@@ -320,6 +330,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
         provider: 'discord',
         discordAvatarUrl,
         avatarId,
+        avatarCustom,
         statusText,
         nameColor,
       };

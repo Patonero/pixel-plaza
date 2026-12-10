@@ -9,7 +9,13 @@ import {
   WORLD_PADDING,
   WORLD_WIDTH,
 } from '../shared/world.js';
-import { AVATAR_PRESETS, NAME_COLORS, isValidAvatarId, isValidNameColorId } from '../shared/avatars.js';
+import {
+  AVATAR_PRESETS,
+  NAME_COLORS,
+  isValidAvatarId,
+  isValidNameColorId,
+  resolveAvatarAppearance,
+} from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
 import { ProfileStore } from '../server/db.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
@@ -25,6 +31,7 @@ const TEST_USER: AuthUser = {
   provider: 'discord',
   discordAvatarUrl: null,
   avatarId: 'cosmo',
+  avatarCustom: null,
   statusText: 'Exploring the plaza',
   nameColor: 'amber',
 };
@@ -80,6 +87,7 @@ describe('SQLite ProfileStore', () => {
         provider: 'discord',
         username: 'Ken',
         avatarId: 'pixel',
+        avatarCustom: { outfitColor: 'teal', hairColor: 'silver', accessory: 'cat-beanie' },
         statusText: 'Testing SQLite!',
         nameColor: 'mint',
       });
@@ -89,6 +97,13 @@ describe('SQLite ProfileStore', () => {
       const loaded = storeB.getProfile('discord-42');
       expect(loaded).not.toBeNull();
       expect(loaded?.avatarId).toBe('pixel');
+      expect(loaded?.avatarCustom).toEqual({
+        outfitColor: 'teal',
+        hairColor: 'silver',
+        accessory: 'cat-beanie',
+      });
+      const resolved = resolveAvatarAppearance('pixel', loaded?.avatarCustom);
+      expect(resolved.accessory).toBe('cat-beanie');
       expect(loaded?.statusText).toBe('Testing SQLite!');
       expect(loaded?.nameColor).toBe('mint');
       storeB.close();

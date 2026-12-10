@@ -1,6 +1,7 @@
 import {
-  getAvatarPreset,
   getNameColorHex,
+  resolveAvatarAppearance,
+  type AvatarCustomization,
   type AvatarId,
   type NameColorId,
 } from '@shared/avatars';
@@ -10,6 +11,7 @@ export interface DrawAvatarOptions {
   x: number;
   y: number;
   avatarId: AvatarId;
+  avatarCustom?: AvatarCustomization | null;
   facing: Direction;
   walkPhase: number; // 0 when idle, advancing radians when walking
   isMoving: boolean;
@@ -46,7 +48,7 @@ export function drawAvatarSprite(
   ctx: CanvasRenderingContext2D,
   opts: DrawAvatarOptions
 ): void {
-  const preset = getAvatarPreset(opts.avatarId);
+  const preset = resolveAvatarAppearance(opts.avatarId, opts.avatarCustom);
   const scale = opts.scale ?? 1;
   const idleBob = Math.sin(opts.time * 0.004 + opts.x * 0.05) * 1.2;
   const walkBob = opts.isMoving ? Math.abs(Math.sin(opts.walkPhase)) * 3.5 : 0;
@@ -256,10 +258,11 @@ export function drawAvatarSprite(
 
 function drawAccessory(
   ctx: CanvasRenderingContext2D,
-  accessory: ReturnType<typeof getAvatarPreset>['accessory'],
+  accessory: ReturnType<typeof resolveAvatarAppearance>['accessory'],
   facing: Direction,
   time: number
 ): void {
+  if (accessory === 'none') return;
   const shiftX = facing === 'left' ? -2.5 : facing === 'right' ? 2.5 : 0;
 
   switch (accessory) {

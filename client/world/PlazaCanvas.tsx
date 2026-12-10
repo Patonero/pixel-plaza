@@ -539,6 +539,7 @@ export function PlazaCanvas({
           x: ent.x,
           y: ent.y,
           avatarId: p.avatarId,
+          avatarCustom: p.avatarCustom,
           facing: ent.facing,
           walkPhase: ent.walkPhase,
           isMoving: ent.isMoving,

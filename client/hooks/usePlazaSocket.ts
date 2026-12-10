@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AvatarId, NameColorId } from '@shared/avatars';
+import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type {
   AuthUser,
   ChatMessage,
@@ -29,7 +29,11 @@ export interface PlazaSocketState {
   sendChat: (text: string, scope?: ChatScope) => void;
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
-  sendProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
+  sendProfile: (patch: {
+    statusText?: string;
+    nameColor?: NameColorId;
+    avatarCustom?: AvatarCustomization | null;
+  }) => void;
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
 }
 
@@ -124,7 +128,9 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
           case 'player_avatar':
             setPlayers((prev) =>
               prev.map((p) =>
-                p.id === msg.id ? { ...p, avatarId: msg.avatarId } : p
+                p.id === msg.id
+                  ? { ...p, avatarId: msg.avatarId, avatarCustom: null }
+                  : p
               )
             );
             break;
@@ -136,6 +142,10 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
                       ...p,
                       statusText: msg.statusText,
                       nameColor: msg.nameColor,
+                      avatarCustom:
+                        msg.avatarCustom !== undefined
+                          ? msg.avatarCustom
+                          : p.avatarCustom,
                     }
                   : p
               )
@@ -241,11 +251,16 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   );
 
   const sendProfile = useCallback(
-    (patch: { statusText?: string; nameColor?: NameColorId }) => {
+    (patch: {
+      statusText?: string;
+      nameColor?: NameColorId;
+      avatarCustom?: AvatarCustomization | null;
+    }) => {
       sendRaw({
         type: 'profile',
         statusText: patch.statusText,
         nameColor: patch.nameColor,
+        avatarCustom: patch.avatarCustom,
       });
     },
     [sendRaw]

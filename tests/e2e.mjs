@@ -92,8 +92,12 @@ async function main() {
     await saveShot(page, 'e2e-2-plaza-nearby.png');
     console.log('[e2e] 3. Canvas walk, Nearby proximity ring, chat bubble, and emote OK');
 
-    // 4. Open top-right Look popover -> Mint name color + status line + toggle Mute
+    // 4. Open top-right Look popover -> test Wardrobe mix-and-match + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
+    await page.getByRole('button', { name: /^Wardrobe$/i }).click();
+    await page.getByRole('button', { name: 'Outfit color Teal' }).click();
+    await page.getByRole('button', { name: 'Hair color Frost' }).click();
+    await page.getByRole('button', { name: /^Beanie$/i }).click();
     await page.getByRole('button', { name: 'Name color Mint' }).click();
     const statusInput = page.locator('#pp-status-input');
     await statusInput.fill('Brave E2E verified!');

@@ -99,6 +99,7 @@ export function createPlazaServer(
       ? {
           ...sessionUser,
           avatarId: saved.avatarId,
+          avatarCustom: saved.avatarCustom,
           statusText: saved.statusText,
           nameColor: saved.nameColor,
         }

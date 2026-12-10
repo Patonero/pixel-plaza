@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AvatarId, NameColorId } from '@shared/avatars';
+import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { AuthUser, ChatScope } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
@@ -81,7 +81,9 @@ export function App() {
 
   const handleSelectAvatar = useCallback(
     async (avatarId: AvatarId) => {
-      setUser((prev) => (prev ? { ...prev, avatarId } : prev));
+      setUser((prev) =>
+        prev ? { ...prev, avatarId, avatarCustom: null } : prev
+      );
       socket.sendAvatar(avatarId);
       await fetch('/api/auth/avatar', {
         method: 'PATCH',
@@ -93,7 +95,11 @@ export function App() {
   );
 
   const handleUpdateProfile = useCallback(
-    async (patch: { statusText?: string; nameColor?: NameColorId }) => {
+    async (patch: {
+      statusText?: string;
+      nameColor?: NameColorId;
+      avatarCustom?: AvatarCustomization | null;
+    }) => {
       setUser((prev) =>
         prev
           ? {
@@ -103,6 +109,10 @@ export function App() {
                   ? patch.statusText.trim() || null
                   : prev.statusText,
               nameColor: patch.nameColor ?? prev.nameColor,
+              avatarCustom:
+                patch.avatarCustom !== undefined
+                  ? patch.avatarCustom
+                  : prev.avatarCustom,
             }
           : prev
       );
