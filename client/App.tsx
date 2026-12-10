@@ -15,6 +15,7 @@ import {
   type ChatScope,
   type Direction,
   type FriendEntry,
+  type MarketStallState,
   type PlayerState,
 } from '@shared/protocol';
 import { isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
@@ -29,7 +30,9 @@ import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { GuestbookModal } from './components/GuestbookModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
+import { StallModal } from './components/StallModal';
 import { TargetContextMenu, TargetFrame } from './components/TargetFrame';
+import { TradeModal } from './components/TradeModal';
 
 const AUTH_NOTICES: Record<string, string> = {
   discord_not_configured: 'Discord sign-in unavailable.',
@@ -62,6 +65,9 @@ export function App() {
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
+  const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
+    null
+  );
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [economy, setEconomy] = useState<PlayerEconomyState | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
@@ -376,10 +382,17 @@ export function App() {
         setGuestbookOpen(true);
       } else if (prop.kind === 'wish_fountain') {
         void postEconomyAction('/api/economy/wish');
+      } else if (prop.kind === 'market_mat') {
+        const occupied = socket.stalls.find((s) => s.matId === prop.id);
+        setStallModal({ mode: occupied ? 'browse' : 'setup', matId: prop.id });
       }
     },
-    [handleCycleJukebox, postEconomyAction]
+    [handleCycleJukebox, postEconomyAction, socket.stalls]
   );
+
+  const handleSelectStall = useCallback((stall: MarketStallState) => {
+    setStallModal({ mode: 'browse', matId: stall.matId });
+  }, []);
 
   const handleNearbyPropChange = useCallback((prop: InteractiveProp | null) => {
     setNearbyProp(prop);
@@ -458,6 +471,19 @@ export function App() {
   }, [economy]);
 
   const activeNpcErrand = activeNpcDialogue ? getErrandForNpc(activeNpcDialogue.id) : null;
+  const activeModalStall = stallModal
+    ? (socket.stalls.find((s) => s.matId === stallModal.matId) ?? null)
+    : null;
+
+  useEffect(() => {
+    if (stallModal?.mode === 'browse' && !activeModalStall) {
+      setStallModal(null);
+    }
+  }, [stallModal, activeModalStall]);
+
+  useEffect(() => {
+    setStallModal(null);
+  }, [socket.roomId]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
@@ -477,6 +503,7 @@ export function App() {
         treatEvents={socket.treatEvents}
         availableErrandNpcIds={availableErrandNpcIds}
         activeErrandNpcId={activeErrandNpcId}
+        stalls={socket.stalls}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={socket.sendMove}
@@ -485,6 +512,7 @@ export function App() {
         onInteractNpc={handleInteractNpc}
         onCloseNpcDialogue={() => setActiveNpcDialogueId(null)}
         onContextMenuPlayer={handleContextMenuPlayer}
+        onSelectStall={handleSelectStall}
         onStopFollow={() => setFollowTargetId(null)}
         onNearbyPropChange={handleNearbyPropChange}
         onNearbyNpcChange={setNearbyNpc}
@@ -521,6 +549,9 @@ export function App() {
           jukeboxTrack={socket.jukeboxTrack}
           economy={economy}
           celebration={socket.celebration}
+          stalls={socket.stalls}
+          selfId={socket.selfId}
+          pendingTradeInvite={socket.pendingTradeInvite}
           nearbyProp={nearbyProp}
           nearbyNpc={nearbyNpc}
           loreBanner={loreBanner}
@@ -541,6 +572,9 @@ export function App() {
           onUsePocketItem={handleUsePocketItem}
           onBuyShopItem={handleBuyShopItem}
           onAbandonErrand={handleAbandonErrand}
+          onRespondTradeInvite={socket.respondTrade}
+          onManageOwnStall={handleSelectStall}
+          onCloseOwnStall={socket.closeStall}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
@@ -569,6 +603,14 @@ export function App() {
           }
           onWave={() => socket.sendEmote('wave')}
           onGiftTreat={(treat) => handleGiftTreat(selectedTarget, treat)}
+          onTrade={
+            selectedTarget.provider !== 'npc'
+              ? () => {
+                  socket.requestTrade(selectedTarget.id);
+                  socket.showToast(`Trade sent to ${selectedTarget.username}`);
+                }
+              : undefined
+          }
           onToggleFriend={() => handleToggleFriend(selectedTarget)}
           onToggleFollow={() =>
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
@@ -604,6 +646,14 @@ export function App() {
           }
           onWave={() => socket.sendEmote('wave')}
           onGiftTreat={(treat) => handleGiftTreat(contextMenuTarget, treat)}
+          onTrade={
+            contextMenuTarget.provider !== 'npc'
+              ? () => {
+                  socket.requestTrade(contextMenuTarget.id);
+                  socket.showToast(`Trade sent to ${contextMenuTarget.username}`);
+                }
+              : undefined
+          }
           onToggleFriend={() => handleToggleFriend(contextMenuTarget)}
           onToggleFollow={() =>
             setFollowTargetId((prev) =>
@@ -659,6 +709,37 @@ export function App() {
           onAbandonErrand={handleAbandonErrand}
           onTravelToRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setQuestJournalOpen(false)}
+        />
+      )}
+
+      {user && stallModal && economy && (
+        <StallModal
+          mode={stallModal.mode}
+          matId={stallModal.matId}
+          stall={activeModalStall}
+          selfConnectionId={socket.selfId}
+          selfUsername={user.username}
+          economy={economy}
+          onOpenStall={(matId, title, listings) => {
+            socket.openStall(matId, title, listings);
+            setStallModal(null);
+          }}
+          onBuyListing={socket.buyStallListing}
+          onCloseStall={socket.closeStall}
+          onClose={() => setStallModal(null)}
+        />
+      )}
+
+      {user && socket.activeTrade && socket.selfId && economy && (
+        <TradeModal
+          key={socket.activeTrade.id}
+          trade={socket.activeTrade}
+          selfConnectionId={socket.selfId}
+          economy={economy}
+          onUpdateOffer={socket.updateTradeOffer}
+          onLock={socket.lockTrade}
+          onConfirm={socket.confirmTrade}
+          onCancel={socket.cancelTrade}
         />
       )}
 

@@ -16,6 +16,7 @@ import {
   type Direction,
   type EmoteId,
   type JukeboxTrackId,
+  type MarketStallState,
   type PlayerMoveDelta,
   type PlayerState,
   type RoomCelebrationState,
@@ -257,7 +258,7 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
         waypointIndex: 0,
         lines: [
           'Welcome to Lantern Market! Check the Pop-Up Mats on the east side.',
-          'Soon any artisan will be able to open a street stall right here.',
+          'Claim an eastern mat to open a pop-up stall!',
         ],
         emotes: ['sparkle', 'heart'],
       },
@@ -457,6 +458,8 @@ export class PlazaRoom {
   private onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
   private getInitialHeldItem?: (userId: string) => PocketItemId | null;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+  private getInitialStalls?: () => MarketStallState[];
+  private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private npcTimer: ReturnType<typeof setInterval> | null = null;
@@ -469,6 +472,8 @@ export class PlazaRoom {
     onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
     getInitialHeldItem?: (userId: string) => PocketItemId | null;
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+    getInitialStalls?: () => MarketStallState[];
+    onPlayerMove?: (connectionId: string, x: number, y: number) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
@@ -479,6 +484,8 @@ export class PlazaRoom {
     this.onRecordArcadeScore = options?.onRecordArcadeScore;
     this.getInitialHeldItem = options?.getInitialHeldItem;
     this.onPlayerAction = options?.onPlayerAction;
+    this.getInitialStalls = options?.getInitialStalls;
+    this.onPlayerMove = options?.onPlayerMove;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -618,6 +625,7 @@ export class PlazaRoom {
       arcadeHighScores: this.arcadeHighScores,
       celebration:
         this.celebration && this.celebration.endsAt > Date.now() ? this.celebration : null,
+      stalls: this.getInitialStalls?.() ?? [],
     });
 
     this.broadcastExcept(connectionId, {
@@ -710,6 +718,33 @@ export class PlazaRoom {
     });
   }
 
+  seatPlayer(connectionId: string, x: number, y: number, facing: Direction): void {
+    const client = this.clients.get(connectionId);
+    if (!client) return;
+    client.player.x = x;
+    client.player.y = y;
+    client.player.facing = facing;
+    client.player.seated = true;
+    this.dirtyMoves.set(connectionId, {
+      delta: {
+        id: connectionId,
+        x,
+        y,
+        facing,
+        seated: true,
+      },
+      forceSelf: true,
+    });
+    this.flushMovementTick();
+  }
+
+  broadcastStalls(stalls: MarketStallState[]): void {
+    this.broadcast({
+      type: 'room_stalls',
+      stalls,
+    });
+  }
+
   sendToUser(userId: string, payload: ServerMessage): void {
     for (const client of this.clients.values()) {
       if (client.user.id === userId) {
@@ -775,6 +810,7 @@ export class PlazaRoom {
           },
           forceSelf: clampedBySpeed || Boolean(prevDirty?.forceSelf),
         });
+        this.onPlayerMove?.(connectionId, resolved.x, resolved.y);
         break;
       }
       case 'chat': {
@@ -920,7 +956,16 @@ export class PlazaRoom {
         break;
       }
       case 'switch_room':
-        // Handled by RoomManager
+      case 'stall_open':
+      case 'stall_close':
+      case 'stall_buy':
+      case 'trade_request':
+      case 'trade_respond':
+      case 'trade_update':
+      case 'trade_lock':
+      case 'trade_confirm':
+      case 'trade_cancel':
+        // Handled by RoomManager / TradingManager
         break;
     }
   }
@@ -1032,10 +1077,21 @@ export class PlazaRoom {
   }
 }
 
+export interface TradingHandler {
+  getStallsForRoom(roomId: RoomId): MarketStallState[];
+  handleMessage(connectionId: string, msg: ClientMessage): boolean;
+  handlePlayerMoved(connectionId: string, x: number, y: number): void;
+  handlePlayerRoomChangeOrDisconnect(
+    connectionId: string,
+    reason: 'disconnected' | 'cancelled'
+  ): void;
+}
+
 export class RoomManager {
   private rooms = new Map<RoomId, PlazaRoom>();
   private playerRooms = new Map<string, RoomId>();
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+  private tradingHandler?: TradingHandler;
 
   constructor(options?: {
     enableNpcLoop?: boolean;
@@ -1055,9 +1111,51 @@ export class RoomManager {
           onRecordArcadeScore: options?.onRecordArcadeScore,
           getInitialHeldItem: options?.getInitialHeldItem,
           onPlayerAction: options?.onPlayerAction,
+          getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
+          onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
         })
       );
     }
+  }
+
+  attachTradingHandler(handler: TradingHandler): void {
+    this.tradingHandler = handler;
+  }
+
+  getClientInfo(connectionId: string): {
+    connectionId: string;
+    userId: string;
+    username: string;
+    roomId: RoomId;
+    x: number;
+    y: number;
+    provider: 'discord' | 'guest' | 'npc';
+    send: SendFn;
+  } | null {
+    const roomId = this.playerRooms.get(connectionId);
+    if (!roomId) return null;
+    const client = this.getRoom(roomId).getClient(connectionId);
+    if (!client) return null;
+    return {
+      connectionId,
+      userId: client.user.id,
+      username: client.player.username,
+      roomId,
+      x: client.player.x,
+      y: client.player.y,
+      provider: client.player.provider,
+      send: client.send,
+    };
+  }
+
+  seatClient(connectionId: string, x: number, y: number, facing: Direction): void {
+    const roomId = this.playerRooms.get(connectionId);
+    if (!roomId) return;
+    this.getRoom(roomId).seatPlayer(connectionId, x, y, facing);
+  }
+
+  broadcastStalls(roomId: RoomId, stalls: MarketStallState[]): void {
+    this.getRoom(roomId).broadcastStalls(stalls);
   }
 
   getRoom(roomId: RoomId): PlazaRoom {
@@ -1141,6 +1239,7 @@ export class RoomManager {
       return false;
     }
 
+    this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'cancelled');
     const removed = currentRoom.removePlayer(connectionId);
     if (!removed) return false;
 
@@ -1158,6 +1257,7 @@ export class RoomManager {
   removePlayer(connectionId: string): void {
     const roomId = this.playerRooms.get(connectionId);
     if (!roomId) return;
+    this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'disconnected');
     this.playerRooms.delete(connectionId);
     this.getRoom(roomId).removePlayer(connectionId);
     this.broadcastRoomsUpdate();
@@ -1180,6 +1280,10 @@ export class RoomManager {
           ? { x: msg.spawnX, y: msg.spawnY }
           : undefined;
       this.switchRoom(connectionId, msg.roomId, spawn);
+      return;
+    }
+
+    if (this.tradingHandler?.handleMessage(connectionId, msg)) {
       return;
     }
 

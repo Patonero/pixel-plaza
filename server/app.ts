@@ -12,6 +12,7 @@ import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
+import { TradingManager } from './trading.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
@@ -83,6 +84,8 @@ export function createPlazaServer(
       }
     },
   });
+  const trading = new TradingManager(profiles, roomManager);
+  roomManager.attachTradingHandler(trading);
   const room = roomManager.getDefaultRoom();
 
   app.get('/api/health', (c) => {
@@ -162,7 +165,12 @@ export function createPlazaServer(
 
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
-      roomManager.handleClientRawMessage(connectionId, text);
+      try {
+        roomManager.handleClientRawMessage(connectionId, text);
+      } catch (err) {
+        console.error('[ws] Unhandled message error:', err);
+        send({ type: 'error', message: 'Action failed.' });
+      }
     });
 
     ws.on('close', () => {

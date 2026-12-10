@@ -69,7 +69,14 @@ export interface PortalDefinition {
   edge: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark' | 'guestbook' | 'wish_fountain';
+export type PropKind =
+  | 'seat'
+  | 'jukebox'
+  | 'arcade'
+  | 'landmark'
+  | 'guestbook'
+  | 'wish_fountain'
+  | 'market_mat';
 
 export interface InteractiveProp {
   id: string;
@@ -575,7 +582,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 940,
         y: 165,
         radius: 72,
-        loreLine: 'Artisan market stalls · Opening soon.',
+        loreLine: 'Open a Pop-Up Stall on any eastern mat · 5% stall fee.',
       },
       {
         id: 'market-bench',
@@ -586,6 +593,72 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         radius: 65,
         seatX: 600,
         seatY: 474,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-1',
+        kind: 'market_mat',
+        label: 'Market Mat 1',
+        x: 858,
+        y: 261,
+        radius: 58,
+        seatX: 858,
+        seatY: 257,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-2',
+        kind: 'market_mat',
+        label: 'Market Mat 2',
+        x: 983,
+        y: 261,
+        radius: 58,
+        seatX: 983,
+        seatY: 257,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-3',
+        kind: 'market_mat',
+        label: 'Market Mat 3',
+        x: 858,
+        y: 381,
+        radius: 58,
+        seatX: 858,
+        seatY: 377,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-4',
+        kind: 'market_mat',
+        label: 'Market Mat 4',
+        x: 983,
+        y: 381,
+        radius: 58,
+        seatX: 983,
+        seatY: 377,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-5',
+        kind: 'market_mat',
+        label: 'Market Mat 5',
+        x: 858,
+        y: 501,
+        radius: 58,
+        seatX: 858,
+        seatY: 497,
+        seatFacing: 'down',
+      },
+      {
+        id: 'market-mat-6',
+        kind: 'market_mat',
+        label: 'Market Mat 6',
+        x: 983,
+        y: 501,
+        radius: 58,
+        seatX: 983,
+        seatY: 497,
         seatFacing: 'down',
       },
     ],

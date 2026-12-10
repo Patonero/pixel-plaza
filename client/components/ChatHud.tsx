@@ -16,9 +16,11 @@ import {
   type EmoteId,
   type FriendEntry,
   type JukeboxTrackId,
+  type MarketStallState,
   type PlayerState,
   type RoomCelebrationState,
   type RoomSummary,
+  type TradeInviteState,
 } from '@shared/protocol';
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
@@ -40,6 +42,7 @@ import {
   ScrollText,
   Send,
   Sparkles,
+  Store,
   Sun,
   Users,
   Volume2,
@@ -97,6 +100,12 @@ interface ChatHudProps {
   onUsePocketItem?: (itemId: PocketItemId) => void;
   onBuyShopItem?: (itemId: PocketItemId) => void;
   onAbandonErrand?: () => void;
+  stalls?: readonly MarketStallState[];
+  selfId?: string | null;
+  pendingTradeInvite?: TradeInviteState | null;
+  onRespondTradeInvite?: (tradeId: string, accept: boolean) => void;
+  onManageOwnStall?: (stall: MarketStallState) => void;
+  onCloseOwnStall?: () => void;
 }
 
 export function ChatHud({
@@ -139,6 +148,12 @@ export function ChatHud({
   onUsePocketItem,
   onBuyShopItem,
   onAbandonErrand,
+  stalls,
+  selfId,
+  pendingTradeInvite,
+  onRespondTradeInvite,
+  onManageOwnStall,
+  onCloseOwnStall,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -169,6 +184,19 @@ export function ChatHud({
   const activeErrandDef = economy?.activeErrand
     ? getErrandDef(economy.activeErrand.errandId)
     : null;
+
+  const ownStall =
+    selfId && stalls
+      ? stalls.find((s) => s.ownerConnectionId === selfId) ?? null
+      : null;
+
+  const occupyingNearbyStall =
+    nearbyProp?.kind === 'market_mat' && stalls
+      ? stalls.find((s) => s.matId === nearbyProp.id) ?? null
+      : null;
+  const isOwnNearbyStall = Boolean(
+    occupyingNearbyStall && selfId && occupyingNearbyStall.ownerConnectionId === selfId
+  );
 
   const handleCopyInvite = async () => {
     const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
@@ -605,6 +633,31 @@ export function ChatHud({
         </div>
       )}
 
+      {/* Incoming Trade Invite pill (bottom-center stack so TargetFrame never occludes it) */}
+      {pendingTradeInvite && (
+        <div className="pointer-events-auto mx-auto mb-1">
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/95 py-1 pl-3 pr-1.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+            <span className="max-w-[160px] truncate text-amber-100">
+              ⇄ {pendingTradeInvite.fromName}
+            </span>
+            <button
+              type="button"
+              onClick={() => onRespondTradeInvite?.(pendingTradeInvite.tradeId, true)}
+              className="cursor-pointer rounded-full bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => onRespondTradeInvite?.(pendingTradeInvite.tradeId, false)}
+              className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/20 hover:text-white"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Active Follow Tether pill */}
       {followingName && (
         <div className="pointer-events-auto mx-auto mb-1">
@@ -619,6 +672,29 @@ export function ChatHud({
               Stop
             </span>
           </button>
+        </div>
+      )}
+
+      {/* Active Stall Pill */}
+      {ownStall && (
+        <div className="pointer-events-auto mx-auto mb-1">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-slate-900/92 py-1 pl-3 pr-1.5 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur-md">
+            <span className="max-w-[180px] truncate">🏪 {ownStall.title}</span>
+            <button
+              type="button"
+              onClick={() => onManageOwnStall?.(ownStall)}
+              className="cursor-pointer rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-400/30 hover:text-amber-100"
+            >
+              Manage
+            </button>
+            <button
+              type="button"
+              onClick={() => onCloseOwnStall?.()}
+              className="cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300 transition hover:bg-rose-500/25 hover:text-rose-200"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
 
@@ -670,6 +746,18 @@ export function ChatHud({
               <>
                 <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                 <span>Make a Wish ({FOUNTAIN_WISH_COST} ☀)</span>
+              </>
+            )}
+            {nearbyProp.kind === 'market_mat' && (
+              <>
+                <Store className="h-3.5 w-3.5 text-amber-300" />
+                <span>
+                  {occupyingNearbyStall
+                    ? isOwnNearbyStall
+                      ? 'Manage Stall'
+                      : `Browse ${occupyingNearbyStall.title}`
+                    : 'Open Stall'}
+                </span>
               </>
             )}
           </button>

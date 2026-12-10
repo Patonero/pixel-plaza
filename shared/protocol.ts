@@ -10,7 +10,18 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
-import type { PlayerEconomyState, PocketItemId, TreatKind } from './economy.js';
+import {
+  POCKET_ITEM_IDS,
+  STALL_MAX_LISTINGS,
+  STALL_MAX_PRICE,
+  STALL_MIN_PRICE,
+  TRADE_MAX_ITEMS,
+  TRADE_MAX_SUNBEAMS,
+  type PlayerEconomyState,
+  type PocketItemId,
+  type PocketSlot,
+  type TreatKind,
+} from './economy.js';
 
 export const AvatarCustomSchema = z
   .object({
@@ -116,6 +127,48 @@ export interface TreatGiftEvent {
   timestamp: number;
 }
 
+export interface StallListing {
+  id: string;
+  itemId: PocketItemId;
+  qty: number;
+  unitPrice: number;
+}
+
+export interface MarketStallState {
+  matId: string;
+  ownerConnectionId: string;
+  ownerUserId: string;
+  ownerName: string;
+  title: string;
+  x: number;
+  y: number;
+  listings: StallListing[];
+  openedAt: number;
+}
+
+export interface TradeSideState {
+  connectionId: string;
+  userId: string;
+  username: string;
+  items: PocketSlot[];
+  sunbeams: number;
+  locked: boolean;
+  confirmed: boolean;
+}
+
+export interface TradeSessionState {
+  id: string;
+  a: TradeSideState;
+  b: TradeSideState;
+  updatedAt: number;
+}
+
+export interface TradeInviteState {
+  tradeId: string;
+  fromId: string;
+  fromName: string;
+}
+
 export interface PlayerState {
   id: string;
   username: string;
@@ -200,6 +253,64 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('arcade_score'),
     score: z.number().int().min(0).max(999),
   }),
+  z.object({
+    type: z.literal('stall_open'),
+    matId: z.string().trim().min(1).max(32),
+    title: z.string().trim().min(1).max(32),
+    listings: z
+      .array(
+        z.object({
+          itemId: z.enum(POCKET_ITEM_IDS),
+          qty: z.number().int().min(1).max(99),
+          unitPrice: z.number().int().min(STALL_MIN_PRICE).max(STALL_MAX_PRICE),
+        })
+      )
+      .min(1)
+      .max(STALL_MAX_LISTINGS),
+  }),
+  z.object({
+    type: z.literal('stall_close'),
+  }),
+  z.object({
+    type: z.literal('stall_buy'),
+    matId: z.string().trim().min(1).max(32),
+    listingId: z.string().trim().min(1).max(64),
+    qty: z.number().int().min(1).max(99).optional(),
+  }),
+  z.object({
+    type: z.literal('trade_request'),
+    targetId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('trade_respond'),
+    tradeId: z.string().trim().min(1).max(64),
+    accept: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('trade_update'),
+    tradeId: z.string().trim().min(1).max(64),
+    items: z
+      .array(
+        z.object({
+          itemId: z.enum(POCKET_ITEM_IDS),
+          qty: z.number().int().min(1).max(99),
+        })
+      )
+      .max(TRADE_MAX_ITEMS),
+    sunbeams: z.number().int().min(0).max(TRADE_MAX_SUNBEAMS),
+  }),
+  z.object({
+    type: z.literal('trade_lock'),
+    tradeId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('trade_confirm'),
+    tradeId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('trade_cancel'),
+    tradeId: z.string().trim().min(1).max(64),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -224,6 +335,7 @@ export type ServerMessage =
     jukeboxTrack?: JukeboxTrackId;
     arcadeHighScores?: ArcadeScoreEntry[];
     celebration?: RoomCelebrationState | null;
+    stalls?: MarketStallState[];
   }
   | {
     type: 'rooms_update';
@@ -297,6 +409,24 @@ export type ServerMessage =
   | {
     type: 'treat_gifted';
     event: TreatGiftEvent;
+  }
+  | {
+    type: 'room_stalls';
+    stalls: MarketStallState[];
+  }
+  | {
+    type: 'trade_invite';
+    invite: TradeInviteState;
+  }
+  | {
+    type: 'trade_state';
+    trade: TradeSessionState;
+  }
+  | {
+    type: 'trade_closed';
+    tradeId: string;
+    reason: 'completed' | 'cancelled' | 'declined' | 'disconnected';
+    message: string;
   }
   | {
     type: 'error';

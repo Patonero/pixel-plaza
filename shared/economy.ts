@@ -6,6 +6,13 @@ export const FOUNTAIN_WISH_COST = 25;
 export const FOUNTAIN_CELEBRATION_MS = 60_000;
 export const TREAT_GIFT_COST = 10;
 export const MAX_POCKET_SLOTS = 16;
+export const STALL_MAX_LISTINGS = 6;
+export const STALL_FEE_RATE = 0.05;
+export const STALL_MIN_PRICE = 1;
+export const STALL_MAX_PRICE = 9999;
+export const TRADE_MAX_ITEMS = 6;
+export const TRADE_MAX_SUNBEAMS = 9999;
+export const TRADE_RANGE = 220;
 
 export type ItemCategory = 'consumable' | 'toy' | 'keepsake';
 export type HeldVisualId = 'cocoa' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
@@ -164,6 +171,18 @@ export function isValidPocketItemId(value: string): value is PocketItemId {
 
 export function getPocketItemDef(id: PocketItemId): ItemDef {
   return ITEM_MAP.get(id) ?? POCKET_ITEMS[0];
+}
+
+export function isItemTradable(id: PocketItemId): boolean {
+  const def = ITEM_MAP.get(id);
+  return Boolean(def && def.tradable && !def.bindOnPickup);
+}
+
+/** 5% Lantern Market stall fee (min 1 ☀ on sales >= 2 ☀). */
+export function calculateStallFee(grossTotal: number): number {
+  const clean = Math.max(0, Math.floor(grossTotal));
+  if (clean < 2) return 0;
+  return Math.max(1, Math.floor(clean * STALL_FEE_RATE));
 }
 
 export interface PocketSlot {

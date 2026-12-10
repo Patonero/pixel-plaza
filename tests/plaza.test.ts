@@ -33,6 +33,8 @@ import {
   STARTING_SUNBEAMS,
   TREAT_GIFT_COST,
   calculateSoftDailyReward,
+  calculateStallFee,
+  isItemTradable,
   type PlayerEconomyState,
 } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
@@ -1154,5 +1156,630 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
       JSON.stringify({ type: 'arcade_score', score: 99 })
     );
     expect(inboxA.some((m) => m.type === 'economy_update')).toBe(false);
+  });
+});
+
+describe('Trading & Lantern Market economy helpers', () => {
+  it('distinguishes tradable items from Bind-on-Pickup keepsakes', () => {
+    expect(isItemTradable('warm-cocoa')).toBe(true);
+    expect(isItemTradable('paper-lantern')).toBe(true);
+    expect(isItemTradable('sunbeam-charm')).toBe(false);
+  });
+
+  it('calculates 5% Lantern Market stall fees with minimum 1 ☀ on sales >= 2 ☀', () => {
+    expect(calculateStallFee(0)).toBe(0);
+    expect(calculateStallFee(1)).toBe(0);
+    expect(calculateStallFee(2)).toBe(1);
+    expect(calculateStallFee(10)).toBe(1);
+    expect(calculateStallFee(20)).toBe(1);
+    expect(calculateStallFee(100)).toBe(5);
+    expect(calculateStallFee(1000)).toBe(50);
+  });
+});
+
+describe('ProfileStore atomic trading transactions', () => {
+  it('rejects Bind-on-Pickup items in both stall purchases and P2P trades', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      const sellerId = 'discord-bop-seller';
+      const buyerId = 'discord-bop-buyer';
+      store.awardSunbeams(sellerId, 10, { bonusItemId: 'sunbeam-charm' });
+      const sellerBefore = store.getEconomy(sellerId);
+      const buyerBefore = store.getEconomy(buyerId);
+
+      const stallRes = store.executeStallPurchase(buyerId, sellerId, 'sunbeam-charm', 1, 10);
+      expect(stallRes).toEqual({ ok: false, error: 'Bound items cannot be traded.' });
+
+      const p2pRes = store.executeP2PTrade(
+        sellerId,
+        { items: [{ itemId: 'sunbeam-charm', qty: 1 }], sunbeams: 0 },
+        buyerId,
+        { items: [], sunbeams: 5 }
+      );
+      expect(p2pRes).toEqual({ ok: false, error: 'Bound items cannot be traded.' });
+
+      expect(store.getEconomy(sellerId)).toEqual(sellerBefore);
+      expect(store.getEconomy(buyerId)).toEqual(buyerBefore);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('executes stall purchases atomically, applies 5% fee without incrementing dailyEarned, and clears equippedItemId on last copy', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      const sellerId = 'discord-stall-seller';
+      const buyerId = 'discord-stall-buyer';
+      const now = new Date('2026-12-10T15:00:00Z');
+
+      store.getEconomy(buyerId, now);
+      const equipRes = store.useOrEquipPocketItem(sellerId, 'star-sparkler', now);
+      expect(equipRes.ok).toBe(true);
+      expect(store.getEconomy(sellerId, now).equippedItemId).toBe('star-sparkler');
+
+      // Gross = 20, fee = 1 (5%), sellerNet = 19
+      const res = store.executeStallPurchase(buyerId, sellerId, 'star-sparkler', 1, 20, now);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.total).toBe(20);
+        expect(res.fee).toBe(1);
+        expect(res.sellerNet).toBe(19);
+
+        expect(res.buyerEconomy.sunbeams).toBe(STARTING_SUNBEAMS - 20);
+        expect(res.buyerEconomy.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(2);
+
+        expect(res.sellerEconomy.sunbeams).toBe(STARTING_SUNBEAMS + 19);
+        expect(res.sellerEconomy.dailyEarned).toBe(0);
+        expect(res.sellerEconomy.pocket.find((s) => s.itemId === 'star-sparkler')).toBeUndefined();
+        expect(res.sellerEconomy.equippedItemId).toBeNull();
+      }
+
+      // Confirm committed state persisted
+      const persistedBuyer = store.getEconomy(buyerId, now);
+      const persistedSeller = store.getEconomy(sellerId, now);
+      expect(persistedBuyer.sunbeams).toBe(STARTING_SUNBEAMS - 20);
+      expect(persistedBuyer.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(2);
+      expect(persistedSeller.sunbeams).toBe(STARTING_SUNBEAMS + 19);
+      expect(persistedSeller.dailyEarned).toBe(0);
+      expect(persistedSeller.equippedItemId).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rolls back stall purchase atomically when buyer has insufficient Sunbeams', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      const sellerId = 'discord-rollback-seller';
+      const buyerId = 'discord-rollback-buyer';
+      const now = new Date('2026-12-10T15:00:00Z');
+
+      store.useOrEquipPocketItem(sellerId, 'star-sparkler', now);
+      const sellerBefore = store.getEconomy(sellerId, now);
+      const buyerBefore = store.getEconomy(buyerId, now);
+
+      const res = store.executeStallPurchase(buyerId, sellerId, 'star-sparkler', 1, 50, now);
+      expect(res).toEqual({ ok: false, error: 'Not enough Sunbeams!' });
+
+      expect(store.getEconomy(buyerId, now)).toEqual(buyerBefore);
+      expect(store.getEconomy(sellerId, now)).toEqual(sellerBefore);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('executes P2P trades atomically, swaps items and Sunbeams, and clears equippedItemId when traded away', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      const userA = 'discord-p2p-a';
+      const userB = 'discord-p2p-b';
+      const now = new Date('2026-12-10T15:00:00Z');
+
+      // A equips star-sparkler (1 copy); B buys paper-lantern (25 ☀, leaving 10 ☀) and equips it
+      expect(store.useOrEquipPocketItem(userA, 'star-sparkler', now).ok).toBe(true);
+      expect(store.buyShopItem(userB, 'paper-lantern', now).ok).toBe(true);
+      expect(store.useOrEquipPocketItem(userB, 'paper-lantern', now).ok).toBe(true);
+
+      const res = store.executeP2PTrade(
+        userA,
+        { items: [{ itemId: 'star-sparkler', qty: 1 }], sunbeams: 12 },
+        userB,
+        { items: [{ itemId: 'paper-lantern', qty: 1 }], sunbeams: 5 },
+        now
+      );
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.economyA.sunbeams).toBe(STARTING_SUNBEAMS - 12 + 5); // 28
+        expect(res.economyA.dailyEarned).toBe(0);
+        expect(res.economyA.equippedItemId).toBeNull();
+        expect(res.economyA.pocket.find((s) => s.itemId === 'star-sparkler')).toBeUndefined();
+        expect(res.economyA.pocket.find((s) => s.itemId === 'paper-lantern')?.qty).toBe(1);
+
+        expect(res.economyB.sunbeams).toBe(10 - 5 + 12); // 17
+        expect(res.economyB.dailyEarned).toBe(0);
+        expect(res.economyB.equippedItemId).toBeNull();
+        expect(res.economyB.pocket.find((s) => s.itemId === 'paper-lantern')).toBeUndefined();
+        expect(res.economyB.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(2);
+      }
+
+      // Insufficient Sunbeams on either side rolls back cleanly
+      const snapA = store.getEconomy(userA, now);
+      const snapB = store.getEconomy(userB, now);
+      const failRes = store.executeP2PTrade(
+        userA,
+        { items: [{ itemId: 'paper-lantern', qty: 1 }], sunbeams: 999 },
+        userB,
+        { items: [{ itemId: 'star-sparkler', qty: 1 }], sunbeams: 5 },
+        now
+      );
+      expect(failRes).toEqual({ ok: false, error: 'Not enough Sunbeams for this trade.' });
+      expect(store.getEconomy(userA, now)).toEqual(snapA);
+      expect(store.getEconomy(userB, now)).toEqual(snapB);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('Realtime TradingManager + RoomManager flows', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  function bootServer(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-trade-srv-'));
+    const dbFile = path.join(tmpDir, 'trade.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('handles Lantern Market pop-up stalls: validation, seating, purchases with 5% fee, sold-out cleanup, and walk-away auto-close', () => {
+    const srv = bootServer();
+    const vendor: AuthUser = { ...TEST_USER, id: 'discord-stall-vendor', username: 'SoraFan' };
+    const buyer: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-stall-shopper',
+      username: 'MochiBuyer',
+      avatarId: 'mochi',
+    };
+    const inboxV: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connV = srv.roomManager.addPlayer(vendor, (m) => inboxV.push(m));
+    const connB = srv.roomManager.addPlayer(buyer, (m) => inboxB.push(m));
+
+    // Rejects opening stall outside 'lantern-market'
+    inboxV.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Plaza Popup',
+        listings: [{ itemId: 'warm-cocoa', qty: 1, unitPrice: 20 }],
+      })
+    );
+    expect(inboxV.some((m) => m.type === 'error' && m.message.includes('Lantern Market'))).toBe(
+      true
+    );
+
+    // Move both players into 'lantern-market'
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-market' })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-market' })
+    );
+
+    // Rejects listing BoP item (sunbeam-charm)
+    srv.profiles.awardSunbeams(vendor.id, 10, { bonusItemId: 'sunbeam-charm' }); // 45 ☀, dailyEarned = 10
+    inboxV.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Bound Goods',
+        listings: [{ itemId: 'sunbeam-charm', qty: 1, unitPrice: 20 }],
+      })
+    );
+    expect(inboxV.some((m) => m.type === 'error' && m.message.includes('Bound'))).toBe(true);
+
+    // Opening stall on 'market-mat-1' seats seller and broadcasts room_stalls
+    inboxV.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Warm Cocoa Stand',
+        listings: [{ itemId: 'warm-cocoa', qty: 1, unitPrice: 20 }],
+      })
+    );
+
+    const vendorState = srv.roomManager.getRoom('lantern-market').getClient(connV)?.player;
+    expect(vendorState).toMatchObject({ x: 858, y: 257, facing: 'down', seated: true });
+
+    const openBroadcastB = inboxB.find((m) => m.type === 'room_stalls');
+    expect(openBroadcastB).toBeDefined();
+    let listingId = '';
+    if (openBroadcastB?.type === 'room_stalls') {
+      expect(openBroadcastB.stalls).toHaveLength(1);
+      expect(openBroadcastB.stalls[0]).toMatchObject({
+        matId: 'market-mat-1',
+        ownerConnectionId: connV,
+        ownerUserId: vendor.id,
+        title: 'Warm Cocoa Stand',
+      });
+      expect(openBroadcastB.stalls[0].listings).toHaveLength(1);
+      listingId = openBroadcastB.stalls[0].listings[0].id;
+    }
+    expect(listingId.length).toBeGreaterThan(0);
+
+    // Rejects opening on an occupied mat
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Rival Stall',
+        listings: [{ itemId: 'warm-cocoa', qty: 1, unitPrice: 15 }],
+      })
+    );
+    expect(inboxB.some((m) => m.type === 'error' && m.message.includes('occupied'))).toBe(true);
+
+    // Another player buys via stall_buy: deducts gross (20), credits net (19 after 5% fee),
+    // pushes economy_update to both, and removes stall cleanly once sold out
+    inboxV.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'stall_buy',
+        matId: 'market-mat-1',
+        listingId,
+        qty: 1,
+      })
+    );
+
+    const buyerEconMsg = inboxB.find((m) => m.type === 'economy_update');
+    expect(buyerEconMsg).toBeDefined();
+    if (buyerEconMsg?.type === 'economy_update') {
+      expect(buyerEconMsg.economy.sunbeams).toBe(STARTING_SUNBEAMS - 20); // 15
+      expect(buyerEconMsg.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(3);
+      expect(buyerEconMsg.toast).toContain('-20 ☀');
+    }
+
+    const sellerEconMsg = inboxV.find((m) => m.type === 'economy_update');
+    expect(sellerEconMsg).toBeDefined();
+    if (sellerEconMsg?.type === 'economy_update') {
+      expect(sellerEconMsg.economy.sunbeams).toBe(45 + 19); // 64 (1 ☀ fee sunk)
+      expect(sellerEconMsg.economy.dailyEarned).toBe(10); // Unchanged by market sale
+      expect(sellerEconMsg.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(1);
+      expect(sellerEconMsg.toast).toContain('+19 ☀');
+    }
+
+    const soldOutStalls = inboxB.find((m) => m.type === 'room_stalls');
+    expect(soldOutStalls).toEqual({ type: 'room_stalls', stalls: [] });
+
+    // Reopen stall and verify walking > 52px away auto-closes stall and broadcasts updated room_stalls
+    inboxV.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Sparkler Mat',
+        listings: [{ itemId: 'star-sparkler', qty: 1, unitPrice: 15 }],
+      })
+    );
+    expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 1)).toBe(true);
+
+    // Step 1: 36px from mat center (858, 261) -> stays open
+    inboxV.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({ type: 'move', x: 858, y: 297, facing: 'down' })
+    );
+    expect(inboxB.some((m) => m.type === 'room_stalls')).toBe(false);
+
+    // Step 2: 76px from mat center (boundary) -> stays open; Step 3: 94px (> 76px) -> auto-closes stall
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({ type: 'move', x: 858, y: 337, facing: 'down' })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connV,
+      JSON.stringify({ type: 'move', x: 858, y: 355, facing: 'down' })
+    );
+    expect(inboxV.some((m) => m.type === 'room_stalls' && m.stalls.length === 0)).toBe(true);
+    expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 0)).toBe(true);
+  });
+
+  it('enforces safe 2-step Lock -> Confirm face-to-face P2P trade rules and completes atomic swap', () => {
+    const srv = bootServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'discord-trade-a', username: 'VonnA' };
+    const userB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-trade-b',
+      username: 'MochiB',
+      avatarId: 'mochi',
+    };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+
+    // Rejects trading with NPC
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_request', targetId: 'npc-milo' })
+    );
+    expect(inboxA.some((m) => m.type === 'error')).toBe(true);
+
+    // Rejects trading with self
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_request', targetId: connA })
+    );
+    expect(inboxA.some((m) => m.type === 'error' && m.message.includes('yourself'))).toBe(true);
+
+    // Rejects trading with out-of-range player (> 220px)
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-market', spawnX: 350, spawnY: 350 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-market', spawnX: 750, spawnY: 350 })
+    );
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_request', targetId: connB })
+    );
+    expect(inboxA.some((m) => m.type === 'error' && m.message.includes('closer'))).toBe(true);
+    expect(inboxB.some((m) => m.type === 'trade_invite')).toBe(false);
+
+    // Place both players within trade range (60px <= 220px)
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'cozy-library', spawnX: 400, spawnY: 400 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'cozy-library', spawnX: 460, spawnY: 400 })
+    );
+    // Equip star-sparkler on A so we also verify held item clears after trading it away
+    expect(srv.profiles.useOrEquipPocketItem(userA.id, 'star-sparkler').ok).toBe(true);
+    srv.roomManager.setUserHeldItem(userA.id, 'star-sparkler');
+
+    // trade_request -> trade_invite -> trade_respond(accept: true) -> trade_state
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_request', targetId: connB })
+    );
+    const inviteMsg = inboxB.find((m) => m.type === 'trade_invite');
+    expect(inviteMsg).toBeDefined();
+    let tradeId = '';
+    if (inviteMsg?.type === 'trade_invite') {
+      expect(inviteMsg.invite.fromId).toBe(connA);
+      expect(inviteMsg.invite.fromName).toBe('VonnA');
+      tradeId = inviteMsg.invite.tradeId;
+    }
+
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'trade_respond', tradeId, accept: true })
+    );
+    const initStateA = inboxA.find((m) => m.type === 'trade_state');
+    const initStateB = inboxB.find((m) => m.type === 'trade_state');
+    expect(initStateA).toBeDefined();
+    expect(initStateB).toBeDefined();
+    if (initStateA?.type === 'trade_state') {
+      expect(initStateA.trade.id).toBe(tradeId);
+      expect(initStateA.trade.a.locked).toBe(false);
+      expect(initStateA.trade.b.locked).toBe(false);
+    }
+
+    // Populate offers on both sides
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({
+        type: 'trade_update',
+        tradeId,
+        items: [{ itemId: 'star-sparkler', qty: 1 }],
+        sunbeams: 10,
+      })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'trade_update',
+        tradeId,
+        items: [{ itemId: 'warm-cocoa', qty: 1 }],
+        sunbeams: 5,
+      })
+    );
+
+    // Only A locks -> trade_confirm before both locked returns error
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'trade_lock', tradeId }));
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_confirm', tradeId })
+    );
+    expect(inboxA.some((m) => m.type === 'error' && m.message.includes('lock first'))).toBe(true);
+
+    // B locks too (both locked) and A confirms -> then B sends trade_update -> BOTH sides immediately unlock & unconfirm!
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'trade_lock', tradeId }));
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_confirm', tradeId })
+    );
+
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'trade_update',
+        tradeId,
+        items: [{ itemId: 'warm-cocoa', qty: 1 }],
+        sunbeams: 4,
+      })
+    );
+    const resetStateA = inboxA.find((m) => m.type === 'trade_state');
+    const resetStateB = inboxB.find((m) => m.type === 'trade_state');
+    expect(resetStateA).toBeDefined();
+    expect(resetStateB).toBeDefined();
+    if (resetStateA?.type === 'trade_state') {
+      expect(resetStateA.trade.a.locked).toBe(false);
+      expect(resetStateA.trade.a.confirmed).toBe(false);
+      expect(resetStateA.trade.b.locked).toBe(false);
+      expect(resetStateA.trade.b.confirmed).toBe(false);
+      expect(resetStateA.trade.b.sunbeams).toBe(4);
+    }
+
+    // Both lock + both confirm -> atomic swap succeeds, pushes economy_update + trade_closed('completed')
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'trade_lock', tradeId }));
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'trade_lock', tradeId }));
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_confirm', tradeId })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'trade_confirm', tradeId })
+    );
+
+    const econA = inboxA.find((m) => m.type === 'economy_update');
+    const econB = inboxB.find((m) => m.type === 'economy_update');
+    expect(econA).toBeDefined();
+    expect(econB).toBeDefined();
+    if (econA?.type === 'economy_update') {
+      expect(econA.economy.sunbeams).toBe(STARTING_SUNBEAMS - 10 + 4); // 29
+      expect(econA.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(3);
+      expect(econA.economy.pocket.find((s) => s.itemId === 'star-sparkler')).toBeUndefined();
+      expect(econA.economy.equippedItemId).toBeNull();
+    }
+    if (econB?.type === 'economy_update') {
+      expect(econB.economy.sunbeams).toBe(STARTING_SUNBEAMS - 4 + 10); // 41
+      expect(econB.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(1);
+      expect(econB.economy.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(2);
+    }
+
+    expect(
+      inboxB.some((m) => m.type === 'player_held_item' && m.id === connA && m.heldItemId === null)
+    ).toBe(true);
+    expect(
+      inboxA.some(
+        (m) => m.type === 'trade_closed' && m.tradeId === tradeId && m.reason === 'completed'
+      )
+    ).toBe(true);
+    expect(
+      inboxB.some(
+        (m) => m.type === 'trade_closed' && m.tradeId === tradeId && m.reason === 'completed'
+      )
+    ).toBe(true);
+  });
+
+  it('cancels an active P2P trade and notifies partner with trade_closed(disconnected) on disconnect', () => {
+    const srv = bootServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'discord-dc-a', username: 'StayA' };
+    const userB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-dc-b',
+      username: 'DropB',
+      avatarId: 'mochi',
+    };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'cozy-library', spawnX: 400, spawnY: 400 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'cozy-library', spawnX: 460, spawnY: 400 })
+    );
+
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'trade_request', targetId: connB })
+    );
+    const inviteMsg = inboxB.find((m) => m.type === 'trade_invite');
+    expect(inviteMsg?.type).toBe('trade_invite');
+    const tradeId = inviteMsg?.type === 'trade_invite' ? inviteMsg.invite.tradeId : '';
+
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'trade_respond', tradeId, accept: true })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({
+        type: 'trade_update',
+        tradeId,
+        items: [{ itemId: 'warm-cocoa', qty: 1 }],
+        sunbeams: 10,
+      })
+    );
+
+    inboxA.length = 0;
+    srv.roomManager.removePlayer(connB);
+
+    expect(
+      inboxA.some(
+        (m) => m.type === 'trade_closed' && m.tradeId === tradeId && m.reason === 'disconnected'
+      )
+    ).toBe(true);
+    expect(srv.profiles.getEconomy(userA.id).sunbeams).toBe(STARTING_SUNBEAMS);
+    expect(srv.profiles.getEconomy(userB.id).sunbeams).toBe(STARTING_SUNBEAMS);
   });
 });
