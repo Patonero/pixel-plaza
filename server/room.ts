@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import {
   ClientMessageSchema,
   type ArcadeScoreEntry,
@@ -333,6 +334,10 @@ export class PlazaRoom {
     return this.clients.get(connectionId);
   }
 
+  getHumanCount(): number {
+    return this.clients.size;
+  }
+
   getSummary(): RoomSummary {
     return {
       id: this.roomId,
@@ -471,18 +476,20 @@ export class PlazaRoom {
         client.chatTimestamps.push(now);
 
         const scope: ChatScope = msg.scope ?? 'room';
+        const cleanText = sanitizeChatText(msg.text);
+        if (!cleanText) return;
         const chatMessage: ChatMessage = {
           id: crypto.randomUUID(),
           playerId: connectionId,
           username: client.player.username,
           provider: client.player.provider,
           avatarId: client.player.avatarId,
-          text: msg.text,
+          text: cleanText,
           scope,
           timestamp: now,
         };
 
-        client.player.lastMessage = { text: msg.text, timestamp: now, scope };
+        client.player.lastMessage = { text: cleanText, timestamp: now, scope };
         if (scope === 'nearby') {
           this.broadcastWithinRadius(
             client.player.x,
@@ -762,10 +769,18 @@ export class RoomManager {
     if (!currentRoomId || currentRoomId === targetRoomId) return false;
 
     const currentRoom = this.getRoom(currentRoomId);
+    const nextRoom = this.getRoom(targetRoomId);
+    if (nextRoom.getHumanCount() >= MAX_HUMANS_PER_ROOM) {
+      currentRoom.getClient(connectionId)?.send({
+        type: 'error',
+        message: `${nextRoom.roomName} is full right now!`,
+      });
+      return false;
+    }
+
     const removed = currentRoom.removePlayer(connectionId);
     if (!removed) return false;
 
-    const nextRoom = this.getRoom(targetRoomId);
     this.playerRooms.set(connectionId, targetRoomId);
     nextRoom.addPlayer(removed.user, removed.send, {
       connectionId,

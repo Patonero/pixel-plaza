@@ -21,10 +21,13 @@ interface PlazaCanvasProps {
   chatScope?: ChatScope;
   players: PlayerState[];
   selfId: string | null;
+  mutedPlayerIds?: readonly string[];
+  hiddenPlayerIds?: readonly string[];
   previewMode?: boolean;
   sitRequest?: { x: number; y: number; facing: Direction; nonce: number } | null;
   onMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
+  onSelectPlayer?: (player: PlayerState | null) => void;
   onNearbyPropChange?: (prop: InteractiveProp | null) => void;
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
@@ -98,10 +101,13 @@ export function PlazaCanvas({
   chatScope = 'room',
   players,
   selfId,
+  mutedPlayerIds = [],
+  hiddenPlayerIds = [],
   previewMode = false,
   sitRequest = null,
   onMove,
   onSwitchRoom,
+  onSelectPlayer,
   onNearbyPropChange,
   onPropInteract,
   onFirstMove,
@@ -111,9 +117,12 @@ export function PlazaCanvas({
   const chatScopeRef = useRef<ChatScope>(chatScope);
   const playersRef = useRef<PlayerState[]>(players);
   const selfIdRef = useRef<string | null>(selfId);
+  const mutedIdsRef = useRef<readonly string[]>(mutedPlayerIds);
+  const hiddenIdsRef = useRef<readonly string[]>(hiddenPlayerIds);
   const sitRequestRef = useRef(sitRequest);
   const onMoveRef = useRef(onMove);
   const onSwitchRoomRef = useRef(onSwitchRoom);
+  const onSelectPlayerRef = useRef(onSelectPlayer);
   const onNearbyPropChangeRef = useRef(onNearbyPropChange);
   const onPropInteractRef = useRef(onPropInteract);
   const onFirstMoveRef = useRef(onFirstMove);
@@ -122,9 +131,12 @@ export function PlazaCanvas({
   chatScopeRef.current = chatScope;
   playersRef.current = players;
   selfIdRef.current = selfId;
+  mutedIdsRef.current = mutedPlayerIds;
+  hiddenIdsRef.current = hiddenPlayerIds;
   sitRequestRef.current = sitRequest;
   onMoveRef.current = onMove;
   onSwitchRoomRef.current = onSwitchRoom;
+  onSelectPlayerRef.current = onSelectPlayer;
   onNearbyPropChangeRef.current = onNearbyPropChange;
   onPropInteractRef.current = onPropInteract;
   onFirstMoveRef.current = onFirstMove;
@@ -208,6 +220,21 @@ export function PlazaCanvas({
     const handlePointerDown = (e: PointerEvent) => {
       if (previewMode || e.button !== 0) return;
       const worldPt = screenToWorld(e.clientX, e.clientY);
+
+      // Hit-test clicking another avatar -> open compact Player Card instead of walking
+      for (const p of playersRef.current) {
+        if (p.id === selfIdRef.current) continue;
+        if (hiddenIdsRef.current.includes(p.id)) continue;
+        const ent = entities.get(p.id);
+        const px = ent?.x ?? p.x;
+        const py = (ent?.y ?? p.y) - 6;
+        if (Math.hypot(worldPt.x - px, worldPt.y - py) <= 24) {
+          onSelectPlayerRef.current?.(p);
+          return;
+        }
+      }
+
+      onSelectPlayerRef.current?.(null);
       const resolved = resolveCollisions(
         worldPt.x,
         worldPt.y,
@@ -573,11 +600,13 @@ export function PlazaCanvas({
       });
 
       for (const p of sortedPlayers) {
+        if (p.id !== currentSelfId && hiddenIdsRef.current.includes(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
 
+        const isMutedPlayer = mutedIdsRef.current.includes(p.id);
         const speech =
-          p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
+          !isMutedPlayer && p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
             ? {
                 text: p.lastMessage.text,
                 ageMs: wallNow - p.lastMessage.timestamp,
@@ -585,7 +614,7 @@ export function PlazaCanvas({
               }
             : null;
         const emote =
-          p.lastEmote && wallNow - p.lastEmote.timestamp < 3200
+          !isMutedPlayer && p.lastEmote && wallNow - p.lastEmote.timestamp < 3200
             ? { emote: p.lastEmote.emote, ageMs: wallNow - p.lastEmote.timestamp }
             : null;
 

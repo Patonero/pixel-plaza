@@ -136,7 +136,15 @@ async function main() {
     await page.getByText(/Welcome to the Cozy Library/i).waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-5-library.png');
-    console.log('[e2e] 6. Multi-room switches (Rooftop Lounge & Cozy Library) OK');
+
+    // 7. Invite link button copies & shows Copied!, and URL reflects ?room=cozy-library
+    assert(
+      page.url().includes('room=cozy-library'),
+      `Expected URL to contain room=cozy-library, got ${page.url()}`
+    );
+    await page.getByRole('button', { name: /Invite/i }).click();
+    await page.getByRole('button', { name: /Copied!/i }).waitFor({ timeout: 3000 });
+    console.log('[e2e] 6. Multi-room switches, ?room= URL sync & Invite copy OK');
 
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
