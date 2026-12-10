@@ -171,6 +171,8 @@ export class PlazaRoom {
       provider: user.provider,
       discordAvatarUrl: user.discordAvatarUrl ?? null,
       avatarId: user.avatarId,
+      statusText: user.statusText ?? null,
+      nameColor: user.nameColor ?? 'default',
       x: spawn.x,
       y: spawn.y,
       facing: 'down',
@@ -287,6 +289,21 @@ export class PlazaRoom {
           type: 'player_avatar',
           id: connectionId,
           avatarId: msg.avatarId,
+        });
+        break;
+      }
+      case 'profile': {
+        if (msg.statusText !== undefined) {
+          client.player.statusText = msg.statusText.length > 0 ? msg.statusText : null;
+        }
+        if (msg.nameColor !== undefined) {
+          client.player.nameColor = msg.nameColor;
+        }
+        this.broadcast({
+          type: 'player_profile',
+          id: connectionId,
+          statusText: client.player.statusText ?? null,
+          nameColor: client.player.nameColor ?? 'default',
         });
         break;
       }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AvatarId } from '@shared/avatars';
+import type { AvatarId, NameColorId } from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
@@ -76,6 +76,30 @@ export function App() {
     [socket]
   );
 
+  const handleUpdateProfile = useCallback(
+    async (patch: { statusText?: string; nameColor?: NameColorId }) => {
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              statusText:
+                patch.statusText !== undefined
+                  ? patch.statusText.trim() || null
+                  : prev.statusText,
+              nameColor: patch.nameColor ?? prev.nameColor,
+            }
+          : prev
+      );
+      socket.sendProfile(patch);
+      await fetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
+    },
+    [socket]
+  );
+
   const handleLogout = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
@@ -116,6 +140,7 @@ export function App() {
           onSendChat={socket.sendChat}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
+          onUpdateProfile={handleUpdateProfile}
           onLogout={handleLogout}
         />
       )}

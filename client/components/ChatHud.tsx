@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AvatarId } from '@shared/avatars';
+import type { AvatarId, NameColorId } from '@shared/avatars';
 import { EMOTES, type AuthUser, type ChatMessage, type EmoteId } from '@shared/protocol';
 import { ChevronDown, MessageCircle, Send, Users } from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
@@ -17,6 +17,7 @@ interface ChatHudProps {
   onSendChat: (text: string) => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
+  onUpdateProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
   onLogout: () => void;
 }
 
@@ -31,6 +32,7 @@ export function ChatHud({
   onSendChat,
   onSendEmote,
   onSelectAvatar,
+  onUpdateProfile,
   onLogout,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
@@ -154,6 +156,7 @@ export function ChatHud({
               onSelectAvatar={(id) => {
                 onSelectAvatar(id);
               }}
+              onUpdateProfile={onUpdateProfile}
               onLogout={onLogout}
               onClose={() => setPickerOpen(false)}
             />

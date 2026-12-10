@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AVATAR_IDS, type AvatarId } from './avatars.js';
+import { AVATAR_IDS, NAME_COLOR_IDS, type AvatarId, type NameColorId } from './avatars.js';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
@@ -25,6 +25,8 @@ export interface AuthUser {
   provider: 'discord' | 'guest';
   discordAvatarUrl?: string | null;
   avatarId: AvatarId;
+  statusText?: string | null;
+  nameColor?: NameColorId;
 }
 
 export interface PlayerState {
@@ -33,6 +35,8 @@ export interface PlayerState {
   provider: 'discord' | 'guest' | 'npc';
   discordAvatarUrl?: string | null;
   avatarId: AvatarId;
+  statusText?: string | null;
+  nameColor?: NameColorId;
   x: number;
   y: number;
   facing: Direction;
@@ -75,6 +79,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('avatar'),
     avatarId: z.enum(AVATAR_IDS),
   }),
+  z.object({
+    type: z.literal('profile'),
+    statusText: z.string().trim().max(40).optional(),
+    nameColor: z.enum(NAME_COLOR_IDS).optional(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -106,6 +115,12 @@ export type ServerMessage =
       type: 'player_avatar';
       id: string;
       avatarId: AvatarId;
+    }
+  | {
+      type: 'player_profile';
+      id: string;
+      statusText: string | null;
+      nameColor: NameColorId;
     }
   | {
       type: 'chat';

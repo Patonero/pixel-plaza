@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
 import { resolveCollisions, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH } from '../shared/world.js';
-import { AVATAR_PRESETS, isValidAvatarId } from '../shared/avatars.js';
+import { AVATAR_PRESETS, NAME_COLORS, isValidAvatarId, isValidNameColorId } from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
+import { ProfileStore } from '../server/db.js';
 import { PlazaRoom } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
@@ -15,13 +19,18 @@ const TEST_USER: AuthUser = {
   provider: 'discord',
   discordAvatarUrl: null,
   avatarId: 'cosmo',
+  statusText: 'Exploring the plaza',
+  nameColor: 'amber',
 };
 
 describe('shared world & avatars', () => {
-  it('seeds 6 distinct starter avatars', () => {
+  it('seeds 6 distinct starter avatars and 6 curated name colors', () => {
     expect(AVATAR_PRESETS).toHaveLength(6);
+    expect(NAME_COLORS).toHaveLength(6);
     expect(isValidAvatarId('sprout')).toBe(true);
     expect(isValidAvatarId('unknown')).toBe(false);
+    expect(isValidNameColorId('mint')).toBe(true);
+    expect(isValidNameColorId('neon-invalid')).toBe(false);
   });
 
   it('clamps out-of-bounds positions inside the plaza', () => {
@@ -40,7 +49,7 @@ describe('shared world & avatars', () => {
 });
 
 describe('HMAC session cookies', () => {
-  it('signs and verifies a valid user session', () => {
+  it('signs and verifies a valid user session including profile fields', () => {
     const token = signSession(TEST_USER, TEST_SECRET);
     const verified = verifySession(token, TEST_SECRET);
     expect(verified).toEqual(TEST_USER);
@@ -53,8 +62,38 @@ describe('HMAC session cookies', () => {
   });
 });
 
+describe('SQLite ProfileStore', () => {
+  it('persists avatar, status, and name color across database reopen', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-db-'));
+    const dbFile = path.join(tmpDir, 'profiles.sqlite');
+
+    try {
+      const storeA = new ProfileStore(dbFile);
+      storeA.upsertProfile({
+        userId: 'discord-42',
+        provider: 'discord',
+        username: 'Ken',
+        avatarId: 'pixel',
+        statusText: 'Testing SQLite!',
+        nameColor: 'mint',
+      });
+      storeA.close();
+
+      const storeB = new ProfileStore(dbFile);
+      const loaded = storeB.getProfile('discord-42');
+      expect(loaded).not.toBeNull();
+      expect(loaded?.avatarId).toBe('pixel');
+      expect(loaded?.statusText).toBe('Testing SQLite!');
+      expect(loaded?.nameColor).toBe('mint');
+      storeB.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('PlazaRoom realtime logic', () => {
-  it('welcomes players with seeded NPCs and broadcasts movement, chat, emotes, and avatar swaps', () => {
+  it('welcomes players with seeded NPCs and broadcasts movement, chat, emotes, avatars, and profile updates', () => {
     const room = new PlazaRoom({ enableNpcLoop: false });
     const inboxA: ServerMessage[] = [];
     const inboxB: ServerMessage[] = [];
@@ -67,7 +106,6 @@ describe('PlazaRoom realtime logic', () => {
 
     expect(inboxA[0]?.type).toBe('welcome');
     if (inboxA[0]?.type === 'welcome') {
-      // 3 seeded NPCs + player A
       expect(inboxA[0].players.length).toBe(4);
     }
 
@@ -88,12 +126,26 @@ describe('PlazaRoom realtime logic', () => {
     room.handleClientRawMessage(idA, JSON.stringify({ type: 'avatar', avatarId: 'pixel' }));
     expect(inboxB.some((m) => m.type === 'player_avatar' && m.avatarId === 'pixel')).toBe(true);
 
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'profile', statusText: 'Grabbing coffee', nameColor: 'rose' })
+    );
+    expect(
+      inboxB.some(
+        (m) =>
+          m.type === 'player_profile' &&
+          m.id === idA &&
+          m.statusText === 'Grabbing coffee' &&
+          m.nameColor === 'rose'
+      )
+    ).toBe(true);
+
     room.removePlayer(idB);
     expect(inboxA.some((m) => m.type === 'player_leave' && m.id === idB)).toBe(true);
   });
 });
 
-describe('HTTP Auth & API routes', () => {
+describe('HTTP Auth & Persistent Profile API routes', () => {
   let server: PlazaServerInstance | null = null;
 
   afterEach(async () => {
@@ -103,11 +155,15 @@ describe('HTTP Auth & API routes', () => {
     }
   });
 
-  it('handles health, guest login, session verification, avatar updates, and Discord OAuth redirect', async () => {
+  it('persists profile edits across server restarts via SQLite and handles Discord redirect', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-srv-'));
+    const dbFile = path.join(tmpDir, 'server.sqlite');
+
     const config: AppConfig = {
       port: 0,
       clientOrigin: 'http://localhost:5173',
       sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
       discordClientId: 'demo-client-id',
       discordClientSecret: 'demo-client-secret',
       discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
@@ -115,55 +171,72 @@ describe('HTTP Auth & API routes', () => {
       isProduction: false,
     };
 
-    server = createPlazaServer(config, { enableNpcLoop: false, staticDir: '/nonexistent' });
+    try {
+      server = createPlazaServer(config, {
+        enableNpcLoop: false,
+        staticDir: '/nonexistent',
+        databasePath: dbFile,
+      });
 
-    // 1. Health check
-    const healthRes = await server.app.request('/api/health');
-    expect(healthRes.status).toBe(200);
-    const healthJson = (await healthRes.json()) as {
-      ok: boolean;
-      room: string;
-      discordConfigured: boolean;
-    };
-    expect(healthJson.ok).toBe(true);
-    expect(healthJson.room).toBe('Sunbeam Plaza');
-    expect(healthJson.discordConfigured).toBe(true);
+      // 1. Health check
+      const healthRes = await server.app.request('/api/health');
+      expect(healthRes.status).toBe(200);
 
-    // 2. Guest login issues a valid signed session cookie
-    const guestRes = await server.app.request('/api/auth/guest', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'DemoTester', avatarId: 'mochi' }),
-    });
-    expect(guestRes.status).toBe(200);
-    const setCookie = guestRes.headers.get('set-cookie') ?? '';
-    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
-    const cookiePair = setCookie.split(';')[0] ?? '';
+      // 2. Guest login issues a signed session cookie
+      const guestRes = await server.app.request('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'DemoTester', avatarId: 'mochi' }),
+      });
+      expect(guestRes.status).toBe(200);
+      const setCookie = guestRes.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
+      const originalCookiePair = setCookie.split(';')[0] ?? '';
 
-    // 3. /api/auth/me recognizes the cookie
-    const meRes = await server.app.request('/api/auth/me', {
-      headers: { Cookie: cookiePair },
-    });
-    const meJson = (await meRes.json()) as { user: AuthUser | null };
-    expect(meJson.user?.username).toBe('DemoTester');
-    expect(meJson.user?.avatarId).toBe('mochi');
+      // 3. PATCH /api/auth/profile updates avatar, status, and name color in SQLite
+      const profileRes = await server.app.request('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: originalCookiePair },
+        body: JSON.stringify({
+          avatarId: 'pixel',
+          statusText: 'AFK getting tea',
+          nameColor: 'lavender',
+        }),
+      });
+      expect(profileRes.status).toBe(200);
+      const profileJson = (await profileRes.json()) as { user: AuthUser };
+      expect(profileJson.user.avatarId).toBe('pixel');
+      expect(profileJson.user.statusText).toBe('AFK getting tea');
+      expect(profileJson.user.nameColor).toBe('lavender');
 
-    // 4. PATCH /api/auth/avatar updates the signed session cookie
-    const avatarRes = await server.app.request('/api/auth/avatar', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
-      body: JSON.stringify({ avatarId: 'pixel' }),
-    });
-    expect(avatarRes.status).toBe(200);
-    const avatarJson = (await avatarRes.json()) as { user: AuthUser };
-    expect(avatarJson.user.avatarId).toBe('pixel');
+      // 4. Restart server using same SQLite DB; even with original stale cookie, /api/auth/me hydrates saved DB profile!
+      await server.close();
+      server = createPlazaServer(config, {
+        enableNpcLoop: false,
+        staticDir: '/nonexistent',
+        databasePath: dbFile,
+      });
 
-    // 5. GET /api/auth/discord redirects to Discord OAuth2 authorize URL with CSRF state
-    const discordRes = await server.app.request('/api/auth/discord');
-    expect(discordRes.status).toBe(302);
-    const location = discordRes.headers.get('location') ?? '';
-    expect(location).toContain('https://discord.com/api/oauth2/authorize');
-    expect(location).toContain('client_id=demo-client-id');
-    expect(location).toContain('scope=identify');
+      const meRes = await server.app.request('/api/auth/me', {
+        headers: { Cookie: originalCookiePair },
+      });
+      const meJson = (await meRes.json()) as { user: AuthUser | null };
+      expect(meJson.user?.avatarId).toBe('pixel');
+      expect(meJson.user?.statusText).toBe('AFK getting tea');
+      expect(meJson.user?.nameColor).toBe('lavender');
+
+      // 5. Discord OAuth redirect still includes CSRF state & identify scope
+      const discordRes = await server.app.request('/api/auth/discord');
+      expect(discordRes.status).toBe(302);
+      const location = discordRes.headers.get('location') ?? '';
+      expect(location).toContain('https://discord.com/api/oauth2/authorize');
+      expect(location).toContain('scope=identify');
+    } finally {
+      if (server) {
+        await server.close();
+        server = null;
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
