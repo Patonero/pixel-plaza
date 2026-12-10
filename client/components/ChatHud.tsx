@@ -310,7 +310,7 @@ export function ChatHud({
                       >
                         <div>
                           <p className="text-xs font-bold">{r.name}</p>
-                          <p className="text-[11px] text-slate-400">{r.tagline}</p>
+                          {/* <p className="text-[11px] text-slate-400">{r.tagline}</p> */}
                         </div>
                         <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
                           <Users className="h-3 w-3" />

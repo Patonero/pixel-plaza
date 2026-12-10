@@ -129,7 +129,7 @@ export function DistrictAtlasModal({
 
                   <div className="mt-3">
                     <p className="text-xs font-extrabold text-white">{def.name}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{def.tagline}</p>
+                    {/* <p className="mt-0.5 text-[11px] text-slate-400">{def.tagline}</p> */}
                   </div>
 
                   {isCurrent && (
