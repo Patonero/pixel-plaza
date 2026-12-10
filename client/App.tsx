@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import type { AuthUser, ChatScope } from '@shared/protocol';
-import type { RoomId } from '@shared/world';
+import { JUKEBOX_TRACKS, type AuthUser, type ChatScope, type Direction } from '@shared/protocol';
+import type { InteractiveProp, RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
+import { ArcadeModal } from './components/ArcadeModal';
 
 interface MeResponse {
   user: AuthUser | null;
@@ -22,6 +23,14 @@ export function App() {
   const [roomFading, setRoomFading] = useState(false);
   const [chatScope, setChatScope] = useState<ChatScope>('room');
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [nearbyProp, setNearbyProp] = useState<InteractiveProp | null>(null);
+  const [arcadeOpen, setArcadeOpen] = useState(false);
+  const [sitRequest, setSitRequest] = useState<{
+    x: number;
+    y: number;
+    facing: Direction;
+    nonce: number;
+  } | null>(null);
 
   const socket = usePlazaSocket(user);
 
@@ -159,6 +168,31 @@ export function App() {
     [socket, chatScope]
   );
 
+  const handleCycleJukebox = useCallback(() => {
+    soundEngine.unlock();
+    const idx = JUKEBOX_TRACKS.findIndex((t) => t.id === socket.jukeboxTrack);
+    const next = JUKEBOX_TRACKS[(idx + 1) % JUKEBOX_TRACKS.length] ?? JUKEBOX_TRACKS[0];
+    socket.sendJukebox(next.id);
+  }, [socket]);
+
+  const handlePropInteract = useCallback(
+    (prop: InteractiveProp) => {
+      if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
+        setSitRequest({
+          x: prop.seatX,
+          y: prop.seatY,
+          facing: prop.seatFacing ?? 'down',
+          nonce: Date.now(),
+        });
+      } else if (prop.kind === 'jukebox') {
+        handleCycleJukebox();
+      } else if (prop.kind === 'arcade') {
+        setArcadeOpen(true);
+      }
+    },
+    [handleCycleJukebox]
+  );
+
   const handleLogout = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
@@ -177,8 +211,11 @@ export function App() {
         players={socket.players}
         selfId={socket.selfId}
         previewMode={!user}
+        sitRequest={sitRequest}
         onMove={socket.sendMove}
         onSwitchRoom={handleSwitchRoom}
+        onNearbyPropChange={setNearbyProp}
+        onPropInteract={handlePropInteract}
         onFirstMove={handleFirstMove}
       />
 
@@ -208,16 +245,28 @@ export function App() {
           chatMessages={socket.chatMessages}
           chatScope={chatScope}
           muted={muted}
+          jukeboxTrack={socket.jukeboxTrack}
+          nearbyProp={nearbyProp}
           showControlsHint={showControlsHint}
           toast={socket.toast}
           onSendChat={handleSendChat}
           onToggleChatScope={handleToggleChatScope}
           onToggleMute={handleToggleMute}
+          onPropInteract={handlePropInteract}
+          onCycleJukebox={handleCycleJukebox}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
           onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
+        />
+      )}
+
+      {user && arcadeOpen && (
+        <ArcadeModal
+          highScores={socket.arcadeHighScores}
+          onSubmitScore={socket.sendArcadeScore}
+          onClose={() => setArcadeOpen(false)}
         />
       )}
     </main>

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type {
+  ArcadeScoreEntry,
   AuthUser,
   ChatMessage,
   ChatScope,
   ClientMessage,
   Direction,
   EmoteId,
+  JukeboxTrackId,
   PlayerState,
   RoomSummary,
   ServerMessage,
@@ -21,11 +23,13 @@ export interface PlazaSocketState {
   roomId: RoomId;
   roomName: string;
   rooms: RoomSummary[];
+  jukeboxTrack: JukeboxTrackId;
+  arcadeHighScores: ArcadeScoreEntry[];
   selfId: string | null;
   players: PlayerState[];
   chatMessages: ChatMessage[];
   toast: string | null;
-  sendMove: (x: number, y: number, facing: Direction) => void;
+  sendMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   sendChat: (text: string, scope?: ChatScope) => void;
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
@@ -35,6 +39,8 @@ export interface PlazaSocketState {
     avatarCustom?: AvatarCustomization | null;
   }) => void;
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
+  sendJukebox: (track: JukeboxTrackId) => void;
+  sendArcadeScore: (score: number) => void;
 }
 
 export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
@@ -42,6 +48,8 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   const [roomId, setRoomId] = useState<RoomId>('sunbeam-plaza');
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
+  const [arcadeHighScores, setArcadeHighScores] = useState<ArcadeScoreEntry[]>([]);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -97,12 +105,27 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             setRoomId(msg.roomId);
             setRoomName(msg.roomName);
             setRooms(msg.rooms);
+            setJukeboxTrack(msg.jukeboxTrack ?? 'off');
+            soundEngine.setJukeboxTrack(msg.jukeboxTrack ?? 'off');
+            setArcadeHighScores(msg.arcadeHighScores ?? []);
             setSelfId(msg.selfId);
             setPlayers(msg.players);
             setChatMessages(msg.chatHistory);
             break;
           case 'rooms_update':
             setRooms(msg.rooms);
+            break;
+          case 'room_jukebox':
+            setJukeboxTrack(msg.track);
+            soundEngine.setJukeboxTrack(msg.track);
+            showToast(
+              msg.track === 'off'
+                ? `${msg.changedBy} paused the jukebox`
+                : `${msg.changedBy} put on ${msg.track.replace('-', ' ')}`
+            );
+            break;
+          case 'arcade_leaderboard':
+            setArcadeHighScores(msg.scores);
             break;
           case 'player_join':
             if (msg.player.provider !== 'npc') {
@@ -120,7 +143,13 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
             setPlayers((prev) =>
               prev.map((p) =>
                 p.id === msg.id
-                  ? { ...p, x: msg.x, y: msg.y, facing: msg.facing }
+                  ? {
+                      ...p,
+                      x: msg.x,
+                      y: msg.y,
+                      facing: msg.facing,
+                      seated: Boolean(msg.seated),
+                    }
                   : p
               )
             );
@@ -210,6 +239,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
         wsRef.current.close();
         wsRef.current = null;
       }
+      soundEngine.setJukeboxTrack('off');
     };
   }, [user?.id, showToast]);
 
@@ -221,8 +251,8 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
   }, []);
 
   const sendMove = useCallback(
-    (x: number, y: number, facing: Direction) => {
-      sendRaw({ type: 'move', x, y, facing });
+    (x: number, y: number, facing: Direction, seated = false) => {
+      sendRaw({ type: 'move', x, y, facing, seated });
     },
     [sendRaw]
   );
@@ -278,11 +308,27 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     [sendRaw]
   );
 
+  const sendJukebox = useCallback(
+    (track: JukeboxTrackId) => {
+      sendRaw({ type: 'jukebox', track });
+    },
+    [sendRaw]
+  );
+
+  const sendArcadeScore = useCallback(
+    (score: number) => {
+      sendRaw({ type: 'arcade_score', score });
+    },
+    [sendRaw]
+  );
+
   return {
     status,
     roomId,
     roomName,
     rooms,
+    jukeboxTrack,
+    arcadeHighScores,
     selfId,
     players,
     chatMessages,
@@ -293,5 +339,7 @@ export function usePlazaSocket(user: AuthUser | null): PlazaSocketState {
     sendAvatar,
     sendProfile,
     switchRoom,
+    sendJukebox,
+    sendArcadeScore,
   };
 }

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
 import {
+  findNearestProp,
   findTriggeredPortal,
   resolveCollisions,
   WORLD_HEIGHT,
@@ -243,6 +244,51 @@ describe('PlazaRoom realtime logic', () => {
     expect(
       inboxFar.some((m) => m.type === 'chat' && m.message.text === 'Quiet whisper!')
     ).toBe(false);
+  });
+
+  it('supports interactive props: jukebox sync, seated state, and arcade high scores', () => {
+    expect(findNearestProp('sunbeam-plaza', 950, 174)?.id).toBe('sakura-bench');
+    expect(findNearestProp('sunbeam-plaza', 205, 160)?.kind).toBe('jukebox');
+    expect(findNearestProp('sunbeam-plaza', 955, 595)?.kind).toBe('arcade');
+
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const idA = room.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    room.addPlayer(
+      { ...TEST_USER, id: 'guest-listener', username: 'Listener', provider: 'guest' },
+      (m) => inboxB.push(m)
+    );
+
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'jukebox', track: 'cafe-breeze' })
+    );
+    expect(
+      inboxB.some((m) => m.type === 'room_jukebox' && m.track === 'cafe-breeze')
+    ).toBe(true);
+
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true })
+    );
+    expect(
+      inboxB.some((m) => m.type === 'player_move' && m.id === idA && m.seated === true)
+    ).toBe(true);
+
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'arcade_score', score: 27 })
+    );
+    expect(
+      inboxB.some(
+        (m) =>
+          m.type === 'arcade_leaderboard' &&
+          m.scores[0]?.username === 'Vonn' &&
+          m.scores[0]?.score === 27
+      )
+    ).toBe(true);
   });
 });
 

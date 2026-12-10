@@ -38,9 +38,13 @@ export function createPlazaServer(
   options?: { enableNpcLoop?: boolean; staticDir?: string; databasePath?: string }
 ): PlazaServerInstance {
   const app = new Hono();
-  const roomManager = new RoomManager({ enableNpcLoop: options?.enableNpcLoop ?? true });
-  const room = roomManager.getDefaultRoom();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  const roomManager = new RoomManager({
+    enableNpcLoop: options?.enableNpcLoop ?? true,
+    initialArcadeScores: profiles.getTopArcadeScores(5),
+    onRecordArcadeScore: (username, score) => profiles.recordArcadeScore(username, score),
+  });
+  const room = roomManager.getDefaultRoom();
 
   app.get('/api/health', (c) => {
     return c.json({

@@ -56,6 +56,20 @@ export interface PortalDefinition {
   edge: 'top' | 'bottom' | 'left' | 'right';
 }
 
+export type PropKind = 'seat' | 'jukebox' | 'arcade';
+
+export interface InteractiveProp {
+  id: string;
+  kind: PropKind;
+  label: string;
+  x: number;
+  y: number;
+  radius: number;
+  seatX?: number;
+  seatY?: number;
+  seatFacing?: 'up' | 'down' | 'left' | 'right';
+}
+
 export interface RoomDefinition {
   id: RoomId;
   name: string;
@@ -65,6 +79,7 @@ export interface RoomDefinition {
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
   portals: readonly PortalDefinition[];
+  props: readonly InteractiveProp[];
 }
 
 export const PLAZA_ZONES: readonly ZoneDefinition[] = [
@@ -164,6 +179,68 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         edge: 'right',
       },
     ],
+    props: [
+      {
+        id: 'sakura-bench',
+        kind: 'seat',
+        label: 'Sakura Bench',
+        x: 950,
+        y: 174,
+        radius: 68,
+        seatX: 950,
+        seatY: 168,
+        seatFacing: 'down',
+      },
+      {
+        id: 'campfire-log-left',
+        kind: 'seat',
+        label: 'Campfire Log',
+        x: 191,
+        y: 610,
+        radius: 56,
+        seatX: 191,
+        seatY: 608,
+        seatFacing: 'right',
+      },
+      {
+        id: 'campfire-log-right',
+        kind: 'seat',
+        label: 'Campfire Log',
+        x: 319,
+        y: 612,
+        radius: 56,
+        seatX: 319,
+        seatY: 610,
+        seatFacing: 'left',
+      },
+      {
+        id: 'campfire-log-south',
+        kind: 'seat',
+        label: 'Campfire Log',
+        x: 255,
+        y: 684,
+        radius: 56,
+        seatX: 255,
+        seatY: 680,
+        seatFacing: 'up',
+      },
+      {
+        id: 'cafe-jukebox',
+        kind: 'jukebox',
+        label: 'Café Jukebox',
+        x: 205,
+        y: 158,
+        radius: 95,
+      },
+      {
+        id: 'arcade-cabinet',
+        kind: 'arcade',
+        label: 'Star Catch Arcade',
+        x: 955,
+        y: 590,
+        radius: 105,
+      },
+    ],
   },
   'rooftop-lounge': {
     id: 'rooftop-lounge',
@@ -198,6 +275,27 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         spawnY: 132,
         accent: '#4ade80',
         edge: 'bottom',
+      },
+    ],
+    props: [
+      {
+        id: 'rooftop-sofa',
+        kind: 'seat',
+        label: 'Skyline Sofa',
+        x: 950,
+        y: 162,
+        radius: 78,
+        seatX: 950,
+        seatY: 146,
+        seatFacing: 'down',
+      },
+      {
+        id: 'rooftop-dj',
+        kind: 'jukebox',
+        label: 'Lo-Fi DJ Deck',
+        x: 215,
+        y: 174,
+        radius: 98,
       },
     ],
   },
@@ -236,6 +334,27 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         spawnY: 400,
         accent: '#4ade80',
         edge: 'left',
+      },
+    ],
+    props: [
+      {
+        id: 'library-reading-spot',
+        kind: 'seat',
+        label: 'Reading Rug',
+        x: 600,
+        y: 390,
+        radius: 70,
+        seatX: 600,
+        seatY: 388,
+        seatFacing: 'down',
+      },
+      {
+        id: 'library-phonograph',
+        kind: 'jukebox',
+        label: 'Tea Phonograph',
+        x: 965,
+        y: 618,
+        radius: 95,
       },
     ],
   },
@@ -356,4 +475,24 @@ export function findTriggeredPortal(
     }
   }
   return null;
+}
+
+export function findNearestProp(
+  roomId: RoomId,
+  x: number,
+  y: number
+): InteractiveProp | null {
+  const props = getRoomDefinition(roomId).props;
+  let nearest: InteractiveProp | null = null;
+  let bestDistSq = Infinity;
+  for (const prop of props) {
+    const dx = x - prop.x;
+    const dy = y - prop.y;
+    const distSq = dx * dx + dy * dy;
+    if (distSq <= prop.radius * prop.radius && distSq < bestDistSq) {
+      bestDistSq = distSq;
+      nearest = prop;
+    }
+  }
+  return nearest;
 }

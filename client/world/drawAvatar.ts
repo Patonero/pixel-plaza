@@ -15,6 +15,7 @@ export interface DrawAvatarOptions {
   facing: Direction;
   walkPhase: number; // 0 when idle, advancing radians when walking
   isMoving: boolean;
+  seated?: boolean;
   time: number; // ms
   username?: string;
   statusText?: string | null;
@@ -50,10 +51,10 @@ export function drawAvatarSprite(
 ): void {
   const preset = resolveAvatarAppearance(opts.avatarId, opts.avatarCustom);
   const scale = opts.scale ?? 1;
-  const idleBob = Math.sin(opts.time * 0.004 + opts.x * 0.05) * 1.2;
-  const walkBob = opts.isMoving ? Math.abs(Math.sin(opts.walkPhase)) * 3.5 : 0;
-  const bob = idleBob - walkBob;
-  const footSwing = opts.isMoving ? Math.sin(opts.walkPhase) * 3.8 : 0;
+  const idleBob = Math.sin(opts.time * 0.004 + opts.x * 0.05) * (opts.seated ? 0.6 : 1.2);
+  const walkBob = opts.isMoving && !opts.seated ? Math.abs(Math.sin(opts.walkPhase)) * 3.5 : 0;
+  const bob = idleBob - walkBob + (opts.seated ? 4 : 0);
+  const footSwing = opts.isMoving && !opts.seated ? Math.sin(opts.walkPhase) * 3.8 : 0;
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -76,12 +77,19 @@ export function drawAvatarSprite(
   ctx.ellipse(0, 12, 14, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Shoes / feet
+  // Shoes / feet (tucked gently forward when seated)
   ctx.fillStyle = preset.shoeColor;
-  ctx.beginPath();
-  ctx.ellipse(-5.5, 10 + footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
-  ctx.ellipse(5.5, 10 - footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
-  ctx.fill();
+  if (opts.seated) {
+    ctx.beginPath();
+    ctx.ellipse(-6, 11.5, 4.8, 2.8, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(6, 11.5, 4.8, 2.8, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(-5.5, 10 + footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(5.5, 10 - footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Body / cozy outfit
   ctx.save();

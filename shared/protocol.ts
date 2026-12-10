@@ -34,6 +34,26 @@ export type EmoteId = (typeof EMOTES)[number]['id'];
 
 export const EMOTE_IDS = EMOTES.map((e) => e.id) as [EmoteId, ...EmoteId[]];
 
+export const JUKEBOX_TRACKS = [
+  { id: 'off', label: 'Off' },
+  { id: 'cafe-breeze', label: 'Café Breeze' },
+  { id: 'twilight-synth', label: 'Twilight Synth' },
+  { id: 'rainy-study', label: 'Rainy Study' },
+] as const;
+
+export type JukeboxTrackId = (typeof JUKEBOX_TRACKS)[number]['id'];
+
+export const JUKEBOX_TRACK_IDS = JUKEBOX_TRACKS.map((t) => t.id) as [
+  JukeboxTrackId,
+  ...JukeboxTrackId[],
+];
+
+export interface ArcadeScoreEntry {
+  username: string;
+  score: number;
+  updatedAt: number;
+}
+
 export function getEmoteEmoji(id: EmoteId): string {
   return EMOTES.find((e) => e.id === id)?.emoji ?? '👋';
 }
@@ -61,6 +81,7 @@ export interface PlayerState {
   x: number;
   y: number;
   facing: Direction;
+  seated?: boolean;
   lastMessage?: {
     text: string;
     timestamp: number;
@@ -96,6 +117,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     x: z.number().finite(),
     y: z.number().finite(),
     facing: z.enum(['up', 'down', 'left', 'right']),
+    seated: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('chat'),
@@ -122,6 +144,14 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     spawnX: z.number().finite().optional(),
     spawnY: z.number().finite().optional(),
   }),
+  z.object({
+    type: z.literal('jukebox'),
+    track: z.enum(JUKEBOX_TRACK_IDS),
+  }),
+  z.object({
+    type: z.literal('arcade_score'),
+    score: z.number().int().min(0).max(999),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -135,10 +165,21 @@ export type ServerMessage =
       players: PlayerState[];
       chatHistory: ChatMessage[];
       rooms: RoomSummary[];
+      jukeboxTrack?: JukeboxTrackId;
+      arcadeHighScores?: ArcadeScoreEntry[];
     }
   | {
       type: 'rooms_update';
       rooms: RoomSummary[];
+    }
+  | {
+      type: 'room_jukebox';
+      track: JukeboxTrackId;
+      changedBy: string;
+    }
+  | {
+      type: 'arcade_leaderboard';
+      scores: ArcadeScoreEntry[];
     }
   | {
       type: 'player_join';
@@ -154,6 +195,7 @@ export type ServerMessage =
       x: number;
       y: number;
       facing: Direction;
+      seated?: boolean;
     }
   | {
       type: 'player_avatar';

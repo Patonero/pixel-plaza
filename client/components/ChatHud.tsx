@@ -1,12 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import { EMOTES, type AuthUser, type ChatMessage, type ChatScope, type EmoteId, type RoomSummary } from '@shared/protocol';
-import type { RoomId } from '@shared/world';
 import {
+  EMOTES,
+  JUKEBOX_TRACKS,
+  type AuthUser,
+  type ChatMessage,
+  type ChatScope,
+  type EmoteId,
+  type JukeboxTrackId,
+  type RoomSummary,
+} from '@shared/protocol';
+import type { InteractiveProp, RoomId } from '@shared/world';
+import {
+  Armchair,
   ChevronDown,
   Compass,
+  Gamepad2,
   Globe,
   MessageCircle,
+  Music,
   Radio,
   Send,
   Users,
@@ -27,11 +39,15 @@ interface ChatHudProps {
   chatMessages: ChatMessage[];
   chatScope: ChatScope;
   muted: boolean;
+  jukeboxTrack: JukeboxTrackId;
+  nearbyProp: InteractiveProp | null;
   showControlsHint: boolean;
   toast: string | null;
   onSendChat: (text: string) => void;
   onToggleChatScope: () => void;
   onToggleMute: () => void;
+  onPropInteract: (prop: InteractiveProp) => void;
+  onCycleJukebox: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: {
@@ -53,11 +69,15 @@ export function ChatHud({
   chatMessages,
   chatScope,
   muted,
+  jukeboxTrack,
+  nearbyProp,
   showControlsHint,
   toast,
   onSendChat,
   onToggleChatScope,
   onToggleMute,
+  onPropInteract,
+  onCycleJukebox,
   onSendEmote,
   onSelectAvatar,
   onUpdateProfile,
@@ -231,9 +251,20 @@ export function ChatHud({
           </div>
         </div>
 
-        {/* Top-Right: Mute Toggle + Avatar Switcher Chip */}
+        {/* Top-Right: Now Playing + Mute Toggle + Avatar Switcher Chip */}
         <div className="pointer-events-auto relative flex flex-col items-end">
           <div className="flex items-center gap-2">
+            {jukeboxTrack !== 'off' && (
+              <button
+                type="button"
+                onClick={onCycleJukebox}
+                title="Cycle room jukebox track"
+                className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-950/80 px-3 py-2 text-xs font-semibold text-indigo-200 shadow-lg backdrop-blur-md transition hover:border-indigo-300/50 hover:bg-indigo-900/80 sm:inline-flex"
+              >
+                <Music className="h-3.5 w-3.5 text-indigo-300" />
+                {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label}
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleMute}
@@ -287,6 +318,42 @@ export function ChatHud({
       {toast && (
         <div className="mx-auto rounded-full border border-amber-300/30 bg-slate-900/90 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md">
           {toast}
+        </div>
+      )}
+
+      {/* Contextual Krug Interactive Prop Prompt (only appears when near a bench, jukebox, or arcade!) */}
+      {nearbyProp && (
+        <div className="pointer-events-auto mx-auto mb-1">
+          <button
+            type="button"
+            onClick={() => onPropInteract(nearbyProp)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-xl shadow-black/40 backdrop-blur-md transition hover:scale-[1.02] hover:border-amber-300 hover:bg-slate-800"
+          >
+            <span className="rounded bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
+              E
+            </span>
+            {nearbyProp.kind === 'seat' && (
+              <>
+                <Armchair className="h-3.5 w-3.5 text-amber-300" />
+                <span>Sit on {nearbyProp.label}</span>
+              </>
+            )}
+            {nearbyProp.kind === 'jukebox' && (
+              <>
+                <Music className="h-3.5 w-3.5 text-indigo-300" />
+                <span>
+                  {nearbyProp.label}:{' '}
+                  {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label ?? 'Off'}
+                </span>
+              </>
+            )}
+            {nearbyProp.kind === 'arcade' && (
+              <>
+                <Gamepad2 className="h-3.5 w-3.5 text-cyan-300" />
+                <span>Play {nearbyProp.label}</span>
+              </>
+            )}
+          </button>
         </div>
       )}
 

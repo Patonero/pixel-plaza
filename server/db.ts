@@ -10,6 +10,8 @@ import {
   type NameColorId,
 } from '../shared/avatars.js';
 
+import type { ArcadeScoreEntry } from '../shared/protocol.js';
+
 export interface StoredProfile {
   userId: string;
   provider: 'discord' | 'guest';
@@ -59,6 +61,42 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS arcade_scores (
+        username TEXT PRIMARY KEY,
+        score INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  getTopArcadeScores(limit = 5): ArcadeScoreEntry[] {
+    const stmt = this.db.prepare(
+      'SELECT username, score, updated_at FROM arcade_scores ORDER BY score DESC, updated_at ASC LIMIT ?'
+    );
+    const rows = stmt.all(limit) as Array<{
+      username: string;
+      score: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      username: r.username,
+      score: Number(r.score),
+      updatedAt: Number(r.updated_at),
+    }));
+  }
+
+  recordArcadeScore(username: string, score: number): ArcadeScoreEntry[] {
+    const now = Date.now();
+    const stmt = this.db.prepare(`
+      INSERT INTO arcade_scores (username, score, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(username) DO UPDATE SET
+        score = CASE WHEN excluded.score > arcade_scores.score THEN excluded.score ELSE arcade_scores.score END,
+        updated_at = CASE WHEN excluded.score > arcade_scores.score THEN excluded.updated_at ELSE arcade_scores.updated_at END
+    `);
+    stmt.run(username.slice(0, 24), Math.max(0, Math.min(999, Math.floor(score))), now);
+    return this.getTopArcadeScores(5);
   }
 
   getProfile(userId: string): StoredProfile | null {
