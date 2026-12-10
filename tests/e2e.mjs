@@ -160,10 +160,11 @@ async function main() {
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-8-market.png');
 
-    // 9. P1.3 Social: Rooms | Friends tab in top-left popover renders cleanly
+    // 9. P1.3 Social: Guest Friends tab prompts persistent Discord sign-in
     await page.getByRole('button', { name: /Lantern Market/i }).first().click();
     await page.getByRole('button', { name: /Friends/i }).click();
-    await page.getByText(/Click any player on the plaza to add them as a friend/i).waitFor({ timeout: 3000 });
+    await page.getByRole('link', { name: /Sign in with Discord/i }).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(200);
     await saveShot(page, 'e2e-9-friends-tab.png');
     await page.keyboard.press('Escape');
     console.log('[e2e] 6. Multi-room switches, Atlas, Districts, Invite & Friends tab OK');

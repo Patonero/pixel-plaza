@@ -487,7 +487,32 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       expect(location).toContain('https://discord.com/api/oauth2/authorize');
       expect(location).toContain('scope=identify');
 
-      // 6. Social Friends API: add friend, check live room presence + coords, persist across restart, remove
+      // 6. Social Friends API: persistent-account-only guardrails + live room presence
+      const guestFriendAttempt = await server.app.request('/api/social/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: originalCookiePair },
+        body: JSON.stringify({
+          friendId: 'discord-buddy-77',
+          username: 'MochiPal',
+          avatarId: 'mochi',
+        }),
+      });
+      expect(guestFriendAttempt.status).toBe(403);
+
+      const discordCookie = `${SESSION_COOKIE_NAME}=${signSession(TEST_USER, TEST_SECRET)}`;
+
+      // Discord user cannot add an ephemeral guest as a friend
+      const addGuestAttempt = await server.app.request('/api/social/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: discordCookie },
+        body: JSON.stringify({
+          friendId: 'guest-ephemeral-1',
+          username: 'TempGuest',
+          avatarId: 'sprout',
+        }),
+      });
+      expect(addGuestAttempt.status).toBe(400);
+
       server.roomManager.addPlayer(
         {
           ...TEST_USER,
@@ -501,7 +526,7 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
 
       const addFriendRes = await server.app.request('/api/social/friends', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: originalCookiePair },
+        headers: { 'Content-Type': 'application/json', Cookie: discordCookie },
         body: JSON.stringify({
           friendId: 'discord-buddy-77#1',
           username: 'MochiPal',
@@ -511,7 +536,7 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       expect(addFriendRes.status).toBe(200);
 
       const listFriendsRes = await server.app.request('/api/social/friends', {
-        headers: { Cookie: originalCookiePair },
+        headers: { Cookie: discordCookie },
       });
       expect(listFriendsRes.status).toBe(200);
       const listFriendsJson = (await listFriendsRes.json()) as {
@@ -535,12 +560,12 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
 
       const delFriendRes = await server.app.request('/api/social/friends/discord-buddy-77', {
         method: 'DELETE',
-        headers: { Cookie: originalCookiePair },
+        headers: { Cookie: discordCookie },
       });
       expect(delFriendRes.status).toBe(200);
       const afterDelJson = (await (
         await server.app.request('/api/social/friends', {
-          headers: { Cookie: originalCookiePair },
+          headers: { Cookie: discordCookie },
         })
       ).json()) as { friends: unknown[] };
       expect(afterDelJson.friends).toHaveLength(0);

@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AVATAR_IDS } from '../shared/avatars.js';
-import type { FriendEntry } from '../shared/protocol.js';
+import {
+  isPersistentAccountId,
+  isPersistentProvider,
+  type FriendEntry,
+} from '../shared/protocol.js';
 import { isValidRoomId } from '../shared/world.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
@@ -39,24 +43,26 @@ export function createSocialRouter(
 
   social.get('/friends', (c) => {
     const user = getUser(c.req.header('cookie'));
-    if (!user) return c.json({ friends: [] });
+    if (!user || !isPersistentProvider(user.provider)) return c.json({ friends: [] });
 
     const stored = profiles.listFriends(user.id);
     const onlineLookup = roomManager.getOnlinePresenceMap();
 
-    const friends: FriendEntry[] = stored.map((f) => {
-      const live = onlineLookup.get(f.friendId);
-      return {
-        friendId: f.friendId,
-        username: live?.username ?? f.username,
-        avatarId: live?.avatarId ?? f.avatarId,
-        online: Boolean(live),
-        roomId: live?.roomId,
-        roomName: live?.roomName,
-        x: live?.x,
-        y: live?.y,
-      };
-    });
+    const friends: FriendEntry[] = stored
+      .filter((f) => isPersistentAccountId(f.friendId))
+      .map((f) => {
+        const live = onlineLookup.get(f.friendId);
+        return {
+          friendId: f.friendId,
+          username: live?.username ?? f.username,
+          avatarId: live?.avatarId ?? f.avatarId,
+          online: Boolean(live),
+          roomId: live?.roomId,
+          roomName: live?.roomName,
+          x: live?.x,
+          y: live?.y,
+        };
+      });
 
     // Sort online friends to the top
     friends.sort((a, b) => Number(b.online) - Number(a.online));
@@ -66,12 +72,18 @@ export function createSocialRouter(
   social.post('/friends', async (c) => {
     const user = getUser(c.req.header('cookie'));
     if (!user) return c.json({ error: 'Not signed in' }, 401);
+    if (!isPersistentProvider(user.provider)) {
+      return c.json({ error: 'Sign in with Discord to save friends' }, 403);
+    }
 
     const raw = await c.req.json().catch(() => null);
     const parsed = AddFriendSchema.safeParse(raw);
     if (!parsed.success) return c.json({ error: 'Invalid friend payload' }, 400);
 
     const cleanFriendId = baseUserId(parsed.data.friendId);
+    if (!isPersistentAccountId(cleanFriendId)) {
+      return c.json({ error: 'Guests cannot be added to your persistent friends list' }, 400);
+    }
     if (cleanFriendId === user.id) {
       return c.json({ error: 'Cannot add yourself' }, 400);
     }
@@ -83,6 +95,9 @@ export function createSocialRouter(
   social.delete('/friends/:friendId', (c) => {
     const user = getUser(c.req.header('cookie'));
     if (!user) return c.json({ error: 'Not signed in' }, 401);
+    if (!isPersistentProvider(user.provider)) {
+      return c.json({ error: 'Sign in with Discord to manage friends' }, 403);
+    }
     const friendId = baseUserId(c.req.param('friendId'));
     profiles.removeFriend(user.id, friendId);
     return c.json({ ok: true });

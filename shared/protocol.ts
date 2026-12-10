@@ -90,6 +90,16 @@ export interface AuthUser {
   nameColor?: NameColorId;
 }
 
+/** Persistent accounts eligible for durable social graph features (Friends, Trades, Clubs). */
+export function isPersistentProvider(provider: 'discord' | 'guest' | 'npc'): boolean {
+  return provider === 'discord';
+}
+
+export function isPersistentAccountId(id: string): boolean {
+  const base = id.split('#')[0] ?? id;
+  return base.startsWith('discord-') && base.length > 'discord-'.length;
+}
+
 export interface PlayerState {
   id: string;
   username: string;
