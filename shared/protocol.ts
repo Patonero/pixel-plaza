@@ -333,6 +333,10 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
       })
       .nullable(),
   }),
+  z.object({
+    type: z.literal('npc_interact'),
+    npcId: z.string().trim().min(1).max(64).nullable(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;

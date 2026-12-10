@@ -411,6 +411,13 @@ export function App() {
   );
 
   const sendFishingState = socket.sendFishingState;
+  const sendNpcInteract = socket.sendNpcInteract;
+
+  // Pause NPC patrol and turn them toward the player while dialogue is open
+  useEffect(() => {
+    if (!user) return;
+    sendNpcInteract(activeNpcDialogueId);
+  }, [activeNpcDialogueId, sendNpcInteract, user]);
   const startFishing = useCallback(
     async (prop: InteractiveProp) => {
       try {
@@ -777,7 +784,7 @@ export function App() {
           rooms={socket.rooms}
           friends={friends}
           followingName={followingName}
-          onlineCount={socket.players.length}
+          onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}
           status={socket.status}
           chatMessages={visibleChatMessages}
           chatScope={chatScope}

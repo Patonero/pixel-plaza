@@ -54,10 +54,27 @@ interface ConnectedClient {
 
 interface SeededNpc {
   player: PlayerState;
+  /** Empty for stationary post NPCs; short calm route for patrolling NPCs */
   waypoints: readonly { x: number; y: number }[];
   waypointIndex: number;
+  idleFacings: readonly Direction[];
+  patrolEveryTicks: number;
+  selectCount: number;
+  talkingClients: Set<string>;
   lines: readonly string[];
   emotes: readonly EmoteId[];
+}
+
+const NPC_TALK_RELEASE_DIST = 140;
+
+function facingBetween(fromX: number, fromY: number, toX: number, toY: number, fallback: Direction): Direction {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return fallback;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    return dx >= 0 ? 'right' : 'left';
+  }
+  return dy >= 0 ? 'down' : 'up';
 }
 
 const MAX_CHAT_HISTORY = 50;
@@ -107,12 +124,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 245, y: 205 },
-          { x: 350, y: 250 },
-          { x: 210, y: 245 },
-        ],
+        waypoints: [],
         waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'The skyline view up here hits different at twilight.',
           'Spinning chill synth waves all night!',
@@ -133,12 +150,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 915, y: 590 },
-          { x: 870, y: 530 },
-          { x: 930, y: 650 },
-        ],
+        waypoints: [],
         waypointIndex: 0,
+        idleFacings: ['right', 'down'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Clear skies over the Telescope Deck tonight!',
           'You can also quick-jump rooms from the top-left pill.',
@@ -163,12 +180,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 235, y: 195 },
-          { x: 345, y: 235 },
-          { x: 195, y: 255 },
-        ],
+        waypoints: [],
         waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Welcome to the Cozy Library! Pull up a chair by the hearth.',
           'Quiet vibes, warm fire, and fresh herbal tea in the corner.',
@@ -189,12 +206,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 840, y: 610 },
-          { x: 760, y: 560 },
-          { x: 830, y: 660 },
-        ],
+        waypoints: [],
         waypointIndex: 0,
+        idleFacings: ['left', 'down'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Hot tea is always ready at the Tea Corner!',
           'Best spot in PixelPlaza for a calm chat.',
@@ -221,10 +238,13 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
         },
         waypoints: [
           { x: 340, y: 520 },
-          { x: 520, y: 450 },
-          { x: 290, y: 495 },
+          { x: 405, y: 505 },
         ],
         waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 3,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Salt breeze feels crisp on the Sunset Pier today!',
           'Press M anytime to open the Illustrated District Atlas.',
@@ -250,12 +270,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 520, y: 330 },
-          { x: 690, y: 340 },
-          { x: 540, y: 520 },
-        ],
+        waypoints: [],
         waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Welcome to Lantern Market! Check the Pop-Up Mats on the east side.',
           'Claim an eastern mat to open a pop-up stall!',
@@ -282,10 +302,13 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
         },
         waypoints: [
           { x: 430, y: 265 },
-          { x: 780, y: 320 },
-          { x: 620, y: 520 },
+          { x: 490, y: 295 },
         ],
         waypointIndex: 0,
+        idleFacings: ['left', 'down'],
+        patrolEveryTicks: 3,
+        selectCount: 0,
+        talkingClients: new Set(),
         lines: [
           'Pull up a corner of the Picnic Blanket!',
           'Inspect the Ancient Willow if you want a peek at what lies south.',
@@ -310,12 +333,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: [
-        { x: 285, y: 185 },
-        { x: 185, y: 205 },
-        { x: 310, y: 245 },
-      ],
+      waypoints: [],
       waypointIndex: 0,
+      idleFacings: ['down', 'left', 'right'],
+      patrolEveryTicks: 0,
+      selectCount: 0,
+      talkingClients: new Set(),
       lines: [
         'Fresh oat lattes at the Café Terrace!',
         'Try walking north to the Rooftop Lounge or east to the Library!',
@@ -338,10 +361,14 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
       },
       waypoints: [
         { x: 890, y: 235 },
-        { x: 740, y: 315 },
-        { x: 950, y: 195 },
+        { x: 855, y: 265 },
+        { x: 915, y: 260 },
       ],
       waypointIndex: 0,
+      idleFacings: ['left', 'down'],
+      patrolEveryTicks: 3,
+      selectCount: 0,
+      talkingClients: new Set(),
       lines: [
         'The sakura petals are drifting nicely today.',
         'Switch avatars or set a status from the top-right chip!',
@@ -362,12 +389,12 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: [
-        { x: 325, y: 615 },
-        { x: 240, y: 545 },
-        { x: 345, y: 665 },
-      ],
+      waypoints: [],
       waypointIndex: 0,
+      idleFacings: ['left', 'down'],
+      patrolEveryTicks: 0,
+      selectCount: 0,
+      talkingClients: new Set(),
       lines: [
         'Pull up a spot by the campfire!',
         'Press 1–5 to pop a quick emote.',
@@ -499,7 +526,7 @@ export class PlazaRoom {
     this.tickTimer = setInterval(() => this.flushMovementTick(), intervalMs);
   }
 
-  startNpcLoop(intervalMs = 4500): void {
+  startNpcLoop(intervalMs = 8000): void {
     if (this.npcTimer) return;
     this.npcTimer = setInterval(() => this.tickNpc(), intervalMs);
   }
@@ -563,7 +590,7 @@ export class PlazaRoom {
       id: this.roomId,
       name: this.roomName,
       tagline: this.tagline,
-      onlineCount: this.getAllPlayers().length,
+      onlineCount: this.getHumanCount(),
     };
   }
 
@@ -641,11 +668,18 @@ export class PlazaRoom {
     if (!existing) return null;
     this.clients.delete(connectionId);
     this.dirtyMoves.delete(connectionId);
+    this.clearTalkingClient(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
     });
     return existing;
+  }
+
+  private clearTalkingClient(connectionId: string): void {
+    for (const npc of this.npcs) {
+      npc.talkingClients.delete(connectionId);
+    }
   }
 
   broadcastRoomsUpdate(rooms: RoomSummary[]): void {
@@ -845,6 +879,16 @@ export class PlazaRoom {
           },
           forceSelf: clampedBySpeed || Boolean(prevDirty?.forceSelf),
         });
+        // Auto-release any NPC conversation if the player walked well out of talk range
+        for (const npc of this.npcs) {
+          if (
+            npc.talkingClients.has(connectionId) &&
+            Math.hypot(resolved.x - npc.player.x, resolved.y - npc.player.y) > NPC_TALK_RELEASE_DIST
+          ) {
+            npc.talkingClients.delete(connectionId);
+          }
+        }
+
         this.onPlayerMove?.(connectionId, resolved.x, resolved.y);
         break;
       }
@@ -1015,6 +1059,34 @@ export class PlazaRoom {
         });
         break;
       }
+      case 'npc_interact': {
+        this.clearTalkingClient(connectionId);
+        if (!msg.npcId) break;
+        const npc = this.npcs.find((n) => n.player.id === msg.npcId);
+        if (!npc) break;
+        npc.talkingClients.add(connectionId);
+        const faceTowardPlayer = facingBetween(
+          npc.player.x,
+          npc.player.y,
+          client.player.x,
+          client.player.y,
+          npc.player.facing
+        );
+        if (faceTowardPlayer !== npc.player.facing) {
+          npc.player.facing = faceTowardPlayer;
+          this.dirtyMoves.set(npc.player.id, {
+            delta: {
+              id: npc.player.id,
+              x: npc.player.x,
+              y: npc.player.y,
+              facing: faceTowardPlayer,
+            },
+            forceSelf: true,
+          });
+          this.flushMovementTick();
+        }
+        break;
+      }
       case 'switch_room':
       case 'stall_open':
       case 'stall_close':
@@ -1037,34 +1109,60 @@ export class PlazaRoom {
     const npc = this.npcs[this.npcTickCount % this.npcs.length];
     if (!npc) return;
 
-    npc.waypointIndex = (npc.waypointIndex + 1) % npc.waypoints.length;
-    const target = npc.waypoints[npc.waypointIndex];
-    if (target) {
-      const dx = target.x - npc.player.x;
-      const dy = target.y - npc.player.y;
-      let facing: Direction = npc.player.facing;
-      if (Math.abs(dx) > Math.abs(dy)) {
-        facing = dx >= 0 ? 'right' : 'left';
-      } else {
-        facing = dy >= 0 ? 'down' : 'up';
-      }
-      const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
-      npc.player.x = resolved.x;
-      npc.player.y = resolved.y;
-      npc.player.facing = facing;
+    // Never walk off or turn away while a player is actively talking to this NPC
+    if (npc.talkingClients.size > 0) return;
 
-      this.dirtyMoves.set(npc.player.id, {
-        delta: {
-          id: npc.player.id,
-          x: resolved.x,
-          y: resolved.y,
-          facing,
-        },
-        forceSelf: true,
-      });
+    npc.selectCount += 1;
+
+    if (
+      npc.waypoints.length > 1 &&
+      npc.patrolEveryTicks > 0 &&
+      npc.selectCount % npc.patrolEveryTicks === 0
+    ) {
+      npc.waypointIndex = (npc.waypointIndex + 1) % npc.waypoints.length;
+      const target = npc.waypoints[npc.waypointIndex];
+      if (target) {
+        const facing = facingBetween(
+          npc.player.x,
+          npc.player.y,
+          target.x,
+          target.y,
+          npc.player.facing
+        );
+        const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
+        npc.player.x = resolved.x;
+        npc.player.y = resolved.y;
+        npc.player.facing = facing;
+
+        this.dirtyMoves.set(npc.player.id, {
+          delta: {
+            id: npc.player.id,
+            x: resolved.x,
+            y: resolved.y,
+            facing,
+          },
+          forceSelf: true,
+        });
+      }
+    } else if (npc.idleFacings.length > 1 && npc.selectCount % 2 === 0) {
+      const nextFacing =
+        npc.idleFacings[Math.floor(npc.selectCount / 2) % npc.idleFacings.length] ??
+        npc.player.facing;
+      if (nextFacing !== npc.player.facing) {
+        npc.player.facing = nextFacing;
+        this.dirtyMoves.set(npc.player.id, {
+          delta: {
+            id: npc.player.id,
+            x: npc.player.x,
+            y: npc.player.y,
+            facing: nextFacing,
+          },
+          forceSelf: true,
+        });
+      }
     }
 
-    if (this.npcTickCount % 4 === 0) {
+    if (this.npcTickCount % 6 === 0) {
       const line = npc.lines[Math.floor(Math.random() * npc.lines.length)];
       if (line) {
         const now = Date.now();
@@ -1081,7 +1179,7 @@ export class PlazaRoom {
         this.pushChat(chatMessage);
         this.broadcast({ type: 'chat', message: chatMessage });
       }
-    } else if (this.npcTickCount % 2 === 0) {
+    } else if (this.npcTickCount % 3 === 0) {
       const emote = npc.emotes[Math.floor(Math.random() * npc.emotes.length)] ?? 'wave';
       const now = Date.now();
       npc.player.lastEmote = { emote, timestamp: now };
@@ -1232,7 +1330,7 @@ export class RoomManager {
 
   getTotalOnline(): number {
     return ROOM_IDS.reduce(
-      (sum, id) => sum + this.getRoom(id).getAllPlayers().length,
+      (sum, id) => sum + this.getRoom(id).getHumanCount(),
       0
     );
   }

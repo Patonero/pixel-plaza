@@ -230,6 +230,84 @@ describe('PlazaRoom realtime logic', () => {
     expect(inboxA.some((m) => m.type === 'player_leave' && m.id === idB)).toBe(true);
   });
 
+  it('excludes seeded NPCs from room summaries and RoomManager.getTotalOnline()', () => {
+    const manager = new RoomManager({ enableNpcLoop: false });
+    // Even with 10 seeded NPCs across 6 districts, empty world reports 0 online humans
+    expect(manager.getTotalOnline()).toBe(0);
+    expect(manager.getRoomSummaries().every((s) => s.onlineCount === 0)).toBe(true);
+
+    const connA = manager.addPlayer(TEST_USER, () => {});
+    expect(manager.getTotalOnline()).toBe(1);
+    expect(manager.getRoom('sunbeam-plaza').getSummary().onlineCount).toBe(1);
+    expect(manager.getRoom('harbor-boardwalk').getSummary().onlineCount).toBe(0);
+
+    manager.removePlayer(connA);
+    expect(manager.getTotalOnline()).toBe(0);
+    expect(manager.getRoom('sunbeam-plaza').getSummary().onlineCount).toBe(0);
+  });
+
+  it('keeps stationary NPCs grounded, patrols gently, and pauses/turns NPCs while a player talks to them', () => {
+    // 1. Stationary post NPCs (Milo, Nova) stay anchored at their posts in Sunbeam Plaza
+    const plaza = new PlazaRoom({ roomId: 'sunbeam-plaza', enableNpcLoop: false });
+    plaza.addPlayer(TEST_USER, () => {});
+    const miloBefore = plaza.findPlayerById('npc-milo')!;
+    const novaBefore = plaza.findPlayerById('npc-nova')!;
+    const miloHome = { x: miloBefore.x, y: miloBefore.y };
+    const novaHome = { x: novaBefore.x, y: novaBefore.y };
+
+    for (let i = 0; i < 15; i += 1) {
+      plaza.tickNpc();
+    }
+    expect(plaza.findPlayerById('npc-milo')?.x).toBe(miloHome.x);
+    expect(plaza.findPlayerById('npc-milo')?.y).toBe(miloHome.y);
+    expect(plaza.findPlayerById('npc-nova')?.x).toBe(novaHome.x);
+    expect(plaza.findPlayerById('npc-nova')?.y).toBe(novaHome.y);
+
+    // 2. Patrolling NPC (Capt. Reed) moves calmly every 3rd tick, and pauses + turns when spoken to
+    const harbor = new PlazaRoom({ roomId: 'harbor-boardwalk', enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    // Spawn player to the left of Capt. Reed (340, 520) -> talking turns Reed to face 'left'
+    const connA = harbor.addPlayer(TEST_USER, (m) => inbox.push(m), {
+      spawn: { x: 280, y: 520 },
+    });
+    const reed = harbor.findPlayerById('npc-reed')!;
+    const reedStart = { x: reed.x, y: reed.y };
+
+    // Start talking to Capt. Reed -> turns left toward player immediately
+    inbox.length = 0;
+    harbor.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'npc_interact', npcId: 'npc-reed' })
+    );
+    expect(harbor.findPlayerById('npc-reed')?.facing).toBe('left');
+    expect(
+      inbox.some(
+        (m) =>
+          m.type === 'player_moves' &&
+          m.moves.some((mv) => mv.id === 'npc-reed' && mv.facing === 'left')
+      )
+    ).toBe(true);
+
+    // While talking, Capt. Reed stays completely paused across many ticks
+    for (let i = 0; i < 10; i += 1) {
+      harbor.tickNpc();
+    }
+    expect(harbor.findPlayerById('npc-reed')?.x).toBe(reedStart.x);
+    expect(harbor.findPlayerById('npc-reed')?.y).toBe(reedStart.y);
+    expect(harbor.findPlayerById('npc-reed')?.facing).toBe('left');
+
+    // End conversation -> calm patrol resumes on the 3rd tick
+    harbor.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'npc_interact', npcId: null })
+    );
+    harbor.tickNpc();
+    harbor.tickNpc();
+    expect(harbor.findPlayerById('npc-reed')?.x).toBe(reedStart.x);
+    harbor.tickNpc();
+    expect(harbor.findPlayerById('npc-reed')?.x).not.toBe(reedStart.x);
+  });
+
   it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
     const northPortal = findTriggeredPortal('sunbeam-plaza', 600, 66);
     expect(northPortal?.targetRoomId).toBe('rooftop-lounge');
@@ -264,15 +342,18 @@ describe('PlazaRoom realtime logic', () => {
       JSON.stringify({ type: 'switch_room', roomId: 'rooftop-lounge', spawnX: 600, spawnY: 685 })
     );
 
-    // Player B in Sunbeam Plaza sees A leave & receives updated room counts
+    // Player B in Sunbeam Plaza sees A leave & receives updated human-only room counts (excluding NPCs)
     expect(inboxB.some((m) => m.type === 'player_leave' && m.id === idA)).toBe(true);
     expect(
       inboxB.some(
         (m) =>
           m.type === 'rooms_update' &&
-          m.rooms.find((r) => r.id === 'rooftop-lounge')?.onlineCount === 3
+          m.rooms.find((r) => r.id === 'rooftop-lounge')?.onlineCount === 1 &&
+          m.rooms.find((r) => r.id === 'sunbeam-plaza')?.onlineCount === 1 &&
+          m.rooms.find((r) => r.id === 'cozy-library')?.onlineCount === 0
       )
     ).toBe(true);
+    expect(manager.getTotalOnline()).toBe(2);
 
     // Player A receives a fresh welcome in Rooftop Lounge with Lyra & Orion NPCs
     const rooftopWelcome = [...inboxA]
