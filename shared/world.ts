@@ -80,7 +80,9 @@ export type PropKind =
   | 'fishing_spot'
   | 'forage_spot'
   | 'planter_box'
-  | 'museum_case';
+  | 'museum_case'
+  | 'brew_station'
+  | 'jam_circle';
 
 export interface InteractiveProp {
   id: string;
@@ -331,12 +333,28 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         seatFacing: 'up',
       },
       {
+        id: 'cafe-brew-station',
+        kind: 'brew_station',
+        label: 'Café Brew Bar',
+        x: 158,
+        y: 168,
+        radius: 74,
+      },
+      {
         id: 'cafe-jukebox',
         kind: 'jukebox',
         label: 'Café Jukebox',
-        x: 205,
+        x: 232,
         y: 158,
-        radius: 95,
+        radius: 82,
+      },
+      {
+        id: 'campfire-jam-circle',
+        kind: 'jam_circle',
+        label: 'Campfire Jam',
+        x: 255,
+        y: 562,
+        radius: 76,
       },
       {
         id: 'arcade-cabinet',
@@ -405,6 +423,22 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 215,
         y: 174,
         radius: 98,
+      },
+      {
+        id: 'rooftop-jam-deck',
+        kind: 'jam_circle',
+        label: 'Rooftop Jam Pad',
+        x: 325,
+        y: 178,
+        radius: 78,
+      },
+      {
+        id: 'rooftop-brew-bar',
+        kind: 'brew_station',
+        label: 'Lantern Brew Bar',
+        x: 212,
+        y: 612,
+        radius: 78,
       },
       {
         id: 'rooftop-telescope',

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import {
   ROOM_IDS,
   findNearestProp,
@@ -34,9 +34,19 @@ import {
   TREAT_GIFT_COST,
   calculateSoftDailyReward,
   calculateStallFee,
+  getPocketItemDef,
   isItemTradable,
   type PlayerEconomyState,
 } from '../shared/economy.js';
+import {
+  BREW_DURATION_MS,
+  BREW_HELPER_STIR_REDUCTION_MS,
+  BREW_HELPER_SUNBEAM_TIP,
+  BREW_HOST_SUNBEAM_BONUS,
+  BREW_RECIPES,
+  BREW_STIR_COOLDOWN_MS,
+  getBrewRecipeDef,
+} from '../shared/activities.js';
 import {
   FISHING_RODS,
   MUSEUM_DONATION_REWARD,
@@ -2480,5 +2490,342 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
       fishing: null,
     });
     expect(srv.roomManager.getRoom('harbor-boardwalk').getClient(connA)?.player.fishing).toBeNull();
+  });
+});
+
+describe('P2.4 Co-op Café Buff Brewing & Pentatonic Jam Circles', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  function bootServer(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-p24-srv-'));
+    const dbFile = path.join(tmpDir, 'p24-srv.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('marks crafted café buff treats as tradable and maps them to valid BREW_RECIPES', () => {
+    const treatIds = ['sunbeam-latte', 'matcha-macaron', 'starlight-espresso'] as const;
+    expect(BREW_RECIPES.map((r) => r.id)).toEqual(treatIds);
+
+    for (const id of treatIds) {
+      expect(isItemTradable(id)).toBe(true);
+      const recipe = getBrewRecipeDef(id);
+      expect(recipe.id).toBe(id);
+      expect(recipe.itemId).toBe(id);
+
+      const itemDef = getPocketItemDef(recipe.itemId);
+      expect(itemDef.id).toBe(id);
+      expect(itemDef.tradable).toBe(true);
+      expect(itemDef.heldVisual).toBeTruthy();
+    }
+  });
+
+  it('runs co-op Café Buff Brewing end-to-end with helper stir, cooldown, late-join sync, and completion rewards', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    try {
+      const srv = bootServer();
+      const hostUser: AuthUser = { ...TEST_USER, id: 'discord-brew-host', username: 'BaristaA' };
+      const helperUser: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-brew-helper',
+        username: 'HelperB',
+        avatarId: 'mochi',
+      };
+      const lateJoiner: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-brew-late',
+        username: 'LateJoinC',
+        avatarId: 'sprout',
+      };
+
+      const inboxA: ServerMessage[] = [];
+      const inboxB: ServerMessage[] = [];
+      const inboxC: ServerMessage[] = [];
+
+      const connA = srv.roomManager.addPlayer(hostUser, (m) => inboxA.push(m));
+      const connB = srv.roomManager.addPlayer(helperUser, (m) => inboxB.push(m));
+
+      // Invalid prop for brew_start is ignored cleanly
+      inboxA.length = 0;
+      inboxB.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({
+          type: 'brew_start',
+          propId: 'campfire-jam-circle',
+          recipeId: 'sunbeam-latte',
+        })
+      );
+      expect(inboxA.filter((m) => m.type === 'room_brews')).toHaveLength(0);
+      expect(inboxB.filter((m) => m.type === 'room_brews')).toHaveLength(0);
+      expect(srv.room.getActiveBrews()).toHaveLength(0);
+
+      // Host starts sunbeam-latte on cafe-brew-station
+      const startTime = Date.now();
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({
+          type: 'brew_start',
+          propId: 'cafe-brew-station',
+          recipeId: 'sunbeam-latte',
+        })
+      );
+
+      const peerStartBrewMsg = inboxB.find((m) => m.type === 'room_brews');
+      expect(peerStartBrewMsg).toBeDefined();
+      if (!peerStartBrewMsg || peerStartBrewMsg.type !== 'room_brews') {
+        throw new Error('Expected room_brews message for peer');
+      }
+      expect(peerStartBrewMsg.brews).toHaveLength(1);
+      expect(peerStartBrewMsg.brews[0]).toMatchObject({
+        propId: 'cafe-brew-station',
+        recipeId: 'sunbeam-latte',
+        hostConnectionId: connA,
+        hostName: 'BaristaA',
+        helperIds: [],
+        helperNames: [],
+        startedAt: startTime,
+        readyAt: startTime + BREW_DURATION_MS,
+        durationMs: BREW_DURATION_MS,
+        stirCount: 0,
+      });
+
+      // Newly joining player receives welcome.brews containing the active brew
+      srv.roomManager.addPlayer(lateJoiner, (m) => inboxC.push(m));
+      const welcomeC = inboxC.find((m) => m.type === 'welcome');
+      expect(welcomeC).toBeDefined();
+      if (!welcomeC || welcomeC.type !== 'welcome') {
+        throw new Error('Expected welcome message for late joiner');
+      }
+      expect(welcomeC.brews).toHaveLength(1);
+      expect(welcomeC.brews[0]).toMatchObject({
+        propId: 'cafe-brew-station',
+        recipeId: 'sunbeam-latte',
+        hostConnectionId: connA,
+      });
+
+      // Helper stirs -> registers helper, accelerates readyAt, broadcasts sparkle emote + updated room_brews
+      inboxA.length = 0;
+      inboxB.length = 0;
+      const expectedReadyAfterStir = startTime + BREW_DURATION_MS - BREW_HELPER_STIR_REDUCTION_MS;
+      srv.roomManager.handleClientRawMessage(
+        connB,
+        JSON.stringify({ type: 'brew_stir', propId: 'cafe-brew-station' })
+      );
+
+      expect(
+        inboxA.some((m) => m.type === 'emote' && m.id === connB && m.emote === 'sparkle')
+      ).toBe(true);
+      const stirredMsg = inboxA.find((m) => m.type === 'room_brews');
+      expect(stirredMsg).toBeDefined();
+      if (!stirredMsg || stirredMsg.type !== 'room_brews') {
+        throw new Error('Expected updated room_brews after helper stir');
+      }
+      expect(stirredMsg.brews).toHaveLength(1);
+      expect(stirredMsg.brews[0]).toMatchObject({
+        propId: 'cafe-brew-station',
+        helperIds: [connB],
+        helperNames: ['HelperB'],
+        readyAt: expectedReadyAfterStir,
+        stirCount: 1,
+      });
+
+      // Immediate duplicate brew_stir from helper inside BREW_STIR_COOLDOWN_MS is ignored
+      inboxA.length = 0;
+      inboxB.length = 0;
+      vi.advanceTimersByTime(Math.floor(BREW_STIR_COOLDOWN_MS / 2));
+      srv.roomManager.handleClientRawMessage(
+        connB,
+        JSON.stringify({ type: 'brew_stir', propId: 'cafe-brew-station' })
+      );
+      expect(inboxA.filter((m) => m.type === 'room_brews')).toHaveLength(0);
+      expect(inboxA.filter((m) => m.type === 'emote')).toHaveLength(0);
+      expect(srv.room.getActiveBrews()[0]?.readyAt).toBe(expectedReadyAfterStir);
+      expect(srv.room.getActiveBrews()[0]?.stirCount).toBe(1);
+
+      // Advance time to complete the brew -> broadcasts brew_completed, empty room_brews, rewards & held item
+      inboxA.length = 0;
+      inboxB.length = 0;
+      vi.advanceTimersByTime(BREW_DURATION_MS);
+
+      expect(srv.room.getActiveBrews()).toHaveLength(0);
+      expect(inboxA).toContainEqual({ type: 'room_brews', brews: [] });
+      expect(inboxB).toContainEqual({ type: 'room_brews', brews: [] });
+
+      const completedA = inboxA.find((m) => m.type === 'brew_completed');
+      expect(completedA).toBeDefined();
+      if (!completedA || completedA.type !== 'brew_completed') {
+        throw new Error('Expected brew_completed event');
+      }
+      expect(completedA.event).toMatchObject({
+        propId: 'cafe-brew-station',
+        recipeId: 'sunbeam-latte',
+        hostName: 'BaristaA',
+        helperNames: ['HelperB'],
+      });
+
+      // Host rewards: sunbeam-latte in Pocket, host bonus Sunbeams, held item broadcast
+      const hostEconUpdate = inboxA.find((m) => m.type === 'economy_update');
+      expect(hostEconUpdate).toBeDefined();
+      if (!hostEconUpdate || hostEconUpdate.type !== 'economy_update') {
+        throw new Error('Expected economy_update for brew host');
+      }
+      expect(hostEconUpdate.economy.sunbeams).toBe(STARTING_SUNBEAMS + BREW_HOST_SUNBEAM_BONUS);
+      expect(
+        hostEconUpdate.economy.pocket.find((s) => s.itemId === 'sunbeam-latte')?.qty
+      ).toBe(1);
+      expect(hostEconUpdate.toast).toContain('Sunbeam Latte');
+
+      expect(inboxA).toContainEqual({
+        type: 'player_held_item',
+        id: connA,
+        heldItemId: 'sunbeam-latte',
+      });
+      expect(inboxB).toContainEqual({
+        type: 'player_held_item',
+        id: connA,
+        heldItemId: 'sunbeam-latte',
+      });
+
+      // Helper rewards: sunbeam-latte in Pocket, helper tip Sunbeams, economy_update toast
+      const helperEconUpdate = inboxB.find((m) => m.type === 'economy_update');
+      expect(helperEconUpdate).toBeDefined();
+      if (!helperEconUpdate || helperEconUpdate.type !== 'economy_update') {
+        throw new Error('Expected economy_update for brew helper');
+      }
+      expect(helperEconUpdate.economy.sunbeams).toBe(STARTING_SUNBEAMS + BREW_HELPER_SUNBEAM_TIP);
+      expect(
+        helperEconUpdate.economy.pocket.find((s) => s.itemId === 'sunbeam-latte')?.qty
+      ).toBe(1);
+      expect(helperEconUpdate.toast).toContain(`+${BREW_HELPER_SUNBEAM_TIP} ☀`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('broadcasts Pentatonic Jam Circle notes, rejects invalid props, and rate-limits spam > 10 notes/sec', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    try {
+      const srv = bootServer();
+      const playerA: AuthUser = { ...TEST_USER, id: 'discord-jam-a', username: 'JammerA' };
+      const playerB: AuthUser = {
+        ...TEST_USER,
+        id: 'discord-jam-b',
+        username: 'ListenerB',
+        avatarId: 'breeze',
+      };
+
+      const inboxA: ServerMessage[] = [];
+      const inboxB: ServerMessage[] = [];
+      const connA = srv.roomManager.addPlayer(playerA, (m) => inboxA.push(m));
+      srv.roomManager.addPlayer(playerB, (m) => inboxB.push(m));
+
+      // Valid jam_note on campfire-jam-circle broadcasts to all room peers
+      inboxA.length = 0;
+      inboxB.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({
+          type: 'jam_note',
+          propId: 'campfire-jam-circle',
+          instrument: 'kalimba',
+          noteIndex: 3,
+        })
+      );
+
+      for (const inbox of [inboxA, inboxB]) {
+        const jamMsg = inbox.find((m) => m.type === 'jam_note');
+        expect(jamMsg).toBeDefined();
+        if (!jamMsg || jamMsg.type !== 'jam_note') {
+          throw new Error('Expected jam_note broadcast');
+        }
+        expect(jamMsg.note).toMatchObject({
+          playerId: connA,
+          username: 'JammerA',
+          propId: 'campfire-jam-circle',
+          instrument: 'kalimba',
+          noteIndex: 3,
+        });
+      }
+
+      // Invalid prop (cafe-brew-station) is ignored cleanly
+      inboxA.length = 0;
+      inboxB.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({
+          type: 'jam_note',
+          propId: 'cafe-brew-station',
+          instrument: 'kalimba',
+          noteIndex: 3,
+        })
+      );
+      expect(inboxA.filter((m) => m.type === 'jam_note')).toHaveLength(0);
+      expect(inboxB.filter((m) => m.type === 'jam_note')).toHaveLength(0);
+
+      // Rapid spam > 10 notes within 1000ms is rate-limited cleanly
+      vi.advanceTimersByTime(1000);
+      inboxB.length = 0;
+      for (let i = 0; i < 14; i++) {
+        srv.roomManager.handleClientRawMessage(
+          connA,
+          JSON.stringify({
+            type: 'jam_note',
+            propId: 'campfire-jam-circle',
+            instrument: 'marimba',
+            noteIndex: i % 8,
+          })
+        );
+      }
+      expect(inboxB.filter((m) => m.type === 'jam_note')).toHaveLength(10);
+
+      // Once the 1000ms rate window elapses, notes resume normally
+      vi.advanceTimersByTime(1000);
+      inboxB.length = 0;
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({
+          type: 'jam_note',
+          propId: 'campfire-jam-circle',
+          instrument: 'synth',
+          noteIndex: 5,
+        })
+      );
+      expect(inboxB.filter((m) => m.type === 'jam_note')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

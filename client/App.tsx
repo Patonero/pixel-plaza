@@ -32,6 +32,7 @@ import { useStoredIdSet } from './hooks/useUiHelpers';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
+import { BrewOverlay } from './components/BrewOverlay';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import {
   FishingOverlay,
@@ -39,6 +40,7 @@ import {
   type FishingCatchResult,
 } from './components/FishingOverlay';
 import { GuestbookModal } from './components/GuestbookModal';
+import { JamOverlay } from './components/JamOverlay';
 import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
@@ -94,6 +96,8 @@ export function App() {
     bobberY: number;
     attempt: FishingAttemptInfo;
   } | null>(null);
+  const [activeBrewProp, setActiveBrewProp] = useState<InteractiveProp | null>(null);
+  const [activeJamProp, setActiveJamProp] = useState<InteractiveProp | null>(null);
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [economy, setEconomy] = useState<PlayerEconomyState | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
@@ -216,6 +220,8 @@ export function App() {
   const handleSwitchRoom = useCallback(
     (targetRoomId: RoomId, spawn?: { x: number; y: number }) => {
       if (targetRoomId === socket.roomId) return;
+      setActiveBrewProp(null);
+      setActiveJamProp(null);
       soundEngine.playPortalWhoosh();
       setRoomFading(true);
       window.setTimeout(() => {
@@ -290,6 +296,8 @@ export function App() {
     if (!user) {
       setCodex({ discovered: [], museum: [] });
       setActiveFishing(null);
+      setActiveBrewProp(null);
+      setActiveJamProp(null);
       setMuseumModalMode(null);
       return;
     }
@@ -576,6 +584,20 @@ export function App() {
 
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
+      if (prop.kind === 'brew_station') {
+        setActiveJamProp(null);
+        if (activeFishing) sendFishingState(null);
+        setActiveFishing(null);
+        setActiveBrewProp(prop);
+        return;
+      }
+      if (prop.kind === 'jam_circle') {
+        setActiveBrewProp(null);
+        if (activeFishing) sendFishingState(null);
+        setActiveFishing(null);
+        setActiveJamProp(prop);
+        return;
+      }
       if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
         setSitRequest({
           x: prop.seatX,
@@ -597,6 +619,8 @@ export function App() {
         const occupied = socket.stalls.find((s) => s.matId === prop.id);
         setStallModal({ mode: occupied ? 'browse' : 'setup', matId: prop.id });
       } else if (prop.kind === 'fishing_spot') {
+        setActiveBrewProp(null);
+        setActiveJamProp(null);
         if (!activeFishing) void startFishing(prop);
       } else if (prop.kind === 'forage_spot' || prop.kind === 'planter_box') {
         void handleForage(prop);
@@ -610,6 +634,7 @@ export function App() {
       postEconomyAction,
       socket.stalls,
       activeFishing,
+      sendFishingState,
       startFishing,
       handleForage,
       refreshCodex,
@@ -628,8 +653,20 @@ export function App() {
         setActiveFishing(null);
         sendFishingState(null);
       }
+      if (
+        activeBrewProp &&
+        Math.hypot(x - activeBrewProp.x, y - activeBrewProp.y) > activeBrewProp.radius + 48
+      ) {
+        setActiveBrewProp(null);
+      }
+      if (
+        activeJamProp &&
+        Math.hypot(x - activeJamProp.x, y - activeJamProp.y) > activeJamProp.radius + 48
+      ) {
+        setActiveJamProp(null);
+      }
     },
-    [sendMove, activeFishing, sendFishingState]
+    [sendMove, activeFishing, sendFishingState, activeBrewProp, activeJamProp]
   );
 
   const handleSelectStall = useCallback((stall: MarketStallState) => {
@@ -726,6 +763,8 @@ export function App() {
   useEffect(() => {
     setStallModal(null);
     setActiveFishing(null);
+    setActiveBrewProp(null);
+    setActiveJamProp(null);
   }, [socket.roomId]);
 
   return (
@@ -747,6 +786,10 @@ export function App() {
         availableErrandNpcIds={availableErrandNpcIds}
         activeErrandNpcId={activeErrandNpcId}
         stalls={socket.stalls}
+        brews={socket.brews}
+        brewEvents={socket.brewEvents}
+        jamNotes={socket.jamNotes}
+        jamMode={Boolean(activeJamProp)}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={handleCanvasMove}
@@ -793,10 +836,11 @@ export function App() {
           economy={economy}
           celebration={socket.celebration}
           stalls={socket.stalls}
+          brews={socket.brews}
           selfId={socket.selfId}
           pendingTradeInvite={socket.pendingTradeInvite}
-          nearbyProp={activeFishing ? null : nearbyProp}
-          nearbyNpc={activeFishing ? null : nearbyNpc}
+          nearbyProp={activeFishing || activeBrewProp || activeJamProp ? null : nearbyProp}
+          nearbyNpc={activeFishing || activeBrewProp || activeJamProp ? null : nearbyNpc}
           loreBanner={loreBanner}
           moderatedCount={moderatedCount}
           toast={socket.toast}
@@ -1010,6 +1054,26 @@ export function App() {
             setActiveFishing(null);
             sendFishingState(null);
           }}
+        />
+      )}
+
+      {user && activeBrewProp && (
+        <BrewOverlay
+          prop={activeBrewProp}
+          activeBrew={socket.brews.find((b) => b.propId === activeBrewProp.id) ?? null}
+          selfConnectionId={socket.selfId}
+          onStartBrew={socket.startBrew}
+          onStir={socket.stirBrew}
+          onClose={() => setActiveBrewProp(null)}
+        />
+      )}
+
+      {user && activeJamProp && (
+        <JamOverlay
+          prop={activeJamProp}
+          recentNotes={socket.jamNotes.filter((n) => n.propId === activeJamProp.id)}
+          onPlayNote={socket.sendJamNote}
+          onClose={() => setActiveJamProp(null)}
         />
       )}
 

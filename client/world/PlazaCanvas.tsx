@@ -1,4 +1,9 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import type {
+  BrewCompletedEvent,
+  BrewStationState,
+  JamNoteEvent,
+} from '@shared/activities';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
@@ -32,6 +37,7 @@ import {
   drawMarketStallSign,
   drawRoomForegroundEffects,
   drawRoomGround,
+  type DrawPlazaOptions,
 } from './drawPlaza';
 
 export const NPC_INTERACT_RANGE = 76;
@@ -51,6 +57,10 @@ interface PlazaCanvasProps {
   celebrationEndsAt?: number | null;
   treatEvents?: readonly TreatGiftEvent[];
   stalls?: readonly MarketStallState[];
+  brews?: readonly BrewStationState[];
+  brewEvents?: readonly BrewCompletedEvent[];
+  jamNotes?: readonly JamNoteEvent[];
+  jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
   activeErrandNpcId?: string | null;
   previewMode?: boolean;
@@ -125,6 +135,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     if (!ctx) return;
 
     const entities = new Map<string, RenderEntity>();
+    const getPlayerPos = (playerId: string) => entities.get(playerId);
+    const drawOptions: DrawPlazaOptions = { getPlayerPos };
     const pressedKeys = new Set<string>();
     const ripples: ClickRipple[] = [];
     const camera = { x: 600, y: 400 };
@@ -373,6 +385,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       if (MOVE_KEYS.has(key)) {
+        if (propsRef.current.jamMode && (key === 'a' || key === 's' || key === 'd')) {
+          return;
+        }
         pressedKeys.add(key);
         waypoints = [];
         pendingNpcInteractId = null;
@@ -896,10 +911,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       ctx.fillRect(0, 0, viewW, viewH);
 
       const { offsetX, offsetY } = getOffset();
+      const wallNow = Date.now();
+      drawOptions.brews = cur.brews;
+      drawOptions.brewEvents = cur.brewEvents;
+      drawOptions.jamNotes = cur.jamNotes;
+      drawOptions.wallNow = wallNow;
+
       ctx.save();
       ctx.translate(offsetX, offsetY);
 
-      drawRoomGround(ctx, now, cur.roomId);
+      drawRoomGround(ctx, now, cur.roomId, drawOptions);
 
       // Lantern Market pop-up stall counters (ground layer, beneath avatars)
       if (cur.stalls && cur.stalls.length > 0) {
@@ -1015,7 +1036,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       // Y-sorted avatars
-      const wallNow = Date.now();
       const sorted = [...activePlayers].sort(
         (a, b) => (entities.get(a.id)?.y ?? a.y) - (entities.get(b.id)?.y ?? b.y)
       );
@@ -1228,7 +1248,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx,
         now,
         cur.roomId,
-        Boolean(cur.celebrationEndsAt && wallNow < cur.celebrationEndsAt)
+        Boolean(cur.celebrationEndsAt && wallNow < cur.celebrationEndsAt),
+        drawOptions
       );
 
       // Crisp floating micro-label pill above hovered interactive prop

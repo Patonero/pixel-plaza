@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type {
+  BrewCompletedEvent,
+  BrewRecipeId,
+  BrewStationState,
+  JamInstrumentId,
+  JamNoteEvent,
+} from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
@@ -45,6 +52,9 @@ export interface PlazaSocketState {
   treatEvents: TreatGiftEvent[];
   economyPush: PlayerEconomyState | null;
   stalls: MarketStallState[];
+  brews: BrewStationState[];
+  brewEvents: BrewCompletedEvent[];
+  jamNotes: JamNoteEvent[];
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -80,6 +90,9 @@ export interface PlazaSocketState {
   cancelTrade: (tradeId: string) => void;
   sendFishingState: (fishing: FishingVisualState | null) => void;
   sendNpcInteract: (npcId: string | null) => void;
+  startBrew: (propId: string, recipeId: BrewRecipeId) => void;
+  stirBrew: (propId: string) => void;
+  sendJamNote: (propId: string, instrument: JamInstrumentId, noteIndex: number) => void;
 }
 
 export function usePlazaSocket(
@@ -96,6 +109,9 @@ export function usePlazaSocket(
   const [treatEvents, setTreatEvents] = useState<TreatGiftEvent[]>([]);
   const [economyPush, setEconomyPush] = useState<PlayerEconomyState | null>(null);
   const [stalls, setStalls] = useState<MarketStallState[]>([]);
+  const [brews, setBrews] = useState<BrewStationState[]>([]);
+  const [brewEvents, setBrewEvents] = useState<BrewCompletedEvent[]>([]);
+  const [jamNotes, setJamNotes] = useState<JamNoteEvent[]>([]);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -127,6 +143,9 @@ export function usePlazaSocket(
       setTreatEvents([]);
       setEconomyPush(null);
       setStalls([]);
+      setBrews([]);
+      setBrewEvents([]);
+      setJamNotes([]);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -193,6 +212,9 @@ export function usePlazaSocket(
             );
             setTreatEvents([]);
             setStalls(msg.stalls ?? []);
+            setBrews(msg.brews ?? []);
+            setBrewEvents([]);
+            setJamNotes([]);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -294,6 +316,27 @@ export function usePlazaSocket(
           case 'room_stalls':
             setStalls(msg.stalls);
             break;
+          case 'room_brews':
+            setBrews(msg.brews);
+            break;
+          case 'brew_completed': {
+            const now = Date.now();
+            const cutoff = now - 3000;
+            const localEvent: BrewCompletedEvent = { ...msg.event, timestamp: now };
+            soundEngine.playRewardChime();
+            setBrewEvents((prev) => [...prev.filter((e) => e.timestamp > cutoff), localEvent]);
+            break;
+          }
+          case 'jam_note': {
+            const now = Date.now();
+            const cutoff = now - 3000;
+            const localNote: JamNoteEvent = { ...msg.note, timestamp: now };
+            soundEngine.playJamNote(msg.note.instrument, msg.note.noteIndex);
+            setJamNotes((prev) =>
+              [...prev.filter((n) => n.timestamp > cutoff), localNote].slice(-24)
+            );
+            break;
+          }
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -377,6 +420,14 @@ export function usePlazaSocket(
       sendFishingState: (fishing: FishingVisualState | null) =>
         send({ type: 'fishing_state', fishing }),
       sendNpcInteract: (npcId: string | null) => send({ type: 'npc_interact', npcId }),
+      startBrew: (propId: string, recipeId: BrewRecipeId) =>
+        send({ type: 'brew_start', propId, recipeId }),
+      stirBrew: (propId: string) => {
+        soundEngine.playBrewStir();
+        send({ type: 'brew_stir', propId });
+      },
+      sendJamNote: (propId: string, instrument: JamInstrumentId, noteIndex: number) =>
+        send({ type: 'jam_note', propId, instrument, noteIndex }),
     };
   }, []);
 
@@ -391,6 +442,9 @@ export function usePlazaSocket(
     treatEvents,
     economyPush,
     stalls,
+    brews,
+    brewEvents,
+    jamNotes,
     pendingTradeInvite,
     activeTrade,
     selfId,

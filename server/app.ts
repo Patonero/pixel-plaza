@@ -4,6 +4,11 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer, WebSocket } from 'ws';
+import {
+  BREW_HELPER_SUNBEAM_TIP,
+  BREW_HOST_SUNBEAM_BONUS,
+  getBrewRecipeDef,
+} from '../shared/activities.js';
 import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
@@ -82,6 +87,31 @@ export function createPlazaServer(
         } else {
           roomManager.pushEconomyUpdate(userId, res.economy);
         }
+      }
+    },
+    onBrewComplete: (info) => {
+      const recipe = getBrewRecipeDef(info.recipeId);
+      const hostRes = profiles.awardSunbeams(info.hostUserId, BREW_HOST_SUNBEAM_BONUS, {
+        bonusItemId: recipe.itemId,
+      });
+      roomManager.pushEconomyUpdate(
+        info.hostUserId,
+        hostRes.economy,
+        `${recipe.emoji} Brewed ${recipe.name}!`
+      );
+      roomManager.setUserHeldItem(info.hostUserId, recipe.itemId);
+
+      const uniqueHelpers = new Set(info.helperUserIds);
+      for (const helperUserId of uniqueHelpers) {
+        if (helperUserId === info.hostUserId) continue;
+        const helperRes = profiles.awardSunbeams(helperUserId, BREW_HELPER_SUNBEAM_TIP, {
+          bonusItemId: recipe.itemId,
+        });
+        roomManager.pushEconomyUpdate(
+          helperUserId,
+          helperRes.economy,
+          `${recipe.emoji} Helped brew ${recipe.name} (+${helperRes.granted} ☀)`
+        );
       }
     },
   });
