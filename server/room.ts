@@ -6,6 +6,7 @@ import {
   type AuthUser,
   type ChatMessage,
   type ChatScope,
+  type ClientMessage,
   type Direction,
   type EmoteId,
   type JukeboxTrackId,
@@ -44,6 +45,23 @@ interface SeededNpc {
 const MAX_CHAT_HISTORY = 50;
 const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
+
+function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch {
+    send({ type: 'error', message: 'Malformed message' });
+    return null;
+  }
+
+  const result = ClientMessageSchema.safeParse(parsedJson);
+  if (!result.success) {
+    send({ type: 'error', message: 'Invalid action payload' });
+    return null;
+  }
+  return result.data;
+}
 
 function createSeededNpcs(roomId: RoomId): SeededNpc[] {
   if (roomId === 'rooftop-lounge') {
@@ -430,21 +448,16 @@ export class PlazaRoom {
     const client = this.clients.get(connectionId);
     if (!client) return;
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      client.send({ type: 'error', message: 'Malformed message' });
-      return;
+    const msg = parseClientMessage(rawText, client.send);
+    if (msg) {
+      this.handleParsedMessage(connectionId, msg);
     }
+  }
 
-    const result = ClientMessageSchema.safeParse(parsedJson);
-    if (!result.success) {
-      client.send({ type: 'error', message: 'Invalid action payload' });
-      return;
-    }
+  handleParsedMessage(connectionId: string, msg: ClientMessage): void {
+    const client = this.clients.get(connectionId);
+    if (!client) return;
 
-    const msg = result.data;
     switch (msg.type) {
       case 'move': {
         const resolved = msg.seated
@@ -803,25 +816,23 @@ export class RoomManager {
     const roomId = this.playerRooms.get(connectionId);
     if (!roomId) return;
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      this.getRoom(roomId).handleClientRawMessage(connectionId, rawText);
-      return;
-    }
+    const room = this.getRoom(roomId);
+    const client = room.getClient(connectionId);
+    if (!client) return;
 
-    const parsed = ClientMessageSchema.safeParse(parsedJson);
-    if (parsed.success && parsed.data.type === 'switch_room') {
+    const msg = parseClientMessage(rawText, client.send);
+    if (!msg) return;
+
+    if (msg.type === 'switch_room') {
       const spawn =
-        parsed.data.spawnX !== undefined && parsed.data.spawnY !== undefined
-          ? { x: parsed.data.spawnX, y: parsed.data.spawnY }
+        msg.spawnX !== undefined && msg.spawnY !== undefined
+          ? { x: msg.spawnX, y: msg.spawnY }
           : undefined;
-      this.switchRoom(connectionId, parsed.data.roomId, spawn);
+      this.switchRoom(connectionId, msg.roomId, spawn);
       return;
     }
 
-    this.getRoom(roomId).handleClientRawMessage(connectionId, rawText);
+    room.handleParsedMessage(connectionId, msg);
   }
 
   stopAll(): void {

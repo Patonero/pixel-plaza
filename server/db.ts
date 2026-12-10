@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
   isValidAvatarId,
   isValidNameColorId,
@@ -9,7 +9,6 @@ import {
   type AvatarId,
   type NameColorId,
 } from '../shared/avatars.js';
-
 import type { ArcadeScoreEntry } from '../shared/protocol.js';
 
 export interface StoredProfile {
@@ -36,14 +35,18 @@ interface ProfileRow {
 
 export class ProfileStore {
   private db: DatabaseSync;
+  private getProfileStmt: StatementSync;
+  private upsertProfileStmt: StatementSync;
+  private topScoresStmt: StatementSync;
+  private recordScoreStmt: StatementSync;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') {
       fs.mkdirSync(path.dirname(databasePath), { recursive: true });
     }
     this.db = new DatabaseSync(databasePath);
-    this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec(`
+      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS user_profiles (
         user_id TEXT PRIMARY KEY,
         provider TEXT NOT NULL,
@@ -54,27 +57,46 @@ export class ProfileStore {
         name_color TEXT NOT NULL DEFAULT 'default',
         updated_at INTEGER NOT NULL
       );
-    `);
-    // Safe forward migration for existing v0.1 databases
-    try {
-      this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
-    } catch {
-      // Column already exists
-    }
-    this.db.exec(`
       CREATE TABLE IF NOT EXISTS arcade_scores (
         username TEXT PRIMARY KEY,
         score INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
     `);
+    try {
+      this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
+    } catch {
+      // Column already exists
+    }
+
+    this.getProfileStmt = this.db.prepare(
+      'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
+    );
+    this.upsertProfileStmt = this.db.prepare(`
+      INSERT INTO user_profiles (user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        username = excluded.username,
+        avatar_id = excluded.avatar_id,
+        avatar_custom = excluded.avatar_custom,
+        status_text = excluded.status_text,
+        name_color = excluded.name_color,
+        updated_at = excluded.updated_at
+    `);
+    this.topScoresStmt = this.db.prepare(
+      'SELECT username, score, updated_at FROM arcade_scores ORDER BY score DESC, updated_at ASC LIMIT ?'
+    );
+    this.recordScoreStmt = this.db.prepare(`
+      INSERT INTO arcade_scores (username, score, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(username) DO UPDATE SET
+        score = MAX(arcade_scores.score, excluded.score),
+        updated_at = CASE WHEN excluded.score > arcade_scores.score THEN excluded.updated_at ELSE arcade_scores.updated_at END
+    `);
   }
 
   getTopArcadeScores(limit = 5): ArcadeScoreEntry[] {
-    const stmt = this.db.prepare(
-      'SELECT username, score, updated_at FROM arcade_scores ORDER BY score DESC, updated_at ASC LIMIT ?'
-    );
-    const rows = stmt.all(limit) as Array<{
+    const rows = this.topScoresStmt.all(limit) as Array<{
       username: string;
       score: number;
       updated_at: number;
@@ -87,23 +109,13 @@ export class ProfileStore {
   }
 
   recordArcadeScore(username: string, score: number): ArcadeScoreEntry[] {
-    const now = Date.now();
-    const stmt = this.db.prepare(`
-      INSERT INTO arcade_scores (username, score, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(username) DO UPDATE SET
-        score = CASE WHEN excluded.score > arcade_scores.score THEN excluded.score ELSE arcade_scores.score END,
-        updated_at = CASE WHEN excluded.score > arcade_scores.score THEN excluded.updated_at ELSE arcade_scores.updated_at END
-    `);
-    stmt.run(username.slice(0, 24), Math.max(0, Math.min(999, Math.floor(score))), now);
+    const clamped = Math.max(0, Math.min(999, Math.floor(score)));
+    this.recordScoreStmt.run(username.slice(0, 24), clamped, Date.now());
     return this.getTopArcadeScores(5);
   }
 
   getProfile(userId: string): StoredProfile | null {
-    const stmt = this.db.prepare(
-      'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
-    );
-    const row = stmt.get(userId) as ProfileRow | undefined;
+    const row = this.getProfileStmt.get(userId) as ProfileRow | undefined;
     if (!row) return null;
 
     let avatarCustom: AvatarCustomization | null = null;
@@ -129,27 +141,12 @@ export class ProfileStore {
 
   upsertProfile(profile: Omit<StoredProfile, 'updatedAt'>): StoredProfile {
     const updatedAt = Date.now();
-    const customJson = profile.avatarCustom
-      ? JSON.stringify(profile.avatarCustom)
-      : null;
-
-    const stmt = this.db.prepare(`
-      INSERT INTO user_profiles (user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        username = excluded.username,
-        avatar_id = excluded.avatar_id,
-        avatar_custom = excluded.avatar_custom,
-        status_text = excluded.status_text,
-        name_color = excluded.name_color,
-        updated_at = excluded.updated_at
-    `);
-    stmt.run(
+    this.upsertProfileStmt.run(
       profile.userId,
       profile.provider,
       profile.username,
       profile.avatarId,
-      customJson,
+      profile.avatarCustom ? JSON.stringify(profile.avatarCustom) : null,
       profile.statusText,
       profile.nameColor,
       updatedAt
@@ -168,23 +165,18 @@ export class ProfileStore {
     }
   ): StoredProfile {
     const existing = this.getProfile(userId);
-    const nextAvatar = patch.avatarId ?? existing?.avatarId ?? fallback.avatarId;
-    const nextCustom =
-      patch.avatarCustom !== undefined
-        ? sanitizeAvatarCustom(patch.avatarCustom)
-        : (existing?.avatarCustom ?? null);
-    const nextStatus =
-      patch.statusText !== undefined ? patch.statusText : (existing?.statusText ?? null);
-    const nextColor = patch.nameColor ?? existing?.nameColor ?? 'default';
-
     return this.upsertProfile({
       userId,
       provider: existing?.provider ?? fallback.provider,
       username: fallback.username,
-      avatarId: nextAvatar,
-      avatarCustom: nextCustom,
-      statusText: nextStatus,
-      nameColor: nextColor,
+      avatarId: patch.avatarId ?? existing?.avatarId ?? fallback.avatarId,
+      avatarCustom:
+        patch.avatarCustom !== undefined
+          ? sanitizeAvatarCustom(patch.avatarCustom)
+          : (existing?.avatarCustom ?? null),
+      statusText:
+        patch.statusText !== undefined ? patch.statusText : (existing?.statusText ?? null),
+      nameColor: patch.nameColor ?? existing?.nameColor ?? 'default',
     });
   }
 

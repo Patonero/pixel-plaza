@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import {
   AVATAR_IDS,
   NAME_COLOR_IDS,
   isValidAvatarId,
   pickRandomAvatarId,
+  type AvatarCustomization,
   type AvatarId,
+  type NameColorId,
 } from '../shared/avatars.js';
 import { AvatarCustomSchema, type AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
@@ -43,8 +45,7 @@ const GUEST_NOUNS = ['Fox', 'Sprout', 'Cloud', 'Mochi', 'Otter', 'Panda', 'Spark
 function generateGuestName(): string {
   const adj = GUEST_ADJECTIVES[Math.floor(Math.random() * GUEST_ADJECTIVES.length)];
   const noun = GUEST_NOUNS[Math.floor(Math.random() * GUEST_NOUNS.length)];
-  const num = Math.floor(10 + Math.random() * 89);
-  return `${adj}${noun}${num}`;
+  return `${adj}${noun}${Math.floor(10 + Math.random() * 89)}`;
 }
 
 function deterministicAvatarFromId(seed: string): AvatarId {
@@ -55,9 +56,20 @@ function deterministicAvatarFromId(seed: string): AvatarId {
   return AVATAR_IDS[hash % AVATAR_IDS.length] ?? 'sprout';
 }
 
+export function hydrateUserFromStore(user: AuthUser, profiles: ProfileStore): AuthUser {
+  const saved = profiles.getProfile(user.id);
+  if (!saved) return user;
+  return {
+    ...user,
+    avatarId: saved.avatarId,
+    avatarCustom: saved.avatarCustom,
+    statusText: saved.statusText,
+    nameColor: saved.nameColor,
+  };
+}
+
 interface DiscordTokenResponse {
   access_token?: string;
-  token_type?: string;
 }
 
 interface DiscordUserResponse {
@@ -70,38 +82,51 @@ interface DiscordUserResponse {
 export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hono {
   const auth = new Hono();
 
-  auth.get('/me', (c) => {
+  const getSessionUser = (c: Context): AuthUser | null => {
     const cookies = parseCookies(c.req.header('cookie'));
-    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
-    let user: AuthUser | null = sessionUser;
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+  };
 
-    if (sessionUser) {
-      const saved = profiles.getProfile(sessionUser.id);
-      if (saved) {
-        user = {
-          ...sessionUser,
-          avatarId: saved.avatarId,
-          avatarCustom: saved.avatarCustom,
-          statusText: saved.statusText,
-          nameColor: saved.nameColor,
-        };
-      }
+  const commitSession = (c: Context, user: AuthUser, append = false) => {
+    c.header(
+      'Set-Cookie',
+      getSessionCookieHeader(user, config.sessionSecret, config.isProduction),
+      append ? { append: true } : undefined
+    );
+  };
+
+  const applyProfilePatch = (
+    c: Context,
+    user: AuthUser,
+    patch: {
+      avatarId?: AvatarId;
+      avatarCustom?: AvatarCustomization | null;
+      statusText?: string | null;
+      nameColor?: NameColorId;
     }
+  ) => {
+    const stored = profiles.updatePreferences(user.id, user, patch);
+    const updated: AuthUser = {
+      ...user,
+      avatarId: stored.avatarId,
+      avatarCustom: stored.avatarCustom,
+      statusText: stored.statusText,
+      nameColor: stored.nameColor,
+    };
+    commitSession(c, updated);
+    return c.json({ user: updated });
+  };
 
+  auth.get('/me', (c) => {
+    const sessionUser = getSessionUser(c);
     return c.json({
-      user,
+      user: sessionUser ? hydrateUserFromStore(sessionUser, profiles) : null,
       discordConfigured: config.isDiscordConfigured,
     });
   });
 
   auth.post('/guest', async (c) => {
-    let rawBody: unknown = {};
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      rawBody = {};
-    }
-
+    const rawBody = await c.req.json().catch(() => ({}));
     const parsed = GuestRequestSchema.safeParse(rawBody);
     const desiredName = parsed.success ? parsed.data.username : undefined;
     const desiredAvatar = parsed.success ? parsed.data.avatarId : undefined;
@@ -115,9 +140,10 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       username: cleanName,
       provider: 'guest',
       discordAvatarUrl: null,
-      avatarId: desiredAvatar && isValidAvatarId(desiredAvatar)
-        ? desiredAvatar
-        : pickRandomAvatarId(),
+      avatarId:
+        desiredAvatar && isValidAvatarId(desiredAvatar)
+          ? desiredAvatar
+          : pickRandomAvatarId(),
       avatarCustom: null,
       statusText: null,
       nameColor: 'default',
@@ -133,98 +159,49 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       nameColor: 'default',
     });
 
-    c.header(
-      'Set-Cookie',
-      getSessionCookieHeader(user, config.sessionSecret, config.isProduction)
-    );
+    commitSession(c, user);
     return c.json({ user });
   });
 
   auth.patch('/avatar', async (c) => {
-    const cookies = parseCookies(c.req.header('cookie'));
-    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
-    if (!user) {
-      return c.json({ error: 'Not signed in' }, 401);
-    }
+    const user = getSessionUser(c);
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
 
-    let rawBody: unknown = {};
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON' }, 400);
-    }
+    const rawBody = await c.req.json().catch(() => null);
+    if (!rawBody) return c.json({ error: 'Invalid JSON' }, 400);
 
     const parsed = AvatarUpdateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid avatar preset' }, 400);
-    }
+    if (!parsed.success) return c.json({ error: 'Invalid avatar preset' }, 400);
 
-    const stored = profiles.updatePreferences(user.id, user, {
+    return applyProfilePatch(c, user, {
       avatarId: parsed.data.avatarId,
       avatarCustom: null,
     });
-
-    const updated: AuthUser = {
-      ...user,
-      avatarId: stored.avatarId,
-      avatarCustom: stored.avatarCustom,
-      statusText: stored.statusText,
-      nameColor: stored.nameColor,
-    };
-
-    c.header(
-      'Set-Cookie',
-      getSessionCookieHeader(updated, config.sessionSecret, config.isProduction)
-    );
-    return c.json({ user: updated });
   });
 
   auth.patch('/profile', async (c) => {
-    const cookies = parseCookies(c.req.header('cookie'));
-    const user = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
-    if (!user) {
-      return c.json({ error: 'Not signed in' }, 401);
-    }
+    const user = getSessionUser(c);
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
 
-    let rawBody: unknown = {};
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON' }, 400);
-    }
+    const rawBody = await c.req.json().catch(() => null);
+    if (!rawBody) return c.json({ error: 'Invalid JSON' }, 400);
 
     const parsed = ProfileUpdateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid profile update' }, 400);
-    }
+    if (!parsed.success) return c.json({ error: 'Invalid profile update' }, 400);
 
     const normalizedStatus =
       parsed.data.statusText === undefined
         ? undefined
-        : parsed.data.statusText === null || parsed.data.statusText.length === 0
-          ? null
-          : parsed.data.statusText;
+        : parsed.data.statusText?.length
+          ? parsed.data.statusText
+          : null;
 
-    const stored = profiles.updatePreferences(user.id, user, {
+    return applyProfilePatch(c, user, {
       avatarId: parsed.data.avatarId,
       avatarCustom: parsed.data.avatarCustom,
       statusText: normalizedStatus,
       nameColor: parsed.data.nameColor,
     });
-
-    const updated: AuthUser = {
-      ...user,
-      avatarId: stored.avatarId,
-      avatarCustom: stored.avatarCustom,
-      statusText: stored.statusText,
-      nameColor: stored.nameColor,
-    };
-
-    c.header(
-      'Set-Cookie',
-      getSessionCookieHeader(updated, config.sessionSecret, config.isProduction)
-    );
-    return c.json({ user: updated });
   });
 
   auth.get('/discord', (c) => {
@@ -233,13 +210,15 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
     }
 
     const state = crypto.randomBytes(16).toString('hex');
-    const stateCookie = serializeCookie(OAUTH_STATE_COOKIE_NAME, state, {
-      maxAge: 300,
-      httpOnly: true,
-      sameSite: 'Lax',
-      secure: config.isProduction,
-    });
-    c.header('Set-Cookie', stateCookie);
+    c.header(
+      'Set-Cookie',
+      serializeCookie(OAUTH_STATE_COOKIE_NAME, state, {
+        maxAge: 300,
+        httpOnly: true,
+        sameSite: 'Lax',
+        secure: config.isProduction,
+      })
+    );
 
     const params = new URLSearchParams({
       client_id: config.discordClientId,
@@ -259,9 +238,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
 
     const code = c.req.query('code');
     const state = c.req.query('state');
-    const cookies = parseCookies(c.req.header('cookie'));
-    const expectedState = cookies[OAUTH_STATE_COOKIE_NAME];
-
+    const expectedState = parseCookies(c.req.header('cookie'))[OAUTH_STATE_COOKIE_NAME];
     if (!code || !state || !expectedState || state !== expectedState) {
       return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
     }
@@ -278,73 +255,53 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
           redirect_uri: config.discordRedirectUri,
         }),
       });
+      if (!tokenRes.ok) return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
 
-      if (!tokenRes.ok) {
-        return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
-      }
-
-      const tokenJson = (await tokenRes.json()) as DiscordTokenResponse;
-      if (!tokenJson.access_token) {
-        return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
-      }
+      const { access_token: accessToken } = (await tokenRes.json()) as DiscordTokenResponse;
+      if (!accessToken) return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
 
       const userRes = await fetch('https://discord.com/api/users/@me', {
-        headers: {
-          Authorization: `Bearer ${tokenJson.access_token}`,
-        },
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
-
-      if (!userRes.ok) {
-        return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
-      }
+      if (!userRes.ok) return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
 
       const discordUser = (await userRes.json()) as DiscordUserResponse;
       const displayName = (discordUser.global_name || discordUser.username || 'Traveler').slice(
         0,
         24
       );
-      const discordAvatarUrl = discordUser.avatar
-        ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=64`
-        : null;
-
       const discordUserId = `discord-${discordUser.id}`;
       const saved = profiles.getProfile(discordUserId);
-      const avatarId = saved?.avatarId ?? deterministicAvatarFromId(discordUser.id);
-      const avatarCustom = saved?.avatarCustom ?? null;
-      const statusText = saved?.statusText ?? null;
-      const nameColor = saved?.nameColor ?? 'default';
-
-      profiles.upsertProfile({
-        userId: discordUserId,
-        provider: 'discord',
-        username: displayName,
-        avatarId,
-        avatarCustom,
-        statusText,
-        nameColor,
-      });
 
       const user: AuthUser = {
         id: discordUserId,
         username: displayName,
         provider: 'discord',
-        discordAvatarUrl,
-        avatarId,
-        avatarCustom,
-        statusText,
-        nameColor,
+        discordAvatarUrl: discordUser.avatar
+          ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=64`
+          : null,
+        avatarId: saved?.avatarId ?? deterministicAvatarFromId(discordUser.id),
+        avatarCustom: saved?.avatarCustom ?? null,
+        statusText: saved?.statusText ?? null,
+        nameColor: saved?.nameColor ?? 'default',
       };
+
+      profiles.upsertProfile({
+        userId: user.id,
+        provider: 'discord',
+        username: user.username,
+        avatarId: user.avatarId,
+        avatarCustom: user.avatarCustom ?? null,
+        statusText: user.statusText ?? null,
+        nameColor: user.nameColor ?? 'default',
+      });
 
       c.header(
         'Set-Cookie',
         getClearCookieHeader(OAUTH_STATE_COOKIE_NAME, config.isProduction),
         { append: true }
       );
-      c.header(
-        'Set-Cookie',
-        getSessionCookieHeader(user, config.sessionSecret, config.isProduction),
-        { append: true }
-      );
+      commitSession(c, user, true);
 
       return c.redirect(`${config.clientOrigin}/`);
     } catch {
@@ -353,10 +310,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
   });
 
   auth.post('/logout', (c) => {
-    c.header(
-      'Set-Cookie',
-      getClearCookieHeader(SESSION_COOKIE_NAME, config.isProduction)
-    );
+    c.header('Set-Cookie', getClearCookieHeader(SESSION_COOKIE_NAME, config.isProduction));
     return c.json({ ok: true });
   });
 

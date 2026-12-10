@@ -6,7 +6,7 @@ import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
-import { createAuthRouter } from './auth.js';
+import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { ProfileStore } from './db.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
@@ -98,16 +98,7 @@ export function createPlazaServer(
       return;
     }
 
-    const saved = profiles.getProfile(sessionUser.id);
-    const hydratedUser: AuthUser = saved
-      ? {
-          ...sessionUser,
-          avatarId: saved.avatarId,
-          avatarCustom: saved.avatarCustom,
-          statusText: saved.statusText,
-          nameColor: saved.nameColor,
-        }
-      : sessionUser;
+    const hydratedUser = hydrateUserFromStore(sessionUser, profiles);
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req, hydratedUser);

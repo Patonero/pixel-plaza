@@ -6,6 +6,7 @@ import {
   type NameColorId,
 } from '@shared/avatars';
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
+import { roundRectPath } from './canvasUtils';
 
 export interface DrawAvatarOptions {
   x: number;
@@ -25,24 +26,6 @@ export interface DrawAvatarOptions {
   scale?: number;
   speech?: { text: string; ageMs: number; scope?: ChatScope } | null;
   emote?: { emote: EmoteId; ageMs: number } | null;
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
 }
 
 export function drawAvatarSprite(
@@ -97,7 +80,7 @@ export function drawAvatarSprite(
 
   // Outfit torso
   ctx.fillStyle = preset.bodyColor;
-  drawRoundedRect(ctx, -11.5, -6, 23, 17, 7);
+  roundRectPath(ctx, -11.5, -6, 23, 17, 7);
   ctx.fill();
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
   ctx.lineWidth = 1.3;
@@ -105,7 +88,7 @@ export function drawAvatarSprite(
 
   // Accent scarf / collar
   ctx.fillStyle = preset.accentColor;
-  drawRoundedRect(ctx, -9.5, -5.5, 19, 5, 3);
+  roundRectPath(ctx, -9.5, -5.5, 19, 5, 3);
   ctx.fill();
 
   // Little hands
@@ -191,7 +174,7 @@ export function drawAvatarSprite(
     ctx.fillStyle = opts.isSelf
       ? 'rgba(30, 41, 59, 0.92)'
       : 'rgba(15, 23, 42, 0.78)';
-    drawRoundedRect(ctx, -pillW / 2, pillY, pillW, pillH, 9.5);
+    roundRectPath(ctx, -pillW / 2, pillY, pillW, pillH, 9.5);
     ctx.fill();
 
     if (opts.isSelf) {
@@ -212,7 +195,7 @@ export function drawAvatarSprite(
       const sw = ctx.measureText(statusLabel).width + 10;
       const sy = pillY + pillH + 3;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
-      drawRoundedRect(ctx, -sw / 2, sy, sw, 15, 7.5);
+      roundRectPath(ctx, -sw / 2, sy, sw, 15, 7.5);
       ctx.fill();
       ctx.fillStyle = 'rgba(226, 232, 240, 0.92)';
       ctx.fillText(statusLabel, 0, sy + 7.8);
@@ -298,7 +281,7 @@ function drawAccessory(
       if (facing === 'up') break;
       ctx.save();
       ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
-      drawRoundedRect(ctx, -9 + shiftX, -16, 18, 6.2, 3);
+      roundRectPath(ctx, -9 + shiftX, -16, 18, 6.2, 3);
       ctx.fill();
       ctx.strokeStyle = '#e0f2fe';
       ctx.lineWidth = 1;
@@ -326,7 +309,7 @@ function drawAccessory(
 
       // Beanie brim
       ctx.fillStyle = '#fff1f2';
-      drawRoundedRect(ctx, -12, -23, 24, 4.5, 2.2);
+      roundRectPath(ctx, -12, -23, 24, 4.5, 2.2);
       ctx.fill();
       ctx.restore();
       break;
@@ -334,7 +317,7 @@ function drawAccessory(
     case 'goggles': {
       ctx.save();
       ctx.fillStyle = '#78350f';
-      drawRoundedRect(ctx, -12, -22, 24, 3.2, 1.5);
+      roundRectPath(ctx, -12, -22, 24, 3.2, 1.5);
       ctx.fill();
       if (facing !== 'up') {
         ctx.fillStyle = '#fde68a';
@@ -372,9 +355,9 @@ function drawAccessory(
       ctx.stroke();
 
       ctx.fillStyle = '#c084fc';
-      drawRoundedRect(ctx, -15.2, -18, 4.2, 8.5, 2);
+      roundRectPath(ctx, -15.2, -18, 4.2, 8.5, 2);
       ctx.fill();
-      drawRoundedRect(ctx, 11, -18, 4.2, 8.5, 2);
+      roundRectPath(ctx, 11, -18, 4.2, 8.5, 2);
       ctx.fill();
       ctx.restore();
       break;
@@ -424,14 +407,14 @@ function drawSpeechBubble(
 
   // Drop shadow
   ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-  drawRoundedRect(ctx, boxX, boxY + 2, boxW, boxH, 11);
+  roundRectPath(ctx, boxX, boxY + 2, boxW, boxH, 11);
   ctx.fill();
 
   // Bubble body
   ctx.fillStyle = isNearby
     ? 'rgba(238, 242, 255, 0.96)'
     : 'rgba(255, 255, 255, 0.96)';
-  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 11);
+  roundRectPath(ctx, boxX, boxY, boxW, boxH, 11);
   ctx.fill();
   ctx.strokeStyle = isNearby
     ? 'rgba(99, 102, 241, 0.55)'
