@@ -1,11 +1,21 @@
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  getActiveSeason,
   getRoomDefinition,
   type PortalDefinition,
   type RoomId,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
+
+const SEASONAL_PARTICLES = Array.from({ length: 24 }, (_, i) => ({
+  x: (i * 113) % WORLD_WIDTH,
+  y: (i * 79) % WORLD_HEIGHT,
+  vx: 0.012 + (i % 4) * 0.004,
+  vy: 0.014 + (i % 3) * 0.005,
+  size: 2.5 + (i % 3) * 0.8,
+  phase: i * 1.15,
+}));
 
 const SAKURA_PETALS = Array.from({ length: 18 }, (_, i) => ({
   x: 780 + ((i * 73) % 360),
@@ -45,6 +55,9 @@ function getStaticRoomCanvas(roomId: RoomId): HTMLCanvasElement | null {
 
   if (roomId === 'rooftop-lounge') drawRooftopStatic(octx);
   else if (roomId === 'cozy-library') drawLibraryStatic(octx);
+  else if (roomId === 'harbor-boardwalk') drawHarborStatic(octx);
+  else if (roomId === 'lantern-market') drawMarketStatic(octx);
+  else if (roomId === 'whispering-meadow') drawMeadowStatic(octx);
   else drawPlazaStatic(octx);
 
   drawZonePlaques(octx, roomId);
@@ -65,6 +78,9 @@ export function drawRoomGround(
   // Lightweight animated per-room details only
   if (roomId === 'rooftop-lounge') drawRooftopAnimated(ctx, time);
   else if (roomId === 'cozy-library') drawLibraryAnimated(ctx, time);
+  else if (roomId === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
+  else if (roomId === 'lantern-market') drawMarketAnimated(ctx, time);
+  else if (roomId === 'whispering-meadow') drawMeadowAnimated(ctx, time);
   else drawPlazaAnimated(ctx, time);
 
   // Pulsing walkable edge portals
@@ -80,7 +96,11 @@ export function drawRoomForegroundEffects(
 ): void {
   if (roomId === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
   else if (roomId === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
-  else drawLibraryMotes(ctx, time);
+  else if (roomId === 'cozy-library') drawLibraryMotes(ctx, time);
+
+  if (getRoomDefinition(roomId).outdoor) {
+    drawSeasonalOverlay(ctx, time);
+  }
 }
 
 function drawZonePlaques(ctx: CanvasRenderingContext2D, roomId: RoomId): void {
@@ -200,7 +220,9 @@ function drawPlazaStatic(ctx: CanvasRenderingContext2D): void {
   ctx.lineTo(940, 610);
   ctx.moveTo(600, 240);
   ctx.lineTo(600, 66);
-  ctx.moveTo(760, 400);
+  ctx.moveTo(600, 560);
+  ctx.lineTo(600, 716);
+  ctx.moveTo(52, 400);
   ctx.lineTo(1148, 400);
   ctx.stroke();
   ctx.strokeStyle = '#f1ead7';
@@ -801,6 +823,310 @@ function drawLibraryMotes(ctx: CanvasRenderingContext2D, time: number): void {
     ctx.beginPath();
     ctx.arc(x, y, 2.2, 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+// === HARBOR BOARDWALK ===
+
+function drawHarborStatic(ctx: CanvasRenderingContext2D): void {
+  const seaGrad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  seaGrad.addColorStop(0, '#0284c7');
+  seaGrad.addColorStop(0.55, '#0369a1');
+  seaGrad.addColorStop(1, '#0c4a6e');
+  ctx.fillStyle = seaGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Main cedar boardwalk deck
+  ctx.fillStyle = '#c89b6e';
+  roundRectPath(ctx, 48, 56, WORLD_WIDTH - 76, 618, 22);
+  ctx.fill();
+  ctx.strokeStyle = '#854d0e';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Plank lines
+  ctx.strokeStyle = 'rgba(113, 63, 18, 0.22)';
+  ctx.lineWidth = 1.4;
+  for (let y = 78; y < 668; y += 22) {
+    ctx.beginPath();
+    ctx.moveTo(54, y);
+    ctx.lineTo(WORLD_WIDTH - 34, y);
+    ctx.stroke();
+  }
+
+  // Beacon Lighthouse tower (top-left)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  ctx.beginPath();
+  ctx.arc(195, 171, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(195, 165, 52, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(195, 165, 38, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.arc(195, 165, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cargo crates
+  ctx.fillStyle = '#92400e';
+  roundRectPath(ctx, 760, 120, 140, 48, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Sunset Pier bench & golden Tide Bell
+  ctx.fillStyle = '#78350f';
+  roundRectPath(ctx, 207, 545, 76, 18, 5);
+  ctx.fill();
+  ctx.fillStyle = '#a16207';
+  roundRectPath(ctx, 209, 540, 72, 7, 3);
+  ctx.fill();
+
+  ctx.fillStyle = '#eab308';
+  ctx.beginPath();
+  ctx.arc(425, 555, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+}
+
+function drawHarborAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  // Rotating lighthouse beacon beam
+  ctx.save();
+  ctx.translate(195, 165);
+  ctx.rotate(time * 0.0008);
+  const beam = ctx.createRadialGradient(0, 0, 16, 0, 0, 210);
+  beam.addColorStop(0, 'rgba(254, 240, 138, 0.36)');
+  beam.addColorStop(1, 'rgba(254, 240, 138, 0)');
+  ctx.fillStyle = beam;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 210, -0.26, 0.26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Sparkling ocean wave glints along south pier edge
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 8; i++) {
+    const wx = 110 + i * 115 + Math.sin(time * 0.002 + i) * 14;
+    const wy = 720 + (i % 2) * 26;
+    ctx.beginPath();
+    ctx.moveTo(wx - 16, wy);
+    ctx.quadraticCurveTo(wx, wy - 5, wx + 16, wy);
+    ctx.stroke();
+  }
+}
+
+// === LANTERN MARKET ===
+
+function drawMarketStatic(ctx: CanvasRenderingContext2D): void {
+  const cobbleGrad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  cobbleGrad.addColorStop(0, '#d6b892');
+  cobbleGrad.addColorStop(1, '#bfa07a');
+  ctx.fillStyle = cobbleGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Brick market border
+  ctx.strokeStyle = '#7c2d12';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(11, 11, WORLD_WIDTH - 22, WORLD_HEIGHT - 22);
+
+  // Central stone medallion
+  ctx.fillStyle = '#ead5b7';
+  ctx.beginPath();
+  ctx.arc(600, 400, 135, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Two Artisan Stalls (west)
+  for (const sy of [220, 465]) {
+    ctx.fillStyle = '#78350f';
+    roundRectPath(ctx, 145, sy, 150, 48, 8);
+    ctx.fill();
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#ea580c' : '#ffedd5';
+      ctx.fillRect(145 + i * 25, sy, 25, 22);
+    }
+  }
+
+  // Six Pop-Up Vending Mats (east — RO street stall spots!)
+  ctx.fillStyle = 'rgba(251, 146, 60, 0.22)';
+  ctx.strokeStyle = 'rgba(154, 52, 18, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 5]);
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 2; col++) {
+      roundRectPath(ctx, 810 + col * 125, 225 + row * 120, 96, 72, 12);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+
+  // Town Notice Board (top-right)
+  ctx.fillStyle = '#78350f';
+  roundRectPath(ctx, 870, 115, 140, 38, 6);
+  ctx.fill();
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillRect(884, 122, 26, 20);
+  ctx.fillRect(920, 124, 30, 18);
+  ctx.fillRect(960, 121, 28, 22);
+
+  // Central Lantern Tree & Bench
+  ctx.fillStyle = '#713f12';
+  ctx.beginPath();
+  ctx.arc(600, 400, 38, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#92400e';
+  roundRectPath(ctx, 562, 470, 76, 16, 5);
+  ctx.fill();
+}
+
+function drawMarketAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  // Glowing floating lanterns around Lantern Tree
+  for (let i = 0; i < 6; i++) {
+    const angle = (i / 6) * Math.PI * 2 + time * 0.0004;
+    const lx = 600 + Math.cos(angle) * 44;
+    const ly = 400 + Math.sin(angle) * 44;
+    const glow = 0.72 + 0.28 * Math.sin(time * 0.005 + i);
+    ctx.fillStyle = `rgba(251, 146, 60, ${0.35 * glow})`;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// === WHISPERING MEADOW ===
+
+function drawMeadowStatic(ctx: CanvasRenderingContext2D): void {
+  const grad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  grad.addColorStop(0, '#65a30d');
+  grad.addColorStop(0.6, '#4d7c0f');
+  grad.addColorStop(1, '#3f6212');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.strokeStyle = '#365314';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(11, 11, WORLD_WIDTH - 22, WORLD_HEIGHT - 22);
+
+  // Winding dirt path
+  ctx.strokeStyle = '#d6c39c';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 54;
+  ctx.beginPath();
+  ctx.moveTo(52, 400);
+  ctx.quadraticCurveTo(420, 370, 760, 420);
+  ctx.quadraticCurveTo(880, 450, 910, 310);
+  ctx.stroke();
+
+  // Checkered Picnic Blanket (top-left)
+  ctx.fillStyle = '#fff1f2';
+  roundRectPath(ctx, 276, 208, 128, 92, 10);
+  ctx.fill();
+  ctx.fillStyle = '#fb7185';
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 6; c++) {
+      if ((r + c) % 2 === 0) {
+        ctx.fillRect(280 + c * 20, 212 + r * 21, 20, 21);
+      }
+    }
+  }
+
+  // Meadow Pond (bottom-left)
+  const pond = ctx.createRadialGradient(330, 570, 10, 340, 580, 58);
+  pond.addColorStop(0, '#7dd3fc');
+  pond.addColorStop(1, '#0284c7');
+  ctx.fillStyle = pond;
+  ctx.beginPath();
+  ctx.arc(340, 580, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Boulder
+  ctx.fillStyle = '#94a3b8';
+  ctx.beginPath();
+  ctx.arc(1010, 560, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Scattered wildflowers
+  const flowerColors = ['#fef08a', '#fbcfe8', '#e0f2fe', '#fed7aa'];
+  for (let i = 0; i < 42; i++) {
+    ctx.fillStyle = flowerColors[i % flowerColors.length]!;
+    ctx.beginPath();
+    ctx.arc(90 + ((i * 97) % 1020), 80 + ((i * 67) % 640), 3.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  // Swaying Ancient Willow canopy
+  const sway = Math.sin(time * 0.0018) * 3;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(910, 240, 62, 28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#5c4033';
+  roundRectPath(ctx, 896, 202, 28, 38, 8);
+  ctx.fill();
+  ctx.fillStyle = '#84cc16';
+  ctx.beginPath();
+  ctx.arc(910 + sway, 190, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#bef264';
+  ctx.beginPath();
+  ctx.arc(890 + sway, 180, 34, 0, Math.PI * 2);
+  ctx.arc(932 + sway, 194, 30, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// === DATA-DRIVEN SEASONAL OVERLAY (spring / summer / autumn / winter) ===
+
+function drawSeasonalOverlay(ctx: CanvasRenderingContext2D, time: number): void {
+  const season = getActiveSeason();
+  ctx.save();
+  for (const p of SEASONAL_PARTICLES) {
+    const px = (p.x + time * p.vx + Math.sin(time * 0.0015 + p.phase) * 18) % WORLD_WIDTH;
+    const py = (p.y + time * p.vy) % WORLD_HEIGHT;
+    if (season === 'winter') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.beginPath();
+      ctx.arc(px, py, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (season === 'summer') {
+      const alpha = 0.25 + 0.65 * Math.abs(Math.sin(time * 0.003 + p.phase));
+      ctx.fillStyle = `rgba(254, 240, 138, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(px, py, p.size * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (season === 'autumn') {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(time * 0.002 + p.phase);
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.size * 1.4, p.size * 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = 'rgba(251, 207, 232, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, p.size, p.size * 0.55, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }

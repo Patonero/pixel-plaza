@@ -3,9 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
 import {
+  ROOM_IDS,
   findNearestProp,
   findPath,
   findTriggeredPortal,
+  getActiveSeason,
   hasLineOfSight,
   resolveCollisions,
   WORLD_HEIGHT,
@@ -208,6 +210,17 @@ describe('PlazaRoom realtime logic', () => {
 
     const eastPortal = findTriggeredPortal('sunbeam-plaza', 1148, 400);
     expect(eastPortal?.targetRoomId).toBe('cozy-library');
+
+    const westPortal = findTriggeredPortal('sunbeam-plaza', 52, 400);
+    expect(westPortal?.targetRoomId).toBe('harbor-boardwalk');
+
+    const southPortal = findTriggeredPortal('sunbeam-plaza', 600, 716);
+    expect(southPortal?.targetRoomId).toBe('lantern-market');
+
+    expect(ROOM_IDS).toHaveLength(6);
+    expect(getActiveSeason(new Date('2026-12-10'))).toBe('winter');
+    expect(getActiveSeason(new Date('2026-04-15'))).toBe('spring');
+    expect(findNearestProp('harbor-boardwalk', 425, 555)?.kind).toBe('landmark');
 
     const manager = new RoomManager({ enableNpcLoop: false });
     const inboxA: ServerMessage[] = [];

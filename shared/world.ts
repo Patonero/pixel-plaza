@@ -9,9 +9,22 @@ export const ROOM_IDS = [
   'sunbeam-plaza',
   'rooftop-lounge',
   'cozy-library',
+  'harbor-boardwalk',
+  'lantern-market',
+  'whispering-meadow',
 ] as const;
 
 export type RoomId = (typeof ROOM_IDS)[number];
+
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export function getActiveSeason(date: Date = new Date()): SeasonId {
+  const m = date.getMonth(); // 0-11
+  if (m >= 2 && m <= 4) return 'spring';
+  if (m >= 5 && m <= 7) return 'summer';
+  if (m >= 8 && m <= 10) return 'autumn';
+  return 'winter';
+}
 
 export interface ZoneDefinition {
   id: string;
@@ -56,7 +69,7 @@ export interface PortalDefinition {
   edge: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export type PropKind = 'seat' | 'jukebox' | 'arcade';
+export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark';
 
 export interface InteractiveProp {
   id: string;
@@ -68,6 +81,7 @@ export interface InteractiveProp {
   seatX?: number;
   seatY?: number;
   seatFacing?: 'up' | 'down' | 'left' | 'right';
+  loreLine?: string;
 }
 
 export interface RoomDefinition {
@@ -75,6 +89,9 @@ export interface RoomDefinition {
   name: string;
   tagline: string;
   backdropColor: string;
+  accentColor: string;
+  mapPos: { col: number; row: number };
+  outdoor?: boolean;
   defaultSpawn: { x: number; y: number };
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
@@ -148,6 +165,9 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     name: 'Sunbeam Plaza',
     tagline: 'Sunny town square',
     backdropColor: '#2d5738',
+    accentColor: '#4ade80',
+    mapPos: { col: 1, row: 1 },
+    outdoor: true,
     defaultSpawn: { x: 600, y: 520 },
     zones: PLAZA_ZONES,
     obstacles: PLAZA_OBSTACLES,
@@ -178,8 +198,43 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         accent: '#f59e0b',
         edge: 'right',
       },
+      {
+        id: 'plaza-to-harbor',
+        label: '← Harbor Boardwalk',
+        targetRoomId: 'harbor-boardwalk',
+        x: 52,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 1082,
+        spawnY: 400,
+        accent: '#38bdf8',
+        edge: 'left',
+      },
+      {
+        id: 'plaza-to-market',
+        label: '↓ Lantern Market',
+        targetRoomId: 'lantern-market',
+        x: 600,
+        y: 716,
+        width: 150,
+        height: 44,
+        spawnX: 600,
+        spawnY: 132,
+        accent: '#fb923c',
+        edge: 'bottom',
+      },
     ],
     props: [
+      {
+        id: 'fountain-plaque',
+        kind: 'landmark',
+        label: 'Fountain Plaque',
+        x: 600,
+        y: 468,
+        radius: 64,
+        loreLine: 'Sunbeam Fountain — built where the town’s very first campfire once burned.',
+      },
       {
         id: 'sakura-bench',
         kind: 'seat',
@@ -247,6 +302,9 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     name: 'Rooftop Lounge',
     tagline: 'Twilight skyline deck',
     backdropColor: '#0f172a',
+    accentColor: '#818cf8',
+    mapPos: { col: 1, row: 0 },
+    outdoor: true,
     defaultSpawn: { x: 600, y: 560 },
     zones: [
       { id: 'dj-booth', label: 'Lo-Fi DJ Booth', x: 95, y: 90, width: 280, height: 190, accent: '#a855f7' },
@@ -297,6 +355,15 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 174,
         radius: 98,
       },
+      {
+        id: 'rooftop-telescope',
+        kind: 'landmark',
+        label: 'Brass Telescope',
+        x: 985,
+        y: 590,
+        radius: 68,
+        loreLine: 'Pointed at the Starlit Belt — clear nights reveal the distant Eclipse Spire.',
+      },
     ],
   },
   'cozy-library': {
@@ -304,6 +371,9 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     name: 'Cozy Library',
     tagline: 'Warm reading hall',
     backdropColor: '#261811',
+    accentColor: '#f59e0b',
+    mapPos: { col: 2, row: 1 },
+    outdoor: false,
     defaultSpawn: { x: 240, y: 400 },
     zones: [
       { id: 'hearth', label: 'Hearth Nook', x: 110, y: 80, width: 280, height: 195, accent: '#f97316' },
@@ -335,6 +405,19 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         accent: '#4ade80',
         edge: 'left',
       },
+      {
+        id: 'library-to-meadow',
+        label: 'Whispering Meadow →',
+        targetRoomId: 'whispering-meadow',
+        x: 1148,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 118,
+        spawnY: 400,
+        accent: '#a3e635',
+        edge: 'right',
+      },
     ],
     props: [
       {
@@ -355,6 +438,188 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 965,
         y: 618,
         radius: 95,
+      },
+      {
+        id: 'library-chronicle',
+        kind: 'landmark',
+        label: 'Town Chronicle',
+        x: 230,
+        y: 156,
+        radius: 68,
+        loreLine: 'Every rare fish, flower, and boss trophy found by townsfolk will be archived here.',
+      },
+    ],
+  },
+  'harbor-boardwalk': {
+    id: 'harbor-boardwalk',
+    name: 'Harbor Boardwalk',
+    tagline: 'Sea breeze & pier',
+    backdropColor: '#0c4a6e',
+    accentColor: '#38bdf8',
+    mapPos: { col: 0, row: 1 },
+    outdoor: true,
+    defaultSpawn: { x: 960, y: 400 },
+    zones: [
+      { id: 'lighthouse', label: 'Beacon Lighthouse', x: 95, y: 80, width: 250, height: 200, accent: '#facc15' },
+      { id: 'fishing-pier', label: 'Sunset Pier', x: 95, y: 480, width: 410, height: 200, accent: '#38bdf8' },
+      { id: 'dockside-deck', label: 'Boardwalk Promenade', x: 520, y: 240, width: 480, height: 320, accent: '#f59e0b' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'lighthouse-tower', x: 195, y: 165, radius: 52 },
+      { kind: 'rect', id: 'harbor-crates', x: 760, y: 120, width: 140, height: 48 },
+      { kind: 'rect', id: 'pier-water-south', x: 60, y: 690, width: 780, height: 80 },
+      { kind: 'circle', id: 'tide-bell-post', x: 425, y: 555, radius: 22 },
+    ],
+    portals: [
+      {
+        id: 'harbor-to-plaza',
+        label: 'Sunbeam Plaza →',
+        targetRoomId: 'sunbeam-plaza',
+        x: 1148,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 118,
+        spawnY: 400,
+        accent: '#4ade80',
+        edge: 'right',
+      },
+    ],
+    props: [
+      {
+        id: 'harbor-pier-bench',
+        kind: 'seat',
+        label: 'Pier Bench',
+        x: 245,
+        y: 555,
+        radius: 68,
+        seatX: 245,
+        seatY: 550,
+        seatFacing: 'down',
+      },
+      {
+        id: 'harbor-tide-bell',
+        kind: 'landmark',
+        label: 'Harbor Tide Bell',
+        x: 425,
+        y: 555,
+        radius: 72,
+        loreLine: 'Old sailors ring the Tide Bell at dusk to call lucky silverfish toward the pier.',
+      },
+    ],
+  },
+  'lantern-market': {
+    id: 'lantern-market',
+    name: 'Lantern Market',
+    tagline: 'Stalls & town board',
+    backdropColor: '#431407',
+    accentColor: '#fb923c',
+    mapPos: { col: 1, row: 2 },
+    outdoor: true,
+    defaultSpawn: { x: 600, y: 200 },
+    zones: [
+      { id: 'west-stalls', label: 'Artisan Stalls', x: 110, y: 185, width: 320, height: 440, accent: '#fb923c' },
+      { id: 'market-square', label: 'Lantern Square', x: 470, y: 270, width: 260, height: 260, accent: '#facc15' },
+      { id: 'east-stalls', label: 'Pop-Up Mats', x: 770, y: 185, width: 320, height: 440, accent: '#fb7185' },
+    ],
+    obstacles: [
+      { kind: 'rect', id: 'artisan-stall-1', x: 145, y: 220, width: 150, height: 48 },
+      { kind: 'rect', id: 'artisan-stall-2', x: 145, y: 465, width: 150, height: 48 },
+      { kind: 'circle', id: 'market-lantern-tree', x: 600, y: 400, radius: 40 },
+      { kind: 'rect', id: 'town-board', x: 870, y: 115, width: 140, height: 38 },
+    ],
+    portals: [
+      {
+        id: 'market-to-plaza',
+        label: '↑ Sunbeam Plaza',
+        targetRoomId: 'sunbeam-plaza',
+        x: 600,
+        y: 66,
+        width: 150,
+        height: 44,
+        spawnX: 600,
+        spawnY: 645,
+        accent: '#4ade80',
+        edge: 'top',
+      },
+    ],
+    props: [
+      {
+        id: 'market-notice-board',
+        kind: 'landmark',
+        label: 'Town Notice Board',
+        x: 940,
+        y: 165,
+        radius: 72,
+        loreLine: 'Pop-Up Market Mats open soon! Craft lattes, decor & charms to vend right here.',
+      },
+      {
+        id: 'market-bench',
+        kind: 'seat',
+        label: 'Lantern Bench',
+        x: 600,
+        y: 478,
+        radius: 65,
+        seatX: 600,
+        seatY: 474,
+        seatFacing: 'down',
+      },
+    ],
+  },
+  'whispering-meadow': {
+    id: 'whispering-meadow',
+    name: 'Whispering Meadow',
+    tagline: 'Wildflowers & picnics',
+    backdropColor: '#1e4620',
+    accentColor: '#a3e635',
+    mapPos: { col: 3, row: 1 },
+    outdoor: true,
+    defaultSpawn: { x: 200, y: 400 },
+    zones: [
+      { id: 'picnic-knoll', label: 'Picnic Knoll', x: 190, y: 140, width: 300, height: 230, accent: '#fb7185' },
+      { id: 'ancient-willow', label: 'Ancient Willow', x: 750, y: 120, width: 320, height: 240, accent: '#a3e635' },
+      { id: 'firefly-hollow', label: 'Firefly Trailhead', x: 520, y: 510, width: 360, height: 200, accent: '#facc15' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'willow-trunk', x: 910, y: 220, radius: 44 },
+      { kind: 'circle', id: 'meadow-pond', x: 340, y: 580, radius: 56 },
+      { kind: 'circle', id: 'meadow-boulder', x: 1010, y: 560, radius: 34 },
+    ],
+    portals: [
+      {
+        id: 'meadow-to-library',
+        label: '← Cozy Library',
+        targetRoomId: 'cozy-library',
+        x: 52,
+        y: 400,
+        width: 44,
+        height: 150,
+        spawnX: 1082,
+        spawnY: 400,
+        accent: '#f59e0b',
+        edge: 'left',
+      },
+    ],
+    props: [
+      {
+        id: 'meadow-picnic-blanket',
+        kind: 'seat',
+        label: 'Picnic Blanket',
+        x: 340,
+        y: 255,
+        radius: 75,
+        seatX: 340,
+        seatY: 252,
+        seatFacing: 'down',
+      },
+      {
+        id: 'meadow-willow-lore',
+        kind: 'landmark',
+        label: 'Ancient Willow',
+        x: 910,
+        y: 280,
+        radius: 72,
+        loreLine: 'Beyond the southern wildflowers lies Lantern Grove—where brave adventurers test their mettle.',
       },
     ],
   },

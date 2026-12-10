@@ -15,6 +15,7 @@ import { useStoredIdSet } from './hooks/useUiHelpers';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
+import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { PlayerCard } from './components/PlayerCard';
 
 const AUTH_NOTICES: Record<string, string> = {
@@ -45,6 +46,8 @@ export function App() {
   const [chatScope, setChatScope] = useState<ChatScope>('room');
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [nearbyProp, setNearbyProp] = useState<InteractiveProp | null>(null);
+  const [loreBanner, setLoreBanner] = useState<string | null>(null);
+  const [atlasOpen, setAtlasOpen] = useState(false);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [sitRequest, setSitRequest] = useState<{
@@ -195,10 +198,19 @@ export function App() {
         handleCycleJukebox();
       } else if (prop.kind === 'arcade') {
         setArcadeOpen(true);
+      } else if (prop.kind === 'landmark' && prop.loreLine) {
+        setLoreBanner(prop.loreLine);
       }
     },
     [handleCycleJukebox]
   );
+
+  const handleNearbyPropChange = useCallback((prop: InteractiveProp | null) => {
+    setNearbyProp(prop);
+    if (!prop || prop.kind !== 'landmark') {
+      setLoreBanner(null);
+    }
+  }, []);
 
   const handleResetModeration = useCallback(() => {
     mutedPlayers.clear();
@@ -243,7 +255,7 @@ export function App() {
         onMove={socket.sendMove}
         onSwitchRoom={handleSwitchRoom}
         onSelectPlayer={handleSelectPlayer}
-        onNearbyPropChange={setNearbyProp}
+        onNearbyPropChange={handleNearbyPropChange}
         onPropInteract={handlePropInteract}
         onFirstMove={handleFirstMove}
       />
@@ -275,6 +287,7 @@ export function App() {
           muted={muted}
           jukeboxTrack={socket.jukeboxTrack}
           nearbyProp={nearbyProp}
+          loreBanner={loreBanner}
           moderatedCount={moderatedCount}
           showControlsHint={showControlsHint}
           toast={socket.toast}
@@ -283,6 +296,7 @@ export function App() {
           onToggleMute={handleToggleMute}
           onPropInteract={handlePropInteract}
           onCycleJukebox={handleCycleJukebox}
+          onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
           onResetModeration={handleResetModeration}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
@@ -309,6 +323,15 @@ export function App() {
           highScores={socket.arcadeHighScores}
           onSubmitScore={socket.sendArcadeScore}
           onClose={() => setArcadeOpen(false)}
+        />
+      )}
+
+      {user && atlasOpen && (
+        <DistrictAtlasModal
+          currentRoomId={socket.roomId}
+          rooms={socket.rooms}
+          onSelectRoom={(id) => handleSwitchRoom(id)}
+          onClose={() => setAtlasOpen(false)}
         />
       )}
     </main>

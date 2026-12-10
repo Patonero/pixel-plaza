@@ -127,13 +127,13 @@ async function main() {
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
     await page.getByRole('button', { name: /Rooftop Lounge/i }).click();
     await page.getByRole('button', { name: /Rooftop Lounge/i }).first().waitFor({ timeout: 6000 });
-    await page.getByText(/Welcome to the Rooftop Lounge/i).waitFor({ timeout: 6000 });
+    await page.getByText(/Welcome to the Rooftop Lounge/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-4-rooftop.png');
 
     await page.getByRole('button', { name: /Rooftop Lounge/i }).first().click();
     await page.getByRole('button', { name: /Cozy Library/i }).click();
-    await page.getByText(/Welcome to the Cozy Library/i).waitFor({ timeout: 6000 });
+    await page.getByText(/Welcome to the Cozy Library/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-5-library.png');
 
@@ -144,7 +144,22 @@ async function main() {
     );
     await page.getByRole('button', { name: /Invite/i }).click();
     await page.getByRole('button', { name: /Copied!/i }).waitFor({ timeout: 3000 });
-    console.log('[e2e] 6. Multi-room switches, ?room= URL sync & Invite copy OK');
+
+    // 8. Illustrated District Atlas -> jump to Harbor Boardwalk & Lantern Market
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
+    await saveShot(page, 'e2e-6-atlas.png');
+    await page.getByRole('button', { name: /Harbor Boardwalk/i }).click();
+    await page.getByText(/Welcome to Harbor Boardwalk/i).first().waitFor({ timeout: 6000 });
+    await page.waitForTimeout(350);
+    await saveShot(page, 'e2e-7-harbor.png');
+
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await page.getByRole('button', { name: /Lantern Market/i }).click();
+    await page.getByText(/Welcome to Lantern Market/i).first().waitFor({ timeout: 6000 });
+    await page.waitForTimeout(350);
+    await saveShot(page, 'e2e-8-market.png');
+    console.log('[e2e] 6. Multi-room switches, Atlas, Harbor Boardwalk, Lantern Market & Invite OK');
 
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
