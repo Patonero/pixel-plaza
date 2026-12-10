@@ -180,6 +180,97 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
     ];
   }
 
+  if (roomId === 'harbor-boardwalk') {
+    return [
+      {
+        player: {
+          id: 'npc-reed',
+          username: 'Capt. Reed',
+          provider: 'npc',
+          avatarId: 'breeze',
+          statusText: 'Watching the tide',
+          x: 340,
+          y: 520,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 340, y: 520 },
+          { x: 520, y: 450 },
+          { x: 290, y: 495 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Salt breeze feels crisp on the Sunset Pier today!',
+          'Press M anytime to open the Illustrated District Atlas.',
+          'Silverfish love gathering near the Tide Bell.',
+        ],
+        emotes: ['wave', 'sparkle'],
+      },
+    ];
+  }
+
+  if (roomId === 'lantern-market') {
+    return [
+      {
+        player: {
+          id: 'npc-sora',
+          username: 'Sora',
+          provider: 'npc',
+          avatarId: 'cinder',
+          statusText: 'Market Curator',
+          x: 520,
+          y: 330,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 520, y: 330 },
+          { x: 690, y: 340 },
+          { x: 540, y: 520 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Welcome to Lantern Market! Check the Pop-Up Mats on the east side.',
+          'Soon any artisan will be able to open a street stall right here.',
+        ],
+        emotes: ['sparkle', 'heart'],
+      },
+    ];
+  }
+
+  if (roomId === 'whispering-meadow') {
+    return [
+      {
+        player: {
+          id: 'npc-fern',
+          username: 'Fern',
+          provider: 'npc',
+          avatarId: 'sprout',
+          statusText: 'Pressing wildflowers',
+          x: 430,
+          y: 265,
+          facing: 'left',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [
+          { x: 430, y: 265 },
+          { x: 780, y: 320 },
+          { x: 620, y: 520 },
+        ],
+        waypointIndex: 0,
+        lines: [
+          'Pull up a corner of the Picnic Blanket!',
+          'Inspect the Ancient Willow if you want a peek at what lies south.',
+        ],
+        emotes: ['heart', 'wave'],
+      },
+    ];
+  }
+
   // Default: sunbeam-plaza
   return [
     {
@@ -283,6 +374,39 @@ function createInitialSeedChat(roomId: RoomId): ChatMessage {
       provider: 'npc',
       avatarId: 'cinder',
       text: 'Welcome to the Cozy Library. Make yourself comfortable!',
+      timestamp: Date.now(),
+    };
+  }
+  if (roomId === 'harbor-boardwalk') {
+    return {
+      id: 'welcome-harbor',
+      playerId: 'npc-reed',
+      username: 'Capt. Reed',
+      provider: 'npc',
+      avatarId: 'breeze',
+      text: 'Ahoy! Welcome to Harbor Boardwalk.',
+      timestamp: Date.now(),
+    };
+  }
+  if (roomId === 'lantern-market') {
+    return {
+      id: 'welcome-market',
+      playerId: 'npc-sora',
+      username: 'Sora',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Welcome to Lantern Market! Browse the stalls or check the Town Board.',
+      timestamp: Date.now(),
+    };
+  }
+  if (roomId === 'whispering-meadow') {
+    return {
+      id: 'welcome-meadow',
+      playerId: 'npc-fern',
+      username: 'Fern',
+      provider: 'npc',
+      avatarId: 'sprout',
+      text: 'Welcome to Whispering Meadow — wildflowers as far as you can walk.',
       timestamp: Date.now(),
     };
   }

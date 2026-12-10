@@ -13,12 +13,14 @@ import {
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
   Armchair,
+  BookOpen,
   Check,
   ChevronDown,
   Compass,
   Gamepad2,
   Globe,
   Link2,
+  Map as MapIcon,
   MessageCircle,
   Music,
   Radio,
@@ -44,6 +46,7 @@ interface ChatHudProps {
   muted: boolean;
   jukeboxTrack: JukeboxTrackId;
   nearbyProp: InteractiveProp | null;
+  loreBanner: string | null;
   moderatedCount: number;
   showControlsHint: boolean;
   toast: string | null;
@@ -52,6 +55,7 @@ interface ChatHudProps {
   onToggleMute: () => void;
   onPropInteract: (prop: InteractiveProp) => void;
   onCycleJukebox: () => void;
+  onOpenAtlas: () => void;
   onResetModeration: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
@@ -76,6 +80,7 @@ export function ChatHud({
   muted,
   jukeboxTrack,
   nearbyProp,
+  loreBanner,
   moderatedCount,
   showControlsHint,
   toast,
@@ -84,6 +89,7 @@ export function ChatHud({
   onToggleMute,
   onPropInteract,
   onCycleJukebox,
+  onOpenAtlas,
   onResetModeration,
   onSendEmote,
   onSelectAvatar,
@@ -134,6 +140,11 @@ export function ChatHud({
       }
 
       if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          onOpenAtlas();
+          return;
+        }
         const match = EMOTES.find((em) => em.shortcut === e.key);
         if (match) {
           onSendEmote(match.id);
@@ -143,7 +154,7 @@ export function ChatHud({
 
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
-  }, [onSendEmote]);
+  }, [onSendEmote, onOpenAtlas]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -191,6 +202,16 @@ export function ChatHud({
                 Reconnecting…
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAtlas}
+            title="Open District Atlas (M)"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+          >
+            <MapIcon className="h-3.5 w-3.5 text-emerald-300" />
+            <span className="hidden sm:inline">Map</span>
           </button>
 
           <button
@@ -340,10 +361,10 @@ export function ChatHud({
         </div>
       </div>
 
-      {/* Transient non-blocking toast */}
-      {toast && (
-        <div className="mx-auto rounded-full border border-amber-300/30 bg-slate-900/90 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md">
-          {toast}
+      {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
+      {(toast || loreBanner) && (
+        <div className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-slate-900/92 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md">
+          {toast ?? loreBanner}
         </div>
       )}
 
@@ -377,6 +398,12 @@ export function ChatHud({
               <>
                 <Gamepad2 className="h-3.5 w-3.5 text-cyan-300" />
                 <span>Play {nearbyProp.label}</span>
+              </>
+            )}
+            {nearbyProp.kind === 'landmark' && (
+              <>
+                <BookOpen className="h-3.5 w-3.5 text-amber-300" />
+                <span>Inspect {nearbyProp.label}</span>
               </>
             )}
           </button>
