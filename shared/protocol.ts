@@ -197,72 +197,72 @@ export interface PlayerMoveDelta {
 
 export type ServerMessage =
   | {
-      type: 'welcome';
-      roomId: RoomId;
-      roomName: string;
-      selfId: string;
-      players: PlayerState[];
-      chatHistory: ChatMessage[];
-      rooms: RoomSummary[];
-      jukeboxTrack?: JukeboxTrackId;
-      arcadeHighScores?: ArcadeScoreEntry[];
-    }
+    type: 'welcome';
+    roomId: RoomId;
+    roomName: string;
+    selfId: string;
+    players: PlayerState[];
+    chatHistory: ChatMessage[];
+    rooms: RoomSummary[];
+    jukeboxTrack?: JukeboxTrackId;
+    arcadeHighScores?: ArcadeScoreEntry[];
+  }
   | {
-      type: 'rooms_update';
-      rooms: RoomSummary[];
-    }
+    type: 'rooms_update';
+    rooms: RoomSummary[];
+  }
   | {
-      type: 'room_jukebox';
-      track: JukeboxTrackId;
-      changedBy: string;
-    }
+    type: 'room_jukebox';
+    track: JukeboxTrackId;
+    changedBy: string;
+  }
   | {
-      type: 'arcade_leaderboard';
-      scores: ArcadeScoreEntry[];
-    }
+    type: 'arcade_leaderboard';
+    scores: ArcadeScoreEntry[];
+  }
   | {
-      type: 'player_join';
-      player: PlayerState;
-    }
+    type: 'player_join';
+    player: PlayerState;
+  }
   | {
-      type: 'player_leave';
-      id: string;
-    }
+    type: 'player_leave';
+    id: string;
+  }
   | {
-      type: 'player_move';
-      id: string;
-      x: number;
-      y: number;
-      facing: Direction;
-      seated?: boolean;
-    }
+    type: 'player_move';
+    id: string;
+    x: number;
+    y: number;
+    facing: Direction;
+    seated?: boolean;
+  }
   | {
-      type: 'player_moves';
-      moves: PlayerMoveDelta[];
-    }
+    type: 'player_moves';
+    moves: PlayerMoveDelta[];
+  }
   | {
-      type: 'player_avatar';
-      id: string;
-      avatarId: AvatarId;
-    }
+    type: 'player_avatar';
+    id: string;
+    avatarId: AvatarId;
+  }
   | {
-      type: 'player_profile';
-      id: string;
-      statusText: string | null;
-      nameColor: NameColorId;
-      avatarCustom?: AvatarCustomization | null;
-    }
+    type: 'player_profile';
+    id: string;
+    statusText: string | null;
+    nameColor: NameColorId;
+    avatarCustom?: AvatarCustomization | null;
+  }
   | {
-      type: 'chat';
-      message: ChatMessage;
-    }
+    type: 'chat';
+    message: ChatMessage;
+  }
   | {
-      type: 'emote';
-      id: string;
-      emote: EmoteId;
-      timestamp: number;
-    }
+    type: 'emote';
+    id: string;
+    emote: EmoteId;
+    timestamp: number;
+  }
   | {
-      type: 'error';
-      message: string;
-    };
+    type: 'error';
+    message: string;
+  };

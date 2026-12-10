@@ -30,13 +30,13 @@ PixelPlaza started as a zero-friction 2D avatar hangout (*Sunbeam Plaza*, *Rooft
 
 Expanding from a hangout into an MMO is where most browser RPGs collapse into cluttered 2005-style spreadsheets. PixelPlaza avoids HUD creep by anchoring every new system into **4 existing screen landmarks** and enforcing **progressive disclosure**:
 
-| Krug Principle | Cozy MMO Rule for PixelPlaza |
-| :--- | :--- |
-| **1. Self-Evident Over Self-Explanatory** | Peaceful rooms show **zero** HP bars, combat hotbars, or minimaps. Adventure hearts (`3 pips`) and tool/bonk actions appear *only* when you cross into an adventure room or pick up a tool. |
-| **2. Design for Scanning, Not Reading** | No scrolling quest logs or multi-page codex prose. Cap HUD tracking to **1 pinned quest chip** (`Sunfish 1/3`), use silhouette grids in the Museum Codex, and limit landmark lore to 1-line canvas bubbles. |
+| Krug Principle                                    | Cozy MMO Rule for PixelPlaza                                                                                                                                                                                                                                                                                                                                                                                    |
+| :------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Self-Evident Over Self-Explanatory**         | Peaceful rooms show **zero** HP bars, combat hotbars, or minimaps. Adventure hearts (`3 pips`) and tool/bonk actions appear *only* when you cross into an adventure room or pick up a tool.                                                                                                                                                                                                                     |
+| **2. Design for Scanning, Not Reading**           | No scrolling quest logs or multi-page codex prose. Cap HUD tracking to **1 pinned quest chip** (`Sunfish 1/3`), use silhouette grids in the Museum Codex, and limit landmark lore to 1-line canvas bubbles.                                                                                                                                                                                                     |
 | **3. Fold Into Existing Conventions (4 Anchors)** | ① **Top-left pill**: District Atlas Map + Live Crowd Badges + Friends/Club tab + 1-Pin Quest Chip. ② **Top-right cluster**: Sunbeam Token pill + single-tray Pocket Inventory + Mute/Music + Wardrobe/Look. ③ **Avatar Click (`PlayerCard`)**: Friend, Join, Follow, Gift Treat, Invite to Club, Mute/Hide. ④ **Bottom Contextual Pill (`nearbyProp`)**: `[E]` interact & auto-fading 3–4 slot Tool/Combat bar. |
-| **4. Make Clickable Things Obvious** | Hovering critters shows a crisp target ring; decor slots glow softly in Edit Mode; fishing spots/tables show live status (`1/2 Seated — Join`). Reversible actions apply **immediately**—no "Save/Apply/Are you sure?" modals. |
-| **5. Preserve User Goodwill** | Never hijack chat typing (`WASD`/`Space`/`1–5`/`E` always guard `document.activeElement`). No XP/item loss on fainting, no FOMO streak penalties, and walking away cleanly exits Follow, Fishing, or Tabletop seats. |
+| **4. Make Clickable Things Obvious**              | Hovering critters shows a crisp target ring; decor slots glow softly in Edit Mode; fishing spots/tables show live status (`1/2 Seated — Join`). Reversible actions apply **immediately**—no "Save/Apply/Are you sure?" modals.                                                                                                                                                                                  |
+| **5. Preserve User Goodwill**                     | Never hijack chat typing (`WASD`/`Space`/`1–5`/`E` always guard `document.activeElement`). No XP/item loss on fainting, no FOMO streak penalties, and walking away cleanly exits Follow, Fishing, or Tabletop seats.                                                                                                                                                                                            |
 
 ### Target Cozy MMO HUD Wireframe
 
@@ -116,11 +116,11 @@ Adapted from *Fantasy Life* (tool-driven role switching), *FFXIV* (readable boss
 ### 6.1 Tool-Driven Combat Stances (Zero Class Lock-In)
 Players swap freely between **3 distinct Combat Stances** via a 1-click Pocket/Loadout toggle (no character rerolling). Inside Adventure Zones, a compact **4-slot contextual bar** (`1–4` + `Space` Dodge-Roll with brief i-frames) slides up cleanly; in social rooms it stays completely hidden.
 
-| Stance | Fantasy | `1` Primary | `2` Signature | `3` Tactical / Defense | `4` Burst Ultimate |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Lantern Blade** | Crisp melee & timed parry | 3-hit lantern slash arc | Whirlwind cleave | **Timed Parry Ward** (blocks hit + counter-stuns) | Solar Crescent Wave |
-| **Starbow** | Kiting & area control | Aimed starlight bolt | Piercing comet beam | Briar Snare circle | Starfall Barrage |
-| **Hearth Mender** | Support & battle-cleric | Arcing ember wisps | Warmth Pulse (AoE heal + shield) | Breeze Haste aura | Revival Lantern (instant team Cheer-Revive) |
+| Stance            | Fantasy                   | `1` Primary             | `2` Signature                    | `3` Tactical / Defense                            | `4` Burst Ultimate                          |
+| :---------------- | :------------------------ | :---------------------- | :------------------------------- | :------------------------------------------------ | :------------------------------------------ |
+| **Lantern Blade** | Crisp melee & timed parry | 3-hit lantern slash arc | Whirlwind cleave                 | **Timed Parry Ward** (blocks hit + counter-stuns) | Solar Crescent Wave                         |
+| **Starbow**       | Kiting & area control     | Aimed starlight bolt    | Piercing comet beam              | Briar Snare circle                                | Starfall Barrage                            |
+| **Hearth Mender** | Support & battle-cleric   | Arcing ember wisps      | Warmth Pulse (AoE heal + shield) | Breeze Haste aura                                 | Revival Lantern (instant team Cheer-Revive) |
 
 ### 6.2 Scannable Gear & Stat Progression (Adventure-Scoped)
 - **3 Readable Stats:** **Power** (damage/heals), **Haste** (cooldowns/attack speed), **Spirit** (shield strength & ultimate charge).
@@ -164,12 +164,12 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - **Pentatonic Jam Circles:** Stand around the Campfire or Rooftop DJ Deck and tap 7 keys quantized to a room-synced pentatonic scale via `chimes.ts`—mathematically impossible to play off-key!
 
 ### Drop-In Minigames (Zero Matchmaking Queues)
-| Minigame | Location | Players | Reference & Hook |
-| :--- | :--- | :---: | :--- |
-| **Multi-Cabinet Arcade Suite** | Arcade Nook | 1P (Shared Leaderboard) | Expand *Star Catch* with *Meteor Dodge* (20s) & *Synth Tap* (4-lane rhythm synced to jukebox) |
-| **Drop-In Café Tabletops** | Café Terrace (`cafe-table-1/2`) | 1–2P (+ Bot fallback) | *Club Penguin* / *Gold Saucer* style **Connect 4** & **3-Element Card Duel** with 20s turn timers |
-| **Quick-Sketch Party Board** | Cozy Library / Market | 2–4P | *Skribbl*-style 45s draw & guess directly through existing Plaza Chat speech bubbles (6 colors, 2 brushes, Undo) |
-| **Fountain Tile-Flip Mini-GATE** | Sunbeam Fountain | Open Drop-In | *Habbo Battle Banzai* / *FFXIV GATE*: step into a glowing ring for a 30s live-canvas color-tile flip round |
+| Minigame                         | Location                        |         Players         | Reference & Hook                                                                                                 |
+| :------------------------------- | :------------------------------ | :---------------------: | :--------------------------------------------------------------------------------------------------------------- |
+| **Multi-Cabinet Arcade Suite**   | Arcade Nook                     | 1P (Shared Leaderboard) | Expand *Star Catch* with *Meteor Dodge* (20s) & *Synth Tap* (4-lane rhythm synced to jukebox)                    |
+| **Drop-In Café Tabletops**       | Café Terrace (`cafe-table-1/2`) |  1–2P (+ Bot fallback)  | *Club Penguin* / *Gold Saucer* style **Connect 4** & **3-Element Card Duel** with 20s turn timers                |
+| **Quick-Sketch Party Board**     | Cozy Library / Market           |          2–4P           | *Skribbl*-style 45s draw & guess directly through existing Plaza Chat speech bubbles (6 colors, 2 brushes, Undo) |
+| **Fountain Tile-Flip Mini-GATE** | Sunbeam Fountain                |      Open Drop-In       | *Habbo Battle Banzai* / *FFXIV GATE*: step into a glowing ring for a 30s live-canvas color-tile flip round       |
 
 ### Personal Housing & Layered Fashion (Phase 4)
 - **Grid-Snapped Personal Lofts (`home:<userId>`):** A coarse `48px` tile grid inside the existing `1200×800` room engine, stored as compact `{ itemId, gx, gy, rot }` JSON in SQLite (`player_rooms`, capped at 40 items) and compiled directly into standard `RectObstacle` + `InteractiveProp` entries so collisions, seating, and A* pathing work unchanged!
@@ -183,11 +183,11 @@ Following game design best practices and Ponytail minimalism, **all player skill
 Grounded in the cozy MMO economy consensus (*Ragnarok Online* Prontera stalls + *FFXIV* housing/consumable markets + *Palia* anti-RMT guardrails): **celebrate social trading and shopkeeper roleplay while keeping core endgame prestige earned, never bought.**
 
 ### 8.1 What Is Tradable vs. Account-Bound (The Sweet Spot)
-| Category | Tradable? | Examples | Why |
-| :--- | :---: | :--- | :--- |
-| **Crafted Decor & Furniture** | ✅ Yes (P2P + Stalls) | Chairs, lanterns, rugs, wallpaper, Loft props | Fuels a joyful *FFXIV*/*Habbo*-style decorator economy |
-| **Café Buff Food & Potions** | ✅ Yes (P2P + Stalls) | *Starlight Latte* (`+15% Haste`), *Hearth Cocoa* (`+1 Shield`) | Connects cozy chefs & gatherers directly to dungeon runners! |
-| **Gathering Mats, Dyes & Collectibles** | ✅ Yes (P2P + Stalls) | Plushies, rare fish, dyes, Charm crafting mats | Rewards exploration & lets friends complete sets together |
+| Category                                    |       Tradable?       | Examples                                                        | Why                                                                       |
+| :------------------------------------------ | :-------------------: | :-------------------------------------------------------------- | :------------------------------------------------------------------------ |
+| **Crafted Decor & Furniture**               | ✅ Yes (P2P + Stalls)  | Chairs, lanterns, rugs, wallpaper, Loft props                   | Fuels a joyful *FFXIV*/*Habbo*-style decorator economy                    |
+| **Café Buff Food & Potions**                | ✅ Yes (P2P + Stalls)  | *Starlight Latte* (`+15% Haste`), *Hearth Cocoa* (`+1 Shield`)  | Connects cozy chefs & gatherers directly to dungeon runners!              |
+| **Gathering Mats, Dyes & Collectibles**     | ✅ Yes (P2P + Stalls)  | Plushies, rare fish, dyes, Charm crafting mats                  | Rewards exploration & lets friends complete sets together                 |
 | **Endgame Weapons, Boss Trophies & Titles** | 🔒 Account-Bound (BoP) | Tier 3 Hard-Mode weapons, Boss Statues, Challenge Titles, Codex | Preserves the prestige of hard clears and removes RMT/bot-farm incentives |
 
 ### 8.2 Trading Mechanics (Prontera Vibes, Zero Undercut-Bot Spam)

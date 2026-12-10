@@ -199,11 +199,10 @@ export function ChatHud({
             className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
           >
             <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                status === 'connected'
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                  : 'animate-pulse bg-amber-400'
-              }`}
+              className={`h-2.5 w-2.5 rounded-full ${status === 'connected'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                : 'animate-pulse bg-amber-400'
+                }`}
             />
             <span>{roomName}</span>
             <span className="text-white/25">·</span>
@@ -212,9 +211,8 @@ export function ChatHud({
               {onlineCount}
             </span>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-slate-400 transition ${
-                roomsOpen ? 'rotate-180' : ''
-              }`}
+              className={`h-3.5 w-3.5 text-slate-400 transition ${roomsOpen ? 'rotate-180' : ''
+                }`}
             />
             {status === 'reconnecting' && (
               <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] text-amber-200">
@@ -237,11 +235,10 @@ export function ChatHud({
             type="button"
             onClick={handleCopyInvite}
             title="Copy shareable room invite link"
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
-              inviteCopied
-                ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
-            }`}
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${inviteCopied
+              ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+              : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
+              }`}
           >
             {inviteCopied ? (
               <>
@@ -263,11 +260,10 @@ export function ChatHud({
                   <button
                     type="button"
                     onClick={() => setNavTab('rooms')}
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
-                      navTab === 'rooms'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${navTab === 'rooms'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                      }`}
                   >
                     <Compass className="h-3 w-3" />
                     Rooms
@@ -278,11 +274,10 @@ export function ChatHud({
                       setNavTab('friends');
                       onRefreshFriends();
                     }}
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
-                      navTab === 'friends'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${navTab === 'friends'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                      }`}
                   >
                     <Users className="h-3 w-3" />
                     Friends ({friends.length})
@@ -302,11 +297,10 @@ export function ChatHud({
                           setRoomsOpen(false);
                           if (!isCurrent) onSwitchRoom(r.id);
                         }}
-                        className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${
-                          isCurrent
-                            ? 'bg-emerald-400/15 text-white ring-1 ring-emerald-400/40'
-                            : 'text-slate-200 hover:bg-white/10'
-                        }`}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${isCurrent
+                          ? 'bg-emerald-400/15 text-white ring-1 ring-emerald-400/40'
+                          : 'text-slate-200 hover:bg-white/10'
+                          }`}
                       >
                         <div>
                           <p className="text-xs font-bold">{r.name}</p>
@@ -346,9 +340,8 @@ export function ChatHud({
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              f.online ? 'bg-emerald-400' : 'bg-slate-600'
-                            }`}
+                            className={`h-2 w-2 shrink-0 rounded-full ${f.online ? 'bg-emerald-400' : 'bg-slate-600'
+                              }`}
                           />
                           <div className="min-w-0">
                             <p className="truncate text-xs font-bold text-white">{f.username}</p>
@@ -380,9 +373,8 @@ export function ChatHud({
 
         {/* Top-Center: Gentle scannable control hint that fades after first move */}
         <div
-          className={`hidden transition-all duration-700 md:flex ${
-            showControlsHint ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0'
-          }`}
+          className={`hidden transition-all duration-700 md:flex ${showControlsHint ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0'
+            }`}
         >
           <div className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/75 px-3.5 py-1.5 text-xs text-slate-200 backdrop-blur-md">
             <span>
@@ -419,11 +411,10 @@ export function ChatHud({
               onClick={onToggleMute}
               title={muted ? 'Unmute chimes' : 'Mute chimes'}
               aria-label={muted ? 'Unmute chimes' : 'Mute chimes'}
-              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
-                muted
-                  ? 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-slate-800/90 hover:text-white'
-                  : 'border-white/15 bg-slate-900/80 text-emerald-300 hover:border-white/30 hover:bg-slate-800/90'
-              }`}
+              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${muted
+                ? 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-slate-800/90 hover:text-white'
+                : 'border-white/15 bg-slate-900/80 text-emerald-300 hover:border-white/30 hover:bg-slate-800/90'
+                }`}
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
@@ -442,9 +433,8 @@ export function ChatHud({
               </div>
               <span className="max-w-[110px] truncate">{user.username}</span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-slate-400 transition ${
-                  pickerOpen ? 'rotate-180' : ''
-                }`}
+                className={`h-3.5 w-3.5 text-slate-400 transition ${pickerOpen ? 'rotate-180' : ''
+                  }`}
               />
             </button>
           </div>
@@ -575,13 +565,12 @@ export function ChatHud({
                       </span>
                     )}
                     <span
-                      className={`mr-1.5 font-bold ${
-                        msg.provider === 'discord'
-                          ? 'text-indigo-300'
-                          : msg.provider === 'npc'
-                            ? 'text-amber-300'
-                            : 'text-emerald-300'
-                      }`}
+                      className={`mr-1.5 font-bold ${msg.provider === 'discord'
+                        ? 'text-indigo-300'
+                        : msg.provider === 'npc'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                        }`}
                     >
                       {msg.username}:
                     </span>
@@ -617,11 +606,10 @@ export function ChatHud({
                   ? 'Nearby mode: only players inside the dotted ring hear you (click for Room)'
                   : 'Room mode: everyone in this room hears you (click for Nearby)'
               }
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                chatScope === 'nearby'
-                  ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
-                  : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
-              }`}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${chatScope === 'nearby'
+                ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
+                : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
+                }`}
             >
               {chatScope === 'nearby' ? (
                 <>

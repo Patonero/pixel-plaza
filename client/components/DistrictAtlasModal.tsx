@@ -110,11 +110,10 @@ export function DistrictAtlasModal({
                     onClose();
                     if (!isCurrent) onSelectRoom(id);
                   }}
-                  className={`${colStart} ${rowStart} group relative flex cursor-pointer flex-col justify-between rounded-2xl border p-3 text-left transition ${
-                    isCurrent
-                      ? 'border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-400/35'
-                      : 'border-white/12 bg-slate-900/90 hover:-translate-y-0.5 hover:border-white/30 hover:bg-slate-800/90'
-                  }`}
+                  className={`${colStart} ${rowStart} group relative flex cursor-pointer flex-col justify-between rounded-2xl border p-3 text-left transition ${isCurrent
+                    ? 'border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-400/35'
+                    : 'border-white/12 bg-slate-900/90 hover:-translate-y-0.5 hover:border-white/30 hover:bg-slate-800/90'
+                    }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span

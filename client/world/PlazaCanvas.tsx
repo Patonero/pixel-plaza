@@ -541,10 +541,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const speech =
           !isMuted && p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
             ? {
-                text: p.lastMessage.text,
-                ageMs: wallNow - p.lastMessage.timestamp,
-                scope: p.lastMessage.scope,
-              }
+              text: p.lastMessage.text,
+              ageMs: wallNow - p.lastMessage.timestamp,
+              scope: p.lastMessage.scope,
+            }
             : null;
         const emote =
           !isMuted && p.lastEmote && wallNow - p.lastEmote.timestamp < 3200
@@ -594,9 +594,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
   return (
     <canvas
       ref={canvasRef}
-      className={`fixed inset-0 block touch-none select-none ${
-        previewMode ? 'cursor-default' : 'cursor-pointer'
-      }`}
+      className={`fixed inset-0 block touch-none select-none ${previewMode ? 'cursor-default' : 'cursor-pointer'
+        }`}
       aria-label="PixelPlaza 2D hangout world"
     />
   );
