@@ -234,6 +234,7 @@ export function App() {
         roomId={socket.roomId}
         chatScope={chatScope}
         players={socket.players}
+        liveCoordsRef={socket.liveCoordsRef}
         selfId={socket.selfId}
         mutedPlayerIds={mutedPlayers.ids}
         hiddenPlayerIds={hiddenPlayers.ids}

@@ -156,6 +156,14 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
+export interface PlayerMoveDelta {
+  id: string;
+  x: number;
+  y: number;
+  facing: Direction;
+  seated?: boolean;
+}
+
 export type ServerMessage =
   | {
       type: 'welcome';
@@ -196,6 +204,10 @@ export type ServerMessage =
       y: number;
       facing: Direction;
       seated?: boolean;
+    }
+  | {
+      type: 'player_moves';
+      moves: PlayerMoveDelta[];
     }
   | {
       type: 'player_avatar';

@@ -164,7 +164,14 @@ describe('PlazaRoom realtime logic', () => {
       idA,
       JSON.stringify({ type: 'move', x: 450, y: 380, facing: 'right' })
     );
-    expect(inboxB.some((m) => m.type === 'player_move' && m.id === idA)).toBe(true);
+    room.flushMovementTick();
+    expect(
+      inboxB.some(
+        (m) =>
+          m.type === 'player_moves' &&
+          m.moves.some((mv) => mv.id === idA && mv.facing === 'right')
+      )
+    ).toBe(true);
 
     room.handleClientRawMessage(idA, JSON.stringify({ type: 'chat', text: 'Hey plaza!' }));
     expect(inboxB.some((m) => m.type === 'chat' && m.message.text === 'Hey plaza!')).toBe(true);
@@ -302,8 +309,13 @@ describe('PlazaRoom realtime logic', () => {
       idA,
       JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true })
     );
+    room.flushMovementTick();
     expect(
-      inboxB.some((m) => m.type === 'player_move' && m.id === idA && m.seated === true)
+      inboxB.some(
+        (m) =>
+          m.type === 'player_moves' &&
+          m.moves.some((mv) => mv.id === idA && mv.seated === true)
+      )
     ).toBe(true);
 
     room.handleClientRawMessage(
@@ -323,6 +335,30 @@ describe('PlazaRoom realtime logic', () => {
   it('sanitizes profanity cleanly while leaving normal words intact', () => {
     expect(sanitizeChatText('Hello classic plaza!')).toBe('Hello classic plaza!');
     expect(sanitizeChatText('Oh shit that was wild')).toBe('Oh **** that was wild');
+  });
+
+  it('clamps blatant teleport hacks and sends reconciliation back to sender on tick', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const idA = room.addPlayer(TEST_USER, (m) => inboxA.push(m), {
+      spawn: { x: 400, y: 400 },
+    });
+
+    // Attempt instant 700px teleport across the plaza
+    room.handleClientRawMessage(
+      idA,
+      JSON.stringify({ type: 'move', x: 1100, y: 400, facing: 'right' })
+    );
+    room.flushMovementTick();
+
+    const reconcile = inboxA.find(
+      (m) => m.type === 'player_moves' && m.moves.some((mv) => mv.id === idA)
+    );
+    expect(reconcile).toBeDefined();
+    if (reconcile?.type === 'player_moves') {
+      const selfMove = reconcile.moves.find((mv) => mv.id === idA)!;
+      expect(selfMove.x).toBeLessThan(550);
+    }
   });
 });
 
