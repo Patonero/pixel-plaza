@@ -56,16 +56,11 @@ export function DistrictAtlasModal({
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
               <Compass className="h-5 w-5" />
             </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-extrabold text-white">PixelPlaza Atlas</h2>
-                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
-                  {SEASON_LABELS[season]}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Click any district to travel instantly · Walk portals anytime
-              </p>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-extrabold text-white">PixelPlaza Atlas</h2>
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
+                {SEASON_LABELS[season]}
+              </span>
             </div>
           </div>
           <button
@@ -128,13 +123,12 @@ export function DistrictAtlasModal({
 
                   <div className="mt-3">
                     <p className="text-xs font-extrabold text-white">{def.name}</p>
-                    {/* <p className="mt-0.5 text-[11px] text-slate-400">{def.tagline}</p> */}
                   </div>
 
                   {isCurrent && (
                     <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300">
                       <MapPin className="h-3 w-3" />
-                      You are here
+                      Here
                     </span>
                   )}
                 </button>

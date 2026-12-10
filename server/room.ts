@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import {
+  FOUNTAIN_CELEBRATION_MS,
+  type PlayerEconomyState,
+  type PocketItemId,
+  type TreatKind,
+} from '../shared/economy.js';
+import {
   ClientMessageSchema,
   type ArcadeScoreEntry,
   type AuthUser,
@@ -12,8 +18,10 @@ import {
   type JukeboxTrackId,
   type PlayerMoveDelta,
   type PlayerState,
+  type RoomCelebrationState,
   type RoomSummary,
   type ServerMessage,
+  type TreatGiftEvent,
 } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
@@ -27,6 +35,12 @@ import {
 } from '../shared/world.js';
 
 export type SendFn = (payload: ServerMessage) => void;
+
+export type PlayerActionEvent =
+  | { kind: 'visit_room'; roomId: RoomId }
+  | { kind: 'emote' }
+  | { kind: 'jukebox' }
+  | { kind: 'arcade_score'; score: number };
 
 interface ConnectedClient {
   connectionId: string;
@@ -439,7 +453,10 @@ export class PlazaRoom {
   private chatHistory: ChatMessage[] = [];
   private jukeboxTrack: JukeboxTrackId = 'off';
   private arcadeHighScores: ArcadeScoreEntry[] = [];
+  private celebration: RoomCelebrationState | null = null;
   private onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+  private getInitialHeldItem?: (userId: string) => PocketItemId | null;
+  private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private npcTimer: ReturnType<typeof setInterval> | null = null;
@@ -450,6 +467,8 @@ export class PlazaRoom {
     enableNpcLoop?: boolean;
     initialArcadeScores?: ArcadeScoreEntry[];
     onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+    getInitialHeldItem?: (userId: string) => PocketItemId | null;
+    onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
@@ -458,6 +477,8 @@ export class PlazaRoom {
     this.npcs = createSeededNpcs(this.roomId);
     this.arcadeHighScores = options?.initialArcadeScores ?? [];
     this.onRecordArcadeScore = options?.onRecordArcadeScore;
+    this.getInitialHeldItem = options?.getInitialHeldItem;
+    this.onPlayerAction = options?.onPlayerAction;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -567,6 +588,7 @@ export class PlazaRoom {
       avatarCustom: user.avatarCustom ?? null,
       statusText: user.statusText ?? null,
       nameColor: user.nameColor ?? 'default',
+      heldItemId: this.getInitialHeldItem?.(user.id) ?? null,
       x: spawn.x,
       y: spawn.y,
       facing: 'down',
@@ -594,6 +616,8 @@ export class PlazaRoom {
       rooms: options?.rooms ?? [this.getSummary()],
       jukeboxTrack: this.jukeboxTrack,
       arcadeHighScores: this.arcadeHighScores,
+      celebration:
+        this.celebration && this.celebration.endsAt > Date.now() ? this.celebration : null,
     });
 
     this.broadcastExcept(connectionId, {
@@ -618,6 +642,80 @@ export class PlazaRoom {
 
   broadcastRoomsUpdate(rooms: RoomSummary[]): void {
     this.broadcast({ type: 'rooms_update', rooms });
+  }
+
+  getConnectionIdsForUser(userId: string): string[] {
+    const ids: string[] = [];
+    for (const client of this.clients.values()) {
+      if (client.user.id === userId) ids.push(client.connectionId);
+    }
+    return ids;
+  }
+
+  setPlayerHeldItem(connectionId: string, heldItemId: PocketItemId | null): void {
+    const client = this.clients.get(connectionId);
+    if (!client) return;
+    client.player.heldItemId = heldItemId;
+    this.broadcast({
+      type: 'player_held_item',
+      id: connectionId,
+      heldItemId,
+    });
+  }
+
+  triggerPlayerEmote(connectionId: string, emote: EmoteId): void {
+    const client = this.clients.get(connectionId);
+    if (!client) return;
+    const timestamp = Date.now();
+    client.player.lastEmote = { emote, timestamp };
+    this.broadcast({
+      type: 'emote',
+      id: connectionId,
+      emote,
+      timestamp,
+    });
+  }
+
+  isCelebrating(): boolean {
+    return Boolean(this.celebration && this.celebration.endsAt > Date.now());
+  }
+
+  findPlayerById(targetId: string): PlayerState | null {
+    const direct = this.clients.get(targetId);
+    if (direct) return direct.player;
+    const base = targetId.split('#')[0] ?? targetId;
+    for (const client of this.clients.values()) {
+      if (client.user.id === base) return client.player;
+    }
+    const npc = this.npcs.find((n) => n.player.id === targetId);
+    return npc ? npc.player : null;
+  }
+
+  triggerCelebration(wishedBy: string): RoomCelebrationState {
+    this.celebration = {
+      wishedBy,
+      endsAt: Date.now() + FOUNTAIN_CELEBRATION_MS,
+    };
+    this.broadcast({
+      type: 'room_celebration',
+      celebration: this.celebration,
+    });
+    return this.celebration;
+  }
+
+  broadcastTreatGift(event: TreatGiftEvent): void {
+    this.broadcast({
+      type: 'treat_gifted',
+      event,
+    });
+  }
+
+  sendToUser(userId: string, payload: ServerMessage): void {
+    for (const client of this.clients.values()) {
+      if (client.user.id === userId) {
+        client.send(payload);
+      }
+    }
   }
 
   handleClientRawMessage(connectionId: string, rawText: string): void {
@@ -740,6 +838,7 @@ export class PlazaRoom {
           emote: msg.emote,
           timestamp: now,
         });
+        this.onPlayerAction?.(client.user.id, { kind: 'emote' });
         break;
       }
       case 'avatar': {
@@ -784,6 +883,9 @@ export class PlazaRoom {
           track: msg.track,
           changedBy: client.player.username,
         });
+        if (msg.track !== 'off') {
+          this.onPlayerAction?.(client.user.id, { kind: 'jukebox' });
+        }
         break;
       }
       case 'arcade_score': {
@@ -814,6 +916,7 @@ export class PlazaRoom {
           type: 'arcade_leaderboard',
           scores: this.arcadeHighScores,
         });
+        this.onPlayerAction?.(client.user.id, { kind: 'arcade_score', score: msg.score });
         break;
       }
       case 'switch_room':
@@ -932,12 +1035,16 @@ export class PlazaRoom {
 export class RoomManager {
   private rooms = new Map<RoomId, PlazaRoom>();
   private playerRooms = new Map<string, RoomId>();
+  private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
 
   constructor(options?: {
     enableNpcLoop?: boolean;
     initialArcadeScores?: ArcadeScoreEntry[];
     onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+    getInitialHeldItem?: (userId: string) => PocketItemId | null;
+    onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   }) {
+    this.onPlayerAction = options?.onPlayerAction;
     for (const roomId of ROOM_IDS) {
       this.rooms.set(
         roomId,
@@ -946,6 +1053,8 @@ export class RoomManager {
           enableNpcLoop: options?.enableNpcLoop,
           initialArcadeScores: options?.initialArcadeScores,
           onRecordArcadeScore: options?.onRecordArcadeScore,
+          getInitialHeldItem: options?.getInitialHeldItem,
+          onPlayerAction: options?.onPlayerAction,
         })
       );
     }
@@ -1042,6 +1151,7 @@ export class RoomManager {
       rooms: this.getRoomSummaries(),
     });
     this.broadcastRoomsUpdate();
+    this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomId });
     return true;
   }
 
@@ -1079,6 +1189,81 @@ export class RoomManager {
   stopAll(): void {
     for (const room of this.rooms.values()) {
       room.stopNpcLoop();
+    }
+  }
+
+  private findUserRoom(userId: string): { room: PlazaRoom; connectionIds: string[] } | null {
+    for (const room of this.rooms.values()) {
+      const connectionIds = room.getConnectionIdsForUser(userId);
+      if (connectionIds.length > 0) {
+        return { room, connectionIds };
+      }
+    }
+    return null;
+  }
+
+  setUserHeldItem(userId: string, heldItemId: PocketItemId | null): void {
+    for (const room of this.rooms.values()) {
+      for (const connectionId of room.getConnectionIdsForUser(userId)) {
+        room.setPlayerHeldItem(connectionId, heldItemId);
+      }
+    }
+  }
+
+  triggerUserEmote(userId: string, emote: EmoteId): void {
+    for (const room of this.rooms.values()) {
+      for (const connectionId of room.getConnectionIdsForUser(userId)) {
+        room.triggerPlayerEmote(connectionId, emote);
+      }
+    }
+  }
+
+  isUserRoomCelebrating(userId: string): boolean {
+    const found = this.findUserRoom(userId);
+    const targetRoom = found?.room ?? this.getDefaultRoom();
+    return targetRoom.isCelebrating();
+  }
+
+  findTargetInUserRoom(userId: string, targetId: string): PlayerState | null {
+    const found = this.findUserRoom(userId);
+    const targetRoom = found?.room ?? this.getDefaultRoom();
+    return targetRoom.findPlayerById(targetId);
+  }
+
+  triggerRoomCelebration(userId: string, wishedBy: string): RoomCelebrationState {
+    const found = this.findUserRoom(userId);
+    const targetRoom = found?.room ?? this.getDefaultRoom();
+    return targetRoom.triggerCelebration(wishedBy);
+  }
+
+  broadcastTreatGift(
+    fromUserId: string,
+    fromName: string,
+    toId: string,
+    toName: string,
+    treat: TreatKind
+  ): TreatGiftEvent {
+    const found = this.findUserRoom(fromUserId);
+    const targetRoom = found?.room ?? this.getDefaultRoom();
+    const event: TreatGiftEvent = {
+      id: crypto.randomUUID(),
+      fromId: found?.connectionIds[0] ?? fromUserId,
+      fromName,
+      toId,
+      toName,
+      treat,
+      timestamp: Date.now(),
+    };
+    targetRoom.broadcastTreatGift(event);
+    return event;
+  }
+
+  pushEconomyUpdate(userId: string, economy: PlayerEconomyState, toast?: string): void {
+    const payload: ServerMessage = toast
+      ? { type: 'economy_update', economy, toast }
+      : { type: 'economy_update', economy };
+    for (const room of this.rooms.values()) {
+      room.sendToUser(userId, payload);
     }
   }
 

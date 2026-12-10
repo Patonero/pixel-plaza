@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import {
+  COZY_ERRANDS,
+  getErrandDef,
+  getErrandForNpc,
+  type PlayerEconomyState,
+  type PocketItemId,
+  type TreatKind,
+} from '@shared/economy';
 import {
   JUKEBOX_TRACKS,
   isPersistentProvider,
@@ -19,13 +27,13 @@ import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { GuestbookModal } from './components/GuestbookModal';
-import { PlayerCard } from './components/PlayerCard';
+import { NpcDialogueModal } from './components/NpcDialogueModal';
+import { QuestJournalModal } from './components/QuestJournalModal';
+import { TargetContextMenu, TargetFrame } from './components/TargetFrame';
 
 const AUTH_NOTICES: Record<string, string> = {
-  discord_not_configured:
-    'Discord OAuth is not configured in .env yet — you can jump in as a Guest right now!',
-  discord_failed:
-    'Discord sign-in was cancelled or failed. Try again or enter as Guest.',
+  discord_not_configured: 'Discord sign-in unavailable.',
+  discord_failed: 'Discord sign-in failed.',
 };
 
 function getInitialRoomFromUrl(): RoomId {
@@ -43,19 +51,31 @@ export function App() {
   const [discordConfigured, setDiscordConfigured] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [showControlsHint, setShowControlsHint] = useState(true);
   const [roomFading, setRoomFading] = useState(false);
   const [initialRoom] = useState<RoomId>(getInitialRoomFromUrl);
   const [chatScope, setChatScope] = useState<ChatScope>('room');
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [nearbyProp, setNearbyProp] = useState<InteractiveProp | null>(null);
+  const [nearbyNpc, setNearbyNpc] = useState<PlayerState | null>(null);
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
+  const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
   const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [economy, setEconomy] = useState<PlayerEconomyState | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
-  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [activeNpcDialogueId, setActiveNpcDialogueId] = useState<string | null>(null);
+  const [walkToNpcRequest, setWalkToNpcRequest] = useState<{
+    npcId: string;
+    nonce: number;
+  } | null>(null);
+  const [canvasContextMenu, setCanvasContextMenu] = useState<{
+    targetId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [sitRequest, setSitRequest] = useState<{
     x: number;
     y: number;
@@ -102,7 +122,7 @@ export function App() {
         setUser(data.user);
         setDiscordConfigured(Boolean(data.discordConfigured));
       })
-      .catch(() => setAuthNotice('Could not reach the PixelPlaza server yet.'))
+      .catch(() => setAuthNotice('Server unreachable.'))
       .finally(() => setLoadingAuth(false));
   }, []);
 
@@ -116,7 +136,6 @@ export function App() {
     const data = (await res.json()) as { user: AuthUser };
     setUser(data.user);
     setAuthNotice(null);
-    setShowControlsHint(true);
   }, []);
 
   const handleSelectAvatar = useCallback(
@@ -207,6 +226,98 @@ export function App() {
     else setFriends([]);
   }, [user, refreshFriends]);
 
+  useEffect(() => {
+    if (!user) {
+      setEconomy(null);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/economy')
+      .then((res) => (res.ok ? (res.json() as Promise<{ economy: PlayerEconomyState }>) : null))
+      .then((data) => {
+        if (!cancelled && data?.economy) setEconomy(data.economy);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (socket.economyPush) setEconomy(socket.economyPush);
+  }, [socket.economyPush]);
+
+  const showToast = socket.showToast;
+  const postEconomyAction = useCallback(
+    async (
+      endpoint: string,
+      body?: Record<string, unknown>,
+      sound?: 'emote' | 'reward'
+    ): Promise<void> => {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: body ? JSON.stringify(body) : '{}',
+        });
+        const data = (await res.json().catch(() => null)) as {
+          action?: string;
+          economy?: PlayerEconomyState;
+          toast?: string;
+          error?: string;
+        } | null;
+        if (data?.economy) setEconomy(data.economy);
+        if (!res.ok) {
+          if (data?.error) showToast(data.error);
+          return;
+        }
+        // Skip local chime when consumable 'used' already triggers WS emote chime
+        if (sound === 'reward') soundEngine.playRewardChime();
+        else if (sound === 'emote' && data?.action !== 'used') soundEngine.playEmoteChime();
+        if (data?.toast) showToast(data.toast);
+      } catch {
+        showToast('Action failed.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleUsePocketItem = useCallback(
+    (itemId: PocketItemId) => {
+      void postEconomyAction('/api/economy/pocket/use', { itemId }, 'emote');
+    },
+    [postEconomyAction]
+  );
+
+  const handleBuyShopItem = useCallback(
+    (itemId: PocketItemId) => {
+      void postEconomyAction('/api/economy/shop/buy', { itemId }, 'reward');
+    },
+    [postEconomyAction]
+  );
+
+  const handleAcceptErrand = useCallback(
+    (errandId: string) => {
+      void postEconomyAction('/api/economy/errands/accept', { errandId }, 'emote');
+    },
+    [postEconomyAction]
+  );
+
+  const handleAbandonErrand = useCallback(() => {
+    void postEconomyAction('/api/economy/errands/abandon');
+  }, [postEconomyAction]);
+
+  const handleGiftTreat = useCallback(
+    (target: PlayerState, treat: TreatKind) => {
+      void postEconomyAction('/api/economy/gift', {
+        targetId: target.id,
+        targetName: target.username,
+        treat,
+      });
+    },
+    [postEconomyAction]
+  );
+
   const handleToggleFriend = useCallback(
     async (player: PlayerState) => {
       if (!user || !isPersistentProvider(user.provider) || !isPersistentProvider(player.provider)) {
@@ -263,9 +374,11 @@ export function App() {
         setLoreBanner(prop.loreLine);
       } else if (prop.kind === 'guestbook') {
         setGuestbookOpen(true);
+      } else if (prop.kind === 'wish_fountain') {
+        void postEconomyAction('/api/economy/wish');
       }
     },
-    [handleCycleJukebox]
+    [handleCycleJukebox, postEconomyAction]
   );
 
   const handleNearbyPropChange = useCallback((prop: InteractiveProp | null) => {
@@ -280,31 +393,71 @@ export function App() {
     hiddenPlayers.clear();
   }, [mutedPlayers, hiddenPlayers]);
 
-  const handleSelectPlayer = useCallback(
-    (player: PlayerState | null) => setSelectedPlayerId(player?.id ?? null),
+  const handleSelectTarget = useCallback((player: PlayerState | null) => {
+    setSelectedTargetId(player?.id ?? null);
+    setCanvasContextMenu(null);
+    if (!player) setActiveNpcDialogueId(null);
+  }, []);
+
+  const handleInteractNpc = useCallback((npc: PlayerState) => {
+    setSelectedTargetId(npc.id);
+    setActiveNpcDialogueId(npc.id);
+    setCanvasContextMenu(null);
+  }, []);
+
+  const handleContextMenuPlayer = useCallback(
+    (player: PlayerState, clientX: number, clientY: number) => {
+      setSelectedTargetId(player.id);
+      setCanvasContextMenu({ targetId: player.id, x: clientX, y: clientY });
+    },
     []
   );
+
+  const handleWalkAndTalkNpc = useCallback((npcId: string) => {
+    setWalkToNpcRequest({ npcId, nonce: Date.now() });
+  }, []);
 
   const handleLogout = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
   }, []);
 
-  const handleFirstMove = useCallback(
-    () => window.setTimeout(() => setShowControlsHint(false), 1800),
-    []
-  );
-
   const visibleChatMessages = socket.chatMessages.filter(
     (m) => !mutedPlayers.ids.has(m.playerId) && !hiddenPlayers.ids.has(m.playerId)
   );
-  const selectedPlayer = selectedPlayerId
-    ? (socket.players.find((p) => p.id === selectedPlayerId) ?? null)
+  const selectedTarget = selectedTargetId
+    ? (socket.players.find((p) => p.id === selectedTargetId) ?? null)
+    : null;
+  const activeNpcDialogue = activeNpcDialogueId
+    ? (socket.players.find((p) => p.id === activeNpcDialogueId && p.provider === 'npc') ?? null)
+    : null;
+  const contextMenuTarget = canvasContextMenu
+    ? (socket.players.find((p) => p.id === canvasContextMenu.targetId) ?? null)
     : null;
   const followingName = followTargetId
     ? (socket.players.find((p) => p.id === followTargetId)?.username ?? null)
     : null;
   const moderatedCount = new Set([...mutedPlayers.ids, ...hiddenPlayers.ids]).size;
+
+  const activeErrandNpcId = useMemo(() => {
+    const id = economy?.activeErrand?.errandId;
+    return id ? (getErrandDef(id)?.npcId ?? null) : null;
+  }, [economy?.activeErrand?.errandId]);
+
+  const availableErrandNpcIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!economy) return ids;
+    const completed = new Set(economy.completedErrandIds);
+    const activeId = economy.activeErrand?.errandId ?? null;
+    for (const errand of COZY_ERRANDS) {
+      if (!completed.has(errand.id) && errand.id !== activeId) {
+        ids.add(errand.npcId);
+      }
+    }
+    return ids;
+  }, [economy]);
+
+  const activeNpcErrand = activeNpcDialogue ? getErrandForNpc(activeNpcDialogue.id) : null;
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
@@ -317,15 +470,25 @@ export function App() {
         mutedPlayerIds={mutedPlayers.ids}
         hiddenPlayerIds={hiddenPlayers.ids}
         followTargetId={followTargetId}
+        selectedTargetId={selectedTargetId}
+        activeNpcDialogueId={activeNpcDialogueId}
+        walkToNpcRequest={walkToNpcRequest}
+        celebrationEndsAt={socket.celebration?.endsAt ?? null}
+        treatEvents={socket.treatEvents}
+        availableErrandNpcIds={availableErrandNpcIds}
+        activeErrandNpcId={activeErrandNpcId}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={socket.sendMove}
         onSwitchRoom={handleSwitchRoom}
-        onSelectPlayer={handleSelectPlayer}
+        onSelectPlayer={handleSelectTarget}
+        onInteractNpc={handleInteractNpc}
+        onCloseNpcDialogue={() => setActiveNpcDialogueId(null)}
+        onContextMenuPlayer={handleContextMenuPlayer}
         onStopFollow={() => setFollowTargetId(null)}
         onNearbyPropChange={handleNearbyPropChange}
+        onNearbyNpcChange={setNearbyNpc}
         onPropInteract={handlePropInteract}
-        onFirstMove={handleFirstMove}
       />
 
       <div
@@ -356,21 +519,28 @@ export function App() {
           chatScope={chatScope}
           muted={muted}
           jukeboxTrack={socket.jukeboxTrack}
+          economy={economy}
+          celebration={socket.celebration}
           nearbyProp={nearbyProp}
+          nearbyNpc={nearbyNpc}
           loreBanner={loreBanner}
           moderatedCount={moderatedCount}
-          showControlsHint={showControlsHint}
           toast={socket.toast}
           onSendChat={(text) => socket.sendChat(text, chatScope)}
           onToggleChatScope={() => setChatScope((p) => (p === 'room' ? 'nearby' : 'room'))}
           onToggleMute={handleToggleMute}
           onPropInteract={handlePropInteract}
+          onInteractNpc={handleInteractNpc}
           onCycleJukebox={handleCycleJukebox}
           onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
+          onOpenQuestJournal={() => setQuestJournalOpen((prev) => !prev)}
           onJoinFriend={handleJoinFriend}
           onRefreshFriends={refreshFriends}
           onStopFollow={() => setFollowTargetId(null)}
           onResetModeration={handleResetModeration}
+          onUsePocketItem={handleUsePocketItem}
+          onBuyShopItem={handleBuyShopItem}
+          onAbandonErrand={handleAbandonErrand}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
@@ -379,26 +549,89 @@ export function App() {
         />
       )}
 
-      {user && selectedPlayer && (
-        <PlayerCard
-          player={selectedPlayer}
+      {user && selectedTarget && (
+        <TargetFrame
+          target={selectedTarget}
+          sunbeams={economy?.sunbeams}
           canAddFriend={
-            isPersistentProvider(user.provider) && isPersistentProvider(selectedPlayer.provider)
+            isPersistentProvider(user.provider) && isPersistentProvider(selectedTarget.provider)
           }
           isFriend={friends.some(
-            (f) => f.friendId === (selectedPlayer.id.split('#')[0] ?? selectedPlayer.id)
+            (f) => f.friendId === (selectedTarget.id.split('#')[0] ?? selectedTarget.id)
           )}
-          isFollowing={followTargetId === selectedPlayer.id}
-          isMuted={mutedPlayers.ids.has(selectedPlayer.id)}
-          isHidden={hiddenPlayers.ids.has(selectedPlayer.id)}
-          onWave={() => socket.sendEmote('wave')}
-          onToggleFriend={() => handleToggleFriend(selectedPlayer)}
-          onToggleFollow={() =>
-            setFollowTargetId((prev) => (prev === selectedPlayer.id ? null : selectedPlayer.id))
+          isFollowing={followTargetId === selectedTarget.id}
+          isMuted={mutedPlayers.ids.has(selectedTarget.id)}
+          isHidden={hiddenPlayers.ids.has(selectedTarget.id)}
+          onTalkNpc={
+            selectedTarget.provider === 'npc'
+              ? () => handleWalkAndTalkNpc(selectedTarget.id)
+              : undefined
           }
-          onToggleMute={() => mutedPlayers.toggle(selectedPlayer.id)}
-          onToggleHide={() => hiddenPlayers.toggle(selectedPlayer.id)}
-          onClose={() => setSelectedPlayerId(null)}
+          onWave={() => socket.sendEmote('wave')}
+          onGiftTreat={(treat) => handleGiftTreat(selectedTarget, treat)}
+          onToggleFriend={() => handleToggleFriend(selectedTarget)}
+          onToggleFollow={() =>
+            setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
+          }
+          onToggleMute={() => mutedPlayers.toggle(selectedTarget.id)}
+          onToggleHide={() => hiddenPlayers.toggle(selectedTarget.id)}
+          onClose={() => {
+            setSelectedTargetId(null);
+            setActiveNpcDialogueId(null);
+          }}
+        />
+      )}
+
+      {user && canvasContextMenu && contextMenuTarget && (
+        <TargetContextMenu
+          target={contextMenuTarget}
+          x={canvasContextMenu.x}
+          y={canvasContextMenu.y}
+          sunbeams={economy?.sunbeams}
+          canAddFriend={
+            isPersistentProvider(user.provider) && isPersistentProvider(contextMenuTarget.provider)
+          }
+          isFriend={friends.some(
+            (f) => f.friendId === (contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
+          )}
+          isFollowing={followTargetId === contextMenuTarget.id}
+          isMuted={mutedPlayers.ids.has(contextMenuTarget.id)}
+          isHidden={hiddenPlayers.ids.has(contextMenuTarget.id)}
+          onTalkNpc={
+            contextMenuTarget.provider === 'npc'
+              ? () => handleWalkAndTalkNpc(contextMenuTarget.id)
+              : undefined
+          }
+          onWave={() => socket.sendEmote('wave')}
+          onGiftTreat={(treat) => handleGiftTreat(contextMenuTarget, treat)}
+          onToggleFriend={() => handleToggleFriend(contextMenuTarget)}
+          onToggleFollow={() =>
+            setFollowTargetId((prev) =>
+              prev === contextMenuTarget.id ? null : contextMenuTarget.id
+            )
+          }
+          onToggleMute={() => mutedPlayers.toggle(contextMenuTarget.id)}
+          onToggleHide={() => hiddenPlayers.toggle(contextMenuTarget.id)}
+          onClose={() => setCanvasContextMenu(null)}
+        />
+      )}
+
+      {user && activeNpcDialogue && (
+        <NpcDialogueModal
+          npc={activeNpcDialogue}
+          errand={activeNpcErrand}
+          isErrandActive={Boolean(
+            activeNpcErrand && economy?.activeErrand?.errandId === activeNpcErrand.id
+          )}
+          isErrandCompleted={Boolean(
+            activeNpcErrand && economy?.completedErrandIds.includes(activeNpcErrand.id)
+          )}
+          errandProgress={economy?.activeErrand?.progress ?? 0}
+          sunbeams={economy?.sunbeams}
+          onAcceptErrand={handleAcceptErrand}
+          onOpenQuestJournal={() => setQuestJournalOpen(true)}
+          onGiftTreat={(treat) => handleGiftTreat(activeNpcDialogue, treat)}
+          onClose={() => setActiveNpcDialogueId(null)}
         />
       )}
 
@@ -416,6 +649,16 @@ export function App() {
           rooms={socket.rooms}
           onSelectRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setAtlasOpen(false)}
+        />
+      )}
+
+      {user && questJournalOpen && economy && (
+        <QuestJournalModal
+          economy={economy}
+          currentRoomId={socket.roomId}
+          onAbandonErrand={handleAbandonErrand}
+          onTravelToRoom={(id) => handleSwitchRoom(id)}
+          onClose={() => setQuestJournalOpen(false)}
         />
       )}
 

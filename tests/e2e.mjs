@@ -43,12 +43,62 @@ function assert(condition, message) {
   if (!condition) throw new Error(`Assertion failed: ${message}`);
 }
 
+const MILO_SCREEN_WAYPOINTS = [
+  [325, 185],
+  [225, 205],
+  [350, 245],
+];
+
+async function expectSunbeams(page, expected, timeoutMs = 6000) {
+  const pill = page.locator('button[title="Sunbeams"]');
+  await pill.waitFor({ timeout: timeoutMs });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = (await pill.innerText()).trim();
+    if (text === String(expected)) return;
+    await page.waitForTimeout(80);
+  }
+  const actual = (await pill.innerText()).trim();
+  assert(actual === String(expected), `Expected Sunbeam balance ${expected}, got "${actual}"`);
+}
+
+async function waitUntil(predicate, message, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error(`Timed out waiting for condition: ${message}`);
+}
+
+async function walkAndTalkToMilo(page) {
+  const clearTargetBtn = page.getByRole('button', { name: 'Clear target' });
+  const closeDialogueBtn = page.getByRole('button', { name: 'Close dialogue' });
+  for (let round = 0; round < 4; round += 1) {
+    for (const [x, y] of MILO_SCREEN_WAYPOINTS) {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(160);
+      if (await clearTargetBtn.isVisible()) {
+        // Walking to melee range via A* automatically opens the dedicated NPC dialogue on arrival
+        await closeDialogueBtn.waitFor({ timeout: 6000 });
+        return;
+      }
+    }
+    await page.waitForTimeout(350);
+  }
+  throw new Error('Could not target and walk to Milo from Sunbeam Plaza waypoints');
+}
+
 async function main() {
   const { browser, viaCdp } = await connectBrowser();
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
   });
+  const peerContext = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+  });
   const page = await context.newPage();
+  const peerPage = await peerContext.newPage();
 
   const consoleErrors = [];
   const pageErrors = [];
@@ -68,11 +118,15 @@ async function main() {
 
     // 2. Enter as Guest (pick Pixel avatar + nickname)
     await page.locator('button[title^="Pixel"]').click();
-    await page.getByPlaceholder('Nickname (optional)').fill('BraveE2E');
+    await page.getByPlaceholder('Nickname').fill('BraveE2E');
     await page.getByRole('button', { name: /^Enter$/i }).click();
 
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).waitFor({ timeout: 8000 });
-    console.log('[e2e] 2. Joined Sunbeam Plaza as BraveE2E');
+    await expectSunbeams(page, 35);
+    const pocketBtn = page.getByRole('button', { name: 'Pocket' });
+    await pocketBtn.waitFor({ timeout: 6000 });
+    assert(await pocketBtn.isVisible(), 'Pocket button should be visible');
+    console.log('[e2e] 2. Joined Sunbeam Plaza as BraveE2E (35 Sunbeams + Pocket visible)');
 
     // 3. Click 2D canvas to walk + switch to Nearby chat mode + chat + emote
     await page.mouse.click(540, 480);
@@ -82,7 +136,7 @@ async function main() {
     await scopeBtn.click();
     await page.getByRole('button', { name: /^Nearby$/i }).waitFor({ timeout: 3000 });
 
-    const chatInput = page.getByPlaceholder(/Say something to nearby avatars/i);
+    const chatInput = page.getByPlaceholder(/Message nearby/i);
     await chatInput.fill('Hello from Brave Playwright E2E!');
     await chatInput.press('Enter');
     await page.getByText('Hello from Brave Playwright E2E!').waitFor({ timeout: 5000 });
@@ -91,6 +145,108 @@ async function main() {
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-2-plaza-nearby.png');
     console.log('[e2e] 3. Canvas walk, Nearby proximity ring, chat bubble, and emote OK');
+
+    // 3b. P2.1 Pocket Inventory: instant hold Star Sparkler -> instant sip Warm Cocoa -> Shop buy Honey Scone
+    await pocketBtn.click();
+    const sparklerBtn = page.getByRole('button', { name: /^Star Sparkler$/i });
+    await sparklerBtn.waitFor({ timeout: 4000 });
+    await sparklerBtn.click();
+    const heldSparklerBtn = page.getByRole('button', { name: 'Star Sparkler (Held)' });
+    await heldSparklerBtn.waitFor({ timeout: 5000 });
+    assert(
+      (await heldSparklerBtn.getAttribute('aria-pressed')) === 'true',
+      'Star Sparkler should be held immediately with aria-pressed="true"'
+    );
+
+    const cocoaBtn = page.getByRole('button', { name: 'Warm Cocoa' });
+    await cocoaBtn.waitFor({ timeout: 4000 });
+    assert(
+      (await cocoaBtn.innerText()).includes('×2'),
+      'Starter Warm Cocoa slot should initially show ×2'
+    );
+    await cocoaBtn.click();
+    await waitUntil(
+      async () => (await cocoaBtn.isVisible()) && !(await cocoaBtn.innerText()).includes('×2'),
+      'Warm Cocoa qty should decrement immediately from 2 to 1'
+    );
+
+    await page.getByRole('button', { name: /^shop$/i }).click();
+    const honeySconeBuyBtn = page
+      .locator('div.rounded-xl', { hasText: 'Honey Scone' })
+      .getByRole('button', { name: /10/ });
+    await honeySconeBuyBtn.waitFor({ timeout: 4000 });
+    await honeySconeBuyBtn.click();
+    await expectSunbeams(page, 25);
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-p2-pocket.png');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^shop$/i }).waitFor({ state: 'hidden', timeout: 3000 });
+    console.log('[e2e] 3b. P2.1 Pocket hold/use & Shop purchase (35 -> 25 Sunbeams) OK');
+
+    // 3c. MMO Walk-to-Interact NPC (Milo) -> Target Frame + dedicated NpcDialogueModal + Quest Journal + Target Context Menu Gift
+    await walkAndTalkToMilo(page);
+    await page.getByText('Deliver Latte to Rooftop').waitFor({ timeout: 4000 });
+    await page.getByText(/skyline view is worth the stroll/i).waitFor({ timeout: 4000 });
+    const acceptQuestBtn = page.getByRole('button', { name: /^Accept Quest$/i });
+    assert(await acceptQuestBtn.isVisible(), 'Accept Quest button should be visible in Milo dialogue');
+    await saveShot(page, 'e2e-p2-npc-dialogue.png');
+    await acceptQuestBtn.click();
+
+    const questChip = page.getByRole('button', { name: /Visit Rooftop Lounge · 0\/1/ });
+    await questChip.waitFor({ timeout: 5000 });
+
+    // Click pinned quest chip -> opens clean Quest Journal (no AI filler)
+    await questChip.click();
+    await page.getByRole('heading', { name: /^Quests$/i }).waitFor({ timeout: 4000 });
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-p2-quest-journal.png');
+    await page.keyboard.press('Escape');
+    await page.getByRole('heading', { name: /^Quests$/i }).waitFor({ state: 'hidden', timeout: 3000 });
+
+    // Open Target Frame context menu on Milo -> verify NPC-scoped actions & Gift ☕ 10☀ (25 -> 15 Sunbeams)
+    const targetMenuBtn = page.getByRole('button', { name: /Target actions/i });
+    await targetMenuBtn.waitFor({ timeout: 4000 });
+    await targetMenuBtn.click();
+    const giftBtn = page.getByRole('menuitem', { name: /Gift ☕ 10☀/ });
+    await giftBtn.waitFor({ timeout: 4000 });
+    assert(
+      (await page.getByRole('menuitem', { name: /Mute/i }).count()) === 0 &&
+        (await page.getByRole('menuitem', { name: /Hide/i }).count()) === 0,
+      'NPC context menu must not expose player Mute/Hide actions'
+    );
+    await saveShot(page, 'e2e-p2-context-menu.png');
+    await giftBtn.click();
+    await page.getByText(/shared Cozy Cocoa with Milo!/i).waitFor({ timeout: 5000 });
+    await expectSunbeams(page, 15);
+    console.log('[e2e] 3c. MMO Walk-to-Interact Milo, Target Frame, Context Menu & Quest Journal OK');
+
+    // 3d. 2-Player MMO Targeting: join a second player (SunnyPeer) -> hover + right-click canvas -> verify Player Target Frame & Context Menu
+    await peerPage.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await peerPage.locator('button[title^="Sprout"]').click();
+    await peerPage.getByPlaceholder('Nickname').fill('SunnyPeer');
+    await peerPage.getByRole('button', { name: /^Enter$/i }).click();
+    await peerPage.getByRole('button', { name: /Sunbeam Plaza/i }).waitFor({ timeout: 8000 });
+    // Walk SunnyPeer to a clear open spot west of the fountain (world 470, 400 -> screen 510, 400)
+    await peerPage.mouse.click(510, 400);
+    const playerMenuWave = page.getByRole('menuitem', { name: /^Wave$/i });
+    await waitUntil(async () => {
+      await page.mouse.move(510, 394);
+      await page.mouse.click(510, 394, { button: 'right' });
+      await page.waitForTimeout(180);
+      return await playerMenuWave.isVisible();
+    }, 'Player right-click context menu should open on SunnyPeer', 7000);
+    assert(
+      (await page.getByRole('menuitem', { name: /^Follow$/i }).isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Mute$/i }).isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Hide$/i }).isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Talk$/i }).count()) === 0,
+      'Player right-click context menu must show Wave/Follow/Mute/Hide and NOT NPC Talk'
+    );
+    await saveShot(page, 'e2e-p2-player-target.png');
+    await playerMenuWave.click();
+    await page.getByRole('button', { name: 'Clear target' }).click();
+    await peerPage.close();
+    console.log('[e2e] 3d. 2-Player hover, right-click Player Target Frame & Context Menu OK');
 
     // 4. Open top-right Look popover -> test Wardrobe mix-and-match + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
@@ -105,15 +261,17 @@ async function main() {
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-3-profile-popover.png');
 
-    const muteBtn = page.getByRole('button', { name: /Mute chimes/i });
+    const muteBtn = page.getByRole('button', { name: /^Mute$/i });
     await muteBtn.click();
-    await page.getByRole('button', { name: /Unmute chimes/i }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
     console.log('[e2e] 4. Profile popover (Mint color + status) and Mute toggle OK');
 
-    // 5. Reload page to prove SQLite persistence + localStorage mute persistence
+    // 5. Reload page to prove SQLite persistence + localStorage mute persistence + P2.1 economy/errand persistence
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByRole('button', { name: /BraveE2E/i }).waitFor({ timeout: 8000 });
-    await page.getByRole('button', { name: /Unmute chimes/i }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
+    await expectSunbeams(page, 15);
+    await questChip.waitFor({ timeout: 6000 });
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     const persistedStatus = await page.locator('#pp-status-input').inputValue();
     assert(
@@ -121,15 +279,18 @@ async function main() {
       `Expected persisted status "Brave E2E verified!", got "${persistedStatus}"`
     );
     await page.keyboard.press('Escape');
-    console.log('[e2e] 5. Reload persistence (SQLite profile + Mute state) OK');
+    console.log('[e2e] 5. Reload persistence (SQLite profile, 15 Sunbeams, pinned errand & Mute state) OK');
 
-    // 6. Multi-room switching: Sunbeam Plaza -> Rooftop Lounge -> Cozy Library
+    // 6. Multi-room switching: Sunbeam Plaza -> Rooftop Lounge (auto-completes Milo's errand: +25 -> 40 Sunbeams) -> Cozy Library
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
-    await page.getByRole('button', { name: /Rooftop Lounge/i }).click();
-    await page.getByRole('button', { name: /Rooftop Lounge/i }).first().waitFor({ timeout: 6000 });
+    await page.getByRole('button', { name: /^Rooftop Lounge/i }).click();
+    await page.getByRole('button', { name: /^Rooftop Lounge/i }).first().waitFor({ timeout: 6000 });
     await page.getByText(/Welcome to the Rooftop Lounge/i).first().waitFor({ timeout: 6000 });
+    await questChip.waitFor({ state: 'hidden', timeout: 6000 });
+    await expectSunbeams(page, 40);
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-4-rooftop.png');
+    console.log('[e2e] 6a. Rooftop Lounge switch auto-completed Milo errand (15 -> 40 Sunbeams) OK');
 
     await page.getByRole('button', { name: /Rooftop Lounge/i }).first().click();
     await page.getByRole('button', { name: /Cozy Library/i }).click();
@@ -169,10 +330,29 @@ async function main() {
     await page.keyboard.press('Escape');
     console.log('[e2e] 6. Multi-room switches, Atlas, Districts, Invite & Friends tab OK');
 
+    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (40 -> 15 Sunbeams)
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 6000 });
+    await page.getByText(/Welcome to Sunbeam Plaza/i).first().waitFor({ timeout: 6000 });
+    await page.waitForTimeout(350);
+
+    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (40 -> 15 Sunbeams)
+    await page.mouse.move(640, 472);
+    await page.waitForTimeout(150);
+    await page.mouse.click(640, 472);
+    await page.getByText(/BraveE2E's Wish/i).waitFor({ timeout: 6000 });
+    await expectSunbeams(page, 15);
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-p2-fountain-wish.png');
+    console.log('[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (40 -> 15 Sunbeams) OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
   } finally {
+    await peerContext.close();
     await context.close();
     if (!viaCdp) {
       await browser.close();

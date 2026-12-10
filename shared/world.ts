@@ -69,7 +69,7 @@ export interface PortalDefinition {
   edge: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark' | 'guestbook';
+export type PropKind = 'seat' | 'jukebox' | 'arcade' | 'landmark' | 'guestbook' | 'wish_fountain';
 
 export interface InteractiveProp {
   id: string;
@@ -227,13 +227,21 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     ],
     props: [
       {
+        id: 'fountain-wish',
+        kind: 'wish_fountain',
+        label: 'Sunbeam Fountain',
+        x: 600,
+        y: 472,
+        radius: 68,
+      },
+      {
         id: 'fountain-plaque',
         kind: 'landmark',
         label: 'Fountain Plaque',
-        x: 600,
-        y: 468,
-        radius: 64,
-        loreLine: 'Sunbeam Fountain — built where the town’s very first campfire once burned.',
+        x: 666,
+        y: 400,
+        radius: 58,
+        loreLine: 'Built over the town’s first campfire.',
       },
       {
         id: 'plaza-guestbook',
@@ -370,7 +378,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 985,
         y: 590,
         radius: 68,
-        loreLine: 'Pointed at the Starlit Belt — clear nights reveal the distant Eclipse Spire.',
+        loreLine: 'Aimed at the distant Eclipse Spire.',
       },
     ],
   },
@@ -454,7 +462,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 230,
         y: 156,
         radius: 68,
-        loreLine: 'Every rare fish, flower, and boss trophy found by townsfolk will be archived here.',
+        loreLine: 'Archive of rare town finds.',
       },
       {
         id: 'library-guestbook',
@@ -520,7 +528,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 425,
         y: 555,
         radius: 72,
-        loreLine: 'Old sailors ring the Tide Bell at dusk to call lucky silverfish toward the pier.',
+        loreLine: 'Rung at dusk for lucky silverfish.',
       },
     ],
   },
@@ -567,7 +575,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 940,
         y: 165,
         radius: 72,
-        loreLine: 'Pop-Up Market Mats open soon! Craft lattes, decor & charms to vend right here.',
+        loreLine: 'Artisan market stalls · Opening soon.',
       },
       {
         id: 'market-bench',
@@ -635,7 +643,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 910,
         y: 280,
         radius: 72,
-        loreLine: 'Beyond the southern wildflowers lies Lantern Grove—where brave adventurers test their mettle.',
+        loreLine: 'Lantern Grove lies past the southern ridge.',
       },
     ],
   },

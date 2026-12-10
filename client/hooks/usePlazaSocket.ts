@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import { TREAT_DEFS, type PlayerEconomyState } from '@shared/economy';
 import type {
   ArcadeScoreEntry,
   AuthUser,
@@ -11,8 +12,10 @@ import type {
   JukeboxTrackId,
   PlayerMoveDelta,
   PlayerState,
+  RoomCelebrationState,
   RoomSummary,
   ServerMessage,
+  TreatGiftEvent,
 } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
@@ -34,11 +37,15 @@ export interface PlazaSocketState {
   rooms: RoomSummary[];
   jukeboxTrack: JukeboxTrackId;
   arcadeHighScores: ArcadeScoreEntry[];
+  celebration: RoomCelebrationState | null;
+  treatEvents: TreatGiftEvent[];
+  economyPush: PlayerEconomyState | null;
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
   chatMessages: ChatMessage[];
   toast: string | null;
+  showToast: (message: string) => void;
   sendMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   sendChat: (text: string, scope?: ChatScope) => void;
   sendEmote: (emote: EmoteId) => void;
@@ -63,6 +70,9 @@ export function usePlazaSocket(
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
   const [arcadeHighScores, setArcadeHighScores] = useState<ArcadeScoreEntry[]>([]);
+  const [celebration, setCelebration] = useState<RoomCelebrationState | null>(null);
+  const [treatEvents, setTreatEvents] = useState<TreatGiftEvent[]>([]);
+  const [economyPush, setEconomyPush] = useState<PlayerEconomyState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -88,6 +98,9 @@ export function usePlazaSocket(
       setSelfId(null);
       setPlayers([]);
       setChatMessages([]);
+      setCelebration(null);
+      setTreatEvents([]);
+      setEconomyPush(null);
       return;
     }
 
@@ -147,6 +160,10 @@ export function usePlazaSocket(
             setJukeboxTrack(msg.jukeboxTrack ?? 'off');
             soundEngine.setJukeboxTrack(msg.jukeboxTrack ?? 'off');
             setArcadeHighScores(msg.arcadeHighScores ?? []);
+            setCelebration(
+              msg.celebration && msg.celebration.endsAt > Date.now() ? msg.celebration : null
+            );
+            setTreatEvents([]);
             setSelfId(msg.selfId);
             setPlayers(msg.players);
             setChatMessages(msg.chatHistory);
@@ -215,6 +232,31 @@ export function usePlazaSocket(
               lastEmote: { emote: msg.emote, timestamp: msg.timestamp },
             });
             break;
+          case 'player_held_item':
+            patchPlayer(msg.id, { heldItemId: msg.heldItemId });
+            break;
+          case 'economy_update':
+            setEconomyPush(msg.economy);
+            if (msg.toast) {
+              soundEngine.playRewardChime();
+              showToast(msg.toast);
+            }
+            break;
+          case 'room_celebration':
+            setCelebration(msg.celebration);
+            soundEngine.playCelebrationChime();
+            showToast(`✨ ${msg.celebration.wishedBy} made a Fountain Wish!`);
+            break;
+          case 'treat_gifted': {
+            const now = Date.now();
+            const cutoff = now - 4000;
+            const localEvent: TreatGiftEvent = { ...msg.event, timestamp: now };
+            setTreatEvents((prev) => [...prev.filter((e) => e.timestamp > cutoff), localEvent]);
+            soundEngine.playCelebrationChime();
+            const def = TREAT_DEFS[msg.event.treat];
+            showToast(`${def.emoji} ${msg.event.fromName} ${def.verb} ${msg.event.toName}!`);
+            break;
+          }
           case 'error':
             showToast(msg.message);
             break;
@@ -273,11 +315,15 @@ export function usePlazaSocket(
     rooms,
     jukeboxTrack,
     arcadeHighScores,
+    celebration,
+    treatEvents,
+    economyPush,
     selfId,
     players,
     liveCoordsRef,
     chatMessages,
     toast,
+    showToast,
     ...actions,
   };
 }

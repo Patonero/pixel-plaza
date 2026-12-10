@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AVATAR_IDS } from '../shared/avatars.js';
+import { getPocketItemDef } from '../shared/economy.js';
 import {
   isPersistentAccountId,
   isPersistentProvider,
@@ -132,6 +133,15 @@ export function createSocialRouter(
       sticker: parsed.data.sticker,
       createdAt: Date.now(),
     });
+
+    const errandRes = profiles.advanceErrand(user.id, { kind: 'guestbook' });
+    if (errandRes.updated && errandRes.economy) {
+      const toast = errandRes.completed
+        ? `Errand complete: ${errandRes.completed.errandTitle} (+${errandRes.completed.granted} ☀ ${getPocketItemDef(errandRes.completed.rewardItemId).emoji})`
+        : undefined;
+      roomManager.pushEconomyUpdate(user.id, errandRes.economy, toast);
+    }
+
     return c.json({ entries });
   });
 

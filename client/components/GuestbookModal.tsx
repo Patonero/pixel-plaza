@@ -70,10 +70,7 @@ export function GuestbookModal({ roomId, roomName, onClose }: GuestbookModalProp
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
               <BookHeart className="h-4 w-4" />
             </span>
-            <div>
-              <h2 className="text-base font-extrabold text-white">{roomName} Guestbook</h2>
-              <p className="text-xs text-slate-400">Leave a short note for passing travelers</p>
-            </div>
+            <h2 className="text-base font-extrabold text-white">{roomName} Guestbook</h2>
           </div>
           <button
             type="button"
@@ -106,7 +103,7 @@ export function GuestbookModal({ roomId, roomName, onClose }: GuestbookModalProp
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={80}
-              placeholder="Write a 1-line note…"
+              placeholder="Leave a note…"
               className="flex-1 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-300 focus:outline-none"
             />
             <button
@@ -122,10 +119,10 @@ export function GuestbookModal({ roomId, roomName, onClose }: GuestbookModalProp
 
         <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
           {loading ? (
-            <p className="py-4 text-center text-xs text-slate-400">Opening pages…</p>
+            <p className="py-4 text-center text-xs text-slate-400">Loading…</p>
           ) : entries.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">
-              No notes yet — be the first to sign!
+              No notes yet
             </p>
           ) : (
             entries.map((entry) => (

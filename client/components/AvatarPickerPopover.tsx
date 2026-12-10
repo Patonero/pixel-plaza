@@ -164,7 +164,6 @@ export function AvatarPickerPopover({
                 )}
                 <AvatarPortrait avatarId={preset.id} size={44} />
                 <span className="mt-1 text-xs font-semibold text-white">{preset.name}</span>
-                <span className="text-[10px] text-slate-400">{preset.vibe}</span>
               </button>
             );
           })}
@@ -172,18 +171,12 @@ export function AvatarPickerPopover({
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-950/70">
-                <AvatarPortrait
-                  avatarId={user.avatarId}
-                  avatarCustom={user.avatarCustom}
-                  size={48}
-                />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-white">Mix &amp; Match</p>
-                <p className="text-[11px] text-slate-400">Applies live instantly</p>
-              </div>
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-950/70">
+              <AvatarPortrait
+                avatarId={user.avatarId}
+                avatarCustom={user.avatarCustom}
+                size={48}
+              />
             </div>
             {user.avatarCustom && (
               <button
@@ -264,7 +257,7 @@ export function AvatarPickerPopover({
           onChange={(e) => setStatusDraft(e.target.value)}
           onBlur={commitStatus}
           maxLength={40}
-          placeholder="Chilling by the campfire…"
+          placeholder="Set a status…"
           className="w-full rounded-xl border border-white/12 bg-slate-950/75 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
         />
       </form>

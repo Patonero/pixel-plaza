@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { AVATAR_PRESETS, type AvatarId } from '@shared/avatars';
-import { Sparkles, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 
 interface LandingOverlayProps {
@@ -25,13 +25,10 @@ export function LandingOverlay({
   const [guestName, setGuestName] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>('sprout');
   const [submitting, setSubmitting] = useState(false);
-  const [showDiscordHint, setShowDiscordHint] = useState(false);
 
   const handleDiscordClick = () => {
     if (discordConfigured) {
       window.location.href = '/api/auth/discord';
-    } else {
-      setShowDiscordHint((prev) => !prev);
     }
   };
 
@@ -49,17 +46,13 @@ export function LandingOverlay({
   return (
     <div className="fixed inset-0 z-20 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[3px]">
       <div className="w-full max-w-md rounded-3xl border border-white/15 bg-slate-900/90 p-6 shadow-2xl shadow-black/50 backdrop-blur-xl">
-        {/* Header: Krug's First Law — instant clarity */}
+        {/* Header */}
         <div className="mb-5 text-center">
-          <div className="mx-auto mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            Sunbeam Plaza · Live 2D Hangout
-          </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-white">
             PixelPlaza
           </h1>
           <p className="mt-1 text-sm text-slate-300">
-            Walk around. Say hi. Hang out in 2D.
+            2D social hangout
           </p>
         </div>
 
@@ -72,70 +65,43 @@ export function LandingOverlay({
         {/* Primary CTA: Discord Login */}
         <button
           type="button"
+          disabled={!discordConfigured}
           onClick={handleDiscordClick}
-          className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl bg-[#5865F2] px-4 py-3 text-sm font-bold text-white shadow-lg shadow-[#5865F2]/25 transition hover:bg-[#4752C4] active:scale-[0.99]"
+          className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl bg-[#5865F2] px-4 py-3 text-sm font-bold text-white shadow-lg shadow-[#5865F2]/25 transition hover:bg-[#4752C4] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <DiscordIcon />
           <span>Continue with Discord</span>
-          {!discordConfigured && (
-            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-100">
-              Setup .env
-            </span>
-          )}
         </button>
-
-        {showDiscordHint && !discordConfigured && (
-          <div className="mt-2.5 rounded-xl border border-indigo-400/25 bg-indigo-950/60 p-3 text-xs text-indigo-100">
-            <p className="font-semibold text-white">Enable Discord Login in 2 steps:</p>
-            <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-indigo-200/90">
-              <li>
-                Copy <code className="rounded bg-white/10 px-1">.env.example</code> →{' '}
-                <code className="rounded bg-white/10 px-1">.env</code>
-              </li>
-              <li>
-                Add <code className="rounded bg-white/10 px-1">DISCORD_CLIENT_ID</code> &{' '}
-                <code className="rounded bg-white/10 px-1">DISCORD_CLIENT_SECRET</code>
-              </li>
-            </ol>
-          </div>
-        )}
 
         {/* Divider */}
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-white/10" />
-          <span className="text-xs font-medium text-slate-400">or jump right in</span>
+          <span className="text-xs font-medium text-slate-400">or</span>
           <div className="h-px flex-1 bg-white/10" />
         </div>
 
         {/* Instant Guest Mode with 1-click seeded avatar picker */}
         <form onSubmit={handleGuestSubmit} className="space-y-3.5">
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-300">Pick a look</span>
-              <span className="text-xs text-slate-400">
-                {AVATAR_PRESETS.find((a) => a.id === selectedAvatar)?.name}
-              </span>
-            </div>
-            <div className="grid grid-cols-6 gap-1.5">
-              {AVATAR_PRESETS.map((preset) => {
-                const active = preset.id === selectedAvatar;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setSelectedAvatar(preset.id)}
-                    title={`${preset.name} — ${preset.vibe}`}
-                    className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border p-1 transition ${
-                      active
-                        ? 'border-amber-300 bg-amber-300/15 ring-2 ring-amber-300/30'
-                        : 'border-white/10 bg-white/5 hover:border-white/25 hover:bg-white/10'
-                    }`}
-                  >
-                    <AvatarPortrait avatarId={preset.id} size={42} />
-                  </button>
-                );
-              })}
-            </div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {AVATAR_PRESETS.map((preset) => {
+              const active = preset.id === selectedAvatar;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setSelectedAvatar(preset.id)}
+                  title={preset.name}
+                  aria-label={preset.name}
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border p-1 transition ${
+                    active
+                      ? 'border-amber-300 bg-amber-300/15 ring-2 ring-amber-300/30'
+                      : 'border-white/10 bg-white/5 hover:border-white/25 hover:bg-white/10'
+                  }`}
+                >
+                  <AvatarPortrait avatarId={preset.id} size={42} />
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex gap-2">
@@ -144,7 +110,7 @@ export function LandingOverlay({
               value={guestName}
               onChange={(e) => setGuestName(e.target.value)}
               maxLength={20}
-              placeholder="Nickname (optional)"
+              placeholder="Nickname"
               className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
             />
             <button

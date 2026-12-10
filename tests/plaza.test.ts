@@ -26,6 +26,15 @@ import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
+import {
+  DAILY_SUNBEAM_SOFT_CAP,
+  FOUNTAIN_CELEBRATION_MS,
+  FOUNTAIN_WISH_COST,
+  STARTING_SUNBEAMS,
+  TREAT_GIFT_COST,
+  calculateSoftDailyReward,
+  type PlayerEconomyState,
+} from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from '../server/config.js';
 
@@ -594,5 +603,556 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('economy soft daily reward math', () => {
+  it('grants 100% up to 120 Sunbeams/day, smoothly tapers to 25% (min 1) above cap, and handles zero', () => {
+    // Zero and negative base rewards grant nothing without tapering
+    expect(calculateSoftDailyReward(0, 0)).toEqual({ granted: 0, tapered: false });
+    expect(calculateSoftDailyReward(-10, 0)).toEqual({ granted: 0, tapered: false });
+    expect(calculateSoftDailyReward(0, 200)).toEqual({ granted: 0, tapered: false });
+
+    // Full 100% reward up to DAILY_SUNBEAM_SOFT_CAP (120)
+    expect(calculateSoftDailyReward(25, 0)).toEqual({ granted: 25, tapered: false });
+    expect(calculateSoftDailyReward(20, 100)).toEqual({ granted: 20, tapered: false });
+
+    // Reward crossing the 120 cap splits into full portion + 25% tapered overflow
+    expect(calculateSoftDailyReward(20, 110)).toEqual({ granted: 13, tapered: true });
+
+    // Reward fully above the cap tapers to 25%
+    expect(calculateSoftDailyReward(20, DAILY_SUNBEAM_SOFT_CAP)).toEqual({
+      granted: 5,
+      tapered: true,
+    });
+
+    // Small rewards above the cap always grant at least 1 Sunbeam
+    expect(calculateSoftDailyReward(1, 140)).toEqual({ granted: 1, tapered: true });
+    expect(calculateSoftDailyReward(2, 200)).toEqual({ granted: 1, tapered: true });
+  });
+});
+
+describe('ProfileStore economy persistence & UTC daily rollover', () => {
+  it('seeds starter Sunbeams and Pocket items, handles consumable use, equip toggle, and shop purchases', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      const userId = 'discord-econ-1';
+      const seeded = store.getEconomy(userId, new Date('2026-12-10T12:00:00Z'));
+
+      expect(seeded.sunbeams).toBe(STARTING_SUNBEAMS);
+      expect(seeded.dailyEarned).toBe(0);
+      expect(seeded.dailyCap).toBe(DAILY_SUNBEAM_SOFT_CAP);
+      expect(seeded.equippedItemId).toBeNull();
+      expect(seeded.pocket).toEqual([
+        { itemId: 'warm-cocoa', qty: 2 },
+        { itemId: 'star-sparkler', qty: 1 },
+      ]);
+
+      // Consumable use decrements qty and removes slot once depleted
+      const sip1 = store.useOrEquipPocketItem(userId, 'warm-cocoa');
+      expect(sip1.ok).toBe(true);
+      if (sip1.ok) {
+        expect(sip1.action).toBe('used');
+        expect(sip1.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(1);
+      }
+
+      const sip2 = store.useOrEquipPocketItem(userId, 'warm-cocoa');
+      expect(sip2.ok).toBe(true);
+      if (sip2.ok) {
+        expect(sip2.action).toBe('used');
+        expect(sip2.economy.pocket.find((s) => s.itemId === 'warm-cocoa')).toBeUndefined();
+      }
+
+      const sipEmpty = store.useOrEquipPocketItem(userId, 'warm-cocoa');
+      expect(sipEmpty.ok).toBe(false);
+
+      // Toy/keepsake toggles equippedItemId without consuming the item
+      const equip1 = store.useOrEquipPocketItem(userId, 'star-sparkler');
+      expect(equip1.ok).toBe(true);
+      if (equip1.ok) {
+        expect(equip1.action).toBe('equipped');
+        expect(equip1.economy.equippedItemId).toBe('star-sparkler');
+        expect(equip1.economy.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(1);
+      }
+
+      const unequip = store.useOrEquipPocketItem(userId, 'star-sparkler');
+      expect(unequip.ok).toBe(true);
+      if (unequip.ok) {
+        expect(unequip.action).toBe('unequipped');
+        expect(unequip.economy.equippedItemId).toBeNull();
+      }
+
+      // Shop purchases deduct Sunbeams and reject when unaffordable
+      const buyLantern = store.buyShopItem(userId, 'paper-lantern'); // 25 ☀
+      expect(buyLantern.ok).toBe(true);
+      if (buyLantern.ok) {
+        expect(buyLantern.economy.sunbeams).toBe(10);
+        expect(buyLantern.economy.pocket.find((s) => s.itemId === 'paper-lantern')?.qty).toBe(1);
+      }
+
+      const buyScone = store.buyShopItem(userId, 'honey-scone'); // 10 ☀
+      expect(buyScone.ok).toBe(true);
+      if (buyScone.ok) {
+        expect(buyScone.economy.sunbeams).toBe(0);
+        expect(buyScone.economy.pocket.find((s) => s.itemId === 'honey-scone')?.qty).toBe(1);
+      }
+
+      const cantAfford = store.buyShopItem(userId, 'warm-cocoa'); // 12 ☀
+      expect(cantAfford).toEqual({ ok: false, error: 'Not enough Sunbeams!' });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('persists economy across DB reopen and resets daily counters on UTC rollover', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-econ-db-'));
+    const dbFile = path.join(tmpDir, 'economy.sqlite');
+    const userId = 'discord-econ-rollover';
+    const day1 = new Date('2026-12-10T18:00:00Z');
+    const day1Later = new Date('2026-12-10T23:55:00Z');
+    const day2 = new Date('2026-12-11T00:05:00Z');
+
+    try {
+      const storeA = new ProfileStore(dbFile);
+      storeA.getEconomy(userId, day1);
+      expect(storeA.useOrEquipPocketItem(userId, 'star-sparkler', day1).ok).toBe(true);
+      expect(storeA.buyShopItem(userId, 'honey-scone', day1).ok).toBe(true); // 35 -> 25 ☀
+      expect(storeA.acceptErrand(userId, 'errand-milo-rooftop', day1).ok).toBe(true);
+      const completed = storeA.advanceErrand(
+        userId,
+        { kind: 'visit_room', roomId: 'rooftop-lounge' },
+        day1
+      );
+      expect(completed.completed?.granted).toBe(25); // 25 -> 50 ☀, dailyEarned = 25
+      storeA.close();
+
+      // Reopen on same UTC date: everything persists intact
+      const storeB = new ProfileStore(dbFile);
+      const sameDay = storeB.getEconomy(userId, day1Later);
+      expect(sameDay.sunbeams).toBe(50);
+      expect(sameDay.dailyEarned).toBe(25);
+      expect(sameDay.dailyDate).toBe('2026-12-10');
+      expect(sameDay.equippedItemId).toBe('star-sparkler');
+      expect(sameDay.completedErrandIds).toEqual(['errand-milo-rooftop']);
+      expect(sameDay.pocket).toEqual([
+        { itemId: 'warm-cocoa', qty: 3 },
+        { itemId: 'star-sparkler', qty: 1 },
+        { itemId: 'honey-scone', qty: 1 },
+      ]);
+
+      // Next UTC date: dailyEarned & completedErrandIds reset while sunbeams, pocket, equippedItemId persist
+      const nextDay = storeB.getEconomy(userId, day2);
+      expect(nextDay.dailyDate).toBe('2026-12-11');
+      expect(nextDay.dailyEarned).toBe(0);
+      expect(nextDay.completedErrandIds).toEqual([]);
+      expect(nextDay.sunbeams).toBe(50);
+      expect(nextDay.equippedItemId).toBe('star-sparkler');
+      expect(nextDay.pocket).toEqual([
+        { itemId: 'warm-cocoa', qty: 3 },
+        { itemId: 'star-sparkler', qty: 1 },
+        { itemId: 'honey-scone', qty: 1 },
+      ]);
+      storeB.close();
+
+      // Reopen again after rollover to verify rolled-over state was persisted
+      const storeC = new ProfileStore(dbFile);
+      const persistedNextDay = storeC.getEconomy(userId, new Date('2026-12-11T01:00:00Z'));
+      expect(persistedNextDay.dailyDate).toBe('2026-12-11');
+      expect(persistedNextDay.dailyEarned).toBe(0);
+      expect(persistedNextDay.completedErrandIds).toEqual([]);
+      expect(persistedNextDay.sunbeams).toBe(50);
+      expect(persistedNextDay.equippedItemId).toBe('star-sparkler');
+      storeC.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('HTTP /api/economy & realtime WS broadcasts', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  const cookieFor = (user: AuthUser) =>
+    `${SESSION_COOKIE_NAME}=${signSession(user, TEST_SECRET)}`;
+
+  function bootServer(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-econ-srv-'));
+    const dbFile = path.join(tmpDir, 'economy.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('requires auth for GET /api/economy and returns starter state when signed in', async () => {
+    const srv = bootServer();
+
+    const unauthRes = await srv.app.request('/api/economy');
+    expect(unauthRes.status).toBe(401);
+
+    const authRes = await srv.app.request('/api/economy', {
+      headers: { Cookie: cookieFor(TEST_USER) },
+    });
+    expect(authRes.status).toBe(200);
+    const body = (await authRes.json()) as { economy: PlayerEconomyState };
+    expect(body.economy).toMatchObject({
+      sunbeams: STARTING_SUNBEAMS,
+      dailyEarned: 0,
+      dailyCap: DAILY_SUNBEAM_SOFT_CAP,
+      equippedItemId: null,
+      activeErrand: null,
+      completedErrandIds: [],
+      pocket: [
+        { itemId: 'warm-cocoa', qty: 2 },
+        { itemId: 'star-sparkler', qty: 1 },
+      ],
+    });
+  });
+
+  it('broadcasts player_held_item on equip, emote on consumable sip, and deducts Sunbeams on shop buy', async () => {
+    const srv = bootServer();
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    srv.roomManager.addPlayer(
+      { ...TEST_USER, id: 'discord-bystander-1', username: 'MochiPal', avatarId: 'mochi' },
+      (m) => inboxB.push(m)
+    );
+
+    const cookie = cookieFor(TEST_USER);
+
+    // Equip toy -> broadcasts player_held_item
+    const equipRes = await srv.app.request('/api/economy/pocket/use', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ itemId: 'star-sparkler' }),
+    });
+    expect(equipRes.status).toBe(200);
+    const equipJson = (await equipRes.json()) as {
+      ok: boolean;
+      action: string;
+      economy: PlayerEconomyState;
+    };
+    expect(equipJson.action).toBe('equipped');
+    expect(equipJson.economy.equippedItemId).toBe('star-sparkler');
+    expect(
+      inboxB.some(
+        (m) =>
+          m.type === 'player_held_item' &&
+          m.id === connA &&
+          m.heldItemId === 'star-sparkler'
+      )
+    ).toBe(true);
+
+    // Sip consumable -> decrements qty & broadcasts matching emote
+    const sipRes = await srv.app.request('/api/economy/pocket/use', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ itemId: 'warm-cocoa' }),
+    });
+    expect(sipRes.status).toBe(200);
+    const sipJson = (await sipRes.json()) as {
+      ok: boolean;
+      action: string;
+      economy: PlayerEconomyState;
+    };
+    expect(sipJson.action).toBe('used');
+    expect(sipJson.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(1);
+    expect(
+      inboxB.some((m) => m.type === 'emote' && m.id === connA && m.emote === 'heart')
+    ).toBe(true);
+
+    // Shop purchase -> deducts Sunbeams & adds item
+    const buyRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ itemId: 'paper-lantern' }),
+    });
+    expect(buyRes.status).toBe(200);
+    const buyJson = (await buyRes.json()) as { ok: boolean; economy: PlayerEconomyState };
+    expect(buyJson.economy.sunbeams).toBe(STARTING_SUNBEAMS - 25);
+    expect(buyJson.economy.pocket.find((s) => s.itemId === 'paper-lantern')?.qty).toBe(1);
+
+    // Unaffordable follow-up purchase returns 400
+    const unaffordableRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ itemId: 'paper-lantern' }),
+    });
+    expect(unaffordableRes.status).toBe(400);
+  });
+
+  it('auto-completes cozy errands on room switch, emotes, jukebox, and guestbook and rejects duplicate same-day accept', async () => {
+    const srv = bootServer();
+    const inboxA: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    const cookie = cookieFor(TEST_USER);
+
+    const acceptErrand = (errandId: string) =>
+      srv.app.request('/api/economy/errands/accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ errandId }),
+      });
+
+    // 1. visit_room via switch_room
+    const accVisit = await acceptErrand('errand-milo-rooftop');
+    expect(accVisit.status).toBe(200);
+    inboxA.length = 0;
+
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'rooftop-lounge' })
+    );
+    const visitUpdate = inboxA.find((m) => m.type === 'economy_update');
+    expect(visitUpdate).toBeDefined();
+    if (visitUpdate?.type === 'economy_update') {
+      expect(visitUpdate.economy.sunbeams).toBe(STARTING_SUNBEAMS + 25); // 60
+      expect(visitUpdate.economy.activeErrand).toBeNull();
+      expect(visitUpdate.economy.completedErrandIds).toContain('errand-milo-rooftop');
+      expect(visitUpdate.economy.pocket.find((s) => s.itemId === 'warm-cocoa')?.qty).toBe(3);
+      expect(visitUpdate.toast).toContain('+25 ☀');
+    }
+
+    // Duplicate same-day accept is rejected
+    const dupRes = await acceptErrand('errand-milo-rooftop');
+    expect(dupRes.status).toBe(400);
+
+    // 2. emote_count (2 emotes) via WS emote
+    const accEmote = await acceptErrand('errand-nova-emote');
+    expect(accEmote.status).toBe(200);
+    inboxA.length = 0;
+
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'emote', emote: 'wave' }));
+    const emoteProgress = inboxA.find((m) => m.type === 'economy_update');
+    expect(emoteProgress?.type === 'economy_update' && emoteProgress.economy.activeErrand?.progress).toBe(1);
+
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'emote', emote: 'heart' }));
+    const emoteComplete = inboxA.find((m) => m.type === 'economy_update');
+    expect(emoteComplete).toBeDefined();
+    if (emoteComplete?.type === 'economy_update') {
+      expect(emoteComplete.economy.sunbeams).toBe(80); // 60 + 20
+      expect(emoteComplete.economy.activeErrand).toBeNull();
+      expect(emoteComplete.economy.completedErrandIds).toContain('errand-nova-emote');
+      expect(emoteComplete.economy.pocket.find((s) => s.itemId === 'star-sparkler')?.qty).toBe(2);
+    }
+
+    // 3. use_jukebox via WS jukebox
+    const accJukebox = await acceptErrand('errand-lyra-jukebox');
+    expect(accJukebox.status).toBe(200);
+    inboxA.length = 0;
+
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'jukebox', track: 'cafe-breeze' })
+    );
+    const jukeboxComplete = inboxA.find((m) => m.type === 'economy_update');
+    expect(jukeboxComplete).toBeDefined();
+    if (jukeboxComplete?.type === 'economy_update') {
+      expect(jukeboxComplete.economy.sunbeams).toBe(105); // 80 + 25
+      expect(jukeboxComplete.economy.completedErrandIds).toContain('errand-lyra-jukebox');
+      expect(jukeboxComplete.economy.pocket.find((s) => s.itemId === 'confetti-popper')?.qty).toBe(1);
+    }
+
+    // 4. sign_guestbook via POST /api/social/guestbook/:roomId
+    const accGuestbook = await acceptErrand('errand-bram-guestbook');
+    expect(accGuestbook.status).toBe(200);
+    inboxA.length = 0;
+
+    const gbRes = await srv.app.request('/api/social/guestbook/cozy-library', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ note: 'Peaceful reading nook!', sticker: '⭐' }),
+    });
+    expect(gbRes.status).toBe(200);
+
+    const gbComplete = inboxA.find((m) => m.type === 'economy_update');
+    expect(gbComplete).toBeDefined();
+    if (gbComplete?.type === 'economy_update') {
+      expect(gbComplete.economy.sunbeams).toBe(135); // 105 + 30
+      expect(gbComplete.economy.completedErrandIds).toContain('errand-bram-guestbook');
+      expect(gbComplete.economy.pocket.find((s) => s.itemId === 'pocket-novel')?.qty).toBe(1);
+    }
+  });
+
+  it('deducts 25 Sunbeams on fountain wish, broadcasts 60s room_celebration, and returns 400 when < 25', async () => {
+    const srv = bootServer();
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    srv.roomManager.addPlayer(
+      { ...TEST_USER, id: 'discord-wisher-pal', username: 'StarPal', avatarId: 'sprout' },
+      (m) => inboxB.push(m)
+    );
+    const cookie = cookieFor(TEST_USER);
+
+    const before = Date.now();
+    const wishRes = await srv.app.request('/api/economy/wish', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    const after = Date.now();
+
+    expect(wishRes.status).toBe(200);
+    const wishJson = (await wishRes.json()) as {
+      ok: boolean;
+      economy: PlayerEconomyState;
+      celebration: { wishedBy: string; endsAt: number };
+    };
+    expect(wishJson.economy.sunbeams).toBe(STARTING_SUNBEAMS - FOUNTAIN_WISH_COST); // 10
+    expect(wishJson.celebration.wishedBy).toBe('Vonn');
+    expect(wishJson.celebration.endsAt).toBeGreaterThanOrEqual(before + FOUNTAIN_CELEBRATION_MS);
+    expect(wishJson.celebration.endsAt).toBeLessThanOrEqual(after + FOUNTAIN_CELEBRATION_MS);
+
+    const broadcast = inboxB.find((m) => m.type === 'room_celebration');
+    expect(broadcast).toBeDefined();
+    if (broadcast?.type === 'room_celebration') {
+      expect(broadcast.celebration.wishedBy).toBe('Vonn');
+      expect(broadcast.celebration.endsAt).toBe(wishJson.celebration.endsAt);
+    }
+
+    // Second wish with 10 < 25 Sunbeams fails with 400
+    const brokeWishRes = await srv.app.request('/api/economy/wish', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(brokeWishRes.status).toBe(400);
+  });
+
+  it('deducts 10 Sunbeams on treat gift, broadcasts treat_gifted, and rejects gifting to self', async () => {
+    const srv = bootServer();
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    srv.roomManager.addPlayer(
+      { ...TEST_USER, id: 'discord-gift-pal', username: 'MochiPal', avatarId: 'mochi' },
+      (m) => inboxB.push(m)
+    );
+    const cookie = cookieFor(TEST_USER);
+
+    // Gifting to self (exact or suffixed connection ID) returns 400
+    const selfGiftRes = await srv.app.request('/api/economy/gift', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        targetId: TEST_USER.id,
+        targetName: TEST_USER.username,
+        treat: 'cocoa',
+      }),
+    });
+    expect(selfGiftRes.status).toBe(400);
+
+    const selfSuffixRes = await srv.app.request('/api/economy/gift', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        targetId: `${TEST_USER.id}#ab12`,
+        targetName: TEST_USER.username,
+        treat: 'cocoa',
+      }),
+    });
+    expect(selfSuffixRes.status).toBe(400);
+
+    // Gifting to a player not in the room fails with 400 before charging Sunbeams
+    const missingTargetRes = await srv.app.request('/api/economy/gift', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        targetId: 'discord-ghost-999',
+        targetName: 'SpoofedName',
+        treat: 'cocoa',
+      }),
+    });
+    expect(missingTargetRes.status).toBe(400);
+
+    // Gifting to another player uses authoritative room username, deducts 10 ☀, and broadcasts treat_gifted
+    const giftRes = await srv.app.request('/api/economy/gift', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        targetId: 'discord-gift-pal',
+        targetName: 'ClientSpoofAttempt',
+        treat: 'blossom',
+      }),
+    });
+    expect(giftRes.status).toBe(200);
+    const giftJson = (await giftRes.json()) as {
+      ok: boolean;
+      economy: PlayerEconomyState;
+    };
+    expect(giftJson.economy.sunbeams).toBe(STARTING_SUNBEAMS - TREAT_GIFT_COST); // 25
+
+    const treatMsg = inboxB.find((m) => m.type === 'treat_gifted');
+    expect(treatMsg).toBeDefined();
+    if (treatMsg?.type === 'treat_gifted') {
+      expect(treatMsg.event).toMatchObject({
+        fromName: 'Vonn',
+        toId: 'discord-gift-pal',
+        toName: 'MochiPal',
+        treat: 'blossom',
+      });
+    }
+  });
+
+  it('awards a Sunbeam bonus via economy_update for arcade scores >= 5', async () => {
+    const srv = bootServer();
+    const inboxA: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
+
+    // Score below 5 grants no Sunbeam bonus
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'arcade_score', score: 4 })
+    );
+    expect(inboxA.some((m) => m.type === 'economy_update')).toBe(false);
+
+    // Score >= 5 grants +5 ☀ via economy_update
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'arcade_score', score: 12 })
+    );
+    const rewardMsg = inboxA.find((m) => m.type === 'economy_update');
+    expect(rewardMsg).toBeDefined();
+    if (rewardMsg?.type === 'economy_update') {
+      expect(rewardMsg.economy.sunbeams).toBe(STARTING_SUNBEAMS + 5);
+      expect(rewardMsg.economy.dailyEarned).toBe(5);
+      expect(rewardMsg.toast).toContain('+5 ☀');
+    }
+
+    // Immediate spam replay is rate-limited by cooldown
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'arcade_score', score: 99 })
+    );
+    expect(inboxA.some((m) => m.type === 'economy_update')).toBe(false);
   });
 });

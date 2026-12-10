@@ -6,7 +6,10 @@ import {
   type NameColorId,
 } from '@shared/avatars';
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
+import { getPocketItemDef, type HeldVisualId, type PocketItemId } from '@shared/economy';
 import { roundRectPath } from './canvasUtils';
+
+const NPC_GROUND_RING_DASH = [4, 3];
 
 export interface DrawAvatarOptions {
   x: number;
@@ -23,7 +26,11 @@ export interface DrawAvatarOptions {
   nameColor?: NameColorId;
   provider?: 'discord' | 'guest' | 'npc';
   isSelf?: boolean;
+  isHovered?: boolean;
+  isTargeted?: boolean;
   scale?: number;
+  heldItemId?: PocketItemId | null;
+  errandBadge?: 'available' | 'active' | null;
   speech?: { text: string; ageMs: number; scope?: ChatScope } | null;
   emote?: { emote: EmoteId; ageMs: number } | null;
 }
@@ -39,6 +46,8 @@ export function drawAvatarSprite(
   const bob = idleBob - walkBob + (opts.seated ? 4 : 0);
   const footSwing = opts.isMoving && !opts.seated ? Math.sin(opts.walkPhase) * 3.8 : 0;
 
+  const isNpc = opts.provider === 'npc';
+
   ctx.save();
   ctx.translate(opts.x, opts.y);
   ctx.scale(scale, scale);
@@ -50,6 +59,44 @@ export function drawAvatarSprite(
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.ellipse(0, 12, 18, 8.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // Soft outer hover glow ring
+    if (opts.isHovered) {
+      ctx.save();
+      ctx.strokeStyle = isNpc
+        ? 'rgba(254, 240, 138, 0.55)'
+        : 'rgba(186, 230, 253, 0.5)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(0, 12, 21.5, 10.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp MMO target selection ring
+    if (opts.isTargeted) {
+      ctx.save();
+      ctx.strokeStyle = isNpc
+        ? 'rgba(251, 191, 36, 0.88)'
+        : 'rgba(56, 189, 248, 0.88)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 12, 19, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Subtle warm amber dashed ground ring for NPC residents
+  if (isNpc) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash(NPC_GROUND_RING_DASH);
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 16, 7.5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -157,6 +204,14 @@ export function drawAvatarSprite(
   // Unique seeded accessory
   drawAccessory(ctx, preset.accessory, opts.facing, opts.time);
 
+  // Held Pocket item near right hand
+  if (opts.heldItemId) {
+    const heldVisual = getPocketItemDef(opts.heldItemId).heldVisual;
+    if (heldVisual) {
+      drawHeldItem(ctx, heldVisual, 13.5, 1 + footSwing * 0.4, opts.time);
+    }
+  }
+
   ctx.restore(); // end bob
 
   // Nameplate
@@ -171,13 +226,19 @@ export function drawAvatarSprite(
     const pillH = 19;
     const pillY = 17;
 
-    ctx.fillStyle = opts.isSelf
-      ? 'rgba(30, 41, 59, 0.92)'
-      : 'rgba(15, 23, 42, 0.78)';
+    ctx.fillStyle = isNpc
+      ? 'rgba(69, 26, 3, 0.88)'
+      : opts.isSelf
+        ? 'rgba(30, 41, 59, 0.92)'
+        : 'rgba(15, 23, 42, 0.82)';
     roundRectPath(ctx, -pillW / 2, pillY, pillW, pillH, 9.5);
     ctx.fill();
 
-    if (opts.isSelf) {
+    if (isNpc) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else if (opts.isSelf) {
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
@@ -185,7 +246,7 @@ export function drawAvatarSprite(
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = getNameColorHex(opts.nameColor, opts.provider);
+    ctx.fillStyle = isNpc ? '#fde68a' : getNameColorHex(opts.nameColor, opts.provider);
     ctx.fillText(label, 0, pillY + pillH / 2 + 0.5);
 
     // Optional short status subtitle under nameplate
@@ -194,13 +255,22 @@ export function drawAvatarSprite(
       const statusLabel = opts.statusText.slice(0, 40);
       const sw = ctx.measureText(statusLabel).width + 10;
       const sy = pillY + pillH + 3;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+      ctx.fillStyle = isNpc ? 'rgba(69, 26, 3, 0.62)' : 'rgba(15, 23, 42, 0.58)';
       roundRectPath(ctx, -sw / 2, sy, sw, 15, 7.5);
       ctx.fill();
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.92)';
+      ctx.fillStyle = isNpc
+        ? 'rgba(253, 230, 138, 0.84)'
+        : 'rgba(226, 232, 240, 0.92)';
       ctx.fillText(statusLabel, 0, sy + 7.8);
     }
     ctx.restore();
+  }
+
+  const hasSpeech = Boolean(opts.speech && opts.speech.ageMs < 7500);
+
+  // NPC Errand Badge (hidden while a speech bubble is covering above head)
+  if (opts.errandBadge && !hasSpeech) {
+    drawErrandBadge(ctx, opts.errandBadge, opts.time);
   }
 
   // Floating Emote (nudge to side when a speech bubble is also visible so neither overlaps)
@@ -209,7 +279,6 @@ export function drawAvatarSprite(
     const alpha = progress < 0.75 ? 1 : 1 - (progress - 0.75) / 0.25;
     const rise = progress * 24;
     const popScale = progress < 0.12 ? 0.5 + (progress / 0.12) * 0.65 : 1.05;
-    const hasSpeech = Boolean(opts.speech && opts.speech.ageMs < 7500);
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
@@ -363,6 +432,266 @@ function drawAccessory(
       break;
     }
   }
+}
+
+function drawHeldItem(
+  ctx: CanvasRenderingContext2D,
+  visual: HeldVisualId,
+  x: number,
+  y: number,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+
+  switch (visual) {
+    case 'cocoa': {
+      // Cozy ceramic mug
+      ctx.fillStyle = '#fff7ed';
+      ctx.strokeStyle = '#9a3412';
+      ctx.lineWidth = 1.1;
+      roundRectPath(ctx, -3.5, -4, 7, 7.5, 1.8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mug handle
+      ctx.beginPath();
+      ctx.arc(3.8, -0.3, 2, -Math.PI * 0.45, Math.PI * 0.45);
+      ctx.stroke();
+
+      // Cocoa top
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.ellipse(0, -3.6, 2.8, 1.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gentle rising steam curl
+      const drift = Math.sin(time * 0.006) * 1.2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-0.8, -5.5);
+      ctx.quadraticCurveTo(-2 + drift, -8, -0.4 + drift * 0.5, -10.5);
+      ctx.moveTo(1.2, -5.8);
+      ctx.quadraticCurveTo(2.4 - drift, -8.2, 1 - drift * 0.5, -10.2);
+      ctx.stroke();
+      break;
+    }
+    case 'lantern': {
+      const sway = Math.sin(time * 0.0045) * 0.14;
+      // Short lantern pole
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-1, 2);
+      ctx.lineTo(4.5, -8.5);
+      ctx.stroke();
+
+      // Hanging glowing paper lantern
+      ctx.translate(4.5, -8.5);
+      ctx.rotate(sway);
+
+      const pulse = 0.8 + Math.sin(time * 0.007) * 0.2;
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(0, 5.5, 13.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(253, 224, 71, ${0.26 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(0, 5.5, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cord
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 2);
+      ctx.stroke();
+
+      // Amber paper body
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(0, 5.5, 3.8, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Warm inner core
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.ellipse(0, 5.5, 1.9, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Top & bottom caps
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-2.2, 1.1, 4.4, 1.3);
+      ctx.fillRect(-2, 9.4, 4, 1.3);
+      break;
+    }
+    case 'sparkler': {
+      // Wand stick
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-1, 2.5);
+      ctx.lineTo(4.5, -8.5);
+      ctx.stroke();
+
+      // Twinkling 4-point golden star at tip
+      ctx.translate(4.5, -8.5);
+      const pulse = 0.85 + Math.sin(time * 0.014) * 0.22;
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.38)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.2 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(time * 0.003);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, -5.5);
+      ctx.quadraticCurveTo(1, -1, 5.5, 0);
+      ctx.quadraticCurveTo(1, 1, 0, 5.5);
+      ctx.quadraticCurveTo(-1, 1, -5.5, 0);
+      ctx.quadraticCurveTo(-1, -1, 0, -5.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'flower': {
+      const sway = Math.sin(time * 0.004) * 0.1;
+      ctx.rotate(sway);
+      // Stem & leaves
+      ctx.strokeStyle = '#15803d';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 3);
+      ctx.lineTo(1.5, -5.5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.ellipse(-1.4, -0.8, 2.4, 1.2, -0.5, 0, Math.PI * 2);
+      ctx.ellipse(3.1, -1.6, 2.4, 1.2, 0.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Miniature blossom cluster
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(1.5, -8.2, 2, 0, Math.PI * 2);
+      ctx.arc(3.8, -6.4, 2, 0, Math.PI * 2);
+      ctx.arc(-0.8, -6.4, 2, 0, Math.PI * 2);
+      ctx.arc(2.9, -4.3, 1.9, 0, Math.PI * 2);
+      ctx.arc(0.1, -4.3, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(1.5, -6, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'book': {
+      ctx.rotate(-0.18);
+      // Leather cover
+      ctx.fillStyle = '#9a3412';
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, -4, -4.5, 8.2, 9.2, 1.6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cream page edge on right
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(2.3, -3.5, 1.7, 7.2);
+
+      // Spine accent & golden clasp
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-2.6, -2.5, 3.6, 1.1);
+      ctx.fillRect(-2.6, 1.6, 3.6, 1.1);
+      break;
+    }
+    case 'shell': {
+      // Pearlescent spiral harbor shell
+      ctx.fillStyle = '#fdf2f8';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(0.5, -1, 4.6, 3.8, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle iridescent highlight
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(-0.4, -2, 2.3, 1.4, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp inner spiral curl
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(1.1, -0.8, 2.2, 0.2, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(1.1, -0.8, 0.9, 0.5, Math.PI * 1.8);
+      ctx.stroke();
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawErrandBadge(
+  ctx: CanvasRenderingContext2D,
+  badge: 'available' | 'active',
+  time: number
+): void {
+  const y = -40 + Math.sin(time * 0.006) * 2.5;
+  const isAvailable = badge === 'available';
+
+  ctx.save();
+  ctx.translate(0, y);
+
+  // Subtle outer glow
+  ctx.fillStyle = isAvailable
+    ? 'rgba(250, 204, 21, 0.34)'
+    : 'rgba(52, 211, 153, 0.32)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 12.5 + Math.sin(time * 0.008) * 1.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp badge circle
+  ctx.fillStyle = isAvailable ? '#facc15' : '#34d399';
+  ctx.beginPath();
+  ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = isAvailable ? '#fef08a' : '#a7f3d0';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Bold marker symbol
+  ctx.fillStyle = isAvailable ? '#713f12' : '#064e3b';
+  ctx.font = isAvailable
+    ? '800 13px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '800 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(isAvailable ? '!' : '★', 0, 0.8);
+
+  ctx.restore();
 }
 
 function drawSpeechBubble(

@@ -77,7 +77,7 @@ export function ArcadeModal({
             </span>
             <div>
               <h2 className="text-base font-extrabold text-white">Star Catch Arcade</h2>
-              <p className="text-xs text-slate-400">Tap as many stars as you can in 15s</p>
+              <p className="text-xs text-slate-400">Catch stars · 15s</p>
             </div>
           </div>
           <button
@@ -113,7 +113,7 @@ export function ArcadeModal({
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
                   {phase === 'done' && (
                     <p className="text-sm font-bold text-amber-300">
-                      Nice run! Final score: {score}
+                      Score: {score}
                     </p>
                   )}
                   <button
@@ -121,7 +121,7 @@ export function ArcadeModal({
                     onClick={startGame}
                     className="cursor-pointer rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg transition hover:bg-emerald-400"
                   >
-                    {phase === 'done' ? 'Play Again' : 'Start 15s Round'}
+                    {phase === 'done' ? 'Play Again' : 'Play'}
                   </button>
                 </div>
               )}
@@ -135,7 +135,7 @@ export function ArcadeModal({
               High Scores
             </div>
             {highScores.length === 0 ? (
-              <p className="text-xs text-slate-400">No scores yet — claim #1!</p>
+              <p className="text-xs text-slate-400">No scores yet</p>
             ) : (
               <ol className="space-y-1.5 text-xs">
                 {highScores.map((entry, idx) => (

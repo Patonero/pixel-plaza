@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
+  FOUNTAIN_WISH_COST,
+  getErrandDef,
+  type PlayerEconomyState,
+  type PocketItemId,
+} from '@shared/economy';
+import {
   EMOTES,
   JUKEBOX_TRACKS,
   isPersistentProvider,
@@ -10,11 +16,14 @@ import {
   type EmoteId,
   type FriendEntry,
   type JukeboxTrackId,
+  type PlayerState,
+  type RoomCelebrationState,
   type RoomSummary,
 } from '@shared/protocol';
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
   Armchair,
+  Backpack,
   BookHeart,
   BookOpen,
   Check,
@@ -28,15 +37,20 @@ import {
   MessageCircle,
   Music,
   Radio,
+  ScrollText,
   Send,
+  Sparkles,
+  Sun,
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 import { AvatarPickerPopover } from './AvatarPickerPopover';
+import { PocketPopover } from './PocketPopover';
 
 interface ChatHudProps {
   user: AuthUser;
@@ -52,16 +66,19 @@ interface ChatHudProps {
   muted: boolean;
   jukeboxTrack: JukeboxTrackId;
   nearbyProp: InteractiveProp | null;
+  nearbyNpc?: PlayerState | null;
   loreBanner: string | null;
   moderatedCount: number;
-  showControlsHint: boolean;
+  showControlsHint?: boolean;
   toast: string | null;
   onSendChat: (text: string) => void;
   onToggleChatScope: () => void;
   onToggleMute: () => void;
   onPropInteract: (prop: InteractiveProp) => void;
+  onInteractNpc?: (npc: PlayerState) => void;
   onCycleJukebox: () => void;
   onOpenAtlas: () => void;
+  onOpenQuestJournal?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onRefreshFriends: () => void;
   onStopFollow: () => void;
@@ -75,6 +92,11 @@ interface ChatHudProps {
   }) => void;
   onSwitchRoom: (roomId: RoomId) => void;
   onLogout: () => void;
+  economy?: PlayerEconomyState | null;
+  celebration?: RoomCelebrationState | null;
+  onUsePocketItem?: (itemId: PocketItemId) => void;
+  onBuyShopItem?: (itemId: PocketItemId) => void;
+  onAbandonErrand?: () => void;
 }
 
 export function ChatHud({
@@ -91,16 +113,18 @@ export function ChatHud({
   muted,
   jukeboxTrack,
   nearbyProp,
+  nearbyNpc,
   loreBanner,
   moderatedCount,
-  showControlsHint,
   toast,
   onSendChat,
   onToggleChatScope,
   onToggleMute,
   onPropInteract,
+  onInteractNpc,
   onCycleJukebox,
   onOpenAtlas,
+  onOpenQuestJournal,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -110,13 +134,41 @@ export function ChatHud({
   onUpdateProfile,
   onSwitchRoom,
   onLogout,
+  economy,
+  celebration,
+  onUsePocketItem,
+  onBuyShopItem,
+  onAbandonErrand,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pocketOpen, setPocketOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
   const [navTab, setNavTab] = useState<'rooms' | 'friends'>('rooms');
   const [chatOpen, setChatOpen] = useState(true);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [celebrationVisible, setCelebrationVisible] = useState(() =>
+    Boolean(celebration && celebration.endsAt > Date.now())
+  );
+
+  useEffect(() => {
+    if (!celebration) {
+      setCelebrationVisible(false);
+      return;
+    }
+    const remaining = celebration.endsAt - Date.now();
+    if (remaining <= 0) {
+      setCelebrationVisible(false);
+      return;
+    }
+    setCelebrationVisible(true);
+    const timer = window.setTimeout(() => setCelebrationVisible(false), remaining);
+    return () => window.clearTimeout(timer);
+  }, [celebration]);
+
+  const activeErrandDef = economy?.activeErrand
+    ? getErrandDef(economy.activeErrand.errandId)
+    : null;
 
   const handleCopyInvite = async () => {
     const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
@@ -160,6 +212,11 @@ export function ChatHud({
           onOpenAtlas();
           return;
         }
+        if (e.key.toLowerCase() === 'l' && onOpenQuestJournal) {
+          e.preventDefault();
+          onOpenQuestJournal();
+          return;
+        }
         const match = EMOTES.find((em) => em.shortcut === e.key);
         if (match) {
           onSendEmote(match.id);
@@ -169,7 +226,7 @@ export function ChatHud({
 
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
-  }, [onSendEmote, onOpenAtlas]);
+  }, [onSendEmote, onOpenAtlas, onOpenQuestJournal]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -186,8 +243,9 @@ export function ChatHud({
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-4">
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu + Copy Invite */}
-        <div ref={roomMenuRef} className="pointer-events-auto relative flex items-center gap-1.5">
+        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu + Copy Invite + 1-Pin Quest Chip */}
+        <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+          <div ref={roomMenuRef} className="relative flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -195,7 +253,7 @@ export function ChatHud({
               setRoomsOpen(next);
               if (next) onRefreshFriends();
             }}
-            title="Switch rooms or join friends"
+            title="Rooms & Friends"
             className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
           >
             <span
@@ -224,17 +282,32 @@ export function ChatHud({
           <button
             type="button"
             onClick={onOpenAtlas}
-            title="Open District Atlas (M)"
+            title="Map (M)"
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
           >
             <MapIcon className="h-3.5 w-3.5 text-emerald-300" />
             <span className="hidden sm:inline">Map</span>
           </button>
 
+          {economy && onOpenQuestJournal && (
+            <button
+              type="button"
+              onClick={onOpenQuestJournal}
+              title="Quests (L)"
+              className="relative inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-amber-300/40 hover:bg-slate-800/90 hover:text-white"
+            >
+              <ScrollText className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden sm:inline">Quests</span>
+              {activeErrandDef && (
+                <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleCopyInvite}
-            title="Copy shareable room invite link"
+            title="Copy invite link"
             className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${inviteCopied
               ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
               : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
@@ -254,7 +327,7 @@ export function ChatHud({
           </button>
 
           {roomsOpen && (
-            <div className="absolute left-0 top-full mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/50 backdrop-blur-xl">
+            <div className="absolute left-0 top-full z-20 mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/50 backdrop-blur-xl">
               <div className="mb-2 flex items-center justify-between">
                 <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-[11px] font-bold">
                   <button
@@ -304,7 +377,6 @@ export function ChatHud({
                       >
                         <div>
                           <p className="text-xs font-bold">{r.name}</p>
-                          {/* <p className="text-[11px] text-slate-400">{r.tagline}</p> */}
                         </div>
                         <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
                           <Users className="h-3 w-3" />
@@ -317,7 +389,7 @@ export function ChatHud({
               ) : !isPersistentProvider(user.provider) ? (
                 <div className="space-y-2.5 px-2 py-3 text-center">
                   <p className="text-xs text-slate-300">
-                    Sign in with Discord to add persistent friends and jump straight to their room.
+                    Sign in to add friends
                   </p>
                   <a
                     href="/api/auth/discord"
@@ -330,7 +402,7 @@ export function ChatHud({
                 <div className="max-h-64 space-y-1.5 overflow-y-auto">
                   {friends.length === 0 ? (
                     <p className="px-2 py-4 text-center text-xs text-slate-400">
-                      Click any signed-in player on the plaza to add them as a friend!
+                      No friends yet
                     </p>
                   ) : (
                     friends.map((f) => (
@@ -369,37 +441,96 @@ export function ChatHud({
               )}
             </div>
           )}
-        </div>
-
-        {/* Top-Center: Gentle scannable control hint that fades after first move */}
-        <div
-          className={`hidden transition-all duration-700 md:flex ${showControlsHint ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0'
-            }`}
-        >
-          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/75 px-3.5 py-1.5 text-xs text-slate-200 backdrop-blur-md">
-            <span>
-              <strong className="text-white">Click</strong> or{' '}
-              <strong className="text-white">WASD</strong> to walk
-            </span>
-            <span className="text-white/25">·</span>
-            <span>
-              <strong className="text-white">Enter</strong> to chat
-            </span>
-            <span className="text-white/25">·</span>
-            <span>
-              <strong className="text-white">1–5</strong> emotes
-            </span>
           </div>
+
+          {activeErrandDef && economy?.activeErrand && (
+            <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-slate-900/85 py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60">
+              <button
+                type="button"
+                onClick={() => onOpenQuestJournal?.()}
+                title="Quests (L)"
+                className="inline-flex cursor-pointer items-center gap-1.5 text-left hover:text-white"
+              >
+                <span>
+                  ☀ {activeErrandDef.chipLabel} · {economy.activeErrand.progress}/
+                  {activeErrandDef.objective.targetCount}
+                </span>
+                <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-amber-200">
+                  +{activeErrandDef.rewardSunbeams}☀
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onAbandonErrand?.()}
+                aria-label="Abandon errand"
+                title="Abandon errand"
+                className="flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/15 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Top-Right: Now Playing + Mute Toggle + Avatar Switcher Chip */}
+        {/* Top-Center: Celebration Pill */}
+        <div className="flex flex-col items-center gap-1.5">
+          {celebrationVisible && celebration && (
+            <div className="rounded-full border border-amber-300/45 bg-amber-950/85 px-3.5 py-1.5 text-xs font-semibold text-amber-100 shadow-lg shadow-amber-500/15 backdrop-blur-md">
+              ✨ {celebration.wishedBy}&apos;s Wish
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Sunbeams + Pocket + Now Playing + Mute Toggle + Avatar Switcher Chip */}
         <div className="pointer-events-auto relative flex flex-col items-end">
           <div className="flex items-center gap-2">
+            {economy && (
+              <>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setRoomsOpen(false);
+                    setPickerOpen(false);
+                    setPocketOpen((prev) => !prev);
+                  }}
+                  title="Sunbeams"
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-bold tabular-nums shadow-lg backdrop-blur-md transition ${pocketOpen
+                    ? 'border-amber-300/60 bg-amber-500/20 text-amber-100'
+                    : 'border-amber-300/30 bg-slate-900/80 text-amber-200 hover:border-amber-300/50 hover:bg-slate-800/90'
+                    }`}
+                >
+                  <Sun className="h-3.5 w-3.5 text-amber-300" />
+                  <span>{economy.sunbeams}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setRoomsOpen(false);
+                    setPickerOpen(false);
+                    setPocketOpen((prev) => !prev);
+                  }}
+                  aria-label="Pocket"
+                  title="Pocket"
+                  className={`relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${pocketOpen
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/15 bg-slate-900/80 text-slate-200 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
+                    }`}
+                >
+                  <Backpack className="h-4 w-4" />
+                  {economy.equippedItemId && (
+                    <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+                  )}
+                </button>
+              </>
+            )}
             {jukeboxTrack !== 'off' && (
               <button
                 type="button"
                 onClick={onCycleJukebox}
-                title="Cycle room jukebox track"
+                title="Next track"
                 className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-950/80 px-3 py-2 text-xs font-semibold text-indigo-200 shadow-lg backdrop-blur-md transition hover:border-indigo-300/50 hover:bg-indigo-900/80 sm:inline-flex"
               >
                 <Music className="h-3.5 w-3.5 text-indigo-300" />
@@ -409,8 +540,8 @@ export function ChatHud({
             <button
               type="button"
               onClick={onToggleMute}
-              title={muted ? 'Unmute chimes' : 'Mute chimes'}
-              aria-label={muted ? 'Unmute chimes' : 'Mute chimes'}
+              title={muted ? 'Unmute' : 'Mute'}
+              aria-label={muted ? 'Unmute' : 'Mute'}
               className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${muted
                 ? 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-slate-800/90 hover:text-white'
                 : 'border-white/15 bg-slate-900/80 text-emerald-300 hover:border-white/30 hover:bg-slate-800/90'
@@ -421,7 +552,12 @@ export function ChatHud({
 
             <button
               type="button"
-              onClick={() => setPickerOpen((prev) => !prev)}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setRoomsOpen(false);
+                setPocketOpen(false);
+                setPickerOpen((prev) => !prev);
+              }}
               className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
             >
               <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
@@ -438,6 +574,15 @@ export function ChatHud({
               />
             </button>
           </div>
+
+          {pocketOpen && economy && onUsePocketItem && onBuyShopItem && (
+            <PocketPopover
+              economy={economy}
+              onUseItem={onUsePocketItem}
+              onBuyItem={onBuyShopItem}
+              onClose={() => setPocketOpen(false)}
+            />
+          )}
 
           {pickerOpen && (
             <AvatarPickerPopover
@@ -477,8 +622,8 @@ export function ChatHud({
         </div>
       )}
 
-      {/* Contextual Krug Interactive Prop Prompt (only appears when near a bench, jukebox, or arcade!) */}
-      {nearbyProp && (
+      {/* Contextual [E] Prompt (Interactive Prop or Nearby NPC) */}
+      {nearbyProp ? (
         <div className="pointer-events-auto mx-auto mb-1">
           <button
             type="button"
@@ -521,9 +666,29 @@ export function ChatHud({
                 <span>Sign {nearbyProp.label}</span>
               </>
             )}
+            {nearbyProp.kind === 'wish_fountain' && (
+              <>
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>Make a Wish ({FOUNTAIN_WISH_COST} ☀)</span>
+              </>
+            )}
           </button>
         </div>
-      )}
+      ) : nearbyNpc ? (
+        <div className="pointer-events-auto mx-auto mb-1">
+          <button
+            type="button"
+            onClick={() => onInteractNpc?.(nearbyNpc)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-xl shadow-black/40 backdrop-blur-md transition hover:scale-[1.02] hover:border-amber-300 hover:bg-slate-800"
+          >
+            <span className="rounded bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
+              E
+            </span>
+            <MessageCircle className="h-3.5 w-3.5 text-amber-300" />
+            <span>Talk to {nearbyNpc.username}</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* BOTTOM DOCK */}
       <div className="flex flex-col items-start gap-2.5">
@@ -534,14 +699,14 @@ export function ChatHud({
               <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
                   <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
-                  Plaza Chat
+                  Chat
                 </span>
                 <div className="flex items-center gap-1.5">
                   {moderatedCount > 0 && (
                     <button
                       type="button"
                       onClick={onResetModeration}
-                      title="Unmute and show all players"
+                      title="Clear filters"
                       className="cursor-pointer rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/25"
                     >
                       {moderatedCount} filtered · Reset
@@ -601,11 +766,7 @@ export function ChatHud({
             <button
               type="button"
               onClick={onToggleChatScope}
-              title={
-                chatScope === 'nearby'
-                  ? 'Nearby mode: only players inside the dotted ring hear you (click for Room)'
-                  : 'Room mode: everyone in this room hears you (click for Nearby)'
-              }
+              title={chatScope === 'nearby' ? 'Nearby chat' : 'Room chat'}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${chatScope === 'nearby'
                 ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
                 : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
@@ -630,9 +791,7 @@ export function ChatHud({
               onChange={(e) => setDraft(e.target.value)}
               maxLength={160}
               placeholder={
-                chatScope === 'nearby'
-                  ? 'Say something to nearby avatars…'
-                  : 'Say something to the room…'
+                chatScope === 'nearby' ? 'Message nearby…' : 'Message room…'
               }
               className="w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
             />

@@ -39,6 +39,25 @@ const LIBRARY_MOTES = Array.from({ length: 16 }, (_, i) => ({
   phase: i * 1.3,
 }));
 
+const CELEBRATION_CONFETTI_COLORS = [
+  '#facc15',
+  '#fde047',
+  '#fb7185',
+  '#38bdf8',
+  '#fef08a',
+] as const;
+
+const CELEBRATION_SPARKLES = Array.from({ length: 36 }, (_, i) => ({
+  x: (i * 137 + 43) % WORLD_WIDTH,
+  y: (i * 89 + 29) % WORLD_HEIGHT,
+  speedY: 0.022 + (i % 5) * 0.008,
+  drift: 12 + (i % 4) * 6,
+  size: 3.4 + (i % 4) * 1.1,
+  phase: i * 1.07,
+  isStar: i % 2 === 0,
+  color: CELEBRATION_CONFETTI_COLORS[i % CELEBRATION_CONFETTI_COLORS.length]!,
+}));
+
 // Offscreen cache of static room floors/furniture/plaques (rendered once per room!)
 const staticRoomCache = new Map<RoomId, HTMLCanvasElement>();
 
@@ -92,7 +111,8 @@ export function drawRoomGround(
 export function drawRoomForegroundEffects(
   ctx: CanvasRenderingContext2D,
   time: number,
-  roomId: RoomId = 'sunbeam-plaza'
+  roomId: RoomId = 'sunbeam-plaza',
+  celebrating = false
 ): void {
   if (roomId === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
   else if (roomId === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
@@ -100,6 +120,10 @@ export function drawRoomForegroundEffects(
 
   if (getRoomDefinition(roomId).outdoor) {
     drawSeasonalOverlay(ctx, time);
+  }
+
+  if (celebrating) {
+    drawCelebrationOverlay(ctx, time);
   }
 }
 
@@ -503,6 +527,28 @@ function drawPlazaAnimated(ctx: CanvasRenderingContext2D, time: number): void {
   ctx.beginPath();
   ctx.arc(600, 400, 5 + Math.sin(time * 0.009) * 2, 0, Math.PI * 2);
   ctx.fill();
+
+  // Inviting golden coin glint ripple on the south rim of Sunbeam Fountain (600, 464)
+  const wishCycle = (time * 0.00055) % 1;
+  const wishRadius = 5 + wishCycle * 15;
+  ctx.strokeStyle = `rgba(250, 204, 21, ${(1 - wishCycle) * 0.65})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(600, 464, wishRadius, wishRadius * 0.55, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const coinGlint = 0.55 + 0.45 * Math.sin(time * 0.006);
+  ctx.save();
+  ctx.translate(600, 464);
+  ctx.fillStyle = `rgba(254, 240, 138, ${0.42 * coinGlint})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = `rgba(250, 204, 21, ${0.7 + 0.3 * coinGlint})`;
+  drawFourPointStarPath(ctx, 4.8 * (0.8 + 0.25 * coinGlint));
+  ctx.fill();
+  ctx.restore();
 }
 
 // === ROOFTOP LOUNGE (STATIC + ANIMATED) ===
@@ -1128,5 +1174,67 @@ function drawSeasonalOverlay(ctx: CanvasRenderingContext2D, time: number): void 
       ctx.fill();
     }
   }
+  ctx.restore();
+}
+
+function drawFourPointStarPath(ctx: CanvasRenderingContext2D, r: number): void {
+  const inner = r * 0.24;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(inner, -inner, r, 0);
+  ctx.quadraticCurveTo(inner, inner, 0, r);
+  ctx.quadraticCurveTo(-inner, inner, -r, 0);
+  ctx.quadraticCurveTo(-inner, -inner, 0, -r);
+  ctx.closePath();
+}
+
+function drawCelebrationOverlay(ctx: CanvasRenderingContext2D, time: number): void {
+  ctx.save();
+
+  // Soft golden shimmer halo around room center (600, 400) — cheap layered arcs (no per-frame gradient)
+  const haloPulse = 0.82 + Math.sin(time * 0.004) * 0.18;
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.07)';
+  ctx.beginPath();
+  ctx.arc(600, 400, 190 * haloPulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.14)';
+  ctx.beginPath();
+  ctx.arc(600, 400, 110 * haloPulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  const ringCycle = (time * 0.00045) % 1;
+  ctx.strokeStyle = `rgba(254, 240, 138, ${(1 - ringCycle) * 0.35})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(600, 400, 62 + ringCycle * 130, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Golden twinkling 4-point stars & warm rising confetti glints
+  for (const s of CELEBRATION_SPARKLES) {
+    const px =
+      (s.x + Math.sin(time * 0.0018 + s.phase) * s.drift + WORLD_WIDTH) % WORLD_WIDTH;
+    const py = WORLD_HEIGHT - ((s.y + time * s.speedY) % WORLD_HEIGHT);
+    const twinkle = 0.42 + 0.58 * Math.abs(Math.sin(time * 0.0055 + s.phase));
+
+    ctx.save();
+    ctx.globalAlpha = twinkle;
+    ctx.translate(px, py);
+
+    if (s.isStar) {
+      ctx.rotate(time * 0.0014 + s.phase);
+      ctx.fillStyle = '#fef08a';
+      drawFourPointStarPath(ctx, s.size * (0.85 + 0.3 * twinkle));
+      ctx.fill();
+    } else {
+      ctx.rotate(time * 0.0035 + s.phase);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s.size * 0.85, s.size * 0.42, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   ctx.restore();
 }

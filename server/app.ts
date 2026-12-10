@@ -4,10 +4,12 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer, WebSocket } from 'ws';
+import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { ProfileStore } from './db.js';
+import { createEconomyRouter } from './economy.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
@@ -40,10 +42,46 @@ export function createPlazaServer(
 ): PlazaServerInstance {
   const app = new Hono();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  const arcadeRewardCooldowns = new Map<string, number>();
+  const ARCADE_REWARD_COOLDOWN_MS = 15_000;
   const roomManager = new RoomManager({
     enableNpcLoop: options?.enableNpcLoop ?? true,
     initialArcadeScores: profiles.getTopArcadeScores(5),
     onRecordArcadeScore: (username, score) => profiles.recordArcadeScore(username, score),
+    getInitialHeldItem: (userId) => profiles.getEconomy(userId).equippedItemId,
+    onPlayerAction: (userId, action) => {
+      if (action.kind === 'arcade_score') {
+        if (action.score >= 5) {
+          const now = Date.now();
+          const lastAward = arcadeRewardCooldowns.get(userId) ?? 0;
+          if (now - lastAward < ARCADE_REWARD_COOLDOWN_MS) return;
+          arcadeRewardCooldowns.set(userId, now);
+          const res = profiles.awardSunbeams(userId, 5);
+          if (res.granted > 0) {
+            roomManager.pushEconomyUpdate(
+              userId,
+              res.economy,
+              `+${res.granted} ☀ Arcade bonus!`
+            );
+          }
+        }
+        return;
+      }
+
+      const res = profiles.advanceErrand(userId, action);
+      if (res.updated && res.economy) {
+        if (res.completed) {
+          const item = getPocketItemDef(res.completed.rewardItemId);
+          roomManager.pushEconomyUpdate(
+            userId,
+            res.economy,
+            `Errand complete: ${res.completed.errandTitle} (+${res.completed.granted} ☀ ${item.emoji})`
+          );
+        } else {
+          roomManager.pushEconomyUpdate(userId, res.economy);
+        }
+      }
+    },
   });
   const room = roomManager.getDefaultRoom();
 
@@ -59,6 +97,7 @@ export function createPlazaServer(
 
   app.route('/api/auth', createAuthRouter(config, profiles));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager));
+  app.route('/api/economy', createEconomyRouter(config, profiles, roomManager));
 
   // Serve built client assets when dist/client exists
   const staticDir = options?.staticDir ?? path.resolve(process.cwd(), 'dist', 'client');

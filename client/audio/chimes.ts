@@ -128,6 +128,28 @@ class SoundEngine {
     this.tone(ctx, 659.25, now + 0.07, 0.15, 0.025, 'sine'); // E5
   }
 
+  playRewardChime(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, 523.25, now, 0.14, 0.036, 'sine'); // C5
+    this.tone(ctx, 659.25, now + 0.065, 0.15, 0.038, 'sine'); // E5
+    this.tone(ctx, 783.99, now + 0.13, 0.17, 0.04, 'sine'); // G5
+    this.tone(ctx, 1046.5, now + 0.2, 0.28, 0.042, 'triangle'); // C6
+  }
+
+  playCelebrationChime(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, 523.25, now, 0.16, 0.03, 'sine'); // C5
+    this.tone(ctx, 659.25, now + 0.055, 0.18, 0.032, 'sine'); // E5
+    this.tone(ctx, 783.99, now + 0.11, 0.2, 0.034, 'triangle'); // G5
+    this.tone(ctx, 987.77, now + 0.165, 0.22, 0.034, 'sine'); // B5
+    this.tone(ctx, 1174.66, now + 0.22, 0.26, 0.034, 'triangle'); // D6
+    this.tone(ctx, 1567.98, now + 0.28, 0.38, 0.032, 'sine'); // G6 starlight top
+  }
+
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
