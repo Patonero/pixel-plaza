@@ -10,6 +10,7 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+import type { PlayerEconomyState, PocketItemId, TreatKind } from './economy.js';
 
 export const AvatarCustomSchema = z
   .object({
@@ -100,6 +101,21 @@ export function isPersistentAccountId(id: string): boolean {
   return base.startsWith('discord-') && base.length > 'discord-'.length;
 }
 
+export interface RoomCelebrationState {
+  wishedBy: string;
+  endsAt: number;
+}
+
+export interface TreatGiftEvent {
+  id: string;
+  fromId: string;
+  fromName: string;
+  toId: string;
+  toName: string;
+  treat: TreatKind;
+  timestamp: number;
+}
+
 export interface PlayerState {
   id: string;
   username: string;
@@ -109,6 +125,7 @@ export interface PlayerState {
   avatarCustom?: AvatarCustomization | null;
   statusText?: string | null;
   nameColor?: NameColorId;
+  heldItemId?: PocketItemId | null;
   x: number;
   y: number;
   facing: Direction;
@@ -206,6 +223,7 @@ export type ServerMessage =
     rooms: RoomSummary[];
     jukeboxTrack?: JukeboxTrackId;
     arcadeHighScores?: ArcadeScoreEntry[];
+    celebration?: RoomCelebrationState | null;
   }
   | {
     type: 'rooms_update';
@@ -261,6 +279,24 @@ export type ServerMessage =
     id: string;
     emote: EmoteId;
     timestamp: number;
+  }
+  | {
+    type: 'player_held_item';
+    id: string;
+    heldItemId: PocketItemId | null;
+  }
+  | {
+    type: 'economy_update';
+    economy: PlayerEconomyState;
+    toast?: string;
+  }
+  | {
+    type: 'room_celebration';
+    celebration: RoomCelebrationState;
+  }
+  | {
+    type: 'treat_gifted';
+    event: TreatGiftEvent;
   }
   | {
     type: 'error';

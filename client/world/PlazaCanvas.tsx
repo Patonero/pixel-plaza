@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import type { ChatScope, Direction, PlayerState } from '@shared/protocol';
+import { TREAT_DEFS } from '@shared/economy';
+import type { ChatScope, Direction, PlayerState, TreatGiftEvent } from '@shared/protocol';
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import {
   PLAYER_RADIUS,
@@ -16,9 +17,12 @@ import {
   type RoomId,
   type WorldPoint,
 } from '@shared/world';
-import { vectorToDirection } from './canvasUtils';
+import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { drawAvatarSprite } from './drawAvatar';
 import { drawRoomForegroundEffects, drawRoomGround } from './drawPlaza';
+
+export const NPC_INTERACT_RANGE = 76;
+export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
 interface PlazaCanvasProps {
   roomId: RoomId;
@@ -26,16 +30,27 @@ interface PlazaCanvasProps {
   players: PlayerState[];
   liveCoordsRef?: RefObject<Map<string, LiveEntityCoord>>;
   selfId: string | null;
+  selectedTargetId?: string | null;
+  activeNpcDialogueId?: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
   hiddenPlayerIds?: ReadonlySet<string>;
   followTargetId?: string | null;
+  celebrationEndsAt?: number | null;
+  treatEvents?: readonly TreatGiftEvent[];
+  availableErrandNpcIds?: ReadonlySet<string>;
+  activeErrandNpcId?: string | null;
   previewMode?: boolean;
   sitRequest?: { x: number; y: number; facing: Direction; nonce: number } | null;
+  walkToNpcRequest?: { npcId: string; nonce: number } | null;
   onMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   onSelectPlayer?: (player: PlayerState | null) => void;
+  onInteractNpc?: (npc: PlayerState) => void;
+  onCloseNpcDialogue?: () => void;
+  onContextMenuPlayer?: (player: PlayerState, clientX: number, clientY: number) => void;
   onStopFollow?: () => void;
   onNearbyPropChange?: (prop: InteractiveProp | null) => void;
+  onNearbyNpcChange?: (npc: PlayerState | null) => void;
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
 }
@@ -107,7 +122,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: RoomId = propsRef.current.roomId;
     let lastNearbyPropId: string | null = null;
+    let lastNearbyNpcId: string | null = null;
     let lastHandledSitNonce = -1;
+    let lastHandledWalkNpcNonce = -1;
+    let pendingNpcInteractId: string | null = null;
+    let pendingNpcRepathed = false;
+    let pendingPropInteractId: string | null = null;
+    let lastCursor = '';
     let lastReconcileNonce = 0;
     let hasMovedOnce = false;
     let animId = 0;
@@ -124,6 +145,101 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return { x: clientX - rect.left - offsetX, y: clientY - rect.top - offsetY };
     };
 
+    const findAvatarAt = (worldPt: WorldPoint): PlayerState | null => {
+      const { players, selfId, hiddenPlayerIds } = propsRef.current;
+      let closest: PlayerState | null = null;
+      let bestDistSq = 24 * 24;
+      for (const p of players) {
+        if (p.id === selfId || hiddenPlayerIds?.has(p.id)) continue;
+        const ent = entities.get(p.id);
+        const px = ent?.x ?? p.x;
+        const py = (ent?.y ?? p.y) - 6;
+        const dx = worldPt.x - px;
+        const dy = worldPt.y - py;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          closest = p;
+        }
+      }
+      return closest;
+    };
+
+    const findPropAt = (worldPt: WorldPoint, roomId: RoomId): InteractiveProp | null => {
+      const roomProps = getRoomDefinition(roomId).props;
+      let closest: InteractiveProp | null = null;
+      let bestDistSq = 32 * 32;
+      for (const prop of roomProps) {
+        const dx = worldPt.x - prop.x;
+        const dy = worldPt.y - prop.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          closest = prop;
+        }
+      }
+      return closest;
+    };
+
+    const findNearestNpc = (
+      selfEnt: RenderEntity,
+      players: PlayerState[]
+    ): PlayerState | null => {
+      let closest: PlayerState | null = null;
+      let bestDistSq = NPC_INTERACT_RANGE * NPC_INTERACT_RANGE;
+      for (const p of players) {
+        if (p.provider !== 'npc') continue;
+        const ent = entities.get(p.id);
+        const nx = ent?.x ?? p.x;
+        const ny = ent?.y ?? p.y;
+        const dx = selfEnt.x - nx;
+        const dy = selfEnt.y - ny;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          closest = p;
+        }
+      }
+      return closest;
+    };
+
+    const initiateNpcInteract = (npc: PlayerState) => {
+      const cur = propsRef.current;
+      if (cur.followTargetId) cur.onStopFollow?.();
+      pendingPropInteractId = null;
+
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) : null;
+      const npcEnt = entities.get(npc.id);
+      const nx = npcEnt?.x ?? npc.x;
+      const ny = npcEnt?.y ?? npc.y;
+
+      if (!selfEnt) {
+        cur.onInteractNpc?.(npc);
+        return;
+      }
+
+      const dist = Math.hypot(selfEnt.x - nx, selfEnt.y - ny);
+      if (dist <= NPC_INTERACT_RANGE) {
+        pendingNpcInteractId = null;
+        pendingNpcRepathed = false;
+        waypoints = [];
+        if (dist > 0.1) {
+          selfEnt.facing = vectorToDirection(nx - selfEnt.x, ny - selfEnt.y);
+          cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, selfEnt.seated);
+          lastSendTime = performance.now();
+        }
+        cur.onInteractNpc?.(npc);
+      } else {
+        pendingNpcInteractId = npc.id;
+        pendingNpcRepathed = false;
+        waypoints = findPath(cur.roomId, { x: selfEnt.x, y: selfEnt.y }, { x: nx, y: ny });
+        if (!hasMovedOnce && waypoints.length > 0) {
+          hasMovedOnce = true;
+          cur.onFirstMove?.();
+        }
+      }
+    };
+
     const handleResize = () => {
       dpr = window.devicePixelRatio || 1;
       viewW = window.innerWidth;
@@ -138,18 +254,46 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (previewMode || isTypingInField()) return;
       const key = e.key.toLowerCase();
       if (key === 'e' && !e.repeat) {
-        const { selfId, roomId, onPropInteract } = propsRef.current;
+        const {
+          selfId,
+          roomId,
+          players,
+          onPropInteract,
+          onSelectPlayer,
+          onInteractNpc,
+          onMove,
+        } = propsRef.current;
         const selfEnt = selfId ? entities.get(selfId) : null;
-        const prop = selfEnt ? findNearestProp(roomId, selfEnt.x, selfEnt.y) : null;
-        if (prop) {
-          e.preventDefault();
-          onPropInteract?.(prop);
-          return;
+        if (selfEnt) {
+          const prop = findNearestProp(roomId, selfEnt.x, selfEnt.y);
+          if (prop) {
+            e.preventDefault();
+            onPropInteract?.(prop);
+            return;
+          }
+          const nearNpc = findNearestNpc(selfEnt, players);
+          if (nearNpc) {
+            e.preventDefault();
+            const npcEnt = entities.get(nearNpc.id);
+            const nx = npcEnt?.x ?? nearNpc.x;
+            const ny = npcEnt?.y ?? nearNpc.y;
+            if (Math.hypot(nx - selfEnt.x, ny - selfEnt.y) > 0.1) {
+              selfEnt.facing = vectorToDirection(nx - selfEnt.x, ny - selfEnt.y);
+              onMove(selfEnt.x, selfEnt.y, selfEnt.facing, selfEnt.seated);
+              lastSendTime = performance.now();
+            }
+            onSelectPlayer?.(nearNpc);
+            onInteractNpc?.(nearNpc);
+            return;
+          }
         }
       }
       if (MOVE_KEYS.has(key)) {
         pressedKeys.add(key);
         waypoints = [];
+        pendingNpcInteractId = null;
+        pendingNpcRepathed = false;
+        pendingPropInteractId = null;
         if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       }
     };
@@ -159,21 +303,55 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const handlePointerDown = (e: PointerEvent) => {
       if (previewMode || e.button !== 0) return;
-      const { players, selfId, hiddenPlayerIds, roomId, onSelectPlayer, onFirstMove } =
-        propsRef.current;
+      const { selfId, roomId, onSelectPlayer, onPropInteract, onFirstMove } = propsRef.current;
       const worldPt = screenToWorld(e.clientX, e.clientY);
 
-      for (const p of players) {
-        if (p.id === selfId || hiddenPlayerIds?.has(p.id)) continue;
-        const ent = entities.get(p.id);
-        const px = ent?.x ?? p.x;
-        const py = (ent?.y ?? p.y) - 6;
-        if (Math.hypot(worldPt.x - px, worldPt.y - py) <= 24) {
-          onSelectPlayer?.(p);
-          return;
+      const hitAvatar = findAvatarAt(worldPt);
+      if (hitAvatar) {
+        onSelectPlayer?.(hitAvatar);
+        if (hitAvatar.provider === 'npc') {
+          initiateNpcInteract(hitAvatar);
         }
+        return;
       }
 
+      const clickedProp = findPropAt(worldPt, roomId);
+      if (clickedProp) {
+        onSelectPlayer?.(null);
+        if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
+        pendingNpcInteractId = null;
+        pendingNpcRepathed = false;
+
+        const selfEnt = selfId ? entities.get(selfId) : null;
+        if (
+          selfEnt &&
+          Math.hypot(selfEnt.x - clickedProp.x, selfEnt.y - clickedProp.y) <= clickedProp.radius
+        ) {
+          pendingPropInteractId = null;
+          waypoints = [];
+          onPropInteract?.(clickedProp);
+        } else if (selfEnt) {
+          pendingPropInteractId = clickedProp.id;
+          waypoints = findPath(
+            roomId,
+            { x: selfEnt.x, y: selfEnt.y },
+            { x: clickedProp.x, y: clickedProp.y }
+          );
+          const dest = waypoints[waypoints.length - 1];
+          if (dest) {
+            ripples.push({ x: dest.x, y: dest.y, createdAt: performance.now() });
+          }
+          if (!hasMovedOnce && waypoints.length > 0) {
+            hasMovedOnce = true;
+            onFirstMove?.();
+          }
+        }
+        return;
+      }
+
+      pendingNpcInteractId = null;
+      pendingNpcRepathed = false;
+      pendingPropInteractId = null;
       onSelectPlayer?.(null);
       if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       const selfEnt = selfId ? entities.get(selfId) : null;
@@ -191,6 +369,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
     };
 
+    const handleContextMenu = (e: MouseEvent) => {
+      if (previewMode) return;
+      const hit = findAvatarAt(screenToWorld(e.clientX, e.clientY));
+      if (hit) {
+        e.preventDefault();
+        propsRef.current.onSelectPlayer?.(hit);
+        propsRef.current.onContextMenuPlayer?.(hit, e.clientX, e.clientY);
+      }
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       if (!previewMode) hoverWorld = screenToWorld(e.clientX, e.clientY);
     };
@@ -204,6 +392,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleBlur);
     canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('contextmenu', handleContextMenu);
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerleave', handlePointerLeave);
 
@@ -217,6 +406,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         entities.clear();
         waypoints = [];
         ripples.length = 0;
+        pendingNpcInteractId = null;
+        pendingNpcRepathed = false;
+        pendingPropInteractId = null;
         portalCooldownUntil = now + 1500;
       }
 
@@ -265,6 +457,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         if (cur.sitRequest && cur.sitRequest.nonce !== lastHandledSitNonce) {
           lastHandledSitNonce = cur.sitRequest.nonce;
           waypoints = [];
+          pendingNpcInteractId = null;
+          pendingNpcRepathed = false;
+          pendingPropInteractId = null;
           selfEntity.x = cur.sitRequest.x;
           selfEntity.y = cur.sitRequest.y;
           selfEntity.facing = cur.sitRequest.facing;
@@ -272,6 +467,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           selfEntity.seated = true;
           cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, true);
           lastSendTime = now;
+        }
+
+        if (
+          cur.walkToNpcRequest &&
+          cur.walkToNpcRequest.nonce !== lastHandledWalkNpcNonce
+        ) {
+          lastHandledWalkNpcNonce = cur.walkToNpcRequest.nonce;
+          const npc = activePlayers.find((p) => p.id === cur.walkToNpcRequest!.npcId);
+          if (npc) {
+            initiateNpcInteract(npc);
+          }
         }
 
         let moveX = 0;
@@ -375,11 +581,96 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           lastSendTime = now;
         }
 
+        if (pendingNpcInteractId) {
+          const targetNpc = activePlayers.find((p) => p.id === pendingNpcInteractId);
+          if (!targetNpc) {
+            pendingNpcInteractId = null;
+            pendingNpcRepathed = false;
+          } else {
+            const npcEnt = entities.get(targetNpc.id);
+            const nx = npcEnt?.x ?? targetNpc.x;
+            const ny = npcEnt?.y ?? targetNpc.y;
+            const dist = Math.hypot(selfEntity.x - nx, selfEntity.y - ny);
+            if (dist <= NPC_INTERACT_RANGE) {
+              pendingNpcInteractId = null;
+              pendingNpcRepathed = false;
+              waypoints = [];
+              selfEntity.isMoving = false;
+              if (dist > 0.1) {
+                selfEntity.facing = vectorToDirection(nx - selfEntity.x, ny - selfEntity.y);
+              }
+              cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
+              lastSendTime = now;
+              cur.onInteractNpc?.(targetNpc);
+            } else if (waypoints.length === 0) {
+              if (!pendingNpcRepathed) {
+                pendingNpcRepathed = true;
+                waypoints = findPath(
+                  cur.roomId,
+                  { x: selfEntity.x, y: selfEntity.y },
+                  { x: nx, y: ny }
+                );
+                if (waypoints.length === 0) {
+                  pendingNpcInteractId = null;
+                  pendingNpcRepathed = false;
+                }
+              } else {
+                pendingNpcInteractId = null;
+                pendingNpcRepathed = false;
+              }
+            }
+          }
+        }
+
+        if (pendingPropInteractId) {
+          const targetProp = getRoomDefinition(cur.roomId).props.find(
+            (pr) => pr.id === pendingPropInteractId
+          );
+          if (!targetProp) {
+            pendingPropInteractId = null;
+          } else if (
+            Math.hypot(selfEntity.x - targetProp.x, selfEntity.y - targetProp.y) <=
+            targetProp.radius
+          ) {
+            pendingPropInteractId = null;
+            waypoints = [];
+            selfEntity.isMoving = false;
+            cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
+            lastSendTime = now;
+            cur.onPropInteract?.(targetProp);
+          } else if (waypoints.length === 0) {
+            pendingPropInteractId = null;
+          }
+        }
+
+        if (cur.activeNpcDialogueId) {
+          const dlgEnt = entities.get(cur.activeNpcDialogueId);
+          const dlgPlayer = dlgEnt
+            ? null
+            : activePlayers.find((p) => p.id === cur.activeNpcDialogueId);
+          const nx = dlgEnt?.x ?? dlgPlayer?.x;
+          const ny = dlgEnt?.y ?? dlgPlayer?.y;
+          if (
+            nx === undefined ||
+            ny === undefined ||
+            Math.hypot(selfEntity.x - nx, selfEntity.y - ny) > NPC_DIALOGUE_DISMISS_RANGE
+          ) {
+            cur.onCloseNpcDialogue?.();
+          }
+        }
+
         const nearProp = findNearestProp(cur.roomId, selfEntity.x, selfEntity.y);
         const nearPropId = nearProp?.id ?? null;
         if (nearPropId !== lastNearbyPropId) {
           lastNearbyPropId = nearPropId;
           cur.onNearbyPropChange?.(nearProp);
+        }
+
+        const nearNpc = findNearestNpc(selfEntity, activePlayers);
+        const nearNpcId = nearNpc?.id ?? null;
+        if (nearNpcId !== lastNearbyNpcId) {
+          lastNearbyNpcId = nearNpcId;
+          cur.onNearbyNpcChange?.(nearNpc);
         }
 
         if (now >= portalCooldownUntil) {
@@ -431,6 +722,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       camera.x += (camX - camera.x) * camSmooth;
       camera.y += (camY - camera.y) * camSmooth;
 
+      const hoveredAvatar = !previewMode && hoverWorld ? findAvatarAt(hoverWorld) : null;
+      const hoveredProp =
+        !previewMode && hoverWorld && !hoveredAvatar
+          ? findPropAt(hoverWorld, cur.roomId)
+          : null;
+      const nextCursor = !previewMode && (hoveredAvatar || hoveredProp) ? 'pointer' : 'default';
+      if (nextCursor !== lastCursor) {
+        lastCursor = nextCursor;
+        canvas.style.cursor = nextCursor;
+      }
+
       // Render pass
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = getRoomDefinition(cur.roomId).backdropColor;
@@ -457,10 +759,12 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.restore();
       }
 
-      // Hover reticle
+      // Hover reticle (open ground only)
       if (
         !previewMode &&
         hoverWorld &&
+        !hoveredAvatar &&
+        !hoveredProp &&
         hoverWorld.x > 20 &&
         hoverWorld.x < WORLD_WIDTH - 20 &&
         hoverWorld.y > 20 &&
@@ -471,6 +775,24 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.beginPath();
         ctx.ellipse(hoverWorld.x, hoverWorld.y, 12, 6, 0, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      // Interactive prop luminous hover ring
+      if (hoveredProp) {
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+        const ringRx = 24 + pulse * 3;
+        const ringRy = 12 + pulse * 1.6;
+        ctx.save();
+        ctx.fillStyle = `rgba(254, 240, 138, ${0.1 + pulse * 0.07})`;
+        ctx.beginPath();
+        ctx.ellipse(hoveredProp.x, hoveredProp.y + 4, ringRx, ringRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(254, 243, 199, ${0.62 + pulse * 0.28})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(hoveredProp.x, hoveredProp.y + 4, ringRx, ringRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Click ripples & target dot
@@ -551,6 +873,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             ? { emote: p.lastEmote.emote, ageMs: wallNow - p.lastEmote.timestamp }
             : null;
 
+        const errandBadge =
+          cur.activeErrandNpcId === p.id
+            ? 'active'
+            : cur.availableErrandNpcIds?.has(p.id)
+              ? 'available'
+              : null;
+
         drawAvatarSprite(ctx, {
           x: ent.x,
           y: ent.y,
@@ -566,12 +895,131 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           nameColor: p.nameColor,
           provider: p.provider,
           isSelf: p.id === cur.selfId,
+          isHovered: hoveredAvatar?.id === p.id,
+          isTargeted: cur.selectedTargetId === p.id,
+          heldItemId: p.heldItemId,
+          errandBadge,
           speech,
           emote,
         });
       }
 
-      drawRoomForegroundEffects(ctx, now, cur.roomId);
+      // Active Treat Gifting bursts (expanding warm golden/pink ring + rising treat emoji)
+      if (cur.treatEvents && cur.treatEvents.length > 0) {
+        for (const ev of cur.treatEvents) {
+          const age = wallNow - ev.timestamp;
+          if (age < 0 || age >= 3400) continue;
+          const progress = age / 3400;
+          const alpha = progress < 0.7 ? 1 : 1 - (progress - 0.7) / 0.3;
+          const emoji = TREAT_DEFS[ev.treat]?.emoji ?? (ev.treat === 'blossom' ? '🌸' : '☕');
+          const isBlossom = ev.treat === 'blossom';
+
+          for (let side = 0; side < 2; side++) {
+            const targetId = side === 0 ? ev.fromId : ev.toId;
+            if (side === 1 && targetId === ev.fromId) continue;
+            const ent = entities.get(targetId);
+            if (!ent) continue;
+
+            // Warm expanding golden/pink ring at avatar's feet
+            const ringProgress = Math.min(1, progress * 1.45);
+            const ringAlpha = (1 - ringProgress) * 0.85;
+            if (ringAlpha > 0.01) {
+              ctx.save();
+              ctx.strokeStyle = isBlossom
+                ? `rgba(244, 114, 182, ${ringAlpha})`
+                : `rgba(250, 204, 21, ${ringAlpha})`;
+              ctx.lineWidth = 2.6;
+              ctx.beginPath();
+              ctx.ellipse(
+                ent.x,
+                ent.y + 12,
+                16 + ringProgress * 28,
+                7.5 + ringProgress * 13,
+                0,
+                0,
+                Math.PI * 2
+              );
+              ctx.stroke();
+
+              ctx.strokeStyle = isBlossom
+                ? `rgba(250, 204, 21, ${ringAlpha * 0.7})`
+                : `rgba(244, 114, 182, ${ringAlpha * 0.7})`;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.ellipse(
+                ent.x,
+                ent.y + 12,
+                11 + ringProgress * 20,
+                5 + ringProgress * 9.5,
+                0,
+                0,
+                Math.PI * 2
+              );
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Rising floating treat emoji with gentle fade-out
+            const rise = progress * 38;
+            const swayX = Math.sin(progress * Math.PI * 3 + side) * 5;
+            const popScale = progress < 0.12 ? 0.55 + (progress / 0.12) * 0.55 : 1.05;
+
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, alpha);
+            ctx.translate(ent.x + swayX, ent.y - 34 - rise);
+            ctx.scale(popScale, popScale);
+
+            ctx.fillStyle = isBlossom
+              ? 'rgba(253, 242, 248, 0.94)'
+              : 'rgba(254, 252, 232, 0.94)';
+            ctx.beginPath();
+            ctx.arc(0, 0, 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = isBlossom
+              ? 'rgba(244, 114, 182, 0.65)'
+              : 'rgba(250, 204, 21, 0.75)';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+
+            ctx.font = '17px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(emoji, 0, 1);
+            ctx.restore();
+          }
+        }
+      }
+
+      drawRoomForegroundEffects(
+        ctx,
+        now,
+        cur.roomId,
+        Boolean(cur.celebrationEndsAt && wallNow < cur.celebrationEndsAt)
+      );
+
+      // Crisp floating micro-label pill above hovered interactive prop
+      if (hoveredProp) {
+        ctx.save();
+        ctx.font = '600 11px "Plus Jakarta Sans", system-ui, sans-serif';
+        const label = hoveredProp.label;
+        const pillW = ctx.measureText(label).width + 14;
+        const pillH = 20;
+        const pillX = hoveredProp.x - pillW / 2;
+        const pillY = hoveredProp.y - 44;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        roundRectPath(ctx, pillX, pillY, pillW, pillH, 10);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef9c3';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, hoveredProp.x, pillY + pillH / 2 + 0.5);
+        ctx.restore();
+      }
       ctx.restore();
 
       animId = requestAnimationFrame(frame);
@@ -586,6 +1034,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('contextmenu', handleContextMenu);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerleave', handlePointerLeave);
     };
@@ -594,8 +1043,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
   return (
     <canvas
       ref={canvasRef}
-      className={`fixed inset-0 block touch-none select-none ${previewMode ? 'cursor-default' : 'cursor-pointer'
-        }`}
+      className="fixed inset-0 block touch-none select-none cursor-default"
       aria-label="PixelPlaza 2D hangout world"
     />
   );

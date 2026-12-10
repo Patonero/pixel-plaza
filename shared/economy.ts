@@ -1,0 +1,366 @@
+import type { RoomId } from './world.js';
+
+export const STARTING_SUNBEAMS = 35;
+export const DAILY_SUNBEAM_SOFT_CAP = 120;
+export const FOUNTAIN_WISH_COST = 25;
+export const FOUNTAIN_CELEBRATION_MS = 60_000;
+export const TREAT_GIFT_COST = 10;
+export const MAX_POCKET_SLOTS = 16;
+
+export type ItemCategory = 'consumable' | 'toy' | 'keepsake';
+export type HeldVisualId = 'cocoa' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
+export type TreatKind = 'cocoa' | 'blossom';
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  emoji: string;
+  category: ItemCategory;
+  description: string;
+  tradable: boolean;
+  bindOnPickup?: boolean;
+  shopPrice?: number;
+  heldVisual?: HeldVisualId;
+  useEmote?: 'wave' | 'heart' | 'laugh' | 'sparkle' | 'party';
+  useToast?: string;
+}
+
+export const POCKET_ITEMS = [
+  {
+    id: 'warm-cocoa',
+    name: 'Warm Cocoa',
+    emoji: '☕',
+    category: 'consumable',
+    description: 'Café mug',
+    tradable: true,
+    shopPrice: 12,
+    useEmote: 'heart',
+    useToast: '☕ Warm Cocoa',
+  },
+  {
+    id: 'sakura-tea',
+    name: 'Sakura Tea',
+    emoji: '🍵',
+    category: 'consumable',
+    description: 'Blossom tea',
+    tradable: true,
+    shopPrice: 12,
+    useEmote: 'sparkle',
+    useToast: '🍵 Sakura Tea',
+  },
+  {
+    id: 'confetti-popper',
+    name: 'Confetti Popper',
+    emoji: '🎉',
+    category: 'consumable',
+    description: 'Party burst',
+    tradable: true,
+    shopPrice: 15,
+    useEmote: 'party',
+    useToast: '🎉 Confetti!',
+  },
+  {
+    id: 'honey-scone',
+    name: 'Honey Scone',
+    emoji: '🥐',
+    category: 'consumable',
+    description: 'Golden pastry',
+    tradable: true,
+    shopPrice: 10,
+    useEmote: 'laugh',
+    useToast: '🥐 Honey Scone',
+  },
+  {
+    id: 'star-sparkler',
+    name: 'Star Sparkler',
+    emoji: '✨',
+    category: 'toy',
+    description: 'Held sparkler',
+    tradable: true,
+    shopPrice: 20,
+    heldVisual: 'sparkler',
+  },
+  {
+    id: 'paper-lantern',
+    name: 'Paper Lantern',
+    emoji: '🏮',
+    category: 'toy',
+    description: 'Held lantern',
+    tradable: true,
+    shopPrice: 25,
+    heldVisual: 'lantern',
+  },
+  {
+    id: 'cozy-mug',
+    name: 'Keep-Cup Mug',
+    emoji: '🫖',
+    category: 'toy',
+    description: 'Held mug',
+    tradable: true,
+    shopPrice: 18,
+    heldVisual: 'cocoa',
+  },
+  {
+    id: 'pocket-novel',
+    name: 'Pocket Novel',
+    emoji: '📖',
+    category: 'toy',
+    description: 'Held novel',
+    tradable: true,
+    heldVisual: 'book',
+  },
+  {
+    id: 'meadow-bouquet',
+    name: 'Meadow Bouquet',
+    emoji: '🌼',
+    category: 'keepsake',
+    description: 'Meadow flowers',
+    tradable: true,
+    heldVisual: 'flower',
+  },
+  {
+    id: 'tide-shell',
+    name: 'Tide Shell',
+    emoji: '🐚',
+    category: 'keepsake',
+    description: 'Harbor shell',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'lucky-clover',
+    name: 'Lucky Clover',
+    emoji: '🍀',
+    category: 'keepsake',
+    description: 'Lucky charm',
+    tradable: true,
+    shopPrice: 20,
+    heldVisual: 'flower',
+  },
+  {
+    id: 'sunbeam-charm',
+    name: 'Sunbeam Charm',
+    emoji: '☀️',
+    category: 'keepsake',
+    description: 'Soulbound charm',
+    tradable: false,
+    bindOnPickup: true,
+    heldVisual: 'sparkler',
+  },
+] as const satisfies readonly ItemDef[];
+
+export type PocketItemId = (typeof POCKET_ITEMS)[number]['id'];
+
+export const POCKET_ITEM_IDS = POCKET_ITEMS.map((item) => item.id) as [
+  PocketItemId,
+  ...PocketItemId[],
+];
+
+const ITEM_MAP = new Map<string, ItemDef>(POCKET_ITEMS.map((item) => [item.id, item]));
+
+export function isValidPocketItemId(value: string): value is PocketItemId {
+  return ITEM_MAP.has(value);
+}
+
+export function getPocketItemDef(id: PocketItemId): ItemDef {
+  return ITEM_MAP.get(id) ?? POCKET_ITEMS[0];
+}
+
+export interface PocketSlot {
+  itemId: PocketItemId;
+  qty: number;
+}
+
+export const STARTER_POCKET_ITEMS: readonly PocketSlot[] = [
+  { itemId: 'warm-cocoa', qty: 2 },
+  { itemId: 'star-sparkler', qty: 1 },
+];
+
+export function sanitizePocketSlots(raw: unknown): PocketSlot[] {
+  if (!Array.isArray(raw)) return [];
+  const merged = new Map<PocketItemId, number>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const itemId = (entry as Record<string, unknown>).itemId;
+    const qty = (entry as Record<string, unknown>).qty;
+    if (typeof itemId !== 'string' || !isValidPocketItemId(itemId)) continue;
+    if (typeof qty !== 'number' || !Number.isFinite(qty) || qty < 1) continue;
+    if (!merged.has(itemId) && merged.size >= MAX_POCKET_SLOTS) continue;
+    const clamped = Math.min(99, Math.floor(qty));
+    merged.set(itemId, Math.min(99, (merged.get(itemId) ?? 0) + clamped));
+  }
+  return Array.from(merged.entries()).map(([itemId, qty]) => ({ itemId, qty }));
+}
+
+export const TREAT_DEFS: Record<
+  TreatKind,
+  { id: TreatKind; label: string; emoji: string; verb: string }
+> = {
+  cocoa: { id: 'cocoa', label: 'Cozy Cocoa', emoji: '☕', verb: 'shared Cozy Cocoa with' },
+  blossom: { id: 'blossom', label: 'Sakura Blossom', emoji: '🌸', verb: 'gifted a Sakura Blossom to' },
+};
+
+export type ErrandObjective =
+  | { kind: 'visit_room'; targetRoomId: RoomId; targetCount: 1 }
+  | { kind: 'emote_count'; targetCount: number }
+  | { kind: 'use_jukebox'; targetCount: 1 }
+  | { kind: 'sign_guestbook'; targetCount: 1 };
+
+export interface ErrandDef {
+  id: string;
+  npcId: string;
+  npcName: string;
+  roomId: RoomId;
+  title: string;
+  chipLabel: string;
+  promptLine: string;
+  rewardSunbeams: number;
+  rewardItemId: PocketItemId;
+  objective: ErrandObjective;
+}
+
+export const COZY_ERRANDS: readonly ErrandDef[] = [
+  {
+    id: 'errand-milo-rooftop',
+    npcId: 'npc-milo',
+    npcName: 'Milo',
+    roomId: 'sunbeam-plaza',
+    title: 'Deliver Latte to Rooftop',
+    chipLabel: 'Visit Rooftop Lounge',
+    promptLine:
+      'I brewed an extra oat latte for Lyra while she spins twilight tracks upstairs. Could you carry it up to the Rooftop Lounge for me? The skyline view is worth the stroll!',
+    rewardSunbeams: 25,
+    rewardItemId: 'warm-cocoa',
+    objective: { kind: 'visit_room', targetRoomId: 'rooftop-lounge', targetCount: 1 },
+  },
+  {
+    id: 'errand-pip-harbor',
+    npcId: 'npc-pip',
+    npcName: 'Pip',
+    roomId: 'sunbeam-plaza',
+    title: 'Catch the Harbor Breeze',
+    chipLabel: 'Visit Harbor Boardwalk',
+    promptLine:
+      'The sea breeze has been carrying crisp salt air all the way into Sakura Park! Take a stroll west to Harbor Boardwalk and say hello to the tide for me.',
+    rewardSunbeams: 25,
+    rewardItemId: 'tide-shell',
+    objective: { kind: 'visit_room', targetRoomId: 'harbor-boardwalk', targetCount: 1 },
+  },
+  {
+    id: 'errand-nova-emote',
+    npcId: 'npc-nova',
+    npcName: 'Nova',
+    roomId: 'sunbeam-plaza',
+    title: 'Spread Campfire Cheer',
+    chipLabel: 'Use 2 emotes',
+    promptLine:
+      'Nothing warms up the square faster than a friendly wave or a laugh around the fire. Pop a couple of quick emotes to brighten up the plaza!',
+    rewardSunbeams: 20,
+    rewardItemId: 'star-sparkler',
+    objective: { kind: 'emote_count', targetCount: 2 },
+  },
+  {
+    id: 'errand-lyra-jukebox',
+    npcId: 'npc-lyra',
+    npcName: 'Lyra',
+    roomId: 'rooftop-lounge',
+    title: 'Spin a Rooftop Track',
+    chipLabel: 'Play a Jukebox track',
+    promptLine:
+      'Every great hangout needs a soundtrack! Step up to my Lo-Fi DJ Deck—or any jukebox around town—and put a cozy loop on for the room.',
+    rewardSunbeams: 25,
+    rewardItemId: 'confetti-popper',
+    objective: { kind: 'use_jukebox', targetCount: 1 },
+  },
+  {
+    id: 'errand-bram-guestbook',
+    npcId: 'npc-bram',
+    npcName: 'Bram',
+    roomId: 'cozy-library',
+    title: 'Sign a District Ledger',
+    chipLabel: 'Sign any Guestbook',
+    promptLine:
+      'Every traveler leaves a little piece of their story behind in our halls. Walk over to the Library Ledger—or the Plaza Guestbook—and leave a warm note with a sticker!',
+    rewardSunbeams: 30,
+    rewardItemId: 'pocket-novel',
+    objective: { kind: 'sign_guestbook', targetCount: 1 },
+  },
+  {
+    id: 'errand-reed-market',
+    npcId: 'npc-reed',
+    npcName: 'Capt. Reed',
+    roomId: 'harbor-boardwalk',
+    title: 'Scout Lantern Market',
+    chipLabel: 'Visit Lantern Market',
+    promptLine:
+      'Word on the pier is Sora has been preparing fresh lantern stalls south of the square. Swing by Lantern Market and see how the artisans are setting up!',
+    rewardSunbeams: 25,
+    rewardItemId: 'paper-lantern',
+    objective: { kind: 'visit_room', targetRoomId: 'lantern-market', targetCount: 1 },
+  },
+  {
+    id: 'errand-sora-meadow',
+    npcId: 'npc-sora',
+    npcName: 'Sora',
+    roomId: 'lantern-market',
+    title: 'Stroll Whispering Meadow',
+    chipLabel: 'Visit Whispering Meadow',
+    promptLine:
+      'Wildflowers are blooming just past the Cozy Library’s eastern archway. Take a quiet walk out to Whispering Meadow and soak in the scenery!',
+    rewardSunbeams: 30,
+    rewardItemId: 'meadow-bouquet',
+    objective: { kind: 'visit_room', targetRoomId: 'whispering-meadow', targetCount: 1 },
+  },
+] as const;
+
+const ERRAND_BY_ID = new Map<string, ErrandDef>(COZY_ERRANDS.map((e) => [e.id, e]));
+const ERRAND_BY_NPC = new Map<string, ErrandDef>(COZY_ERRANDS.map((e) => [e.npcId, e]));
+
+export function getErrandDef(id: string): ErrandDef | null {
+  return ERRAND_BY_ID.get(id) ?? null;
+}
+
+export function getErrandForNpc(npcId: string): ErrandDef | null {
+  return ERRAND_BY_NPC.get(npcId) ?? null;
+}
+
+export interface ActiveErrandState {
+  errandId: string;
+  progress: number;
+  acceptedAt: number;
+}
+
+export interface PlayerEconomyState {
+  sunbeams: number;
+  dailyEarned: number;
+  dailyCap: number;
+  dailyDate: string;
+  pocket: PocketSlot[];
+  equippedItemId: PocketItemId | null;
+  activeErrand: ActiveErrandState | null;
+  completedErrandIds: string[];
+}
+
+export function getTodayUtcDate(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * Soft daily Sunbeam bonus: full 100% reward up to ~120/day,
+ * then a gentle 25% taper (min 1) so casual visits feel generous without AFK inflation.
+ */
+export function calculateSoftDailyReward(
+  baseAmount: number,
+  dailyEarned: number
+): { granted: number; tapered: boolean } {
+  const cleanBase = Math.max(0, Math.floor(baseAmount));
+  if (cleanBase === 0) return { granted: 0, tapered: false };
+
+  const remainingFull = Math.max(0, DAILY_SUNBEAM_SOFT_CAP - Math.max(0, dailyEarned));
+  if (remainingFull >= cleanBase) {
+    return { granted: cleanBase, tapered: false };
+  }
+  const overflow = cleanBase - remainingFull;
+  const taperedPart = Math.max(1, Math.round(overflow * 0.25));
+  return { granted: remainingFull + taperedPart, tapered: true };
+}
