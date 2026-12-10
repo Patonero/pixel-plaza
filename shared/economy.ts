@@ -15,7 +15,7 @@ export const TRADE_MAX_SUNBEAMS = 9999;
 export const TRADE_RANGE = 220;
 
 export type ItemCategory = 'consumable' | 'toy' | 'keepsake' | 'gear';
-export type HeldVisualId = 'cocoa' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
+export type HeldVisualId = 'cocoa' | 'pastry' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
 export type TreatKind = 'cocoa' | 'blossom';
 
 export interface ItemDef {
@@ -77,6 +77,40 @@ export const POCKET_ITEMS = [
     shopPrice: 10,
     useEmote: 'laugh',
     useToast: '🥐 Honey Scone',
+  },
+  // Crafted Co-op Café Buff Treats (tradable in Stalls & P2P, visible held-cup/pastry sprites)
+  {
+    id: 'sunbeam-latte',
+    name: 'Sunbeam Latte',
+    emoji: '☕',
+    category: 'consumable',
+    description: '+15% Focus',
+    tradable: true,
+    heldVisual: 'cocoa',
+    useEmote: 'sparkle',
+    useToast: '☕ +15% Focus',
+  },
+  {
+    id: 'matcha-macaron',
+    name: 'Matcha Macaron',
+    emoji: '🧁',
+    category: 'consumable',
+    description: '+15% Vitality',
+    tradable: true,
+    heldVisual: 'pastry',
+    useEmote: 'heart',
+    useToast: '🧁 +15% Vitality',
+  },
+  {
+    id: 'starlight-espresso',
+    name: 'Starlight Espresso',
+    emoji: '⚡',
+    category: 'consumable',
+    description: '+15% Haste',
+    tradable: true,
+    heldVisual: 'cocoa',
+    useEmote: 'party',
+    useToast: '⚡ +15% Haste',
   },
   {
     id: 'star-sparkler',

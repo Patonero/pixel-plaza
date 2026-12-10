@@ -1,3 +1,11 @@
+import {
+  JAM_STEP_MS,
+  PENTATONIC_NOTES,
+  getBrewRecipeDef,
+  type BrewCompletedEvent,
+  type BrewStationState,
+  type JamNoteEvent,
+} from '@shared/activities';
 import type { FishingRodId } from '@shared/codex';
 import type { FishingVisualState, MarketStallState } from '@shared/protocol';
 import {
@@ -5,10 +13,32 @@ import {
   WORLD_WIDTH,
   getActiveSeason,
   getRoomDefinition,
+  type InteractiveProp,
   type PortalDefinition,
   type RoomId,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
+
+export interface DrawPlazaOptions {
+  brews?: readonly BrewStationState[];
+  brewEvents?: readonly BrewCompletedEvent[];
+  jamNotes?: readonly JamNoteEvent[];
+  wallNow?: number;
+  getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
+}
+
+const BREW_EVENT_DURATION_MS = 2200;
+const JAM_NOTE_DURATION_MS = 1600;
+const JAM_RING_DASH = [4, 4];
+const BREW_STEAM_OFFSETS = [-4.5, 0.5, 5] as const;
+const BREW_BURST_SPARKLES = Array.from({ length: 8 }, (_, i) => ({
+  angle: (i / 8) * Math.PI * 2 + 0.25,
+  spread: 18 + (i % 3) * 8,
+  lift: 28 + (i % 4) * 9,
+  size: 3.4 + (i % 3) * 1.1,
+  useAccent: i % 3 === 0,
+}));
+const brewPillWidthCache = new Map<string, number>();
 
 const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
 const SAKURA_PLANTER_COLORS = ['#f9a8d4', '#fbcfe8', '#f472b6', '#fda4af', '#fbcfe8'] as const;
@@ -138,7 +168,8 @@ function getStaticRoomCanvas(roomId: RoomId): HTMLCanvasElement | null {
 export function drawRoomGround(
   ctx: CanvasRenderingContext2D,
   time: number,
-  roomId: RoomId = 'sunbeam-plaza'
+  roomId: RoomId = 'sunbeam-plaza',
+  options?: DrawPlazaOptions
 ): void {
   const cached = getStaticRoomCanvas(roomId);
   if (cached) {
@@ -153,9 +184,35 @@ export function drawRoomGround(
   else if (roomId === 'whispering-meadow') drawMeadowAnimated(ctx, time);
   else drawPlazaAnimated(ctx, time);
 
+  const roomDef = getRoomDefinition(roomId);
+
   // Pulsing walkable edge portals
-  for (const portal of getRoomDefinition(roomId).portals) {
-    drawPortal(ctx, portal, time);
+  for (let i = 0; i < roomDef.portals.length; i++) {
+    drawPortal(ctx, roomDef.portals[i]!, time);
+  }
+
+  // Co-op Café Brew Stations & Beat-Synced Jam Circles
+  const props = roomDef.props;
+  const brews = options?.brews;
+  let wallNow = options?.wallNow;
+  for (let i = 0; i < props.length; i++) {
+    const prop = props[i]!;
+    if (prop.kind === 'brew_station') {
+      if (wallNow === undefined) wallNow = Date.now();
+      let activeBrew: BrewStationState | null = null;
+      if (brews) {
+        for (let j = 0; j < brews.length; j++) {
+          if (brews[j]!.propId === prop.id) {
+            activeBrew = brews[j]!;
+            break;
+          }
+        }
+      }
+      drawBrewStation(ctx, prop, activeBrew, time, wallNow);
+    } else if (prop.kind === 'jam_circle') {
+      if (wallNow === undefined) wallNow = Date.now();
+      drawJamCircle(ctx, prop, wallNow);
+    }
   }
 }
 
@@ -163,8 +220,22 @@ export function drawRoomForegroundEffects(
   ctx: CanvasRenderingContext2D,
   time: number,
   roomId: RoomId = 'sunbeam-plaza',
-  celebrating = false
+  celebrating = false,
+  options?: DrawPlazaOptions
 ): void {
+  if (options?.brewEvents && options.brewEvents.length > 0) {
+    drawBrewCompletedBursts(ctx, roomId, options.brewEvents, options.wallNow ?? Date.now());
+  }
+  if (options?.jamNotes && options.jamNotes.length > 0) {
+    drawJamNoteParticles(
+      ctx,
+      roomId,
+      options.jamNotes,
+      options.getPlayerPos,
+      options.wallNow ?? Date.now()
+    );
+  }
+
   if (roomId === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
   else if (roomId === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
   else if (roomId === 'cozy-library') drawLibraryMotes(ctx, time);
@@ -1947,6 +2018,448 @@ function drawCelebrationOverlay(ctx: CanvasRenderingContext2D, time: number): vo
       ctx.ellipse(0, 0, s.size * 0.85, s.size * 0.42, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// === CO-OP CAFÉ BREWING & PENTATONIC JAM CIRCLES ===
+
+export function drawBrewStation(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  brew: BrewStationState | null,
+  time: number,
+  wallNow: number = Date.now()
+): void {
+  const x = prop.x;
+  const y = prop.y;
+
+  ctx.save();
+
+  // Active brew aura & circular progress ring beneath the brewer pot
+  if (brew) {
+    const recipe = getBrewRecipeDef(brew.recipeId);
+    const rawProgress = brew.durationMs > 0 ? 1 - (brew.readyAt - wallNow) / brew.durationMs : 1;
+    const progress = Math.max(0.05, Math.min(1, rawProgress));
+    const pulse = 0.72 + 0.28 * Math.sin(time * 0.006);
+
+    ctx.save();
+    ctx.globalAlpha = 0.16 * pulse;
+    ctx.fillStyle = recipe.accentColor;
+    ctx.beginPath();
+    ctx.arc(x, y + 1, 25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Progress ring track
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(x, y + 1, 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Soft glow behind active progress arc
+    const startAngle = -Math.PI / 2;
+    const endAngle = startAngle + progress * Math.PI * 2;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = recipe.accentColor;
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.arc(x, y + 1, 22, startAngle, endAngle);
+    ctx.stroke();
+
+    // Crisp colored progress arc
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(x, y + 1, 22, startAngle, endAngle);
+    ctx.stroke();
+
+    // Bright leading spark on progress arc tip
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(endAngle) * 22, y + 1 + Math.sin(endAngle) * 22, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Soft counter-edge coaster shadow & bronze tray
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 7, 17, 8.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#5c2d16';
+  ctx.strokeStyle = '#9a5b2d';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 5, 16, 7.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Ceramic saucer & tiny espresso cup on right side of tray
+  ctx.fillStyle = '#fffbeb';
+  ctx.strokeStyle = '#d6d3d1';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(x + 8.5, y + 4.5, 6.2, 3.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef3c7';
+  roundRectPath(ctx, x + 5.6, y - 0.5, 5.8, 5.2, 1.8);
+  ctx.fill();
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  ctx.fillStyle = '#451a03';
+  ctx.beginPath();
+  ctx.ellipse(x + 8.5, y + 0.1, 2.2, 0.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Warm copper espresso brewer pot (center-left)
+  const potX = x - 3.5;
+  const potY = y + 1;
+
+  // Walnut side handle
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(potX + 5.5, potY - 3, 4.2, -Math.PI * 0.48, Math.PI * 0.45);
+  ctx.stroke();
+
+  // Pouring spout on left
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.moveTo(potX - 5.5, potY - 7.5);
+  ctx.lineTo(potX - 9.5, potY - 9.5);
+  ctx.lineTo(potX - 5.5, potY - 4.2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Lower copper boiler base
+  ctx.fillStyle = '#b45309';
+  ctx.beginPath();
+  ctx.moveTo(potX - 6.8, potY + 4.5);
+  ctx.lineTo(potX - 5, potY - 1.5);
+  ctx.lineTo(potX + 5, potY - 1.5);
+  ctx.lineTo(potX + 6.8, potY + 4.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Upper copper carafe body
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.moveTo(potX - 5, potY - 1.5);
+  ctx.lineTo(potX - 6.2, potY - 9.5);
+  ctx.lineTo(potX + 6.2, potY - 9.5);
+  ctx.lineTo(potX + 5, potY - 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Polished copper specular highlight strip
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.55)';
+  ctx.fillRect(potX - 3.4, potY - 8.5, 2.2, 11.8);
+
+  // Dark bronze waistband & crisp pot outline
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(potX - 5.4, potY - 2.3, 10.8, 1.8);
+
+  // Domed copper lid + finial knob
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.ellipse(potX, potY - 9.5, 6.4, 2.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(potX, potY - 12.2, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Active brewing steam puffs & compact floating status pill
+  if (brew) {
+    const recipe = getBrewRecipeDef(brew.recipeId);
+
+    // Rising cozy steam puffs
+    for (let i = 0; i < BREW_STEAM_OFFSETS.length; i++) {
+      const cycle = (time * 0.00075 + i * 0.33) % 1;
+      const sx = potX + BREW_STEAM_OFFSETS[i]! * 0.55 + Math.sin(cycle * Math.PI * 2.4 + i) * 3.2;
+      const sy = potY - 14 - cycle * 22;
+      const alpha = (cycle < 0.2 ? cycle / 0.2 : 1 - (cycle - 0.2) / 0.8) * 0.62;
+      const radius = 2.4 + cycle * 3.6;
+      ctx.fillStyle = `rgba(255, 251, 235, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Compact floating pill above station ('☕ Stir!' or '☕ +N')
+    const helperCount = brew.helperIds.length;
+    const pillLabel = helperCount > 0 ? `☕ +${helperCount}` : '☕ Stir!';
+    const bob = Math.sin(time * 0.005 + x * 0.04) * 1.5;
+
+    ctx.font = '700 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
+    let pillW = brewPillWidthCache.get(pillLabel);
+    if (pillW === undefined) {
+      if (brewPillWidthCache.size > 32) brewPillWidthCache.clear();
+      pillW = Math.ceil(ctx.measureText(pillLabel).width + 14);
+      brewPillWidthCache.set(pillLabel, pillW);
+    }
+    const pillH = 20;
+    const pillX = x - pillW / 2;
+    const pillY = y - 42 + bob;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.fill();
+    ctx.strokeStyle = recipe.accentColor;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillLabel, x, pillY + pillH / 2 + 0.5);
+  }
+
+  ctx.restore();
+}
+
+export function drawJamCircle(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  wallNow: number = Date.now()
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const beatSpan = JAM_STEP_MS * 2;
+  const beatCycle = (wallNow % beatSpan) / beatSpan;
+  const beatPulse = Math.pow(0.5 + 0.5 * Math.cos(beatCycle * Math.PI * 2), 1.6);
+
+  ctx.save();
+
+  // Outer beat-breathing luminous aura
+  ctx.fillStyle = `rgba(192, 132, 252, ${0.11 + beatPulse * 0.12})`;
+  ctx.beginPath();
+  ctx.arc(x, y, 25 + beatPulse * 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Expanding beat-synced ripple wave
+  const waveRadius = 12 + beatCycle * 16;
+  ctx.strokeStyle = `rgba(129, 140, 248, ${(1 - beatCycle) * 0.48})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(x, y, waveRadius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Main concentric glowing floor pad
+  ctx.fillStyle = 'rgba(30, 27, 75, 0.42)';
+  ctx.beginPath();
+  ctx.arc(x, y, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(192, 132, 252, ${0.5 + beatPulse * 0.36})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Inner concentric dashed accent ring
+  ctx.strokeStyle = `rgba(56, 189, 248, ${0.35 + beatPulse * 0.32})`;
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash(JAM_RING_DASH);
+  ctx.beginPath();
+  ctx.arc(x, y, 14.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Subtle centered ♪ emblem breathing on the beat
+  ctx.fillStyle = `rgba(245, 208, 254, ${0.7 + beatPulse * 0.3})`;
+  ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('♪', x, y + 0.5 - beatPulse * 1.2);
+
+  ctx.restore();
+}
+
+export function drawBrewCompletedBursts(
+  ctx: CanvasRenderingContext2D,
+  roomId: RoomId,
+  brewEvents: readonly BrewCompletedEvent[],
+  wallNow: number = Date.now()
+): void {
+  const props = getRoomDefinition(roomId).props;
+
+  ctx.save();
+  for (let i = 0; i < brewEvents.length; i++) {
+    const ev = brewEvents[i]!;
+    const age = wallNow - ev.timestamp;
+    if (age < 0 || age >= BREW_EVENT_DURATION_MS) continue;
+
+    let prop: InteractiveProp | null = null;
+    for (let j = 0; j < props.length; j++) {
+      if (props[j]!.id === ev.propId) {
+        prop = props[j]!;
+        break;
+      }
+    }
+    if (!prop) continue;
+
+    const progress = age / BREW_EVENT_DURATION_MS;
+    const recipe = getBrewRecipeDef(ev.recipeId);
+    const px = prop.x;
+    const py = prop.y;
+
+    // Expanding warm golden celebration ring
+    if (progress < 0.65) {
+      const ringT = progress / 0.65;
+      const ringAlpha = (1 - ringT) * 0.82;
+      ctx.strokeStyle = `rgba(250, 204, 21, ${ringAlpha})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(px, py, 12 + ringT * 30, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.globalAlpha = ringAlpha * 0.72;
+      ctx.strokeStyle = recipe.accentColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(px, py, 8 + ringT * 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Rising celebratory steam puffs
+    const steamAlpha = progress < 0.15 ? progress / 0.15 : 1 - (progress - 0.15) / 0.85;
+    for (let s = 0; s < 4; s++) {
+      const spreadX = (s - 1.5) * 9 + Math.sin(progress * Math.PI * 3 + s) * 3.5;
+      const riseY = 10 + progress * (36 + s * 5);
+      ctx.fillStyle = `rgba(255, 251, 235, ${steamAlpha * 0.52})`;
+      ctx.beginPath();
+      ctx.arc(px + spreadX, py - riseY, 3.8 + progress * 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Warm golden 4-point sparkle burst rising above station
+    const sparkAlpha = progress < 0.7 ? 1 : (1 - progress) / 0.3;
+    const easeOut = 1 - (1 - progress) * (1 - progress);
+    for (let k = 0; k < BREW_BURST_SPARKLES.length; k++) {
+      const sp = BREW_BURST_SPARKLES[k]!;
+      const sx = px + Math.cos(sp.angle) * sp.spread * easeOut;
+      const sy = py - 8 + Math.sin(sp.angle) * sp.spread * 0.45 * easeOut - sp.lift * progress;
+      const twinkle = 0.65 + 0.35 * Math.sin(progress * Math.PI * 5 + k);
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, sparkAlpha * twinkle);
+      ctx.translate(sx, sy);
+      ctx.rotate(progress * 2.4 + k);
+      ctx.fillStyle = sp.useAccent ? recipe.accentColor : '#fef08a';
+      drawFourPointStarPath(ctx, sp.size * (1.15 - progress * 0.35));
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Floating finished treat badge rising smoothly
+    const badgeAlpha = progress < 0.72 ? 1 : (1 - progress) / 0.28;
+    const popScale = progress < 0.12 ? 0.55 + (progress / 0.12) * 0.55 : 1.05;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, badgeAlpha);
+    ctx.translate(px, py - 24 - progress * 34);
+    ctx.scale(popScale, popScale);
+
+    ctx.fillStyle = 'rgba(254, 252, 232, 0.94)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = recipe.accentColor;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.font = '15px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(recipe.emoji, 0, 1);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+export function drawJamNoteParticles(
+  ctx: CanvasRenderingContext2D,
+  roomId: RoomId,
+  jamNotes: readonly JamNoteEvent[],
+  getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined,
+  wallNow: number = Date.now()
+): void {
+  const props = getRoomDefinition(roomId).props;
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
+
+  for (let i = 0; i < jamNotes.length; i++) {
+    const note = jamNotes[i]!;
+    const age = wallNow - note.timestamp;
+    if (age < 0 || age >= JAM_NOTE_DURATION_MS) continue;
+
+    const playerPos = getPlayerPos?.(note.playerId);
+    let anchorX: number | null = playerPos ? playerPos.x : null;
+    let anchorY: number | null = playerPos ? playerPos.y : null;
+
+    if (anchorX === null || anchorY === null) {
+      for (let j = 0; j < props.length; j++) {
+        if (props[j]!.id === note.propId) {
+          anchorX = props[j]!.x;
+          anchorY = props[j]!.y;
+          break;
+        }
+      }
+    }
+    if (anchorX === null || anchorY === null) continue;
+
+    const safeIdx = Number.isFinite(note.noteIndex)
+      ? Math.max(0, Math.min(PENTATONIC_NOTES.length - 1, Math.floor(note.noteIndex)))
+      : 0;
+    const noteColor = PENTATONIC_NOTES[safeIdx]?.color ?? '#c084fc';
+    const glyph = safeIdx % 2 === 0 ? '♪' : '♫';
+
+    const progress = age / JAM_NOTE_DURATION_MS;
+    const alpha =
+      progress < 0.12 ? progress / 0.12 : progress < 0.68 ? 1 : (1 - progress) / 0.32;
+    const sway = Math.sin(progress * Math.PI * 2.5 + safeIdx * 0.9) * 7.5;
+    const spreadX = (safeIdx - 3.5) * 3.2;
+    const nx = anchorX + spreadX + sway;
+    const ny = anchorY - 30 - progress * 44;
+    const scale = progress < 0.14 ? 0.62 + (progress / 0.14) * 0.46 : 1.05 - progress * 0.14;
+
+    ctx.save();
+    ctx.translate(nx, ny);
+    ctx.scale(scale, scale);
+
+    // Soft colored aura behind musical note
+    ctx.globalAlpha = Math.max(0, alpha * 0.28);
+    ctx.fillStyle = noteColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp outlined floating note glyph
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(glyph, 0, 0.5);
+    ctx.fillStyle = noteColor;
+    ctx.fillText(glyph, 0, 0.5);
 
     ctx.restore();
   }

@@ -478,6 +478,43 @@ function drawHeldItem(
       ctx.stroke();
       break;
     }
+    case 'pastry': {
+      // Cozy stacked matcha macaron on a tiny porcelain plate
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(0, 2.2, 5.2, 2.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bottom matcha shell
+      ctx.fillStyle = '#34d399';
+      ctx.strokeStyle = '#065f46';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.7, 3.8, 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cream filling
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(-3.5, -1.1, 7, 1.6);
+
+      // Top matcha dome
+      ctx.fillStyle = '#6ee7b7';
+      ctx.beginPath();
+      ctx.ellipse(0, -1.5, 3.8, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle berry dot highlight
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(0, -2.5, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
     case 'lantern': {
       const sway = Math.sin(time * 0.0045) * 0.14;
       // Short lantern pole

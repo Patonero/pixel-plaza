@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
   FOUNTAIN_WISH_COST,
@@ -30,6 +31,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Coffee,
   Compass,
   Fish,
   Flower2,
@@ -105,6 +107,7 @@ interface ChatHudProps {
   onBuyShopItem?: (itemId: PocketItemId) => void;
   onAbandonErrand?: () => void;
   stalls?: readonly MarketStallState[];
+  brews?: readonly BrewStationState[];
   selfId?: string | null;
   pendingTradeInvite?: TradeInviteState | null;
   onRespondTradeInvite?: (tradeId: string, accept: boolean) => void;
@@ -154,6 +157,7 @@ export function ChatHud({
   onBuyShopItem,
   onAbandonErrand,
   stalls,
+  brews,
   selfId,
   pendingTradeInvite,
   onRespondTradeInvite,
@@ -201,6 +205,14 @@ export function ChatHud({
       : null;
   const isOwnNearbyStall = Boolean(
     occupyingNearbyStall && selfId && occupyingNearbyStall.ownerConnectionId === selfId
+  );
+
+  const nearbyBrew =
+    nearbyProp?.kind === 'brew_station' && brews
+      ? brews.find((b) => b.propId === nearbyProp.id) ?? null
+      : null;
+  const canHelpStirNearbyBrew = Boolean(
+    nearbyBrew && nearbyBrew.hostConnectionId !== selfId
   );
 
   const handleCopyInvite = async () => {
@@ -788,6 +800,22 @@ export function ChatHud({
               <>
                 <BookOpen className="h-3.5 w-3.5 text-amber-300" />
                 <span>Museum</span>
+              </>
+            )}
+            {nearbyProp.kind === 'brew_station' && (
+              <>
+                <Coffee
+                  className={`h-3.5 w-3.5 ${
+                    canHelpStirNearbyBrew ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                />
+                <span>{canHelpStirNearbyBrew ? 'Help Stir' : 'Brew'}</span>
+              </>
+            )}
+            {nearbyProp.kind === 'jam_circle' && (
+              <>
+                <Music className="h-3.5 w-3.5 text-violet-300" />
+                <span>Jam</span>
               </>
             )}
           </button>

@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import {
+  BREW_DURATION_MS,
+  BREW_HELPER_STIR_REDUCTION_MS,
+  BREW_HOST_STIR_REDUCTION_MS,
+  BREW_STIR_COOLDOWN_MS,
+  type BrewRecipeId,
+  type BrewStationState,
+} from '../shared/activities.js';
+import {
   FOUNTAIN_CELEBRATION_MS,
   type PlayerEconomyState,
   type PocketItemId,
@@ -43,12 +51,29 @@ export type PlayerActionEvent =
   | { kind: 'jukebox' }
   | { kind: 'arcade_score'; score: number };
 
+export interface BrewCompleteInfo {
+  hostUserId: string;
+  hostConnectionId: string;
+  helperUserIds: string[];
+  recipeId: BrewRecipeId;
+  propId: string;
+}
+
+interface ActiveBrew {
+  state: BrewStationState;
+  hostUserId: string;
+  helperUserIds: Map<string, string>;
+  lastStirByConn: Map<string, number>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 interface ConnectedClient {
   connectionId: string;
   user: AuthUser;
   player: PlayerState;
   send: SendFn;
   chatTimestamps: number[];
+  jamTimestamps: number[];
   lastMoveAt: number;
 }
 
@@ -80,6 +105,8 @@ function facingBetween(fromX: number, fromY: number, toX: number, toY: number, f
 const MAX_CHAT_HISTORY = 50;
 const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
+const JAM_RATE_WINDOW_MS = 1000;
+const JAM_RATE_MAX = 10;
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 
 function inferChatEmote(text: string): EmoteId | null {
@@ -487,6 +514,8 @@ export class PlazaRoom {
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private getInitialStalls?: () => MarketStallState[];
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
+  private onBrewComplete?: (info: BrewCompleteInfo) => void;
+  private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private npcTimer: ReturnType<typeof setInterval> | null = null;
@@ -501,6 +530,7 @@ export class PlazaRoom {
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
     getInitialStalls?: () => MarketStallState[];
     onPlayerMove?: (connectionId: string, x: number, y: number) => void;
+    onBrewComplete?: (info: BrewCompleteInfo) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
@@ -513,6 +543,7 @@ export class PlazaRoom {
     this.onPlayerAction = options?.onPlayerAction;
     this.getInitialStalls = options?.getInitialStalls;
     this.onPlayerMove = options?.onPlayerMove;
+    this.onBrewComplete = options?.onBrewComplete;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -540,6 +571,51 @@ export class PlazaRoom {
       clearInterval(this.npcTimer);
       this.npcTimer = null;
     }
+    for (const brew of this.activeBrews.values()) {
+      if (brew.timer) {
+        clearTimeout(brew.timer);
+        brew.timer = null;
+      }
+    }
+    this.activeBrews.clear();
+  }
+
+  getActiveBrews(): BrewStationState[] {
+    return Array.from(this.activeBrews.values(), ({ state }) => ({
+      ...state,
+      helperIds: [...state.helperIds],
+      helperNames: [...state.helperNames],
+    }));
+  }
+
+  private completeBrew(propId: string): void {
+    const brew = this.activeBrews.get(propId);
+    if (!brew) return;
+    if (brew.timer) {
+      clearTimeout(brew.timer);
+      brew.timer = null;
+    }
+    this.activeBrews.delete(propId);
+
+    this.broadcast({ type: 'room_brews', brews: this.getActiveBrews() });
+    this.broadcast({
+      type: 'brew_completed',
+      event: {
+        propId,
+        recipeId: brew.state.recipeId,
+        hostName: brew.state.hostName,
+        helperNames: [...brew.state.helperNames],
+        timestamp: Date.now(),
+      },
+    });
+
+    this.onBrewComplete?.({
+      hostUserId: brew.hostUserId,
+      hostConnectionId: brew.state.hostConnectionId,
+      helperUserIds: Array.from(brew.helperUserIds.values()),
+      recipeId: brew.state.recipeId,
+      propId,
+    });
   }
 
   flushMovementTick(): void {
@@ -636,6 +712,7 @@ export class PlazaRoom {
       player,
       send,
       chatTimestamps: [],
+      jamTimestamps: [],
       lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
@@ -653,6 +730,7 @@ export class PlazaRoom {
       celebration:
         this.celebration && this.celebration.endsAt > Date.now() ? this.celebration : null,
       stalls: this.getInitialStalls?.() ?? [],
+      brews: this.getActiveBrews(),
     });
 
     this.broadcastExcept(connectionId, {
@@ -1087,6 +1165,101 @@ export class PlazaRoom {
         }
         break;
       }
+      case 'brew_start': {
+        const prop = getRoomDefinition(this.roomId).props.find(
+          (p) => p.id === msg.propId && p.kind === 'brew_station'
+        );
+        if (!prop || this.activeBrews.has(msg.propId)) break;
+
+        const now = Date.now();
+        const state: BrewStationState = {
+          propId: msg.propId,
+          recipeId: msg.recipeId,
+          hostConnectionId: connectionId,
+          hostName: client.player.username,
+          helperIds: [],
+          helperNames: [],
+          startedAt: now,
+          readyAt: now + BREW_DURATION_MS,
+          durationMs: BREW_DURATION_MS,
+          stirCount: 0,
+        };
+        const timer = setTimeout(() => this.completeBrew(msg.propId), BREW_DURATION_MS);
+        this.activeBrews.set(msg.propId, {
+          state,
+          hostUserId: client.user.id,
+          helperUserIds: new Map(),
+          lastStirByConn: new Map(),
+          timer,
+        });
+        this.broadcast({ type: 'room_brews', brews: this.getActiveBrews() });
+        break;
+      }
+      case 'brew_stir': {
+        const brew = this.activeBrews.get(msg.propId);
+        if (!brew) break;
+
+        const now = Date.now();
+        const lastStir = brew.lastStirByConn.get(connectionId) ?? 0;
+        if (now - lastStir < BREW_STIR_COOLDOWN_MS) break;
+
+        brew.lastStirByConn.set(connectionId, now);
+        brew.state.stirCount += 1;
+
+        if (connectionId !== brew.state.hostConnectionId) {
+          if (!brew.state.helperIds.includes(connectionId)) {
+            brew.state.helperIds.push(connectionId);
+            brew.state.helperNames.push(client.player.username);
+            brew.helperUserIds.set(connectionId, client.user.id);
+          }
+          brew.state.readyAt -= BREW_HELPER_STIR_REDUCTION_MS;
+        } else {
+          brew.state.readyAt -= BREW_HOST_STIR_REDUCTION_MS;
+        }
+
+        this.triggerPlayerEmote(connectionId, 'sparkle');
+
+        if (brew.state.readyAt <= now) {
+          this.completeBrew(msg.propId);
+        } else {
+          if (brew.timer) {
+            clearTimeout(brew.timer);
+          }
+          brew.timer = setTimeout(
+            () => this.completeBrew(msg.propId),
+            Math.max(10, brew.state.readyAt - now)
+          );
+          this.broadcast({ type: 'room_brews', brews: this.getActiveBrews() });
+        }
+        break;
+      }
+      case 'jam_note': {
+        const prop = getRoomDefinition(this.roomId).props.find(
+          (p) => p.id === msg.propId && p.kind === 'jam_circle'
+        );
+        if (!prop) break;
+
+        const now = Date.now();
+        client.jamTimestamps = client.jamTimestamps.filter(
+          (ts) => now - ts < JAM_RATE_WINDOW_MS
+        );
+        if (client.jamTimestamps.length >= JAM_RATE_MAX) break;
+        client.jamTimestamps.push(now);
+
+        this.broadcast({
+          type: 'jam_note',
+          note: {
+            id: crypto.randomUUID(),
+            playerId: connectionId,
+            username: client.player.username,
+            propId: msg.propId,
+            instrument: msg.instrument,
+            noteIndex: msg.noteIndex,
+            timestamp: now,
+          },
+        });
+        break;
+      }
       case 'switch_room':
       case 'stall_open':
       case 'stall_close':
@@ -1257,6 +1430,7 @@ export class RoomManager {
     onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
     getInitialHeldItem?: (userId: string) => PocketItemId | null;
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+    onBrewComplete?: (info: BrewCompleteInfo) => void;
   }) {
     this.onPlayerAction = options?.onPlayerAction;
     for (const roomId of ROOM_IDS) {
@@ -1271,6 +1445,7 @@ export class RoomManager {
           onPlayerAction: options?.onPlayerAction,
           getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
           onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+          onBrewComplete: options?.onBrewComplete,
         })
       );
     }

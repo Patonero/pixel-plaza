@@ -1,3 +1,8 @@
+import {
+  JAM_STEP_MS,
+  PENTATONIC_NOTES,
+  type JamInstrumentId,
+} from '@shared/activities';
 import type { JukeboxTrackId } from '@shared/protocol';
 
 const MUTE_STORAGE_KEY = 'pp_muted';
@@ -207,6 +212,47 @@ class SoundEngine {
     this.tone(ctx, 783.99, now + 0.12, 0.17, 0.04, 'triangle'); // G5
     this.tone(ctx, 987.77, now + 0.18, 0.19, 0.04, 'sine'); // B5
     this.tone(ctx, 1046.5, now + 0.245, 0.32, 0.046, 'triangle'); // C6
+  }
+
+  playBrewStir(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Gentle ceramic-cup spoon clink (soft double-tap)
+    this.tone(ctx, 980, now, 0.055, 0.025, 'sine');
+    this.tone(ctx, 1320, now + 0.065, 0.075, 0.024, 'sine');
+  }
+
+  playJamNote(instrument: JamInstrumentId, noteIndex: number): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+
+    const safeIndex = Number.isFinite(noteIndex)
+      ? Math.max(0, Math.min(7, Math.floor(noteIndex)))
+      : 0;
+    const note = PENTATONIC_NOTES[safeIndex];
+    if (!note) return;
+
+    // Quantize playback to the shared room eighth-note beat grid
+    const stepSec = JAM_STEP_MS / 1000;
+    const wallPhase = (Date.now() % JAM_STEP_MS) / 1000;
+    const delay = wallPhase < 0.04 ? 0 : Math.min(stepSec, stepSec - wallPhase);
+    const when = ctx.currentTime + delay;
+    const freq = note.freqHz;
+
+    if (instrument === 'kalimba') {
+      // Warm plucked sine fundamental + soft triangle 2x overtone
+      this.tone(ctx, freq, when, 0.28, 0.042, 'sine');
+      this.tone(ctx, freq * 2, when, 0.22, 0.014, 'triangle');
+    } else if (instrument === 'marimba') {
+      // Woody mellow triangle fundamental + crisp short sine 4x click transient
+      this.tone(ctx, freq, when, 0.22, 0.046, 'triangle');
+      this.tone(ctx, freq * 4, when, 0.036, 0.016, 'sine');
+    } else {
+      // Dreamy lo-fi triangle + subtly detuned sine (+3Hz) pad
+      this.tone(ctx, freq, when, 0.36, 0.036, 'triangle');
+      this.tone(ctx, freq + 3, when, 0.36, 0.022, 'sine');
+    }
   }
 
   private ensureContext(): AudioContext | null {

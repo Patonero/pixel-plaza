@@ -12,6 +12,13 @@ import {
 import { ROOM_IDS, type RoomId } from './world.js';
 import { FISHING_ROD_IDS, type FishingRodId } from './codex.js';
 import {
+  BREW_RECIPE_IDS,
+  JAM_INSTRUMENT_IDS,
+  type BrewCompletedEvent,
+  type BrewStationState,
+  type JamNoteEvent,
+} from './activities.js';
+import {
   POCKET_ITEM_IDS,
   STALL_MAX_LISTINGS,
   STALL_MAX_PRICE,
@@ -337,6 +344,21 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('npc_interact'),
     npcId: z.string().trim().min(1).max(64).nullable(),
   }),
+  z.object({
+    type: z.literal('brew_start'),
+    propId: z.string().trim().min(1).max(40),
+    recipeId: z.enum(BREW_RECIPE_IDS),
+  }),
+  z.object({
+    type: z.literal('brew_stir'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('jam_note'),
+    propId: z.string().trim().min(1).max(40),
+    instrument: z.enum(JAM_INSTRUMENT_IDS),
+    noteIndex: z.number().int().min(0).max(7),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -362,6 +384,7 @@ export type ServerMessage =
     arcadeHighScores?: ArcadeScoreEntry[];
     celebration?: RoomCelebrationState | null;
     stalls?: MarketStallState[];
+    brews?: BrewStationState[];
   }
   | {
     type: 'rooms_update';
@@ -444,6 +467,18 @@ export type ServerMessage =
   | {
     type: 'room_stalls';
     stalls: MarketStallState[];
+  }
+  | {
+    type: 'room_brews';
+    brews: BrewStationState[];
+  }
+  | {
+    type: 'brew_completed';
+    event: BrewCompletedEvent;
+  }
+  | {
+    type: 'jam_note';
+    note: JamNoteEvent;
   }
   | {
     type: 'trade_invite';
