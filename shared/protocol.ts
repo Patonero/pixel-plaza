@@ -1,6 +1,23 @@
 import { z } from 'zod';
-import { AVATAR_IDS, NAME_COLOR_IDS, type AvatarId, type NameColorId } from './avatars.js';
+import {
+  ACCESSORY_IDS,
+  AVATAR_IDS,
+  HAIR_COLOR_IDS,
+  NAME_COLOR_IDS,
+  OUTFIT_COLOR_IDS,
+  type AvatarCustomization,
+  type AvatarId,
+  type NameColorId,
+} from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+
+export const AvatarCustomSchema = z
+  .object({
+    outfitColor: z.enum(OUTFIT_COLOR_IDS).optional(),
+    hairColor: z.enum(HAIR_COLOR_IDS).optional(),
+    accessory: z.enum(ACCESSORY_IDS).optional(),
+  })
+  .nullable();
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 export type ChatScope = 'room' | 'nearby';
@@ -27,6 +44,7 @@ export interface AuthUser {
   provider: 'discord' | 'guest';
   discordAvatarUrl?: string | null;
   avatarId: AvatarId;
+  avatarCustom?: AvatarCustomization | null;
   statusText?: string | null;
   nameColor?: NameColorId;
 }
@@ -37,6 +55,7 @@ export interface PlayerState {
   provider: 'discord' | 'guest' | 'npc';
   discordAvatarUrl?: string | null;
   avatarId: AvatarId;
+  avatarCustom?: AvatarCustomization | null;
   statusText?: string | null;
   nameColor?: NameColorId;
   x: number;
@@ -95,6 +114,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('profile'),
     statusText: z.string().trim().max(40).optional(),
     nameColor: z.enum(NAME_COLOR_IDS).optional(),
+    avatarCustom: AvatarCustomSchema.optional(),
   }),
   z.object({
     type: z.literal('switch_room'),
@@ -145,6 +165,7 @@ export type ServerMessage =
       id: string;
       statusText: string | null;
       nameColor: NameColorId;
+      avatarCustom?: AvatarCustomization | null;
     }
   | {
       type: 'chat';

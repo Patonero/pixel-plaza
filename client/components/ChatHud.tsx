@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AvatarId, NameColorId } from '@shared/avatars';
+import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import { EMOTES, type AuthUser, type ChatMessage, type ChatScope, type EmoteId, type RoomSummary } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
 import {
@@ -34,7 +34,11 @@ interface ChatHudProps {
   onToggleMute: () => void;
   onSendEmote: (emote: EmoteId) => void;
   onSelectAvatar: (avatarId: AvatarId) => void;
-  onUpdateProfile: (patch: { statusText?: string; nameColor?: NameColorId }) => void;
+  onUpdateProfile: (patch: {
+    statusText?: string;
+    nameColor?: NameColorId;
+    avatarCustom?: AvatarCustomization | null;
+  }) => void;
   onSwitchRoom: (roomId: RoomId) => void;
   onLogout: () => void;
 }
@@ -250,7 +254,11 @@ export function ChatHud({
               className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
             >
               <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
-                <AvatarPortrait avatarId={user.avatarId} size={32} />
+                <AvatarPortrait
+                  avatarId={user.avatarId}
+                  avatarCustom={user.avatarCustom}
+                  size={32}
+                />
               </div>
               <span className="max-w-[110px] truncate">{user.username}</span>
               <ChevronDown

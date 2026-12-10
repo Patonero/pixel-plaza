@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
-import type { AvatarId } from '@shared/avatars';
+import type { AvatarCustomization, AvatarId } from '@shared/avatars';
 import { drawAvatarSprite } from '../world/drawAvatar';
 
 interface AvatarPortraitProps {
   avatarId: AvatarId;
+  avatarCustom?: AvatarCustomization | null;
   size?: number;
   className?: string;
 }
 
 export function AvatarPortrait({
   avatarId,
+  avatarCustom = null,
   size = 56,
   className = '',
 }: AvatarPortraitProps) {
@@ -31,13 +33,14 @@ export function AvatarPortrait({
       x: size / 2,
       y: size * 0.66,
       avatarId,
+      avatarCustom,
       facing: 'down',
       walkPhase: 0,
       isMoving: false,
       time: 0,
       scale: size / 56,
     });
-  }, [avatarId, size]);
+  }, [avatarId, avatarCustom, size]);
 
   return (
     <canvas
