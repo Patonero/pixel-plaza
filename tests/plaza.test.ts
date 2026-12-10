@@ -4,7 +4,9 @@ import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
 import {
   findNearestProp,
+  findPath,
   findTriggeredPortal,
+  hasLineOfSight,
   resolveCollisions,
   WORLD_HEIGHT,
   WORLD_PADDING,
@@ -60,6 +62,32 @@ describe('shared world & avatars', () => {
     const pos = resolveCollisions(605, 400);
     const dist = Math.hypot(pos.x - 600, pos.y - 400);
     expect(dist).toBeGreaterThanOrEqual(73);
+  });
+
+  it('uses direct fast-path when clear and A* around obstacles when blocked', () => {
+    // Open line-of-sight returns single exact destination
+    const direct = findPath('sunbeam-plaza', { x: 420, y: 400 }, { x: 460, y: 460 });
+    expect(direct).toHaveLength(1);
+    expect(direct[0]).toEqual({ x: 460, y: 460 });
+
+    // Straight across central fountain (600, 400) must route around it
+    const start = { x: 460, y: 400 };
+    const goal = { x: 740, y: 400 };
+    const around = findPath('sunbeam-plaza', start, goal);
+    expect(around.length).toBeGreaterThan(1);
+    expect(around[around.length - 1]).toEqual(goal);
+
+    // Every segment of the smoothed path stays clear of obstacles
+    let prev = start;
+    for (const wp of around) {
+      expect(hasLineOfSight('sunbeam-plaza', prev, wp)).toBe(true);
+      prev = wp;
+    }
+
+    // Navigating around bookshelves in Cozy Library
+    const libPath = findPath('cozy-library', { x: 740, y: 120 }, { x: 1120, y: 120 });
+    expect(libPath.length).toBeGreaterThan(1);
+    expect(libPath[libPath.length - 1]).toEqual({ x: 1120, y: 120 });
   });
 });
 
