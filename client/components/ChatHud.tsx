@@ -3,6 +3,7 @@ import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars
 import {
   EMOTES,
   JUKEBOX_TRACKS,
+  isPersistentProvider,
   type AuthUser,
   type ChatMessage,
   type ChatScope,
@@ -309,7 +310,7 @@ export function ChatHud({
                       >
                         <div>
                           <p className="text-xs font-bold">{r.name}</p>
-                          <p className="text-[11px] text-slate-400">{r.tagline}</p>
+                          {/* <p className="text-[11px] text-slate-400">{r.tagline}</p> */}
                         </div>
                         <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
                           <Users className="h-3 w-3" />
@@ -319,11 +320,23 @@ export function ChatHud({
                     );
                   })}
                 </div>
+              ) : !isPersistentProvider(user.provider) ? (
+                <div className="space-y-2.5 px-2 py-3 text-center">
+                  <p className="text-xs text-slate-300">
+                    Sign in with Discord to add persistent friends and jump straight to their room.
+                  </p>
+                  <a
+                    href="/api/auth/discord"
+                    className="inline-flex w-full items-center justify-center rounded-xl bg-[#5865F2] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#4752C4]"
+                  >
+                    Sign in with Discord
+                  </a>
+                </div>
               ) : (
                 <div className="max-h-64 space-y-1.5 overflow-y-auto">
                   {friends.length === 0 ? (
                     <p className="px-2 py-4 text-center text-xs text-slate-400">
-                      Click any player on the plaza to add them as a friend!
+                      Click any signed-in player on the plaza to add them as a friend!
                     </p>
                   ) : (
                     friends.map((f) => (

@@ -14,6 +14,7 @@ import { AvatarPortrait } from './AvatarPortrait';
 
 interface PlayerCardProps {
   player: PlayerState;
+  canAddFriend: boolean;
   isFriend: boolean;
   isFollowing: boolean;
   isMuted: boolean;
@@ -28,6 +29,7 @@ interface PlayerCardProps {
 
 export function PlayerCard({
   player,
+  canAddFriend,
   isFriend,
   isFollowing,
   isMuted,
@@ -101,7 +103,7 @@ export function PlayerCard({
           Wave
         </button>
 
-        {player.provider !== 'npc' && (
+        {canAddFriend && (
           <button
             type="button"
             onClick={onToggleFriend}

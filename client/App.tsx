@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
   JUKEBOX_TRACKS,
+  isPersistentProvider,
   type AuthUser,
   type ChatScope,
   type Direction,
@@ -191,19 +192,26 @@ export function App() {
   }, [socket]);
 
   const refreshFriends = useCallback(() => {
+    if (!user || !isPersistentProvider(user.provider)) {
+      setFriends([]);
+      return;
+    }
     fetch('/api/social/friends')
       .then((res) => res.json() as Promise<{ friends?: FriendEntry[] }>)
       .then((data) => setFriends(data.friends ?? []))
       .catch(() => {});
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    if (user) refreshFriends();
+    if (user && isPersistentProvider(user.provider)) refreshFriends();
     else setFriends([]);
   }, [user, refreshFriends]);
 
   const handleToggleFriend = useCallback(
     async (player: PlayerState) => {
+      if (!user || !isPersistentProvider(user.provider) || !isPersistentProvider(player.provider)) {
+        return;
+      }
       const baseId = player.id.split('#')[0] ?? player.id;
       const exists = friends.some((f) => f.friendId === baseId);
       if (exists) {
@@ -223,7 +231,7 @@ export function App() {
       }
       refreshFriends();
     },
-    [friends, refreshFriends]
+    [user, friends, refreshFriends]
   );
 
   const handleJoinFriend = useCallback(
@@ -374,6 +382,9 @@ export function App() {
       {user && selectedPlayer && (
         <PlayerCard
           player={selectedPlayer}
+          canAddFriend={
+            isPersistentProvider(user.provider) && isPersistentProvider(selectedPlayer.provider)
+          }
           isFriend={friends.some(
             (f) => f.friendId === (selectedPlayer.id.split('#')[0] ?? selectedPlayer.id)
           )}
