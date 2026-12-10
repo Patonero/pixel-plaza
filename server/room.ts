@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import {
   ClientMessageSchema,
+  type ArcadeScoreEntry,
   type AuthUser,
   type ChatMessage,
   type ChatScope,
   type Direction,
   type EmoteId,
+  type JukeboxTrackId,
   type PlayerState,
   type RoomSummary,
   type ServerMessage,
@@ -279,15 +281,25 @@ export class PlazaRoom {
   private clients = new Map<string, ConnectedClient>();
   private npcs: SeededNpc[];
   private chatHistory: ChatMessage[] = [];
+  private jukeboxTrack: JukeboxTrackId = 'off';
+  private arcadeHighScores: ArcadeScoreEntry[] = [];
+  private onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
-  constructor(options?: { roomId?: RoomId; enableNpcLoop?: boolean }) {
+  constructor(options?: {
+    roomId?: RoomId;
+    enableNpcLoop?: boolean;
+    initialArcadeScores?: ArcadeScoreEntry[];
+    onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+  }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
     this.roomName = def.name;
     this.tagline = def.tagline;
     this.npcs = createSeededNpcs(this.roomId);
+    this.arcadeHighScores = options?.initialArcadeScores ?? [];
+    this.onRecordArcadeScore = options?.onRecordArcadeScore;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -382,6 +394,8 @@ export class PlazaRoom {
       players: this.getAllPlayers(),
       chatHistory: this.getChatHistory(),
       rooms: options?.rooms ?? [this.getSummary()],
+      jukeboxTrack: this.jukeboxTrack,
+      arcadeHighScores: this.arcadeHighScores,
     });
 
     this.broadcastExcept(connectionId, {
@@ -428,16 +442,20 @@ export class PlazaRoom {
     const msg = result.data;
     switch (msg.type) {
       case 'move': {
-        const resolved = resolveCollisions(msg.x, msg.y, PLAYER_RADIUS, this.roomId);
+        const resolved = msg.seated
+          ? { x: Math.round(msg.x * 10) / 10, y: Math.round(msg.y * 10) / 10 }
+          : resolveCollisions(msg.x, msg.y, PLAYER_RADIUS, this.roomId);
         client.player.x = resolved.x;
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
+        client.player.seated = Boolean(msg.seated);
         this.broadcastExcept(connectionId, {
           type: 'player_move',
           id: connectionId,
           x: resolved.x,
           y: resolved.y,
           facing: msg.facing,
+          seated: Boolean(msg.seated),
         });
         break;
       }
@@ -522,6 +540,45 @@ export class PlazaRoom {
           statusText: client.player.statusText ?? null,
           nameColor: client.player.nameColor ?? 'default',
           avatarCustom: client.player.avatarCustom ?? null,
+        });
+        break;
+      }
+      case 'jukebox': {
+        this.jukeboxTrack = msg.track;
+        this.broadcast({
+          type: 'room_jukebox',
+          track: msg.track,
+          changedBy: client.player.username,
+        });
+        break;
+      }
+      case 'arcade_score': {
+        if (this.onRecordArcadeScore) {
+          this.arcadeHighScores = this.onRecordArcadeScore(
+            client.player.username,
+            msg.score
+          );
+        } else {
+          const existing = this.arcadeHighScores.find(
+            (e) => e.username === client.player.username
+          );
+          if (!existing) {
+            this.arcadeHighScores.push({
+              username: client.player.username,
+              score: msg.score,
+              updatedAt: Date.now(),
+            });
+          } else if (msg.score > existing.score) {
+            existing.score = msg.score;
+            existing.updatedAt = Date.now();
+          }
+          this.arcadeHighScores = [...this.arcadeHighScores]
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 5);
+        }
+        this.broadcast({
+          type: 'arcade_leaderboard',
+          scores: this.arcadeHighScores,
         });
         break;
       }
@@ -640,11 +697,20 @@ export class RoomManager {
   private rooms = new Map<RoomId, PlazaRoom>();
   private playerRooms = new Map<string, RoomId>();
 
-  constructor(options?: { enableNpcLoop?: boolean }) {
+  constructor(options?: {
+    enableNpcLoop?: boolean;
+    initialArcadeScores?: ArcadeScoreEntry[];
+    onRecordArcadeScore?: (username: string, score: number) => ArcadeScoreEntry[];
+  }) {
     for (const roomId of ROOM_IDS) {
       this.rooms.set(
         roomId,
-        new PlazaRoom({ roomId, enableNpcLoop: options?.enableNpcLoop })
+        new PlazaRoom({
+          roomId,
+          enableNpcLoop: options?.enableNpcLoop,
+          initialArcadeScores: options?.initialArcadeScores,
+          onRecordArcadeScore: options?.onRecordArcadeScore,
+        })
       );
     }
   }

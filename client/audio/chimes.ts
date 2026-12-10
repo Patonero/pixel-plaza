@@ -1,8 +1,31 @@
+import type { JukeboxTrackId } from '@shared/protocol';
+
 const MUTE_STORAGE_KEY = 'pp_muted';
+
+const TRACK_NOTES: Record<Exclude<JukeboxTrackId, 'off'>, { tempoMs: number; notes: number[]; wave: OscillatorType }> = {
+  'cafe-breeze': {
+    tempoMs: 520,
+    notes: [261.63, 329.63, 392.0, 493.88, 392.0, 329.63, 293.66, 392.0], // Cmaj7 cozy loop
+    wave: 'sine',
+  },
+  'twilight-synth': {
+    tempoMs: 460,
+    notes: [220.0, 261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66], // Am9 chillwave
+    wave: 'triangle',
+  },
+  'rainy-study': {
+    tempoMs: 620,
+    notes: [349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 392.0, 523.25], // Fmaj7 music box
+    wave: 'sine',
+  },
+};
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted: boolean;
+  private currentTrack: JukeboxTrackId = 'off';
+  private loopTimer: number | null = null;
+  private stepIndex = 0;
 
   constructor() {
     try {
@@ -22,6 +45,45 @@ class SoundEngine {
       window.localStorage.setItem(MUTE_STORAGE_KEY, next ? '1' : '0');
     } catch {
       // ignore storage quota errors
+    }
+    if (next) {
+      this.stopJukeboxTimer();
+    } else if (this.currentTrack !== 'off') {
+      this.startJukeboxTimer();
+    }
+  }
+
+  setJukeboxTrack(track: JukeboxTrackId): void {
+    this.currentTrack = track;
+    this.stepIndex = 0;
+    this.stopJukeboxTimer();
+    if (track !== 'off' && !this.muted) {
+      this.startJukeboxTimer();
+    }
+  }
+
+  private startJukeboxTimer(): void {
+    if (typeof window === 'undefined' || this.currentTrack === 'off') return;
+    const cfg = TRACK_NOTES[this.currentTrack];
+    if (!cfg) return;
+    this.stopJukeboxTimer();
+    this.loopTimer = window.setInterval(() => {
+      const ctx = this.readyContext();
+      if (!ctx || this.currentTrack === 'off') return;
+      const trackCfg = TRACK_NOTES[this.currentTrack];
+      if (!trackCfg) return;
+      const freq = trackCfg.notes[this.stepIndex % trackCfg.notes.length];
+      this.stepIndex += 1;
+      if (freq) {
+        this.tone(ctx, freq, ctx.currentTime, 0.42, 0.016, trackCfg.wave);
+      }
+    }, cfg.tempoMs);
+  }
+
+  private stopJukeboxTimer(): void {
+    if (this.loopTimer !== null) {
+      window.clearInterval(this.loopTimer);
+      this.loopTimer = null;
     }
   }
 

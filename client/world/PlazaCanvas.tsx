@@ -6,9 +6,11 @@ import {
   PROXIMITY_CHAT_RADIUS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  findNearestProp,
   findTriggeredPortal,
   getRoomDefinition,
   resolveCollisions,
+  type InteractiveProp,
   type RoomId,
 } from '@shared/world';
 import { drawAvatarSprite } from './drawAvatar';
@@ -20,8 +22,11 @@ interface PlazaCanvasProps {
   players: PlayerState[];
   selfId: string | null;
   previewMode?: boolean;
-  onMove: (x: number, y: number, facing: Direction) => void;
+  sitRequest?: { x: number; y: number; facing: Direction; nonce: number } | null;
+  onMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
+  onNearbyPropChange?: (prop: InteractiveProp | null) => void;
+  onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
 }
 
@@ -33,6 +38,7 @@ interface RenderEntity {
   facing: Direction;
   walkPhase: number;
   isMoving: boolean;
+  seated: boolean;
 }
 
 interface ClickRipple {
@@ -93,8 +99,11 @@ export function PlazaCanvas({
   players,
   selfId,
   previewMode = false,
+  sitRequest = null,
   onMove,
   onSwitchRoom,
+  onNearbyPropChange,
+  onPropInteract,
   onFirstMove,
 }: PlazaCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -102,16 +111,22 @@ export function PlazaCanvas({
   const chatScopeRef = useRef<ChatScope>(chatScope);
   const playersRef = useRef<PlayerState[]>(players);
   const selfIdRef = useRef<string | null>(selfId);
+  const sitRequestRef = useRef(sitRequest);
   const onMoveRef = useRef(onMove);
   const onSwitchRoomRef = useRef(onSwitchRoom);
+  const onNearbyPropChangeRef = useRef(onNearbyPropChange);
+  const onPropInteractRef = useRef(onPropInteract);
   const onFirstMoveRef = useRef(onFirstMove);
 
   roomIdRef.current = roomId;
   chatScopeRef.current = chatScope;
   playersRef.current = players;
   selfIdRef.current = selfId;
+  sitRequestRef.current = sitRequest;
   onMoveRef.current = onMove;
   onSwitchRoomRef.current = onSwitchRoom;
+  onNearbyPropChangeRef.current = onNearbyPropChange;
+  onPropInteractRef.current = onPropInteract;
   onFirstMoveRef.current = onFirstMove;
 
   useEffect(() => {
@@ -129,6 +144,8 @@ export function PlazaCanvas({
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: RoomId = roomIdRef.current;
+    let lastNearbyPropId: string | null = null;
+    let lastHandledSitNonce = -1;
     let hasMovedOnce = false;
     let animId = 0;
     let lastFrameTime = performance.now();
@@ -163,6 +180,17 @@ export function PlazaCanvas({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (previewMode || isTypingInField()) return;
       const key = e.key.toLowerCase();
+      if (key === 'e' && !e.repeat) {
+        const selfEnt = selfIdRef.current ? entities.get(selfIdRef.current) : null;
+        if (selfEnt) {
+          const prop = findNearestProp(roomIdRef.current, selfEnt.x, selfEnt.y);
+          if (prop) {
+            e.preventDefault();
+            onPropInteractRef.current?.(prop);
+            return;
+          }
+        }
+      }
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         pressedKeys.add(key);
         clickTarget = null;
@@ -244,11 +272,13 @@ export function PlazaCanvas({
             facing: p.facing,
             walkPhase: 0,
             isMoving: false,
+            seated: Boolean(p.seated),
           });
         } else if (p.id !== selfIdRef.current) {
           existing.targetX = p.x;
           existing.targetY = p.y;
           existing.facing = p.facing;
+          existing.seated = Boolean(p.seated);
         }
       }
       for (const id of entities.keys()) {
@@ -262,6 +292,20 @@ export function PlazaCanvas({
       if (!previewMode && currentSelfId) {
         const selfEntity = entities.get(currentSelfId);
         if (selfEntity) {
+          // Handle explicit sit request from HUD button or [E] key
+          const sitReq = sitRequestRef.current;
+          if (sitReq && sitReq.nonce !== lastHandledSitNonce) {
+            lastHandledSitNonce = sitReq.nonce;
+            clickTarget = null;
+            selfEntity.x = sitReq.x;
+            selfEntity.y = sitReq.y;
+            selfEntity.facing = sitReq.facing;
+            selfEntity.isMoving = false;
+            selfEntity.seated = true;
+            onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing, true);
+            lastSendTime = now;
+          }
+
           let moveX = 0;
           let moveY = 0;
 
@@ -272,6 +316,7 @@ export function PlazaCanvas({
 
           let isMoving = false;
           if (moveX !== 0 || moveY !== 0) {
+            selfEntity.seated = false;
             const len = Math.hypot(moveX, moveY) || 1;
             const nx = moveX / len;
             const ny = moveY / len;
@@ -297,6 +342,7 @@ export function PlazaCanvas({
               onFirstMoveRef.current?.();
             }
           } else if (clickTarget) {
+            selfEntity.seated = false;
             const dx = clickTarget.x - selfEntity.x;
             const dy = clickTarget.y - selfEntity.y;
             const dist = Math.hypot(dx, dy);
@@ -312,7 +358,7 @@ export function PlazaCanvas({
               selfEntity.x = finalPos.x;
               selfEntity.y = finalPos.y;
               clickTarget = null;
-              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing, false);
               lastSendTime = now;
             } else {
               const nx = dx / dist;
@@ -349,12 +395,20 @@ export function PlazaCanvas({
           if (isMoving) {
             selfEntity.walkPhase += dt * 13;
             if (now - lastSendTime > 55) {
-              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+              onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing, false);
               lastSendTime = now;
             }
           } else if (wasMoving) {
-            onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing);
+            onMoveRef.current(selfEntity.x, selfEntity.y, selfEntity.facing, false);
             lastSendTime = now;
+          }
+
+          // Track contextual nearby interactive prop
+          const nearProp = findNearestProp(currentRoomId, selfEntity.x, selfEntity.y);
+          const nearPropId = nearProp?.id ?? null;
+          if (nearPropId !== lastNearbyPropId) {
+            lastNearbyPropId = nearPropId;
+            onNearbyPropChangeRef.current?.(nearProp);
           }
 
           // Check walkable room portals (Krug: walk right through, zero confirmation modals)
@@ -543,6 +597,7 @@ export function PlazaCanvas({
           facing: ent.facing,
           walkPhase: ent.walkPhase,
           isMoving: ent.isMoving,
+          seated: ent.seated,
           time: now,
           username: p.username,
           statusText: p.statusText,
