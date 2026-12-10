@@ -5,7 +5,7 @@ export const DAILY_SUNBEAM_SOFT_CAP = 120;
 export const FOUNTAIN_WISH_COST = 25;
 export const FOUNTAIN_CELEBRATION_MS = 60_000;
 export const TREAT_GIFT_COST = 10;
-export const MAX_POCKET_SLOTS = 16;
+export const MAX_POCKET_SLOTS = 24;
 export const STALL_MAX_LISTINGS = 6;
 export const STALL_FEE_RATE = 0.05;
 export const STALL_MIN_PRICE = 1;
@@ -14,7 +14,7 @@ export const TRADE_MAX_ITEMS = 6;
 export const TRADE_MAX_SUNBEAMS = 9999;
 export const TRADE_RANGE = 220;
 
-export type ItemCategory = 'consumable' | 'toy' | 'keepsake';
+export type ItemCategory = 'consumable' | 'toy' | 'keepsake' | 'gear';
 export type HeldVisualId = 'cocoa' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
 export type TreatKind = 'cocoa' | 'blossom';
 
@@ -26,6 +26,7 @@ export interface ItemDef {
   description: string;
   tradable: boolean;
   bindOnPickup?: boolean;
+  uniqueOwned?: boolean;
   shopPrice?: number;
   heldVisual?: HeldVisualId;
   useEmote?: 'wave' | 'heart' | 'laugh' | 'sparkle' | 'party';
@@ -152,6 +153,149 @@ export const POCKET_ITEMS = [
     description: 'Soulbound charm',
     tradable: false,
     bindOnPickup: true,
+    heldVisual: 'sparkler',
+  },
+  // Fishing Rod Gear Upgrades (non-tradable personal proficiency gear!)
+  {
+    id: 'cedar-rod',
+    name: 'Cedar Rod',
+    emoji: '🎣',
+    category: 'gear',
+    description: 'Wider bar · +18% reel',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 45,
+  },
+  {
+    id: 'starlight-rod',
+    name: 'Starlight Rod',
+    emoji: '✨',
+    category: 'gear',
+    description: 'Steady line · +14% luck',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 95,
+  },
+  {
+    id: 'sunbeam-rod',
+    name: 'Sunbeam Rod',
+    emoji: '☀️',
+    category: 'gear',
+    description: 'Master rod · +25% ☀',
+    tradable: false,
+    bindOnPickup: true,
+    uniqueOwned: true,
+    shopPrice: 165,
+  },
+  // Collectible Fish & Forage specimens (tradable in Stalls/P2P + donatable to Cozy Library Museum!)
+  {
+    id: 'sunbeam-minnow',
+    name: 'Sunbeam Minnow',
+    emoji: '🐟',
+    category: 'keepsake',
+    description: 'Plaza minnow',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'harbor-sardine',
+    name: 'Harbor Sardine',
+    emoji: '🐟',
+    category: 'keepsake',
+    description: 'Pier sardine',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'lantern-koi',
+    name: 'Lantern Koi',
+    emoji: '🐠',
+    category: 'keepsake',
+    description: 'Glowing koi',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'tide-silverfish',
+    name: 'Tide Silverfish',
+    emoji: '🐟',
+    category: 'keepsake',
+    description: 'Silver pier fish',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'sakura-goldfish',
+    name: 'Sakura Goldfish',
+    emoji: '🐡',
+    category: 'keepsake',
+    description: 'Rare pond fish',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'moonlight-squid',
+    name: 'Moonlight Squid',
+    emoji: '🦑',
+    category: 'keepsake',
+    description: 'Luminous squid',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'meadow-axolotl',
+    name: 'Meadow Axolotl',
+    emoji: '🦎',
+    category: 'keepsake',
+    description: 'Pond axolotl',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'starlight-oarfish',
+    name: 'Starlight Oarfish',
+    emoji: '🐉',
+    category: 'keepsake',
+    description: 'Mythic sea ribbon',
+    tradable: true,
+    heldVisual: 'shell',
+  },
+  {
+    id: 'dewy-blossom',
+    name: 'Dewy Blossom',
+    emoji: '🌸',
+    category: 'keepsake',
+    description: 'Sakura bloom',
+    tradable: true,
+    heldVisual: 'flower',
+  },
+  {
+    id: 'meadow-firefly',
+    name: 'Meadow Firefly',
+    emoji: '🪲',
+    category: 'keepsake',
+    description: 'Glowing bug',
+    tradable: true,
+    heldVisual: 'lantern',
+  },
+  {
+    id: 'dewdrop-shroom',
+    name: 'Dewdrop Shroom',
+    emoji: '🍄',
+    category: 'keepsake',
+    description: 'Wild mushroom',
+    tradable: true,
+    heldVisual: 'flower',
+  },
+  {
+    id: 'golden-beetle',
+    name: 'Golden Beetle',
+    emoji: '🪲',
+    category: 'keepsake',
+    description: 'Rare golden bug',
+    tradable: true,
     heldVisual: 'sparkler',
   },
 ] as const satisfies readonly ItemDef[];

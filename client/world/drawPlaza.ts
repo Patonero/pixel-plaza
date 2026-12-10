@@ -1,4 +1,5 @@
-import type { MarketStallState } from '@shared/protocol';
+import type { FishingRodId } from '@shared/codex';
+import type { FishingVisualState, MarketStallState } from '@shared/protocol';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -10,6 +11,53 @@ import {
 import { roundRectPath } from './canvasUtils';
 
 const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
+const SAKURA_PLANTER_COLORS = ['#f9a8d4', '#fbcfe8', '#f472b6', '#fda4af', '#fbcfe8'] as const;
+const MEADOW_PLANTER_COLORS = ['#fef08a', '#c084fc', '#7dd3fc', '#fb7185', '#fde047'] as const;
+const HARBOR_FISHING_SPOTS_X = [245, 560] as const;
+
+interface RodVisualStyle {
+  readonly grip: string;
+  readonly shaft: string;
+  readonly reel: string | null;
+  readonly trim: string | null;
+  readonly line: string;
+  readonly tipGlow: 'none' | 'starlight' | 'sunbeam';
+}
+
+const ROD_VISUAL_STYLES: Record<FishingRodId, RodVisualStyle> = {
+  'bamboo-rod': {
+    grip: '#78350f',
+    shaft: '#b45309',
+    reel: null,
+    trim: null,
+    line: 'rgba(248, 250, 252, 0.88)',
+    tipGlow: 'none',
+  },
+  'cedar-rod': {
+    grip: '#451a03',
+    shaft: '#7c2d12',
+    reel: '#f59e0b',
+    trim: null,
+    line: 'rgba(254, 243, 199, 0.9)',
+    tipGlow: 'none',
+  },
+  'starlight-rod': {
+    grip: '#0c4a6e',
+    shaft: '#0284c7',
+    reel: '#e0f2fe',
+    trim: null,
+    line: '#bae6fd',
+    tipGlow: 'starlight',
+  },
+  'sunbeam-rod': {
+    grip: '#92400e',
+    shaft: '#f59e0b',
+    reel: '#fef08a',
+    trim: '#fef08a',
+    line: '#fef08a',
+    tipGlow: 'sunbeam',
+  },
+};
 
 const SEASONAL_PARTICLES = Array.from({ length: 24 }, (_, i) => ({
   x: (i * 113) % WORLD_WIDTH,
@@ -338,6 +386,36 @@ function drawPlazaStatic(ctx: CanvasRenderingContext2D): void {
   roundRectPath(ctx, 914, 160, 72, 7, 3);
   ctx.fill();
 
+  // Sakura Petals forage cluster at (918, 122)
+  ctx.fillStyle = 'rgba(244, 114, 182, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(918, 123, 21, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4ade80';
+  ctx.beginPath();
+  ctx.ellipse(907, 125, 5.5, 2.8, -0.45, 0, Math.PI * 2);
+  ctx.ellipse(929, 124, 5.2, 2.6, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 7; i++) {
+    const a = i * 0.92;
+    const r = i === 0 ? 0 : 7 + (i % 3) * 3.2;
+    ctx.fillStyle = i % 2 === 0 ? '#fbcfe8' : '#f472b6';
+    ctx.beginPath();
+    ctx.ellipse(
+      918 + Math.cos(a) * r,
+      122 + Math.sin(a) * r * 0.58,
+      4.2,
+      2.5,
+      a,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // Sakura Planter raised cedar box (54x28) at (1005, 235)
+  drawCedarPlanterBox(ctx, 1005, 235, SAKURA_PLANTER_COLORS);
+
   // Campfire clearing, sitting logs, stone ring & crossed wood
   const fcx = 255;
   const fcy = 620;
@@ -552,6 +630,17 @@ function drawPlazaAnimated(ctx: CanvasRenderingContext2D, time: number): void {
   drawFourPointStarPath(ctx, 4.8 * (0.8 + 0.25 * coinGlint));
   ctx.fill();
   ctx.restore();
+
+  // Subtle sparkling glints on Sakura Petals forage cluster (918, 122)
+  for (let i = 0; i < 2; i++) {
+    const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(time * 0.0042 + i * 2.1));
+    ctx.save();
+    ctx.translate(912 + i * 13, 118 + i * 7);
+    ctx.fillStyle = `rgba(255, 241, 242, ${0.75 * twinkle})`;
+    drawFourPointStarPath(ctx, 3.6 * (0.7 + 0.35 * twinkle));
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 // === ROOFTOP LOUNGE (STATIC + ANIMATED) ===
@@ -798,6 +887,82 @@ function drawLibraryStatic(ctx: CanvasRenderingContext2D): void {
   ctx.arc(985, 582, 6, 0, Math.PI * 2);
   ctx.arc(1012, 582, 6, 0, Math.PI * 2);
   ctx.fill();
+
+  // Museum Display Case centered at (600, 175) — mahogany pedestal base 124x44 + lit vitrine
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+  roundRectPath(ctx, 536, 157, 128, 44, 9);
+  ctx.fill();
+
+  // Mahogany pedestal base
+  ctx.fillStyle = '#4a2511';
+  roundRectPath(ctx, 538, 153, 124, 44, 8);
+  ctx.fill();
+  ctx.fillStyle = '#633219';
+  roundRectPath(ctx, 540, 155, 120, 38, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, 538, 153, 124, 44, 8);
+  ctx.stroke();
+
+  // Deep velvet interior + softly lit cyan-amber glass vitrine
+  ctx.fillStyle = '#1e293b';
+  roundRectPath(ctx, 546, 159, 108, 30, 5);
+  ctx.fill();
+  const vitrineGrad = ctx.createLinearGradient(546, 159, 654, 189);
+  vitrineGrad.addColorStop(0, 'rgba(56, 189, 248, 0.32)');
+  vitrineGrad.addColorStop(0.5, 'rgba(224, 242, 254, 0.16)');
+  vitrineGrad.addColorStop(1, 'rgba(251, 191, 36, 0.3)');
+  ctx.fillStyle = vitrineGrad;
+  roundRectPath(ctx, 546, 159, 108, 30, 5);
+  ctx.fill();
+
+  // Three tiny specimen pedestals inside the vitrine
+  for (let i = 0; i < 3; i++) {
+    const px = 568 + i * 32;
+    ctx.fillStyle = '#78350f';
+    roundRectPath(ctx, px - 9, 178, 18, 7, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Miniature specimen gleam on each plinth
+    ctx.fillStyle = i === 0 ? '#7dd3fc' : i === 1 ? '#fde047' : '#f9a8d4';
+    ctx.beginPath();
+    if (i === 0) {
+      ctx.ellipse(px, 171, 6, 3.4, -0.15, 0, Math.PI * 2);
+    } else if (i === 1) {
+      ctx.arc(px, 171, 4.5, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(px, 171, 4.8, 3.8, 0.2, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  // Subtle diagonal glass reflections & gold vitrine rim
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(553, 184);
+  ctx.lineTo(564, 162);
+  ctx.moveTo(604, 184);
+  ctx.lineTo(615, 162);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 1.4;
+  roundRectPath(ctx, 546, 159, 108, 30, 5);
+  ctx.stroke();
+
+  // Corner gold studs on mahogany frame
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.arc(542, 157, 1.8, 0, Math.PI * 2);
+  ctx.arc(658, 157, 1.8, 0, Math.PI * 2);
+  ctx.arc(542, 193, 1.8, 0, Math.PI * 2);
+  ctx.arc(658, 193, 1.8, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawLibraryAnimated(ctx: CanvasRenderingContext2D, time: number): void {
@@ -946,6 +1111,48 @@ function drawHarborStatic(ctx: CanvasRenderingContext2D): void {
   ctx.strokeStyle = '#fef08a';
   ctx.lineWidth = 2.5;
   ctx.stroke();
+
+  // Two cozy wooden pier fishing cleats & mooring posts at (245, 660) and (560, 660)
+  for (let i = 0; i < HARBOR_FISHING_SPOTS_X.length; i++) {
+    const sx = HARBOR_FISHING_SPOTS_X[i]!;
+    // Reinforced dock apron plank extending slightly toward water edge
+    ctx.fillStyle = '#9a6539';
+    roundRectPath(ctx, sx - 28, 650, 56, 26, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#713f12';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Twin weathered wooden pier posts
+    for (let side = -1; side <= 1; side += 2) {
+      const px = sx + side * 20;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.beginPath();
+      ctx.arc(px, 665, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.arc(px, 662, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.arc(px, 661, 4.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center iron/wood mooring cleat & coiled rope accent
+    ctx.fillStyle = '#334155';
+    roundRectPath(ctx, sx - 10, 657, 20, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = '#64748b';
+    roundRectPath(ctx, sx - 5, 654, 10, 12, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(sx + 10, 657, 4.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
 
 function drawHarborAnimated(ctx: CanvasRenderingContext2D, time: number): void {
@@ -974,6 +1181,27 @@ function drawHarborAnimated(ctx: CanvasRenderingContext2D, time: number): void {
     ctx.moveTo(wx - 16, wy);
     ctx.quadraticCurveTo(wx, wy - 5, wx + 16, wy);
     ctx.stroke();
+  }
+
+  // Gentle inviting water ripple rings below the two Sunset Pier fishing spots
+  for (let i = 0; i < HARBOR_FISHING_SPOTS_X.length; i++) {
+    const rx = HARBOR_FISHING_SPOTS_X[i]!;
+    const ry = 708;
+    for (let ring = 0; ring < 2; ring++) {
+      const cycle = (time * 0.00048 + i * 0.35 + ring * 0.5) % 1;
+      const radX = 8 + cycle * 22;
+      const radY = 4 + cycle * 10;
+      ctx.strokeStyle = `rgba(224, 242, 254, ${(1 - cycle) * 0.6})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, radX, radY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const glint = 0.45 + 0.55 * Math.sin(time * 0.004 + i * 1.7);
+    ctx.fillStyle = `rgba(186, 230, 253, ${0.45 * glint})`;
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, 5, 2.4, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -1260,6 +1488,58 @@ function drawMeadowStatic(ctx: CanvasRenderingContext2D): void {
     ctx.arc(90 + ((i * 97) % 1020), 80 + ((i * 67) % 640), 3.4, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // Meadow Planter raised cedar box with wildflowers at (245, 185)
+  drawCedarPlanterBox(ctx, 245, 185, MEADOW_PLANTER_COLORS);
+
+  // Glowing Wildflower Patch forage cluster at (720, 565)
+  ctx.fillStyle = 'rgba(190, 242, 100, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(720, 566, 28, 17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3f6212';
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      720 + Math.cos(a) * 12,
+      566 + Math.sin(a) * 7,
+      7.5,
+      4.2,
+      a,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+  const patchColors = ['#fef08a', '#fbcfe8', '#7dd3fc', '#fde047', '#c084fc', '#fed7aa'];
+  for (let i = 0; i < patchColors.length; i++) {
+    const a = i * 1.05 + 0.3;
+    const r = i === 0 ? 3 : 11 + (i % 2) * 5;
+    const fx = 720 + Math.cos(a) * r;
+    const fy = 564 + Math.sin(a) * r * 0.62;
+    ctx.fillStyle = patchColors[i]!;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(fx, fy, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Tiny dewdrop shroom accent on edge of patch
+  ctx.fillStyle = '#fef3c7';
+  roundRectPath(ctx, 732, 568, 4, 6, 1.5);
+  ctx.fill();
+  ctx.fillStyle = '#fb7185';
+  ctx.beginPath();
+  ctx.arc(734, 568, 5, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#fff1f2';
+  ctx.beginPath();
+  ctx.arc(732.5, 566, 1.1, 0, Math.PI * 2);
+  ctx.arc(736, 566.5, 1, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
@@ -1281,6 +1561,297 @@ function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
   ctx.arc(890 + sway, 180, 34, 0, Math.PI * 2);
   ctx.arc(932 + sway, 194, 30, 0, Math.PI * 2);
   ctx.fill();
+
+  // Gentle firefly glow & sparkles over Wildflower Patch (720, 565)
+  const glowPulse = 0.55 + 0.45 * Math.sin(time * 0.004);
+  ctx.fillStyle = `rgba(254, 240, 138, ${0.14 * glowPulse})`;
+  ctx.beginPath();
+  ctx.ellipse(720, 565, 30, 19, 0, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 2; i++) {
+    const fx = 712 + i * 16 + Math.sin(time * 0.0028 + i * 2.4) * 6;
+    const fy = 556 + i * 8 + Math.cos(time * 0.0032 + i * 1.9) * 4;
+    const alpha = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.005 + i * 2.2));
+    ctx.fillStyle = `rgba(254, 240, 138, ${0.35 * alpha})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(254, 249, 195, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCedarPlanterBox(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  blossomColors: readonly string[]
+): void {
+  const left = cx - 27;
+  const top = cy - 14;
+
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  roundRectPath(ctx, left + 1, top + 4, 54, 28, 6);
+  ctx.fill();
+
+  // Warm cedar raised box (54x28)
+  ctx.fillStyle = '#9a5b2d';
+  roundRectPath(ctx, left, top, 54, 28, 6);
+  ctx.fill();
+  ctx.fillStyle = '#c2783e';
+  roundRectPath(ctx, left + 2, top + 2, 50, 7, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, left, top, 54, 28, 6);
+  ctx.stroke();
+
+  // Soil bed
+  ctx.fillStyle = '#451a03';
+  roundRectPath(ctx, left + 5, top + 5, 44, 16, 4);
+  ctx.fill();
+
+  // Lush leafy sprouts
+  for (let i = 0; i < 4; i++) {
+    const lx = left + 12 + i * 10;
+    const ly = top + 12 + (i % 2) * 2;
+    ctx.fillStyle = i % 2 === 0 ? '#16a34a' : '#22c55e';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath();
+    ctx.arc(lx - 2, ly - 2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Blossoms perched on foliage
+  for (let i = 0; i < blossomColors.length; i++) {
+    const bx = left + 11 + i * 8.2;
+    const by = top + 9 + (i % 2) * 5;
+    ctx.fillStyle = blossomColors[i]!;
+    ctx.beginPath();
+    ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(bx, by, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function drawFishingLineAndBobber(
+  ctx: CanvasRenderingContext2D,
+  playerX: number,
+  playerY: number,
+  fishing: FishingVisualState,
+  time: number
+): void {
+  const bobberX = fishing.bobberX;
+  const bobberY = fishing.bobberY;
+  const biting = Boolean(fishing.biting);
+
+  const dx = bobberX - playerX;
+  const dy = bobberY - playerY;
+  const dist = Math.hypot(dx, dy) || 1;
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  // Rod starts near avatar's hands and angles upward toward the water
+  const handX = playerX + ux * 8;
+  const handY = playerY - 2 + uy * 4;
+  const rodFlex = biting ? Math.sin(time * 0.04) * 3.2 : Math.sin(time * 0.004) * 0.8;
+  const tipX = handX + ux * 26;
+  const tipY = handY + uy * 15 - 14 + rodFlex;
+
+  const bobOffset = biting
+    ? 3.2 + Math.sin(time * 0.042) * 3.6
+    : Math.sin(time * 0.0055 + bobberX * 0.05) * 1.8;
+  const jitterX = biting ? Math.sin(time * 0.052) * 1.8 : 0;
+  const bx = bobberX + jitterX;
+  const by = bobberY + bobOffset;
+
+  ctx.save();
+
+  // Animated expanding concentric water ripples around bobber
+  const rippleSpeed = biting ? 0.0022 : 0.00072;
+  const maxRx = biting ? 23 : 15;
+  const maxRy = biting ? 11 : 7.2;
+  for (let i = 0; i < 2; i++) {
+    const cycle = (time * rippleSpeed + i * 0.5) % 1;
+    const rx = 5 + cycle * maxRx;
+    const ry = 2.6 + cycle * maxRy;
+    ctx.strokeStyle = biting
+      ? `rgba(254, 240, 138, ${(1 - cycle) * 0.82})`
+      : `rgba(224, 242, 254, ${(1 - cycle) * 0.68})`;
+    ctx.lineWidth = biting ? 2 : 1.4;
+    ctx.beginPath();
+    ctx.ellipse(bobberX, bobberY + 2, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Vigorous water splash droplets when biting
+  if (biting) {
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.92)';
+    for (let i = 0; i < 4; i++) {
+      const phase = (time * 0.006 + i * 0.25) % 1;
+      const spread = (i - 1.5) * 8.5;
+      const dropX = bobberX + spread * (0.45 + phase * 0.85);
+      const dropY = bobberY - Math.sin(phase * Math.PI) * 14;
+      ctx.beginPath();
+      ctx.arc(dropX, dropY, 2.2 * (1 - phase * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const rodStyle =
+    ROD_VISUAL_STYLES[fishing.rodId ?? 'bamboo-rod'] ?? ROD_VISUAL_STYLES['bamboo-rod'];
+  const rodDx = tipX - handX;
+  const rodDy = tipY - handY;
+
+  // Styled fishing rod grip, optional trim/reel accent, and slender shaft
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = rodStyle.grip;
+  ctx.lineWidth = 3.3;
+  ctx.beginPath();
+  ctx.moveTo(handX, handY);
+  ctx.lineTo(handX + rodDx * 0.32, handY + rodDy * 0.32);
+  ctx.stroke();
+
+  ctx.strokeStyle = rodStyle.shaft;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(handX + rodDx * 0.28, handY + rodDy * 0.28);
+  ctx.lineTo(tipX, tipY);
+  ctx.stroke();
+
+  if (rodStyle.trim) {
+    ctx.strokeStyle = rodStyle.trim;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(handX + rodDx * 0.29, handY + rodDy * 0.29);
+    ctx.lineTo(handX + rodDx * 0.37, handY + rodDy * 0.37);
+    ctx.stroke();
+  }
+
+  if (rodStyle.reel) {
+    const reelX = handX + rodDx * 0.27;
+    const reelY = handY + rodDy * 0.27 + 2.2;
+    ctx.fillStyle = rodStyle.reel;
+    ctx.beginPath();
+    ctx.arc(reelX, reelY, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+
+  // Gentle parabolic fishing line from rod tip to bobber
+  const midX = (tipX + bx) * 0.5;
+  const sag = biting
+    ? 3.5 + Math.sin(time * 0.045) * 1.8
+    : Math.min(20, 7 + dist * 0.14);
+  const midY = (tipY + by) * 0.5 + sag;
+  ctx.strokeStyle = rodStyle.line;
+  ctx.lineWidth = rodStyle.tipGlow === 'none' ? 1.2 : 1.35;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.quadraticCurveTo(midX, midY, bx, by - 4);
+  ctx.stroke();
+
+  // Upgraded rod-tip gleam (starlight cyan sparkle / sunbeam pulsing golden star)
+  if (rodStyle.tipGlow === 'starlight') {
+    const pulse = 0.6 + 0.4 * Math.sin(time * 0.007);
+    ctx.globalAlpha = 0.32 * pulse;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.78 + 0.22 * pulse;
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  } else if (rodStyle.tipGlow === 'sunbeam') {
+    const pulse = 0.65 + 0.35 * Math.sin(time * 0.008);
+    ctx.globalAlpha = 0.34 * pulse;
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(time * 0.0018);
+    ctx.globalAlpha = 0.8 + 0.2 * pulse;
+    ctx.fillStyle = '#fef08a';
+    drawFourPointStarPath(ctx, 4.6 + pulse * 1.6);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  // Classic red-and-white floating bobber
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(bx, by, 5, 0, Math.PI);
+  ctx.fill();
+
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(bx, by, 5, Math.PI, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(bx, by, 5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Tiny bobber stem & highlight glint
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(bx, by - 5);
+  ctx.lineTo(bx, by - 8.5);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.beginPath();
+  ctx.arc(bx - 1.7, by - 1.7, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright pulsing golden '!' bite badge above the bobber
+  if (biting) {
+    const pulse = 1 + Math.sin(time * 0.022) * 0.14;
+    const badgeY = bobberY - 24 - Math.abs(Math.sin(time * 0.014)) * 3;
+    ctx.translate(bobberX, badgeY);
+    ctx.scale(pulse, pulse);
+
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.36)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#451a03';
+    ctx.font = '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, 0.5);
+  }
+
+  ctx.restore();
 }
 
 // === DATA-DRIVEN SEASONAL OVERLAY (spring / summer / autumn / winter) ===

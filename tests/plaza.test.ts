@@ -37,6 +37,21 @@ import {
   isItemTradable,
   type PlayerEconomyState,
 } from '../shared/economy.js';
+import {
+  FISHING_RODS,
+  MUSEUM_DONATION_REWARD,
+  buildFishingStruggleParams,
+  getBestOwnedRod,
+  getFishingRodDef,
+  getSpeciesDef,
+  rollFishSize,
+  rollSpeciesForHabitat,
+  type CodexOverviewState,
+  type FishingStruggleParams,
+  type FishSizeTier,
+  type SpeciesDef,
+  type SpeciesId,
+} from '../shared/codex.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from '../server/config.js';
 
@@ -1781,5 +1796,608 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     ).toBe(true);
     expect(srv.profiles.getEconomy(userA.id).sunbeams).toBe(STARTING_SUNBEAMS);
     expect(srv.profiles.getEconomy(userB.id).sunbeams).toBe(STARTING_SUNBEAMS);
+  });
+});
+
+describe('Codex species & habitat rolls', () => {
+  it('rollSpeciesForHabitat returns habitat-valid fish and forage species across Harbor Boardwalk, Sunbeam Plaza, and Whispering Meadow', () => {
+    const rolls = [0, 0.15, 0.45, 0.72, 0.9, 0.99];
+
+    const checks: Array<{
+      roomId: 'harbor-boardwalk' | 'sunbeam-plaza' | 'whispering-meadow';
+      category: 'fish' | 'forage';
+      expectHabitatMatch: boolean;
+    }> = [
+      { roomId: 'harbor-boardwalk', category: 'fish', expectHabitatMatch: true },
+      { roomId: 'sunbeam-plaza', category: 'fish', expectHabitatMatch: true },
+      { roomId: 'sunbeam-plaza', category: 'forage', expectHabitatMatch: true },
+      { roomId: 'whispering-meadow', category: 'fish', expectHabitatMatch: true },
+      { roomId: 'whispering-meadow', category: 'forage', expectHabitatMatch: true },
+    ];
+
+    for (const { roomId, category, expectHabitatMatch } of checks) {
+      for (const hasLuckBoost of [false, true]) {
+        for (const r of rolls) {
+          const rolled = rollSpeciesForHabitat(roomId, category, hasLuckBoost, () => r);
+          expect(rolled.category).toBe(category);
+          if (expectHabitatMatch) {
+            expect(rolled.habitats).toContain(roomId);
+          }
+        }
+      }
+    }
+
+    // Deterministically verify luck boost shifts rare/mythic odds upward in Harbor Boardwalk
+    let baseRareOrMythic = 0;
+    let boostedRareOrMythic = 0;
+    for (let i = 0; i < 100; i++) {
+      const r = (i + 0.5) / 100;
+      const base = rollSpeciesForHabitat('harbor-boardwalk', 'fish', false, () => r);
+      const boosted = rollSpeciesForHabitat('harbor-boardwalk', 'fish', true, () => r);
+      if (base.rarity === 'rare' || base.rarity === 'mythic') baseRareOrMythic++;
+      if (boosted.rarity === 'rare' || boosted.rarity === 'mythic') boostedRareOrMythic++;
+    }
+    expect(boostedRareOrMythic).toBeGreaterThan(baseRareOrMythic);
+  });
+
+  it('scales fish sizes, fishing rod progression, and tug-of-war struggle parameters with gear & size', () => {
+    // Rod progression resolves highest owned tier
+    expect(getBestOwnedRod([]).id).toBe('bamboo-rod');
+    expect(getBestOwnedRod(['warm-cocoa', 'cedar-rod']).id).toBe('cedar-rod');
+    expect(getBestOwnedRod(['cedar-rod', 'sunbeam-rod', 'starlight-rod']).id).toBe('sunbeam-rod');
+    expect(FISHING_RODS).toHaveLength(4);
+
+    // Size tiers span small -> normal -> big -> trophy within species bounds
+    const oarfish = getSpeciesDef('starlight-oarfish');
+    const sardine = getSpeciesDef('harbor-sardine');
+    const smallSize = rollFishSize(sardine, false, 0, () => 0.05);
+    const trophySize = rollFishSize(oarfish, true, 0.22, () => 0.96);
+    expect(smallSize.sizeTier).toBe('small');
+    expect(smallSize.sizeCm).toBeGreaterThanOrEqual(14);
+    expect(smallSize.sizeCm).toBeLessThanOrEqual(32);
+    expect(trophySize.sizeTier).toBe('trophy');
+    expect(trophySize.sizeCm).toBeGreaterThanOrEqual(140);
+    expect(trophySize.sizeCm).toBeLessThanOrEqual(290);
+    expect(trophySize.rewardMult).toBeGreaterThan(smallSize.rewardMult);
+
+    // Better fishing rod makes struggle easier (wider catcher, faster fill, slower drain)
+    const bamboo = getFishingRodDef('bamboo-rod');
+    const sunbeam = getFishingRodDef('sunbeam-rod');
+    const bambooStruggle = buildFishingStruggleParams('a1', oarfish, trophySize, bamboo, false);
+    const sunbeamStruggle = buildFishingStruggleParams('a2', oarfish, trophySize, sunbeam, false);
+    expect(sunbeamStruggle.catcherWidth).toBeGreaterThan(bambooStruggle.catcherWidth);
+    expect(sunbeamStruggle.fillRate).toBeGreaterThan(bambooStruggle.fillRate);
+    expect(sunbeamStruggle.drainRate).toBeLessThan(bambooStruggle.drainRate);
+
+    // Trophy mythic moves faster & drains faster than a small common fish on the same rod
+    const calmStruggle = buildFishingStruggleParams('a3', sardine, smallSize, bamboo, false);
+    expect(bambooStruggle.fishSpeed).toBeGreaterThan(calmStruggle.fishSpeed);
+    expect(bambooStruggle.fishPauseMs).toBeLessThan(calmStruggle.fishPauseMs);
+    expect(bambooStruggle.drainRate).toBeGreaterThan(calmStruggle.drainRate);
+  });
+});
+
+describe('ProfileStore Codex & Museum persistence', () => {
+  it('records discoveries, enforces soft-capped Sunbeams, manages first-donor Museum rules & 3rd-donation charm, and persists across SQLite reopen', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-codex-db-'));
+    const dbFile = path.join(tmpDir, 'codex.sqlite');
+    const donorA = 'discord-codex-donor-a';
+    const donorB = 'discord-codex-donor-b';
+    const t1 = new Date('2026-12-10T12:00:00Z');
+    const t2 = new Date('2026-12-10T12:05:00Z');
+    const t3 = new Date('2026-12-10T12:10:00Z');
+    const t4 = new Date('2026-12-10T12:15:00Z');
+    const t5 = new Date('2026-12-10T12:20:00Z');
+
+    let storeA: ProfileStore | null = null;
+    let storeB: ProfileStore | null = null;
+    try {
+      storeA = new ProfileStore(dbFile);
+
+      // 1. First discovery adds specimen to Pocket, inserts user_codex with bestSizeCm, awards Sunbeams
+      const firstCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t1, 20);
+      expect(firstCatch.isNewDiscovery).toBe(true);
+      expect(firstCatch.isNewRecord).toBe(true);
+      expect(firstCatch.granted).toBe(8);
+      expect(firstCatch.economy.sunbeams).toBe(STARTING_SUNBEAMS + 8);
+      expect(firstCatch.economy.dailyEarned).toBe(8);
+      expect(firstCatch.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(1);
+      expect(firstCatch.codex.discovered).toEqual([
+        { speciesId: 'harbor-sardine', caughtCount: 1, firstCaughtAt: t1.getTime(), bestSizeCm: 20 },
+      ]);
+
+      // Repeat discovery with larger size updates bestSizeCm & sets isNewRecord without changing firstCaughtAt
+      const secondCatch = storeA.recordDiscovery(donorA, 'harbor-sardine', 8, t2, 29);
+      expect(secondCatch.isNewDiscovery).toBe(false);
+      expect(secondCatch.isNewRecord).toBe(true);
+      expect(secondCatch.granted).toBe(8);
+      expect(secondCatch.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(2);
+      expect(secondCatch.codex.discovered).toEqual([
+        { speciesId: 'harbor-sardine', caughtCount: 2, firstCaughtAt: t1.getTime(), bestSizeCm: 29 },
+      ]);
+
+      // Reject donating a specimen the player does not own
+      expect(storeA.donateToMuseum(donorA, 'Vonn', 'moonlight-squid', t2)).toEqual({
+        ok: false,
+        error: 'Catch one first to donate.',
+      });
+
+      // 2. Donate 1st unique specimen -> deducts 1 from Pocket, records first donor, awards MUSEUM_DONATION_REWARD
+      const sunbeamsBeforeDonate1 = secondCatch.economy.sunbeams;
+      const donate1 = storeA.donateToMuseum(donorA, 'Vonn', 'harbor-sardine', t2);
+      expect(donate1.ok).toBe(true);
+      if (donate1.ok) {
+        expect(donate1.isFirstDonor).toBe(true);
+        expect(donate1.granted).toBe(MUSEUM_DONATION_REWARD);
+        expect(donate1.unlockedCharm).toBe(false);
+        expect(donate1.economy.sunbeams).toBe(sunbeamsBeforeDonate1 + MUSEUM_DONATION_REWARD);
+        expect(donate1.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(1);
+        expect(donate1.economy.pocket.find((s) => s.itemId === 'sunbeam-charm')).toBeUndefined();
+        expect(donate1.codex.museum).toEqual([
+          {
+            speciesId: 'harbor-sardine',
+            donorUserId: donorA,
+            donorName: 'Vonn',
+            donatedAt: t2.getTime(),
+          },
+        ]);
+      }
+
+      // Duplicate donation by another player is rejected and leaves their Pocket & Sunbeams untouched
+      const bCatch = storeA.recordDiscovery(donorB, 'harbor-sardine', 8, t2);
+      const bBefore = storeA.getEconomy(donorB, t2);
+      expect(bCatch.economy.pocket.find((s) => s.itemId === 'harbor-sardine')?.qty).toBe(1);
+      const dupDonate = storeA.donateToMuseum(donorB, 'MochiPal', 'harbor-sardine', t2);
+      expect(dupDonate).toEqual({
+        ok: false,
+        error: 'Already on display in the Museum!',
+      });
+      expect(storeA.getEconomy(donorB, t2)).toEqual(bBefore);
+
+      // 2nd & 3rd unique donations by donorA unlock soulbound sunbeam-charm on the 3rd
+      storeA.recordDiscovery(donorA, 'dewy-blossom', 8, t3);
+      const donate2 = storeA.donateToMuseum(donorA, 'Vonn', 'dewy-blossom', t3);
+      expect(donate2.ok).toBe(true);
+      if (donate2.ok) {
+        expect(donate2.unlockedCharm).toBe(false);
+        expect(donate2.economy.pocket.find((s) => s.itemId === 'dewy-blossom')).toBeUndefined();
+        expect(donate2.economy.pocket.find((s) => s.itemId === 'sunbeam-charm')).toBeUndefined();
+      }
+
+      storeA.recordDiscovery(donorA, 'meadow-firefly', 12, t4);
+      const donate3 = storeA.donateToMuseum(donorA, 'Vonn', 'meadow-firefly', t4);
+      expect(donate3.ok).toBe(true);
+      if (donate3.ok) {
+        expect(donate3.unlockedCharm).toBe(true);
+        expect(donate3.economy.pocket.find((s) => s.itemId === 'meadow-firefly')).toBeUndefined();
+        expect(donate3.economy.pocket.find((s) => s.itemId === 'sunbeam-charm')?.qty).toBe(1);
+        expect(isItemTradable('sunbeam-charm')).toBe(false);
+      }
+
+      // Soft-cap tapering applies to recordDiscovery once dailyEarned >= DAILY_SUNBEAM_SOFT_CAP
+      storeA.awardSunbeams(donorA, DAILY_SUNBEAM_SOFT_CAP, { now: t5 });
+      const beforeTapered = storeA.getEconomy(donorA, t5);
+      expect(beforeTapered.dailyEarned).toBeGreaterThanOrEqual(DAILY_SUNBEAM_SOFT_CAP);
+      const expectedTapered = calculateSoftDailyReward(20, beforeTapered.dailyEarned);
+      const taperedCatch = storeA.recordDiscovery(donorA, 'golden-beetle', 20, t5);
+      expect(taperedCatch.granted).toBe(expectedTapered.granted);
+      expect(taperedCatch.granted).toBeLessThan(20);
+      expect(taperedCatch.economy.sunbeams).toBe(beforeTapered.sunbeams + expectedTapered.granted);
+
+      const expectedOverviewA = storeA.getCodexOverview(donorA);
+      const expectedEconomyA = storeA.getEconomy(donorA, t5);
+      storeA.close();
+      storeA = null;
+
+      // Reopen SQLite database and verify user_codex, museum_donations, and pocket persist intact
+      storeB = new ProfileStore(dbFile);
+      const reopenedOverviewA = storeB.getCodexOverview(donorA);
+      expect(reopenedOverviewA).toEqual(expectedOverviewA);
+      expect(reopenedOverviewA.discovered.map((d) => [d.speciesId, d.caughtCount])).toEqual([
+        ['harbor-sardine', 2],
+        ['dewy-blossom', 1],
+        ['meadow-firefly', 1],
+        ['golden-beetle', 1],
+      ]);
+      expect(reopenedOverviewA.museum.map((m) => [m.speciesId, m.donorUserId, m.donorName])).toEqual([
+        ['harbor-sardine', donorA, 'Vonn'],
+        ['dewy-blossom', donorA, 'Vonn'],
+        ['meadow-firefly', donorA, 'Vonn'],
+      ]);
+      expect(storeB.getEconomy(donorA, t5)).toEqual(expectedEconomyA);
+      expect(
+        storeB.getEconomy(donorA, t5).pocket.find((s) => s.itemId === 'sunbeam-charm')?.qty
+      ).toBe(1);
+
+      // Museum uniqueness constraint remains enforced after reopen
+      expect(storeB.donateToMuseum(donorB, 'MochiPal', 'harbor-sardine', t5)).toEqual({
+        ok: false,
+        error: 'Already on display in the Museum!',
+      });
+      storeB.close();
+      storeB = null;
+    } finally {
+      storeA?.close();
+      storeB?.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('HTTP /api/codex & WS fishing_state integration', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  const cookieFor = (user: AuthUser) =>
+    `${SESSION_COOKIE_NAME}=${signSession(user, TEST_SECRET)}`;
+
+  function bootServer(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-codex-srv-'));
+    const dbFile = path.join(tmpDir, 'codex-srv.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('requires auth for GET /api/codex and returns empty overview when signed in', async () => {
+    const srv = bootServer();
+
+    const unauthRes = await srv.app.request('/api/codex');
+    expect(unauthRes.status).toBe(401);
+
+    const authRes = await srv.app.request('/api/codex', {
+      headers: { Cookie: cookieFor(TEST_USER) },
+    });
+    expect(authRes.status).toBe(200);
+    const body = (await authRes.json()) as { codex: CodexOverviewState };
+    expect(body.codex).toEqual({ discovered: [], museum: [] });
+  });
+
+  it('validates fishing spots, detects proximity luck boost in Harbor Boardwalk, and enforces single-use attempt redemption', async () => {
+    const srv = bootServer();
+    const fisherA: AuthUser = { ...TEST_USER, id: 'discord-fisher-a', username: 'AnglerA' };
+    const fisherB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-fisher-b',
+      username: 'AnglerB',
+      avatarId: 'breeze',
+    };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(fisherA, (m) => inboxA.push(m));
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 245, spawnY: 620 })
+    );
+    const cookieA = cookieFor(fisherA);
+
+    // Invalid prop returns 400
+    const badPropRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'sakura-forage' }),
+    });
+    expect(badPropRes.status).toBe(400);
+
+    const missingPropRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'not-a-spot' }),
+    });
+    expect(missingPropRes.status).toBe(400);
+
+    // Alone in Harbor Boardwalk -> hasLuckBoost: false, starter bamboo-rod tug-of-war params
+    const soloStartRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    expect(soloStartRes.status).toBe(200);
+    const soloStart = (await soloStartRes.json()) as FishingStruggleParams;
+    expect(soloStart.attemptId).toBeTruthy();
+    expect(soloStart.hasLuckBoost).toBe(false);
+    expect(soloStart.rodId).toBe('bamboo-rod');
+    expect(soloStart.rodName).toBe('Bamboo Rod');
+    expect(soloStart.catcherWidth).toBeGreaterThanOrEqual(0.2);
+    expect(soloStart.fishSpeed).toBeGreaterThan(0);
+    expect(soloStart.fillRate).toBeGreaterThan(0);
+    expect(soloStart.drainRate).toBeGreaterThan(0);
+
+    // Second human joins Harbor Boardwalk within 120px (65px away) -> hasLuckBoost: true
+    const connB = srv.roomManager.addPlayer(fisherB, (m) => inboxB.push(m));
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 310, spawnY: 620 })
+    );
+
+    const buddyStartRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    expect(buddyStartRes.status).toBe(200);
+    const buddyStart = (await buddyStartRes.json()) as FishingStruggleParams;
+    expect(buddyStart.attemptId).toBeTruthy();
+    expect(buddyStart.hasLuckBoost).toBe(true);
+    expect(buddyStart.rodId).toBe('bamboo-rod');
+
+    // Complete fishing attempt once -> unlocks codex with sizeCm, adds to Pocket, awards Sunbeams
+    const completeRes = await srv.app.request('/api/codex/fish/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ attemptId: buddyStart.attemptId, perfect: true }),
+    });
+    expect(completeRes.status).toBe(200);
+    const completeBody = (await completeRes.json()) as {
+      ok: boolean;
+      species: SpeciesDef;
+      sizeCm: number;
+      sizeTier: FishSizeTier;
+      rodName: string;
+      isNewDiscovery: boolean;
+      isNewRecord: boolean;
+      granted: number;
+      economy: PlayerEconomyState;
+      codex: CodexOverviewState;
+    };
+    expect(completeBody.ok).toBe(true);
+    expect(completeBody.isNewDiscovery).toBe(true);
+    expect(completeBody.isNewRecord).toBe(true);
+    expect(completeBody.rodName).toBe('Bamboo Rod');
+    expect(completeBody.sizeCm).toBeGreaterThan(0);
+    expect(completeBody.sizeTier).toBe(buddyStart.sizeTier);
+    expect(completeBody.species.category).toBe('fish');
+    expect(completeBody.species.habitats).toContain('harbor-boardwalk');
+    expect(completeBody.granted).toBeGreaterThanOrEqual(
+      Math.round(completeBody.species.rewardSunbeams * 0.95) + 4
+    );
+    expect(completeBody.economy.sunbeams).toBe(STARTING_SUNBEAMS + completeBody.granted);
+    expect(
+      completeBody.economy.pocket.find((s) => s.itemId === completeBody.species.id)?.qty
+    ).toBe(1);
+    expect(completeBody.codex.discovered).toHaveLength(1);
+    expect(completeBody.codex.discovered[0].speciesId).toBe(completeBody.species.id);
+    expect(completeBody.codex.discovered[0].bestSizeCm).toBe(completeBody.sizeCm);
+
+    // Replaying the same attemptId fails with 400 and does not grant duplicate rewards
+    const replayRes = await srv.app.request('/api/codex/fish/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ attemptId: buddyStart.attemptId, perfect: true }),
+    });
+    expect(replayRes.status).toBe(400);
+    expect(srv.profiles.getEconomy(fisherA.id).sunbeams).toBe(completeBody.economy.sunbeams);
+
+    // Purchasing a uniqueOwned Cedar Rod upgrades active fishing gear and blocks duplicate purchase
+    srv.profiles.awardSunbeams(fisherA.id, 60);
+    const buyRodRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ itemId: 'cedar-rod' }),
+    });
+    expect(buyRodRes.status).toBe(200);
+    const dupRodRes = await srv.app.request('/api/economy/shop/buy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ itemId: 'cedar-rod' }),
+    });
+    expect(dupRodRes.status).toBe(400);
+    expect(((await dupRodRes.json()) as { error: string }).error).toBe('Already owned.');
+
+    const cedarStartRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    expect(cedarStartRes.status).toBe(200);
+    const cedarStart = (await cedarStartRes.json()) as FishingStruggleParams;
+    expect(cedarStart.rodId).toBe('cedar-rod');
+    expect(cedarStart.rodName).toBe('Cedar Rod');
+  });
+
+  it('enforces per-player forage cooldown while letting another player forage the same sakura-forage node immediately', async () => {
+    const srv = bootServer();
+    const foragerA: AuthUser = { ...TEST_USER, id: 'discord-forage-a', username: 'ForagerA' };
+    const foragerB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-forage-b',
+      username: 'ForagerB',
+      avatarId: 'sprout',
+    };
+    srv.roomManager.addPlayer(foragerA, () => {});
+    srv.roomManager.addPlayer(foragerB, () => {});
+
+    // Player A forages sakura-forage -> 200
+    const resA1 = await srv.app.request('/api/codex/forage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieFor(foragerA) },
+      body: JSON.stringify({ propId: 'sakura-forage' }),
+    });
+    expect(resA1.status).toBe(200);
+    const bodyA1 = (await resA1.json()) as {
+      ok: boolean;
+      species: SpeciesDef;
+      isNewDiscovery: boolean;
+      economy: PlayerEconomyState;
+      codex: CodexOverviewState;
+    };
+    expect(bodyA1.ok).toBe(true);
+    expect(bodyA1.isNewDiscovery).toBe(true);
+    expect(bodyA1.species.category).toBe('forage');
+    expect(bodyA1.species.habitats).toContain('sunbeam-plaza');
+    expect(bodyA1.economy.pocket.find((s) => s.itemId === bodyA1.species.id)?.qty).toBe(1);
+
+    // Immediate repeat by Player A -> 429 cooldown
+    const resA2 = await srv.app.request('/api/codex/forage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieFor(foragerA) },
+      body: JSON.stringify({ propId: 'sakura-forage' }),
+    });
+    expect(resA2.status).toBe(429);
+    const cooldownBody = (await resA2.json()) as { error: string; retryAfterMs: number };
+    expect(cooldownBody.retryAfterMs).toBeGreaterThan(0);
+
+    // Player B immediately forages the EXACT same sakura-forage node -> 200 (shared positive-sum node!)
+    const resB1 = await srv.app.request('/api/codex/forage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieFor(foragerB) },
+      body: JSON.stringify({ propId: 'sakura-forage' }),
+    });
+    expect(resB1.status).toBe(200);
+    const bodyB1 = (await resB1.json()) as {
+      ok: boolean;
+      species: SpeciesDef;
+      isNewDiscovery: boolean;
+    };
+    expect(bodyB1.ok).toBe(true);
+    expect(bodyB1.isNewDiscovery).toBe(true);
+    expect(bodyB1.species.category).toBe('forage');
+    expect(bodyB1.species.habitats).toContain('sunbeam-plaza');
+  });
+
+  it('handles POST /api/codex/museum/donate first-donor registration and rejects duplicate donation', async () => {
+    const srv = bootServer();
+    const donorA: AuthUser = { ...TEST_USER, id: 'discord-museum-a', username: 'CuratorA' };
+    const donorB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-museum-b',
+      username: 'CuratorB',
+      avatarId: 'mochi',
+    };
+    const inboxB: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(donorA, () => {});
+    srv.roomManager.addPlayer(donorB, (m) => inboxB.push(m));
+
+    const specimen: SpeciesId = 'sakura-goldfish';
+    srv.profiles.recordDiscovery(donorA.id, specimen, 0);
+    srv.profiles.recordDiscovery(donorB.id, specimen, 0);
+
+    // Player A donates first -> 200, deducts specimen, records first donor, awards reward, triggers party emote
+    inboxB.length = 0;
+    const donateA = await srv.app.request('/api/codex/museum/donate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieFor(donorA) },
+      body: JSON.stringify({ speciesId: specimen }),
+    });
+    expect(donateA.status).toBe(200);
+    const donateABody = (await donateA.json()) as {
+      ok: boolean;
+      isFirstDonor: boolean;
+      granted: number;
+      economy: PlayerEconomyState;
+      codex: CodexOverviewState;
+    };
+    expect(donateABody.ok).toBe(true);
+    expect(donateABody.isFirstDonor).toBe(true);
+    expect(donateABody.granted).toBe(MUSEUM_DONATION_REWARD);
+    expect(donateABody.economy.pocket.find((s) => s.itemId === specimen)).toBeUndefined();
+    expect(donateABody.codex.museum).toEqual([
+      expect.objectContaining({
+        speciesId: specimen,
+        donorUserId: donorA.id,
+        donorName: 'CuratorA',
+      }),
+    ]);
+    expect(
+      inboxB.some((m) => m.type === 'emote' && m.id === connA && m.emote === 'party')
+    ).toBe(true);
+
+    // Player B attempts duplicate donation of same species -> 400 and keeps their specimen
+    const donateB = await srv.app.request('/api/codex/museum/donate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieFor(donorB) },
+      body: JSON.stringify({ speciesId: specimen }),
+    });
+    expect(donateB.status).toBe(400);
+    expect(
+      srv.profiles.getEconomy(donorB.id).pocket.find((s) => s.itemId === specimen)?.qty
+    ).toBe(1);
+  });
+
+  it('broadcasts WS fishing_state as player_fishing to room peers and auto-clears to null on move', () => {
+    const srv = bootServer();
+    const fisherA: AuthUser = { ...TEST_USER, id: 'discord-ws-fish-a', username: 'PierA' };
+    const peerB: AuthUser = {
+      ...TEST_USER,
+      id: 'discord-ws-fish-b',
+      username: 'PierB',
+      avatarId: 'breeze',
+    };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(fisherA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(peerB, (m) => inboxB.push(m));
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 245, spawnY: 620 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 310, spawnY: 620 })
+    );
+
+    // Cast line -> broadcasts player_fishing with bobber coordinates to room peers
+    inboxA.length = 0;
+    inboxB.length = 0;
+    const fishingPayload = {
+      spotId: 'harbor-pier-fish-west',
+      bobberX: 245,
+      bobberY: 705,
+      biting: true,
+      rodId: 'cedar-rod' as const,
+    };
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'fishing_state', fishing: fishingPayload })
+    );
+    expect(inboxB).toContainEqual({
+      type: 'player_fishing',
+      id: connA,
+      fishing: fishingPayload,
+    });
+    expect(srv.roomManager.getRoom('harbor-boardwalk').getClient(connA)?.player.fishing).toEqual(
+      fishingPayload
+    );
+
+    // Moving away automatically clears fishing state and broadcasts player_fishing: null
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'move', x: 265, y: 620, facing: 'right' })
+    );
+    expect(inboxB).toContainEqual({
+      type: 'player_fishing',
+      id: connA,
+      fishing: null,
+    });
+    expect(srv.roomManager.getRoom('harbor-boardwalk').getClient(connA)?.player.fishing).toBeNull();
   });
 });

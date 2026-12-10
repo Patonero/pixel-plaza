@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
   ChatScope,
@@ -26,6 +27,7 @@ import {
 import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { drawAvatarSprite } from './drawAvatar';
 import {
+  drawFishingLineAndBobber,
   drawMarketStallCounter,
   drawMarketStallSign,
   drawRoomForegroundEffects,
@@ -1066,6 +1068,66 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           speech,
           emote,
         });
+      }
+
+      // Fishing rods, lines, bobbers & social +Luck aura
+      const luckRadiusSq = FISHING_LUCK_RADIUS * FISHING_LUCK_RADIUS;
+      for (let i = 0; i < sorted.length; i++) {
+        const p = sorted[i]!;
+        if (!p.fishing) continue;
+        if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
+        const ent = entities.get(p.id);
+        if (!ent) continue;
+
+        let hasLuckAura = false;
+        const pBaseId = p.id.split('#')[0] ?? p.id;
+        for (let j = 0; j < sorted.length; j++) {
+          const other = sorted[j]!;
+          if (other.id === p.id || other.provider === 'npc') continue;
+          if ((other.id.split('#')[0] ?? other.id) === pBaseId) continue;
+          if (other.id !== cur.selfId && cur.hiddenPlayerIds?.has(other.id)) continue;
+          const otherEnt = entities.get(other.id);
+          if (!otherEnt) continue;
+          const dx = otherEnt.x - ent.x;
+          const dy = otherEnt.y - ent.y;
+          if (dx * dx + dy * dy <= luckRadiusSq) {
+            hasLuckAura = true;
+            break;
+          }
+        }
+
+        if (hasLuckAura) {
+          const shimmer = 0.55 + 0.45 * Math.sin(now * 0.005 + i);
+          const rx = 23 + shimmer * 3;
+          const ry = 10.5 + shimmer * 1.4;
+          ctx.save();
+          ctx.fillStyle = `rgba(250, 204, 21, ${0.12 * shimmer})`;
+          ctx.beginPath();
+          ctx.ellipse(ent.x, ent.y + 12, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = `rgba(253, 224, 71, ${0.55 + shimmer * 0.35})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(ent.x, ent.y + 12, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#fef9c3';
+          for (let k = 0; k < 3; k++) {
+            const ang = now * 0.0022 + k * ((Math.PI * 2) / 3);
+            ctx.beginPath();
+            ctx.arc(
+              ent.x + Math.cos(ang) * rx,
+              ent.y + 12 + Math.sin(ang) * ry,
+              2,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        drawFishingLineAndBobber(ctx, ent.x, ent.y, p.fishing, now);
       }
 
       // Lantern Market pop-up stall floating overhead signs (above avatars, before foreground)

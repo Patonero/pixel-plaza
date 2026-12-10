@@ -150,6 +150,65 @@ class SoundEngine {
     this.tone(ctx, 1567.98, now + 0.28, 0.38, 0.032, 'sine'); // G6 starlight top
   }
 
+  playCastSplash(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Gentle downward sine pitch-drop (water plop)
+    const plop = ctx.createOscillator();
+    const plopGain = ctx.createGain();
+    plop.type = 'sine';
+    plop.frequency.setValueAtTime(420, now);
+    plop.frequency.exponentialRampToValueAtTime(165, now + 0.13);
+    plopGain.gain.setValueAtTime(0.0001, now);
+    plopGain.gain.exponentialRampToValueAtTime(0.048, now + 0.015);
+    plopGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+    plop.connect(plopGain);
+    plopGain.connect(ctx.destination);
+    plop.start(now);
+    plop.stop(now + 0.17);
+
+    // Tiny rising bubble pop
+    const pop = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(290, now + 0.085);
+    pop.frequency.exponentialRampToValueAtTime(640, now + 0.165);
+    popGain.gain.setValueAtTime(0.0001, now + 0.085);
+    popGain.gain.exponentialRampToValueAtTime(0.032, now + 0.1);
+    popGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    pop.connect(popGain);
+    popGain.connect(ctx.destination);
+    pop.start(now + 0.085);
+    pop.stop(now + 0.2);
+  }
+
+  playBiteChime(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, 880.0, now, 0.11, 0.045, 'triangle'); // A5
+    this.tone(ctx, 1318.51, now + 0.075, 0.16, 0.05, 'sine'); // E6
+  }
+
+  playReelTick(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    this.tone(ctx, 820, ctx.currentTime, 0.032, 0.018, 'triangle');
+  }
+
+  playCatchFanfare(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, 523.25, now, 0.14, 0.036, 'sine'); // C5
+    this.tone(ctx, 659.25, now + 0.06, 0.15, 0.038, 'sine'); // E5
+    this.tone(ctx, 783.99, now + 0.12, 0.17, 0.04, 'triangle'); // G5
+    this.tone(ctx, 987.77, now + 0.18, 0.19, 0.04, 'sine'); // B5
+    this.tone(ctx, 1046.5, now + 0.245, 0.32, 0.046, 'triangle'); // C6
+  }
+
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {

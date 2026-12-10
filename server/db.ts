@@ -27,6 +27,14 @@ import {
   type PocketItemId,
   type PocketSlot,
 } from '../shared/economy.js';
+import {
+  MUSEUM_DONATION_REWARD,
+  isValidSpeciesId,
+  type CodexOverviewState,
+  type MuseumDonationEntry,
+  type SpeciesId,
+  type UserCodexEntry,
+} from '../shared/codex.js';
 import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 
@@ -168,6 +176,14 @@ export class ProfileStore {
   private getEconomyStmt: StatementSync;
   private getActiveErrandStmt: StatementSync;
   private upsertEconomyStmt: StatementSync;
+  private listUserCodexStmt: StatementSync;
+  private getUserCodexEntryStmt: StatementSync;
+  private upsertUserCodexStmt: StatementSync;
+  private ensureUserCodexStmt: StatementSync;
+  private listMuseumDonationsStmt: StatementSync;
+  private getMuseumDonationStmt: StatementSync;
+  private insertMuseumDonationStmt: StatementSync;
+  private countUserMuseumDonationsStmt: StatementSync;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') {
@@ -219,9 +235,28 @@ export class ProfileStore {
         completed_errands_json TEXT NOT NULL DEFAULT '[]',
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS user_codex (
+        user_id TEXT NOT NULL,
+        species_id TEXT NOT NULL,
+        caught_count INTEGER NOT NULL DEFAULT 1,
+        first_caught_at INTEGER NOT NULL,
+        best_size_cm INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, species_id)
+      );
+      CREATE TABLE IF NOT EXISTS museum_donations (
+        species_id TEXT PRIMARY KEY,
+        donor_user_id TEXT NOT NULL,
+        donor_name TEXT NOT NULL,
+        donated_at INTEGER NOT NULL
+      );
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
+    } catch {
+      // Column already exists
+    }
+    try {
+      this.db.exec('ALTER TABLE user_codex ADD COLUMN best_size_cm INTEGER NOT NULL DEFAULT 0;');
     } catch {
       // Column already exists
     }
@@ -293,6 +328,35 @@ export class ProfileStore {
         completed_errands_json = excluded.completed_errands_json,
         updated_at = excluded.updated_at
     `);
+    this.listUserCodexStmt = this.db.prepare(
+      'SELECT species_id, caught_count, first_caught_at, best_size_cm FROM user_codex WHERE user_id = ? ORDER BY first_caught_at ASC'
+    );
+    this.getUserCodexEntryStmt = this.db.prepare(
+      'SELECT species_id, best_size_cm FROM user_codex WHERE user_id = ? AND species_id = ?'
+    );
+    this.upsertUserCodexStmt = this.db.prepare(`
+      INSERT INTO user_codex (user_id, species_id, caught_count, first_caught_at, best_size_cm)
+      VALUES (?, ?, 1, ?, ?)
+      ON CONFLICT(user_id, species_id) DO UPDATE SET
+        caught_count = user_codex.caught_count + 1,
+        best_size_cm = MAX(user_codex.best_size_cm, excluded.best_size_cm)
+    `);
+    this.ensureUserCodexStmt = this.db.prepare(`
+      INSERT OR IGNORE INTO user_codex (user_id, species_id, caught_count, first_caught_at)
+      VALUES (?, ?, 1, ?)
+    `);
+    this.listMuseumDonationsStmt = this.db.prepare(
+      'SELECT species_id, donor_user_id, donor_name, donated_at FROM museum_donations ORDER BY donated_at ASC'
+    );
+    this.getMuseumDonationStmt = this.db.prepare(
+      'SELECT species_id FROM museum_donations WHERE species_id = ?'
+    );
+    this.insertMuseumDonationStmt = this.db.prepare(
+      'INSERT INTO museum_donations (species_id, donor_user_id, donor_name, donated_at) VALUES (?, ?, ?, ?)'
+    );
+    this.countUserMuseumDonationsStmt = this.db.prepare(
+      'SELECT COUNT(*) AS count FROM museum_donations WHERE donor_user_id = ?'
+    );
   }
 
   listFriends(userId: string): StoredFriend[] {
@@ -594,6 +658,10 @@ export class ProfileStore {
       return { ok: true, action: 'used', economy: this.saveEconomy(userId, economy, now) };
     }
 
+    if (def.category === 'gear' || !def.heldVisual) {
+      return { ok: true, action: 'equipped', economy };
+    }
+
     const next = economy.equippedItemId === itemId ? null : itemId;
     economy.equippedItemId = next;
     return {
@@ -616,10 +684,13 @@ export class ProfileStore {
       return { ok: false, error: 'This item is not sold at the stall.' };
     }
     const economy = this.getEconomy(userId, now);
+    const existing = economy.pocket.find((slot) => slot.itemId === itemId);
+    if (def.uniqueOwned && existing) {
+      return { ok: false, error: 'Already owned.' };
+    }
     if (economy.sunbeams < def.shopPrice) {
       return { ok: false, error: 'Not enough Sunbeams!' };
     }
-    const existing = economy.pocket.find((slot) => slot.itemId === itemId);
     if (existing) {
       if (existing.qty >= 99) {
         return { ok: false, error: 'Your pocket stack for this item is full!' };
@@ -725,11 +796,12 @@ export class ProfileStore {
     };
   }
 
-  private runImmediateTransaction<T extends { ok: boolean }>(fn: () => T): T {
+  private runImmediateTransaction<T extends object>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = fn();
-      this.db.exec(result.ok ? 'COMMIT' : 'ROLLBACK');
+      const failed = 'ok' in result && (result as { ok?: unknown }).ok === false;
+      this.db.exec(failed ? 'ROLLBACK' : 'COMMIT');
       return result;
     } catch (err) {
       try {
@@ -887,6 +959,158 @@ export class ProfileStore {
       const economyA = this.saveEconomy(userAId, econA, now);
       const economyB = this.saveEconomy(userBId, econB, now);
       return { ok: true, economyA, economyB };
+    });
+  }
+
+  getCodexOverview(userId: string): CodexOverviewState {
+    const codexRows = this.listUserCodexStmt.all(userId) as Array<{
+      species_id: string;
+      caught_count: number;
+      first_caught_at: number;
+      best_size_cm: number;
+    }>;
+    const discovered: UserCodexEntry[] = [];
+    for (const row of codexRows) {
+      if (!isValidSpeciesId(row.species_id)) continue;
+      const bestSizeCm = Number(row.best_size_cm) || 0;
+      discovered.push({
+        speciesId: row.species_id,
+        caughtCount: Number(row.caught_count),
+        firstCaughtAt: Number(row.first_caught_at),
+        ...(bestSizeCm > 0 ? { bestSizeCm } : {}),
+      });
+    }
+
+    const museumRows = this.listMuseumDonationsStmt.all() as Array<{
+      species_id: string;
+      donor_user_id: string;
+      donor_name: string;
+      donated_at: number;
+    }>;
+    const museum: MuseumDonationEntry[] = [];
+    for (const row of museumRows) {
+      if (!isValidSpeciesId(row.species_id)) continue;
+      museum.push({
+        speciesId: row.species_id,
+        donorUserId: row.donor_user_id,
+        donorName: row.donor_name,
+        donatedAt: Number(row.donated_at),
+      });
+    }
+
+    return { discovered, museum };
+  }
+
+  recordDiscovery(
+    userId: string,
+    speciesId: SpeciesId,
+    baseSunbeams: number,
+    now: Date = new Date(),
+    sizeCm = 0
+  ): {
+    isNewDiscovery: boolean;
+    isNewRecord: boolean;
+    bestSizeCm: number;
+    granted: number;
+    economy: PlayerEconomyState;
+    codex: CodexOverviewState;
+  } {
+    const cleanSizeCm = Number.isFinite(sizeCm) && sizeCm > 0 ? Math.round(sizeCm) : 0;
+    return this.runImmediateTransaction(() => {
+      const existing = this.getUserCodexEntryStmt.get(userId, speciesId) as
+        | { species_id: string; best_size_cm: number }
+        | undefined;
+      const isNewDiscovery = !existing;
+      const prevBest = existing ? Number(existing.best_size_cm) || 0 : 0;
+      const isNewRecord = cleanSizeCm > 0 && (!existing || cleanSizeCm > prevBest);
+      const bestSizeCm = Math.max(prevBest, cleanSizeCm);
+      this.upsertUserCodexStmt.run(userId, speciesId, now.getTime(), cleanSizeCm);
+
+      const current = this.getEconomy(userId, now);
+      const { granted } = calculateSoftDailyReward(baseSunbeams, current.dailyEarned);
+      current.sunbeams += granted;
+      current.dailyEarned += granted;
+      if (isValidPocketItemId(speciesId)) {
+        addPocketItem(current.pocket, speciesId, 1);
+      }
+      const economy = this.saveEconomy(userId, current, now);
+      const codex = this.getCodexOverview(userId);
+      return { isNewDiscovery, isNewRecord, bestSizeCm, granted, economy, codex };
+    });
+  }
+
+  donateToMuseum(
+    userId: string,
+    username: string,
+    speciesId: SpeciesId,
+    now: Date = new Date()
+  ):
+    | {
+        ok: true;
+        isFirstDonor: boolean;
+        granted: number;
+        unlockedCharm: boolean;
+        economy: PlayerEconomyState;
+        codex: CodexOverviewState;
+      }
+    | { ok: false; error: string } {
+    if (!isValidSpeciesId(speciesId)) {
+      return { ok: false, error: 'Unknown specimen.' };
+    }
+
+    return this.runImmediateTransaction(() => {
+      const alreadyDonated = this.getMuseumDonationStmt.get(speciesId) as
+        | { species_id: string }
+        | undefined;
+      if (alreadyDonated) {
+        return { ok: false, error: 'Already on display in the Museum!' };
+      }
+
+      const economy = this.getEconomy(userId, now);
+      const idx = economy.pocket.findIndex((slot) => slot.itemId === speciesId && slot.qty >= 1);
+      if (idx === -1) {
+        return { ok: false, error: 'Catch one first to donate.' };
+      }
+
+      economy.pocket[idx].qty -= 1;
+      if (economy.pocket[idx].qty <= 0) {
+        economy.pocket.splice(idx, 1);
+        if (economy.equippedItemId === speciesId) {
+          economy.equippedItemId = null;
+        }
+      }
+
+      const ts = now.getTime();
+      this.insertMuseumDonationStmt.run(speciesId, userId, username.slice(0, 24), ts);
+      this.ensureUserCodexStmt.run(userId, speciesId, ts);
+
+      const { granted } = calculateSoftDailyReward(MUSEUM_DONATION_REWARD, economy.dailyEarned);
+      economy.sunbeams += granted;
+      economy.dailyEarned += granted;
+
+      let unlockedCharm = false;
+      const countRow = this.countUserMuseumDonationsStmt.get(userId) as
+        | { count: number }
+        | undefined;
+      if (
+        Number(countRow?.count ?? 0) >= 3 &&
+        !economy.pocket.some((slot) => slot.itemId === 'sunbeam-charm' && slot.qty >= 1) &&
+        economy.pocket.length < MAX_POCKET_SLOTS
+      ) {
+        addPocketItem(economy.pocket, 'sunbeam-charm', 1);
+        unlockedCharm = true;
+      }
+
+      const savedEconomy = this.saveEconomy(userId, economy, now);
+      const codex = this.getCodexOverview(userId);
+      return {
+        ok: true,
+        isFirstDonor: true,
+        granted,
+        unlockedCharm,
+        economy: savedEconomy,
+        codex,
+      };
     });
   }
 

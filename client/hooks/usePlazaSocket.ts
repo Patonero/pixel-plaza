@@ -9,6 +9,7 @@ import type {
   ClientMessage,
   Direction,
   EmoteId,
+  FishingVisualState,
   JukeboxTrackId,
   MarketStallState,
   PlayerMoveDelta,
@@ -77,6 +78,7 @@ export interface PlazaSocketState {
   lockTrade: (tradeId: string) => void;
   confirmTrade: (tradeId: string) => void;
   cancelTrade: (tradeId: string) => void;
+  sendFishingState: (fishing: FishingVisualState | null) => void;
 }
 
 export function usePlazaSocket(
@@ -263,6 +265,9 @@ export function usePlazaSocket(
           case 'player_held_item':
             patchPlayer(msg.id, { heldItemId: msg.heldItemId });
             break;
+          case 'player_fishing':
+            patchPlayer(msg.id, { fishing: msg.fishing });
+            break;
           case 'economy_update':
             setEconomyPush(msg.economy);
             if (msg.toast) {
@@ -368,6 +373,8 @@ export function usePlazaSocket(
       lockTrade: (tradeId: string) => send({ type: 'trade_lock', tradeId }),
       confirmTrade: (tradeId: string) => send({ type: 'trade_confirm', tradeId }),
       cancelTrade: (tradeId: string) => send({ type: 'trade_cancel', tradeId }),
+      sendFishingState: (fishing: FishingVisualState | null) =>
+        send({ type: 'fishing_state', fishing }),
     };
   }, []);
 
