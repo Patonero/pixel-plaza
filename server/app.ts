@@ -9,6 +9,7 @@ import type { AppConfig } from './config.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { ProfileStore } from './db.js';
 import { PlazaRoom, RoomManager } from './room.js';
+import { createSocialRouter } from './social.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
@@ -57,6 +58,7 @@ export function createPlazaServer(
   });
 
   app.route('/api/auth', createAuthRouter(config, profiles));
+  app.route('/api/social', createSocialRouter(config, profiles, roomManager));
 
   // Serve built client assets when dist/client exists
   const staticDir = options?.staticDir ?? path.resolve(process.cwd(), 'dist', 'client');

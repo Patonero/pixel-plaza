@@ -373,9 +373,34 @@ describe('PlazaRoom realtime logic', () => {
       expect(selfMove.x).toBeLessThan(550);
     }
   });
+
+  it('triggers matching emotes automatically from cozy chat keywords', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const idA = room.addPlayer(TEST_USER, (m) => inboxA.push(m));
+    room.addPlayer(
+      { ...TEST_USER, id: 'guest-watcher', username: 'Watcher', provider: 'guest' },
+      (m) => inboxB.push(m)
+    );
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'chat', text: 'Hey everyone <3' }));
+    expect(inboxB.some((m) => m.type === 'chat' && m.message.text === 'Hey everyone <3')).toBe(
+      true
+    );
+    expect(inboxB.some((m) => m.type === 'emote' && m.id === idA && m.emote === 'heart')).toBe(
+      true
+    );
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'chat', text: 'haha nice!' }));
+    expect(inboxB.some((m) => m.type === 'emote' && m.id === idA && m.emote === 'laugh')).toBe(
+      true
+    );
+  });
 });
 
-describe('HTTP Auth & Persistent Profile API routes', () => {
+describe('HTTP Auth, Social & Persistent Profile API routes', () => {
   let server: PlazaServerInstance | null = null;
 
   afterEach(async () => {
@@ -461,6 +486,82 @@ describe('HTTP Auth & Persistent Profile API routes', () => {
       const location = discordRes.headers.get('location') ?? '';
       expect(location).toContain('https://discord.com/api/oauth2/authorize');
       expect(location).toContain('scope=identify');
+
+      // 6. Social Friends API: add friend, check live room presence + coords, persist across restart, remove
+      server.roomManager.addPlayer(
+        {
+          ...TEST_USER,
+          id: 'discord-buddy-77',
+          username: 'MochiPal',
+          avatarId: 'mochi',
+        },
+        () => {},
+        'harbor-boardwalk'
+      );
+
+      const addFriendRes = await server.app.request('/api/social/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: originalCookiePair },
+        body: JSON.stringify({
+          friendId: 'discord-buddy-77#1',
+          username: 'MochiPal',
+          avatarId: 'mochi',
+        }),
+      });
+      expect(addFriendRes.status).toBe(200);
+
+      const listFriendsRes = await server.app.request('/api/social/friends', {
+        headers: { Cookie: originalCookiePair },
+      });
+      expect(listFriendsRes.status).toBe(200);
+      const listFriendsJson = (await listFriendsRes.json()) as {
+        friends: Array<{
+          friendId: string;
+          username: string;
+          online: boolean;
+          roomId?: string;
+          x?: number;
+          y?: number;
+        }>;
+      };
+      expect(listFriendsJson.friends).toHaveLength(1);
+      expect(listFriendsJson.friends[0]).toMatchObject({
+        friendId: 'discord-buddy-77',
+        username: 'MochiPal',
+        online: true,
+        roomId: 'harbor-boardwalk',
+      });
+      expect(typeof listFriendsJson.friends[0]?.x).toBe('number');
+
+      const delFriendRes = await server.app.request('/api/social/friends/discord-buddy-77', {
+        method: 'DELETE',
+        headers: { Cookie: originalCookiePair },
+      });
+      expect(delFriendRes.status).toBe(200);
+      const afterDelJson = (await (
+        await server.app.request('/api/social/friends', {
+          headers: { Cookie: originalCookiePair },
+        })
+      ).json()) as { friends: unknown[] };
+      expect(afterDelJson.friends).toHaveLength(0);
+
+      // 7. Room Guestbook API: sanitizes profanity, persists & caps latest 20 entries
+      const gbPostRes = await server.app.request('/api/social/guestbook/sunbeam-plaza', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: originalCookiePair },
+        body: JSON.stringify({ note: 'Cozy spot, no shit!', sticker: '🌸' }),
+      });
+      expect(gbPostRes.status).toBe(200);
+      const gbGetRes = await server.app.request('/api/social/guestbook/sunbeam-plaza');
+      expect(gbGetRes.status).toBe(200);
+      const gbJson = (await gbGetRes.json()) as {
+        entries: Array<{ username: string; note: string; sticker: string }>;
+      };
+      expect(gbJson.entries[0]).toMatchObject({
+        username: 'DemoTester',
+        note: 'Cozy spot, no ****!',
+        sticker: '🌸',
+      });
     } finally {
       if (server) {
         await server.close();

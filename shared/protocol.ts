@@ -54,6 +54,27 @@ export interface ArcadeScoreEntry {
   updatedAt: number;
 }
 
+export interface FriendEntry {
+  friendId: string;
+  username: string;
+  avatarId: AvatarId;
+  online: boolean;
+  roomId?: RoomId;
+  roomName?: string;
+  x?: number;
+  y?: number;
+}
+
+export interface GuestbookEntry {
+  id: string;
+  roomId: RoomId;
+  username: string;
+  avatarId: AvatarId;
+  note: string;
+  sticker: '☕' | '⭐' | '🌸';
+  createdAt: number;
+}
+
 export function getEmoteEmoji(id: EmoteId): string {
   return EMOTES.find((e) => e.id === id)?.emoji ?? '👋';
 }

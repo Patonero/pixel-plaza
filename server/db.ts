@@ -9,7 +9,15 @@ import {
   type AvatarId,
   type NameColorId,
 } from '../shared/avatars.js';
-import type { ArcadeScoreEntry } from '../shared/protocol.js';
+import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
+import type { RoomId } from '../shared/world.js';
+
+export interface StoredFriend {
+  friendId: string;
+  username: string;
+  avatarId: AvatarId;
+  createdAt: number;
+}
 
 export interface StoredProfile {
   userId: string;
@@ -39,6 +47,12 @@ export class ProfileStore {
   private upsertProfileStmt: StatementSync;
   private topScoresStmt: StatementSync;
   private recordScoreStmt: StatementSync;
+  private listFriendsStmt: StatementSync;
+  private addFriendStmt: StatementSync;
+  private removeFriendStmt: StatementSync;
+  private listGuestbookStmt: StatementSync;
+  private addGuestbookStmt: StatementSync;
+  private pruneGuestbookStmt: StatementSync;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') {
@@ -61,6 +75,23 @@ export class ProfileStore {
         username TEXT PRIMARY KEY,
         score INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS friendships (
+        user_id TEXT NOT NULL,
+        friend_id TEXT NOT NULL,
+        friend_name TEXT NOT NULL,
+        friend_avatar TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, friend_id)
+      );
+      CREATE TABLE IF NOT EXISTS guestbook_entries (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        avatar_id TEXT NOT NULL,
+        note TEXT NOT NULL,
+        sticker TEXT NOT NULL,
+        created_at INTEGER NOT NULL
       );
     `);
     try {
@@ -93,6 +124,86 @@ export class ProfileStore {
         score = MAX(arcade_scores.score, excluded.score),
         updated_at = CASE WHEN excluded.score > arcade_scores.score THEN excluded.updated_at ELSE arcade_scores.updated_at END
     `);
+    this.listFriendsStmt = this.db.prepare(
+      'SELECT friend_id, friend_name, friend_avatar, created_at FROM friendships WHERE user_id = ? ORDER BY created_at DESC'
+    );
+    this.addFriendStmt = this.db.prepare(`
+      INSERT INTO friendships (user_id, friend_id, friend_name, friend_avatar, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, friend_id) DO UPDATE SET
+        friend_name = excluded.friend_name,
+        friend_avatar = excluded.friend_avatar
+    `);
+    this.removeFriendStmt = this.db.prepare(
+      'DELETE FROM friendships WHERE user_id = ? AND friend_id = ?'
+    );
+    this.listGuestbookStmt = this.db.prepare(
+      'SELECT id, room_id, username, avatar_id, note, sticker, created_at FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20'
+    );
+    this.addGuestbookStmt = this.db.prepare(
+      'INSERT INTO guestbook_entries (id, room_id, username, avatar_id, note, sticker, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    this.pruneGuestbookStmt = this.db.prepare(
+      'DELETE FROM guestbook_entries WHERE room_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20)'
+    );
+  }
+
+  listFriends(userId: string): StoredFriend[] {
+    const rows = this.listFriendsStmt.all(userId) as Array<{
+      friend_id: string;
+      friend_name: string;
+      friend_avatar: string;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      friendId: r.friend_id,
+      username: r.friend_name,
+      avatarId: isValidAvatarId(r.friend_avatar) ? r.friend_avatar : 'sprout',
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  addFriend(userId: string, friendId: string, username: string, avatarId: AvatarId): void {
+    this.addFriendStmt.run(userId, friendId, username.slice(0, 24), avatarId, Date.now());
+  }
+
+  removeFriend(userId: string, friendId: string): void {
+    this.removeFriendStmt.run(userId, friendId);
+  }
+
+  listGuestbook(roomId: RoomId): GuestbookEntry[] {
+    const rows = this.listGuestbookStmt.all(roomId) as Array<{
+      id: string;
+      room_id: string;
+      username: string;
+      avatar_id: string;
+      note: string;
+      sticker: string;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      roomId: r.room_id as RoomId,
+      username: r.username,
+      avatarId: isValidAvatarId(r.avatar_id) ? r.avatar_id : 'sprout',
+      note: r.note,
+      sticker: r.sticker === '⭐' || r.sticker === '🌸' ? r.sticker : '☕',
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  addGuestbookEntry(entry: GuestbookEntry): GuestbookEntry[] {
+    this.addGuestbookStmt.run(
+      entry.id,
+      entry.roomId,
+      entry.username.slice(0, 24),
+      entry.avatarId,
+      entry.note.slice(0, 80),
+      entry.sticker,
+      entry.createdAt
+    );
+    this.pruneGuestbookStmt.run(entry.roomId, entry.roomId);
+    return this.listGuestbook(entry.roomId);
   }
 
   getTopArcadeScores(limit = 5): ArcadeScoreEntry[] {

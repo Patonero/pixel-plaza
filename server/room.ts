@@ -50,6 +50,15 @@ const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 
+function inferChatEmote(text: string): EmoteId | null {
+  const lower = text.toLowerCase();
+  if (lower.includes('<3') || lower.includes('❤️')) return 'heart';
+  if (/(^|\s)(o\/|\\o|hi|hey|hello)(\s|!|$)/i.test(lower)) return 'wave';
+  if (/(^|\s)(haha|lmao|lol|:\)|:d)(\s|!|$)/i.test(lower)) return 'laugh';
+  if (lower.includes('✨') || /(^|\s)(gg|yay|woohoo)(\s|!|$)/i.test(lower)) return 'sparkle';
+  return null;
+}
+
 function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null {
   let parsedJson: unknown;
   try {
@@ -513,6 +522,10 @@ export class PlazaRoom {
     return this.clients.get(connectionId);
   }
 
+  getHumanClients(): PlayerState[] {
+    return Array.from(this.clients.values()).map((c) => c.player);
+  }
+
   getHumanCount(): number {
     return this.clients.size;
   }
@@ -703,6 +716,18 @@ export class PlazaRoom {
         } else {
           this.pushChat(chatMessage);
           this.broadcast({ type: 'chat', message: chatMessage });
+        }
+
+        // Chat-triggered expressive emote (WEBFISHING / FFXIV charm with zero extra commands)
+        const autoEmote = inferChatEmote(cleanText);
+        if (autoEmote) {
+          client.player.lastEmote = { emote: autoEmote, timestamp: now };
+          this.broadcast({
+            type: 'emote',
+            id: connectionId,
+            emote: autoEmote,
+            timestamp: now,
+          });
         }
         break;
       }
@@ -943,6 +968,31 @@ export class RoomManager {
       (sum, id) => sum + this.getRoom(id).getAllPlayers().length,
       0
     );
+  }
+
+  getOnlinePresenceMap(): Map<
+    string,
+    { username: string; avatarId: AuthUser['avatarId']; roomId: RoomId; roomName: string; x: number; y: number }
+  > {
+    const map = new Map<
+      string,
+      { username: string; avatarId: AuthUser['avatarId']; roomId: RoomId; roomName: string; x: number; y: number }
+    >();
+    for (const roomId of ROOM_IDS) {
+      const room = this.getRoom(roomId);
+      for (const p of room.getHumanClients()) {
+        const baseId = p.id.split('#')[0] ?? p.id;
+        map.set(baseId, {
+          username: p.username,
+          avatarId: p.avatarId,
+          roomId,
+          roomName: room.roomName,
+          x: p.x,
+          y: p.y,
+        });
+      }
+    }
+    return map;
   }
 
   addPlayer(

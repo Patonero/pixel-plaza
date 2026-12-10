@@ -5,6 +5,7 @@ import {
   type AuthUser,
   type ChatScope,
   type Direction,
+  type FriendEntry,
   type PlayerState,
 } from '@shared/protocol';
 import { isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
@@ -16,6 +17,7 @@ import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
 import { ArcadeModal } from './components/ArcadeModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
+import { GuestbookModal } from './components/GuestbookModal';
 import { PlayerCard } from './components/PlayerCard';
 
 const AUTH_NOTICES: Record<string, string> = {
@@ -49,6 +51,9 @@ export function App() {
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [arcadeOpen, setArcadeOpen] = useState(false);
+  const [guestbookOpen, setGuestbookOpen] = useState(false);
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [followTargetId, setFollowTargetId] = useState<string | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [sitRequest, setSitRequest] = useState<{
     x: number;
@@ -185,6 +190,54 @@ export function App() {
     socket.sendJukebox(next.id);
   }, [socket]);
 
+  const refreshFriends = useCallback(() => {
+    fetch('/api/social/friends')
+      .then((res) => res.json() as Promise<{ friends?: FriendEntry[] }>)
+      .then((data) => setFriends(data.friends ?? []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (user) refreshFriends();
+    else setFriends([]);
+  }, [user, refreshFriends]);
+
+  const handleToggleFriend = useCallback(
+    async (player: PlayerState) => {
+      const baseId = player.id.split('#')[0] ?? player.id;
+      const exists = friends.some((f) => f.friendId === baseId);
+      if (exists) {
+        await fetch(`/api/social/friends/${encodeURIComponent(baseId)}`, {
+          method: 'DELETE',
+        }).catch(() => {});
+      } else {
+        await fetch('/api/social/friends', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            friendId: baseId,
+            username: player.username,
+            avatarId: player.avatarId,
+          }),
+        }).catch(() => {});
+      }
+      refreshFriends();
+    },
+    [friends, refreshFriends]
+  );
+
+  const handleJoinFriend = useCallback(
+    (friend: FriendEntry) => {
+      if (!friend.roomId) return;
+      const spawn =
+        friend.x !== undefined && friend.y !== undefined
+          ? { x: friend.x + 36, y: friend.y }
+          : undefined;
+      handleSwitchRoom(friend.roomId, spawn);
+    },
+    [handleSwitchRoom]
+  );
+
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
       if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
@@ -200,6 +253,8 @@ export function App() {
         setArcadeOpen(true);
       } else if (prop.kind === 'landmark' && prop.loreLine) {
         setLoreBanner(prop.loreLine);
+      } else if (prop.kind === 'guestbook') {
+        setGuestbookOpen(true);
       }
     },
     [handleCycleJukebox]
@@ -238,6 +293,9 @@ export function App() {
   const selectedPlayer = selectedPlayerId
     ? (socket.players.find((p) => p.id === selectedPlayerId) ?? null)
     : null;
+  const followingName = followTargetId
+    ? (socket.players.find((p) => p.id === followTargetId)?.username ?? null)
+    : null;
   const moderatedCount = new Set([...mutedPlayers.ids, ...hiddenPlayers.ids]).size;
 
   return (
@@ -250,11 +308,13 @@ export function App() {
         selfId={socket.selfId}
         mutedPlayerIds={mutedPlayers.ids}
         hiddenPlayerIds={hiddenPlayers.ids}
+        followTargetId={followTargetId}
         previewMode={!user}
         sitRequest={sitRequest}
         onMove={socket.sendMove}
         onSwitchRoom={handleSwitchRoom}
         onSelectPlayer={handleSelectPlayer}
+        onStopFollow={() => setFollowTargetId(null)}
         onNearbyPropChange={handleNearbyPropChange}
         onPropInteract={handlePropInteract}
         onFirstMove={handleFirstMove}
@@ -280,6 +340,8 @@ export function App() {
           roomId={socket.roomId}
           roomName={socket.roomName}
           rooms={socket.rooms}
+          friends={friends}
+          followingName={followingName}
           onlineCount={socket.players.length}
           status={socket.status}
           chatMessages={visibleChatMessages}
@@ -297,6 +359,9 @@ export function App() {
           onPropInteract={handlePropInteract}
           onCycleJukebox={handleCycleJukebox}
           onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
+          onJoinFriend={handleJoinFriend}
+          onRefreshFriends={refreshFriends}
+          onStopFollow={() => setFollowTargetId(null)}
           onResetModeration={handleResetModeration}
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
@@ -309,9 +374,17 @@ export function App() {
       {user && selectedPlayer && (
         <PlayerCard
           player={selectedPlayer}
+          isFriend={friends.some(
+            (f) => f.friendId === (selectedPlayer.id.split('#')[0] ?? selectedPlayer.id)
+          )}
+          isFollowing={followTargetId === selectedPlayer.id}
           isMuted={mutedPlayers.ids.has(selectedPlayer.id)}
           isHidden={hiddenPlayers.ids.has(selectedPlayer.id)}
           onWave={() => socket.sendEmote('wave')}
+          onToggleFriend={() => handleToggleFriend(selectedPlayer)}
+          onToggleFollow={() =>
+            setFollowTargetId((prev) => (prev === selectedPlayer.id ? null : selectedPlayer.id))
+          }
           onToggleMute={() => mutedPlayers.toggle(selectedPlayer.id)}
           onToggleHide={() => hiddenPlayers.toggle(selectedPlayer.id)}
           onClose={() => setSelectedPlayerId(null)}
@@ -332,6 +405,14 @@ export function App() {
           rooms={socket.rooms}
           onSelectRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setAtlasOpen(false)}
+        />
+      )}
+
+      {user && guestbookOpen && (
+        <GuestbookModal
+          roomId={socket.roomId}
+          roomName={socket.roomName}
+          onClose={() => setGuestbookOpen(false)}
         />
       )}
     </main>
