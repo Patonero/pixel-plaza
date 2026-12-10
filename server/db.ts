@@ -15,9 +15,11 @@ import {
   STARTER_POCKET_ITEMS,
   STARTING_SUNBEAMS,
   calculateSoftDailyReward,
+  calculateStallFee,
   getErrandDef,
   getPocketItemDef,
   getTodayUtcDate,
+  isItemTradable,
   isValidPocketItemId,
   sanitizePocketSlots,
   type ActiveErrandState,
@@ -93,6 +95,62 @@ function addPocketItem(pocket: PocketSlot[], itemId: PocketItemId, amount = 1): 
   if (pocket.length < MAX_POCKET_SLOTS) {
     pocket.push({ itemId, qty: Math.min(99, Math.max(1, amount)) });
   }
+}
+
+function mergeTradableOfferItems(
+  items: PocketSlot[]
+): { ok: true; merged: PocketSlot[] } | { ok: false; error: string } {
+  const counts = new Map<PocketItemId, number>();
+  for (const slot of items) {
+    if (!isValidPocketItemId(slot.itemId)) {
+      return { ok: false, error: 'Unknown item.' };
+    }
+    if (!isItemTradable(slot.itemId)) {
+      return { ok: false, error: 'Bound items cannot be traded.' };
+    }
+    if (!Number.isInteger(slot.qty) || slot.qty < 1) {
+      return { ok: false, error: 'Invalid item quantity.' };
+    }
+    counts.set(slot.itemId, (counts.get(slot.itemId) ?? 0) + slot.qty);
+  }
+  return {
+    ok: true,
+    merged: Array.from(counts.entries()).map(([itemId, qty]) => ({ itemId, qty })),
+  };
+}
+
+function removePocketItems(
+  pocket: PocketSlot[],
+  outgoing: PocketSlot[]
+): PocketSlot[] | null {
+  const next = pocket.map((slot) => ({ ...slot }));
+  for (const { itemId, qty } of outgoing) {
+    const idx = next.findIndex((slot) => slot.itemId === itemId);
+    if (idx === -1 || next[idx].qty < qty) return null;
+    next[idx].qty -= qty;
+    if (next[idx].qty <= 0) {
+      next.splice(idx, 1);
+    }
+  }
+  return next;
+}
+
+function addPocketItemsChecked(
+  pocket: PocketSlot[],
+  incoming: PocketSlot[]
+): PocketSlot[] | null {
+  const next = pocket.map((slot) => ({ ...slot }));
+  for (const { itemId, qty } of incoming) {
+    const existing = next.find((slot) => slot.itemId === itemId);
+    if (existing) {
+      if (existing.qty + qty > 99) return null;
+      existing.qty += qty;
+    } else {
+      if (next.length >= MAX_POCKET_SLOTS) return null;
+      next.push({ itemId, qty });
+    }
+  }
+  return next;
 }
 
 export class ProfileStore {
@@ -665,6 +723,171 @@ export class ProfileStore {
       },
       economy: saved,
     };
+  }
+
+  private runImmediateTransaction<T extends { ok: boolean }>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec(result.ok ? 'COMMIT' : 'ROLLBACK');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // Already rolled back
+      }
+      throw err;
+    }
+  }
+
+  executeStallPurchase(
+    buyerUserId: string,
+    sellerUserId: string,
+    itemId: PocketItemId,
+    qty: number,
+    unitPrice: number,
+    now: Date = new Date()
+  ):
+    | {
+        ok: true;
+        buyerEconomy: PlayerEconomyState;
+        sellerEconomy: PlayerEconomyState;
+        total: number;
+        fee: number;
+        sellerNet: number;
+      }
+    | { ok: false; error: string } {
+    if (buyerUserId === sellerUserId) {
+      return { ok: false, error: 'Cannot buy from your own stall.' };
+    }
+    if (!isValidPocketItemId(itemId)) {
+      return { ok: false, error: 'Unknown item.' };
+    }
+    if (!isItemTradable(itemId)) {
+      return { ok: false, error: 'Bound items cannot be traded.' };
+    }
+    if (!Number.isInteger(qty) || qty < 1) {
+      return { ok: false, error: 'Invalid purchase quantity.' };
+    }
+    if (!Number.isInteger(unitPrice) || unitPrice < 1) {
+      return { ok: false, error: 'Invalid item price.' };
+    }
+    const total = qty * unitPrice;
+    if (!Number.isSafeInteger(total) || total < 1) {
+      return { ok: false, error: 'Invalid purchase total.' };
+    }
+
+    return this.runImmediateTransaction(() => {
+      const buyer = this.getEconomy(buyerUserId, now);
+      const seller = this.getEconomy(sellerUserId, now);
+      const fee = calculateStallFee(total);
+      const sellerNet = total - fee;
+
+      if (buyer.sunbeams < total) {
+        return { ok: false, error: 'Not enough Sunbeams!' };
+      }
+
+      const sellerIdx = seller.pocket.findIndex((slot) => slot.itemId === itemId);
+      if (sellerIdx === -1 || seller.pocket[sellerIdx].qty < qty) {
+        return { ok: false, error: 'Seller no longer has enough stock.' };
+      }
+
+      const buyerSlot = buyer.pocket.find((slot) => slot.itemId === itemId);
+      if (buyerSlot) {
+        if (buyerSlot.qty + qty > 99) {
+          return { ok: false, error: 'Not enough Pocket space.' };
+        }
+      } else if (buyer.pocket.length >= MAX_POCKET_SLOTS) {
+        return { ok: false, error: 'Not enough Pocket space.' };
+      }
+
+      buyer.sunbeams -= total;
+      seller.sunbeams += sellerNet;
+
+      seller.pocket[sellerIdx].qty -= qty;
+      if (seller.pocket[sellerIdx].qty <= 0) {
+        seller.pocket.splice(sellerIdx, 1);
+        if (seller.equippedItemId === itemId) {
+          seller.equippedItemId = null;
+        }
+      }
+      addPocketItem(buyer.pocket, itemId, qty);
+
+      const buyerEconomy = this.saveEconomy(buyerUserId, buyer, now);
+      const sellerEconomy = this.saveEconomy(sellerUserId, seller, now);
+      return { ok: true, buyerEconomy, sellerEconomy, total, fee, sellerNet };
+    });
+  }
+
+  executeP2PTrade(
+    userAId: string,
+    offerA: { items: PocketSlot[]; sunbeams: number },
+    userBId: string,
+    offerB: { items: PocketSlot[]; sunbeams: number },
+    now: Date = new Date()
+  ):
+    | { ok: true; economyA: PlayerEconomyState; economyB: PlayerEconomyState }
+    | { ok: false; error: string } {
+    if (userAId === userBId) {
+      return { ok: false, error: 'Cannot trade with yourself.' };
+    }
+    if (
+      !Number.isInteger(offerA.sunbeams) ||
+      offerA.sunbeams < 0 ||
+      !Number.isInteger(offerB.sunbeams) ||
+      offerB.sunbeams < 0
+    ) {
+      return { ok: false, error: 'Invalid Sunbeam offer.' };
+    }
+
+    const mergedA = mergeTradableOfferItems(offerA.items);
+    if (!mergedA.ok) return mergedA;
+    const mergedB = mergeTradableOfferItems(offerB.items);
+    if (!mergedB.ok) return mergedB;
+
+    return this.runImmediateTransaction(() => {
+      const econA = this.getEconomy(userAId, now);
+      const econB = this.getEconomy(userBId, now);
+
+      if (econA.sunbeams < offerA.sunbeams || econB.sunbeams < offerB.sunbeams) {
+        return { ok: false, error: 'Not enough Sunbeams for this trade.' };
+      }
+
+      const afterOutA = removePocketItems(econA.pocket, mergedA.merged);
+      const afterOutB = removePocketItems(econB.pocket, mergedB.merged);
+      if (!afterOutA || !afterOutB) {
+        return { ok: false, error: 'Offered items are no longer available.' };
+      }
+
+      const finalPocketA = addPocketItemsChecked(afterOutA, mergedB.merged);
+      const finalPocketB = addPocketItemsChecked(afterOutB, mergedA.merged);
+      if (!finalPocketA || !finalPocketB) {
+        return { ok: false, error: 'Not enough Pocket space.' };
+      }
+
+      econA.sunbeams = econA.sunbeams - offerA.sunbeams + offerB.sunbeams;
+      econB.sunbeams = econB.sunbeams - offerB.sunbeams + offerA.sunbeams;
+      econA.pocket = finalPocketA;
+      econB.pocket = finalPocketB;
+
+      if (
+        econA.equippedItemId &&
+        !econA.pocket.some((slot) => slot.itemId === econA.equippedItemId && slot.qty >= 1)
+      ) {
+        econA.equippedItemId = null;
+      }
+      if (
+        econB.equippedItemId &&
+        !econB.pocket.some((slot) => slot.itemId === econB.equippedItemId && slot.qty >= 1)
+      ) {
+        econB.equippedItemId = null;
+      }
+
+      const economyA = this.saveEconomy(userAId, econA, now);
+      const economyB = this.saveEconomy(userBId, econB, now);
+      return { ok: true, economyA, economyB };
+    });
   }
 
   close(): void {

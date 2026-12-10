@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TREAT_GIFT_COST, type TreatKind } from '@shared/economy';
 import type { PlayerState } from '@shared/protocol';
 import {
+  ArrowLeftRight,
   Eye,
   EyeOff,
   Footprints,
@@ -28,6 +29,7 @@ export interface TargetFrameProps {
   onTalkNpc?: () => void;
   onWave: () => void;
   onGiftTreat?: (treat: TreatKind) => void;
+  onTrade?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -48,6 +50,7 @@ export interface TargetContextMenuProps {
   onTalkNpc?: () => void;
   onWave: () => void;
   onGiftTreat?: (treat: TreatKind) => void;
+  onTrade?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -68,6 +71,7 @@ export function TargetContextMenu({
   onTalkNpc,
   onWave,
   onGiftTreat,
+  onTrade,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -83,7 +87,7 @@ export function TargetContextMenu({
   const [pos, setPos] = useState<{ left: number; top: number }>(() => {
     const pad = 8;
     const estWidth = 176;
-    const estHeight = isNpc ? 104 : 248;
+    const estHeight = isNpc ? 104 : 280;
     const maxX = Math.max(pad, window.innerWidth - estWidth - pad);
     const maxY = Math.max(pad, window.innerHeight - estHeight - pad);
     return {
@@ -191,6 +195,21 @@ export function TargetContextMenu({
             </button>
           )}
 
+          {onTrade && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onTrade();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>Trade</span>
+            </button>
+          )}
+
           {canAddFriend && (
             <button
               type="button"
@@ -275,6 +294,7 @@ export function TargetFrame({
   onTalkNpc,
   onWave,
   onGiftTreat,
+  onTrade,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -408,6 +428,7 @@ export function TargetFrame({
           onTalkNpc={onTalkNpc}
           onWave={onWave}
           onGiftTreat={onGiftTreat}
+          onTrade={onTrade}
           onToggleFriend={onToggleFriend}
           onToggleFollow={onToggleFollow}
           onToggleMute={onToggleMute}

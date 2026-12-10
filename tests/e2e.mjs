@@ -106,6 +106,10 @@ async function main() {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
+  peerPage.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(`[peer] ${msg.text()}`);
+  });
+  peerPage.on('pageerror', (err) => pageErrors.push(`[peer] ${err.message}`));
 
   try {
     // 1. Landing screen over live 2D plaza
@@ -220,12 +224,16 @@ async function main() {
     await expectSunbeams(page, 15);
     console.log('[e2e] 3c. MMO Walk-to-Interact Milo, Target Frame, Context Menu & Quest Journal OK');
 
-    // 3d. 2-Player MMO Targeting: join a second player (SunnyPeer) -> hover + right-click canvas -> verify Player Target Frame & Context Menu
+    // 3d. 2-Player MMO Targeting & P2.2 Face-to-Face 2-Step P2P Trade (BraveE2E <-> SunnyPeer)
+    // Walk BraveE2E west of the fountain (world 440, 400 -> screen 480, 400) so both players are within TRADE_RANGE
+    await page.mouse.click(480, 400);
+
     await peerPage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await peerPage.locator('button[title^="Sprout"]').click();
     await peerPage.getByPlaceholder('Nickname').fill('SunnyPeer');
     await peerPage.getByRole('button', { name: /^Enter$/i }).click();
     await peerPage.getByRole('button', { name: /Sunbeam Plaza/i }).waitFor({ timeout: 8000 });
+    await expectSunbeams(peerPage, 35);
     // Walk SunnyPeer to a clear open spot west of the fountain (world 470, 400 -> screen 510, 400)
     await peerPage.mouse.click(510, 400);
     const playerMenuWave = page.getByRole('menuitem', { name: /^Wave$/i });
@@ -235,18 +243,59 @@ async function main() {
       await page.waitForTimeout(180);
       return await playerMenuWave.isVisible();
     }, 'Player right-click context menu should open on SunnyPeer', 7000);
+    const playerMenuTrade = page.getByRole('menuitem', { name: /^Trade$/i });
     assert(
-      (await page.getByRole('menuitem', { name: /^Follow$/i }).isVisible()) &&
+      (await playerMenuTrade.isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Follow$/i }).isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Mute$/i }).isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Hide$/i }).isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Talk$/i }).count()) === 0,
-      'Player right-click context menu must show Wave/Follow/Mute/Hide and NOT NPC Talk'
+      'Player right-click context menu must show Wave/Trade/Follow/Mute/Hide and NOT NPC Talk'
     );
     await saveShot(page, 'e2e-p2-player-target.png');
-    await playerMenuWave.click();
+    await playerMenuTrade.click();
+
+    // SunnyPeer accepts incoming trade invite pill from BraveE2E
+    await peerPage.getByText(/⇄\s*BraveE2E/).waitFor({ timeout: 5000 });
+    await peerPage.getByRole('button', { name: /^Accept$/i }).click();
+
+    // Both players open TradeModal: BraveE2E offers Honey Scone + 0 ☀; SunnyPeer offers Warm Cocoa + 5 ☀
+    const tradeHeading = page.getByRole('heading', { name: /Trade · SunnyPeer/i });
+    const peerTradeHeading = peerPage.getByRole('heading', { name: /Trade · BraveE2E/i });
+    await tradeHeading.waitFor({ timeout: 5000 });
+    await peerTradeHeading.waitFor({ timeout: 5000 });
+
+    await page.getByRole('button', { name: 'Add Honey Scone' }).click();
+    await page.getByRole('button', { name: 'Remove Honey Scone' }).waitFor({ timeout: 4000 });
+
+    await peerPage.getByRole('button', { name: 'Add Warm Cocoa' }).click();
+    await peerPage.getByRole('button', { name: 'Remove Warm Cocoa' }).waitFor({ timeout: 4000 });
+    await peerPage.getByLabel('Offer Sunbeams').fill('5');
+    await page.getByText('☀ 5').waitFor({ timeout: 4000 });
+
+    // 2-step handshake: both Lock Offer -> screenshot -> both Confirm Trade
+    await page.getByRole('button', { name: /^Lock Offer$/i }).click();
+    await page.getByRole('button', { name: /Waiting for SunnyPeer/i }).waitFor({ timeout: 4000 });
+    await peerPage.getByRole('button', { name: /^Lock Offer$/i }).click();
+
+    const confirmTradeBtn = page.getByRole('button', { name: /^Confirm Trade$/i });
+    const peerConfirmTradeBtn = peerPage.getByRole('button', { name: /^Confirm Trade$/i });
+    await confirmTradeBtn.waitFor({ timeout: 4000 });
+    await peerConfirmTradeBtn.waitFor({ timeout: 4000 });
+    await page.waitForTimeout(150);
+    await saveShot(page, 'e2e-p22-trade.png');
+
+    await confirmTradeBtn.click();
+    await peerConfirmTradeBtn.click();
+    await page.getByText('Trade complete!').waitFor({ timeout: 5000 });
+    await tradeHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await peerTradeHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await expectSunbeams(page, 20);
+    await expectSunbeams(peerPage, 30);
     await page.getByRole('button', { name: 'Clear target' }).click();
-    await peerPage.close();
-    console.log('[e2e] 3d. 2-Player hover, right-click Player Target Frame & Context Menu OK');
+    console.log(
+      '[e2e] 3d. 2-Player Target Frame, Context Menu & P2.2 2-Step P2P Trade (BraveE2E 15 -> 20, SunnyPeer 35 -> 30 Sunbeams) OK'
+    );
 
     // 4. Open top-right Look popover -> test Wardrobe mix-and-match + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
@@ -270,7 +319,7 @@ async function main() {
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByRole('button', { name: /BraveE2E/i }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
-    await expectSunbeams(page, 15);
+    await expectSunbeams(page, 20);
     await questChip.waitFor({ timeout: 6000 });
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     const persistedStatus = await page.locator('#pp-status-input').inputValue();
@@ -279,18 +328,18 @@ async function main() {
       `Expected persisted status "Brave E2E verified!", got "${persistedStatus}"`
     );
     await page.keyboard.press('Escape');
-    console.log('[e2e] 5. Reload persistence (SQLite profile, 15 Sunbeams, pinned errand & Mute state) OK');
+    console.log('[e2e] 5. Reload persistence (SQLite profile, 20 Sunbeams, pinned errand & Mute state) OK');
 
-    // 6. Multi-room switching: Sunbeam Plaza -> Rooftop Lounge (auto-completes Milo's errand: +25 -> 40 Sunbeams) -> Cozy Library
+    // 6. Multi-room switching: Sunbeam Plaza -> Rooftop Lounge (auto-completes Milo's errand: +25 -> 45 Sunbeams) -> Cozy Library
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
     await page.getByRole('button', { name: /^Rooftop Lounge/i }).click();
     await page.getByRole('button', { name: /^Rooftop Lounge/i }).first().waitFor({ timeout: 6000 });
     await page.getByText(/Welcome to the Rooftop Lounge/i).first().waitFor({ timeout: 6000 });
     await questChip.waitFor({ state: 'hidden', timeout: 6000 });
-    await expectSunbeams(page, 40);
+    await expectSunbeams(page, 45);
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-4-rooftop.png');
-    console.log('[e2e] 6a. Rooftop Lounge switch auto-completed Milo errand (15 -> 40 Sunbeams) OK');
+    console.log('[e2e] 6a. Rooftop Lounge switch auto-completed Milo errand (20 -> 45 Sunbeams) OK');
 
     await page.getByRole('button', { name: /Rooftop Lounge/i }).first().click();
     await page.getByRole('button', { name: /Cozy Library/i }).click();
@@ -330,7 +379,47 @@ async function main() {
     await page.keyboard.press('Escape');
     console.log('[e2e] 6. Multi-room switches, Atlas, Districts, Invite & Friends tab OK');
 
-    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (40 -> 15 Sunbeams)
+    // 9b. P2.2 Lantern Market Pop-Up Stall: SunnyPeer opens stall on Market Mat 1 -> BraveE2E clicks floating sign & buys (5% fee sink)
+    await peerPage.getByRole('button', { name: /^Map$/i }).click();
+    await peerPage.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
+    await peerPage.getByRole('button', { name: /Lantern Market/i }).click();
+    await peerPage.getByText(/Welcome to Lantern Market/i).first().waitFor({ timeout: 6000 });
+    await peerPage.waitForTimeout(350);
+
+    // Click Market Mat 1 (world 858, 261 -> screen 898, 261) -> walks up & opens StallModal setup
+    await peerPage.mouse.click(898, 261);
+    const openStallHeading = peerPage.getByRole('heading', { name: /^Open Stall$/i });
+    await openStallHeading.waitFor({ timeout: 6000 });
+    await peerPage.getByLabel('Stall title').fill('Sunny Cocoa');
+    await peerPage.getByRole('button', { name: /Warm Cocoa/i }).click();
+    await peerPage.getByLabel('Warm Cocoa price').fill('10');
+    await peerPage.getByRole('button', { name: /^Open Stall$/i }).click();
+    await openStallHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await peerPage.getByText(/Sunny Cocoa/).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+
+    // BraveE2E clicks floating RO overhead shop sign (world 858, 210 -> screen 898, 210) -> walks up & browses stall
+    await page.mouse.click(898, 210);
+    const stallBrowseHeading = page.getByRole('heading', { name: /Sunny Cocoa/i });
+    await stallBrowseHeading.waitFor({ timeout: 6000 });
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-p22-stall.png');
+
+    // 1-click buy Warm Cocoa for 10 ☀ (BraveE2E 45 -> 35 ☀, SunnyPeer 30 -> 39 ☀ after 5% / 1 ☀ stall fee)
+    const stallBuyBtn = page
+      .locator('div.rounded-xl', { hasText: 'Warm Cocoa' })
+      .getByRole('button', { name: /10/ });
+    await stallBuyBtn.waitFor({ timeout: 4000 });
+    await stallBuyBtn.click();
+    await stallBrowseHeading.waitFor({ state: 'hidden', timeout: 5000 });
+    await expectSunbeams(page, 35);
+    await expectSunbeams(peerPage, 39);
+    await peerPage.close();
+    console.log(
+      '[e2e] 9b. P2.2 Lantern Market Pop-Up Stall open, RO sign browse & buy (BraveE2E 45 -> 35, SunnyPeer 30 -> 39 Sunbeams; 1 ☀ fee) OK'
+    );
+
+    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (35 -> 10 Sunbeams)
     await page.getByRole('button', { name: /^Map$/i }).click();
     await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
@@ -338,15 +427,15 @@ async function main() {
     await page.getByText(/Welcome to Sunbeam Plaza/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
 
-    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (40 -> 15 Sunbeams)
+    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (35 -> 10 Sunbeams)
     await page.mouse.move(640, 472);
     await page.waitForTimeout(150);
     await page.mouse.click(640, 472);
     await page.getByText(/BraveE2E's Wish/i).waitFor({ timeout: 6000 });
-    await expectSunbeams(page, 15);
+    await expectSunbeams(page, 10);
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p2-fountain-wish.png');
-    console.log('[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (40 -> 15 Sunbeams) OK');
+    console.log('[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (35 -> 10 Sunbeams) OK');
 
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);

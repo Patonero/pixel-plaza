@@ -1,6 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { TREAT_DEFS } from '@shared/economy';
-import type { ChatScope, Direction, PlayerState, TreatGiftEvent } from '@shared/protocol';
+import type {
+  ChatScope,
+  Direction,
+  MarketStallState,
+  PlayerState,
+  TreatGiftEvent,
+} from '@shared/protocol';
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import {
   PLAYER_RADIUS,
@@ -19,7 +25,12 @@ import {
 } from '@shared/world';
 import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { drawAvatarSprite } from './drawAvatar';
-import { drawRoomForegroundEffects, drawRoomGround } from './drawPlaza';
+import {
+  drawMarketStallCounter,
+  drawMarketStallSign,
+  drawRoomForegroundEffects,
+  drawRoomGround,
+} from './drawPlaza';
 
 export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
@@ -37,6 +48,7 @@ interface PlazaCanvasProps {
   followTargetId?: string | null;
   celebrationEndsAt?: number | null;
   treatEvents?: readonly TreatGiftEvent[];
+  stalls?: readonly MarketStallState[];
   availableErrandNpcIds?: ReadonlySet<string>;
   activeErrandNpcId?: string | null;
   previewMode?: boolean;
@@ -45,6 +57,7 @@ interface PlazaCanvasProps {
   onMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   onSwitchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   onSelectPlayer?: (player: PlayerState | null) => void;
+  onSelectStall?: (stall: MarketStallState) => void;
   onInteractNpc?: (npc: PlayerState) => void;
   onCloseNpcDialogue?: () => void;
   onContextMenuPlayer?: (player: PlayerState, clientX: number, clientY: number) => void;
@@ -128,6 +141,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let pendingNpcInteractId: string | null = null;
     let pendingNpcRepathed = false;
     let pendingPropInteractId: string | null = null;
+    let pendingStallMatId: string | null = null;
     let lastCursor = '';
     let lastReconcileNonce = 0;
     let hasMovedOnce = false;
@@ -203,10 +217,78 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return closest;
     };
 
+    const isPointOnStallSign = (worldPt: WorldPoint, stall: MarketStallState): boolean => {
+      const dx = Math.abs(worldPt.x - stall.x);
+      const dy = worldPt.y - stall.y;
+      return dx <= 74 && dy >= -72 && dy <= -36;
+    };
+
+    const findStallAt = (
+      worldPt: WorldPoint,
+      stalls?: readonly MarketStallState[]
+    ): MarketStallState | null => {
+      if (!stalls || stalls.length === 0) return null;
+      let hitSign: MarketStallState | null = null;
+      let bestSignDx = Infinity;
+      let hitCounter: MarketStallState | null = null;
+      let bestCounterDx = Infinity;
+
+      for (let i = 0; i < stalls.length; i++) {
+        const stall = stalls[i]!;
+        const adx = Math.abs(worldPt.x - stall.x);
+        const dy = worldPt.y - stall.y;
+        if (adx <= 74 && dy >= -72 && dy <= -36 && adx < bestSignDx) {
+          bestSignDx = adx;
+          hitSign = stall;
+        } else if (adx <= 48 && dy >= -36 && dy <= 36 && adx < bestCounterDx) {
+          bestCounterDx = adx;
+          hitCounter = stall;
+        }
+      }
+      return hitSign ?? hitCounter;
+    };
+
+    const initiateStallInteract = (stall: MarketStallState) => {
+      const cur = propsRef.current;
+      cur.onSelectPlayer?.(null);
+      if (cur.followTargetId) cur.onStopFollow?.();
+      pendingNpcInteractId = null;
+      pendingNpcRepathed = false;
+      pendingPropInteractId = null;
+
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) : null;
+      if (
+        !selfEnt ||
+        stall.ownerConnectionId === cur.selfId ||
+        Math.hypot(selfEnt.x - stall.x, selfEnt.y - stall.y) <= 88
+      ) {
+        pendingStallMatId = null;
+        waypoints = [];
+        cur.onSelectStall?.(stall);
+        return;
+      }
+
+      pendingStallMatId = stall.matId;
+      waypoints = findPath(
+        cur.roomId,
+        { x: selfEnt.x, y: selfEnt.y },
+        { x: stall.x, y: stall.y + 38 }
+      );
+      const dest = waypoints[waypoints.length - 1];
+      if (dest) {
+        ripples.push({ x: dest.x, y: dest.y, createdAt: performance.now() });
+      }
+      if (!hasMovedOnce && waypoints.length > 0) {
+        hasMovedOnce = true;
+        cur.onFirstMove?.();
+      }
+    };
+
     const initiateNpcInteract = (npc: PlayerState) => {
       const cur = propsRef.current;
       if (cur.followTargetId) cur.onStopFollow?.();
       pendingPropInteractId = null;
+      pendingStallMatId = null;
 
       const selfEnt = cur.selfId ? entities.get(cur.selfId) : null;
       const npcEnt = entities.get(npc.id);
@@ -294,6 +376,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         pendingNpcInteractId = null;
         pendingNpcRepathed = false;
         pendingPropInteractId = null;
+        pendingStallMatId = null;
         if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       }
     };
@@ -303,15 +386,28 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const handlePointerDown = (e: PointerEvent) => {
       if (previewMode || e.button !== 0) return;
-      const { selfId, roomId, onSelectPlayer, onPropInteract, onFirstMove } = propsRef.current;
+      const { selfId, roomId, stalls, onSelectPlayer, onPropInteract, onFirstMove } =
+        propsRef.current;
       const worldPt = screenToWorld(e.clientX, e.clientY);
+
+      const clickedStall = findStallAt(worldPt, stalls);
+      if (clickedStall && isPointOnStallSign(worldPt, clickedStall)) {
+        initiateStallInteract(clickedStall);
+        return;
+      }
 
       const hitAvatar = findAvatarAt(worldPt);
       if (hitAvatar) {
+        pendingStallMatId = null;
         onSelectPlayer?.(hitAvatar);
         if (hitAvatar.provider === 'npc') {
           initiateNpcInteract(hitAvatar);
         }
+        return;
+      }
+
+      if (clickedStall) {
+        initiateStallInteract(clickedStall);
         return;
       }
 
@@ -321,6 +417,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
         pendingNpcInteractId = null;
         pendingNpcRepathed = false;
+        pendingStallMatId = null;
 
         const selfEnt = selfId ? entities.get(selfId) : null;
         if (
@@ -352,6 +449,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       pendingNpcInteractId = null;
       pendingNpcRepathed = false;
       pendingPropInteractId = null;
+      pendingStallMatId = null;
       onSelectPlayer?.(null);
       if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
       const selfEnt = selfId ? entities.get(selfId) : null;
@@ -409,6 +507,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         pendingNpcInteractId = null;
         pendingNpcRepathed = false;
         pendingPropInteractId = null;
+        pendingStallMatId = null;
         portalCooldownUntil = now + 1500;
       }
 
@@ -444,6 +543,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           lastReconcileNonce = live.reconcileNonce;
           existing.x = live.x;
           existing.y = live.y;
+          existing.facing = live.facing;
+          existing.seated = live.seated;
           waypoints = [];
         }
       }
@@ -460,6 +561,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           pendingNpcInteractId = null;
           pendingNpcRepathed = false;
           pendingPropInteractId = null;
+          pendingStallMatId = null;
           selfEntity.x = cur.sitRequest.x;
           selfEntity.y = cur.sitRequest.y;
           selfEntity.facing = cur.sitRequest.facing;
@@ -643,6 +745,41 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
+        if (pendingStallMatId) {
+          let targetStall: MarketStallState | null = null;
+          const stallsList = cur.stalls;
+          if (stallsList) {
+            for (let i = 0; i < stallsList.length; i++) {
+              const s = stallsList[i]!;
+              if (s.matId === pendingStallMatId) {
+                targetStall = s;
+                break;
+              }
+            }
+          }
+          if (!targetStall) {
+            pendingStallMatId = null;
+          } else {
+            const dist = Math.hypot(selfEntity.x - targetStall.x, selfEntity.y - targetStall.y);
+            if (dist <= 92) {
+              pendingStallMatId = null;
+              waypoints = [];
+              selfEntity.isMoving = false;
+              if (dist > 0.1) {
+                selfEntity.facing = vectorToDirection(
+                  targetStall.x - selfEntity.x,
+                  targetStall.y - selfEntity.y
+                );
+              }
+              cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
+              lastSendTime = now;
+              cur.onSelectStall?.(targetStall);
+            } else if (waypoints.length === 0) {
+              pendingStallMatId = null;
+            }
+          }
+        }
+
         if (cur.activeNpcDialogueId) {
           const dlgEnt = entities.get(cur.activeNpcDialogueId);
           const dlgPlayer = dlgEnt
@@ -722,12 +859,30 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       camera.x += (camX - camera.x) * camSmooth;
       camera.y += (camY - camera.y) * camSmooth;
 
-      const hoveredAvatar = !previewMode && hoverWorld ? findAvatarAt(hoverWorld) : null;
-      const hoveredProp =
-        !previewMode && hoverWorld && !hoveredAvatar
+      const rawHoveredStall =
+        !previewMode && hoverWorld ? findStallAt(hoverWorld, cur.stalls) : null;
+      const hoveringStallSign =
+        rawHoveredStall !== null &&
+        hoverWorld !== null &&
+        isPointOnStallSign(hoverWorld, rawHoveredStall);
+      const hoveredAvatar =
+        !previewMode && hoverWorld && !hoveringStallSign ? findAvatarAt(hoverWorld) : null;
+      const hoveredStall = hoveredAvatar ? null : rawHoveredStall;
+      const rawHoveredProp =
+        !previewMode && hoverWorld && !hoveredAvatar && !hoveredStall
           ? findPropAt(hoverWorld, cur.roomId)
           : null;
-      const nextCursor = !previewMode && (hoveredAvatar || hoveredProp) ? 'pointer' : 'default';
+      let hoveredProp = rawHoveredProp;
+      if (hoveredProp && cur.stalls && cur.stalls.length > 0) {
+        for (let i = 0; i < cur.stalls.length; i++) {
+          if (cur.stalls[i]!.matId === hoveredProp.id) {
+            hoveredProp = null;
+            break;
+          }
+        }
+      }
+      const nextCursor =
+        !previewMode && (hoveredAvatar || hoveredProp || hoveredStall) ? 'pointer' : 'default';
       if (nextCursor !== lastCursor) {
         lastCursor = nextCursor;
         canvas.style.cursor = nextCursor;
@@ -743,6 +898,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       ctx.translate(offsetX, offsetY);
 
       drawRoomGround(ctx, now, cur.roomId);
+
+      // Lantern Market pop-up stall counters (ground layer, beneath avatars)
+      if (cur.stalls && cur.stalls.length > 0) {
+        for (let i = 0; i < cur.stalls.length; i++) {
+          const stall = cur.stalls[i]!;
+          drawMarketStallCounter(ctx, stall, hoveredStall?.matId === stall.matId);
+        }
+      }
 
       // Proximity chat earshot ring
       if (!previewMode && cur.chatScope === 'nearby' && selfEntity) {
@@ -765,6 +928,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         hoverWorld &&
         !hoveredAvatar &&
         !hoveredProp &&
+        !hoveredStall &&
         hoverWorld.x > 20 &&
         hoverWorld.x < WORLD_WIDTH - 20 &&
         hoverWorld.y > 20 &&
@@ -902,6 +1066,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           speech,
           emote,
         });
+      }
+
+      // Lantern Market pop-up stall floating overhead signs (above avatars, before foreground)
+      if (cur.stalls && cur.stalls.length > 0) {
+        for (let i = 0; i < cur.stalls.length; i++) {
+          const stall = cur.stalls[i]!;
+          drawMarketStallSign(ctx, stall, now, hoveredStall?.matId === stall.matId);
+        }
       }
 
       // Active Treat Gifting bursts (expanding warm golden/pink ring + rising treat emoji)

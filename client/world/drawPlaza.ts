@@ -1,3 +1,4 @@
+import type { MarketStallState } from '@shared/protocol';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -7,6 +8,8 @@ import {
   type RoomId,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
+
+const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
 
 const SEASONAL_PARTICLES = Array.from({ length: 24 }, (_, i) => ({
   x: (i * 113) % WORLD_WIDTH,
@@ -1054,6 +1057,147 @@ function drawMarketAnimated(ctx: CanvasRenderingContext2D, time: number): void {
     ctx.arc(lx, ly, 6, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+export function drawMarketStallCounter(
+  ctx: CanvasRenderingContext2D,
+  stall: MarketStallState,
+  isHovered: boolean
+): void {
+  const { x, y } = stall;
+  ctx.save();
+
+  // Warm occupied mat rug base
+  ctx.fillStyle = isHovered ? 'rgba(254, 240, 138, 0.16)' : 'rgba(180, 83, 9, 0.2)';
+  roundRectPath(ctx, x - 48, y - 34, 96, 72, 12);
+  ctx.fill();
+  ctx.strokeStyle = isHovered ? '#fbbf24' : 'rgba(217, 119, 6, 0.65)';
+  ctx.lineWidth = isHovered ? 2.5 : 1.5;
+  ctx.stroke();
+
+  // Soft counter drop shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  roundRectPath(ctx, x - 42, y + 9, 84, 22, 6);
+  ctx.fill();
+
+  // Walnut wooden booth counter
+  ctx.fillStyle = '#78350f';
+  roundRectPath(ctx, x - 42, y + 6, 84, 22, 6);
+  ctx.fill();
+
+  // Top wood plank highlight
+  ctx.fillStyle = '#92400e';
+  roundRectPath(ctx, x - 40, y + 8, 80, 7, 3);
+  ctx.fill();
+
+  // Warm amber wood trim
+  ctx.strokeStyle = isHovered ? '#fbbf24' : '#d97706';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, x - 42, y + 6, 84, 22, 6);
+  ctx.stroke();
+
+  // Three tiny displayed goods pips on the counter
+  for (let i = 0; i < 3; i++) {
+    const px = x + (i - 1) * 22;
+    const py = y + 16;
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.arc(px, py + 0.8, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = STALL_GOODS_COLORS[i]!;
+    ctx.beginPath();
+    ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(px - 1, py - 1, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+const stallSignWidthCache = new Map<string, number>();
+
+export function drawMarketStallSign(
+  ctx: CanvasRenderingContext2D,
+  stall: MarketStallState,
+  time: number,
+  isHovered: boolean
+): void {
+  const bob = Math.sin(time * 0.004 + stall.x * 0.05) * 1;
+  const label = `🏪 ${stall.title} · ${stall.listings.length}`;
+
+  ctx.save();
+  ctx.font = '700 11px "Plus Jakarta Sans", system-ui, sans-serif';
+  let signW = stallSignWidthCache.get(label);
+  if (signW === undefined) {
+    if (stallSignWidthCache.size > 64) stallSignWidthCache.clear();
+    signW = Math.max(96, Math.ceil(ctx.measureText(label).width + 18));
+    stallSignWidthCache.set(label, signW);
+  }
+  const signH = 24;
+  const signX = stall.x - signW / 2;
+  const signY = stall.y - 54 - signH / 2 + bob;
+  const stemTop = signY + signH - 1;
+
+  // Grounded drop shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+  roundRectPath(ctx, signX, signY + 2.5, signW, signH, 7);
+  ctx.fill();
+
+  // Bright golden hover aura
+  if (isHovered) {
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 5;
+    roundRectPath(ctx, signX - 1, signY - 1, signW + 2, signH + 2, 8);
+    ctx.stroke();
+  }
+
+  // Pointer stem toward the stall
+  ctx.fillStyle = isHovered ? '#fbbf24' : '#92400e';
+  ctx.beginPath();
+  ctx.moveTo(stall.x - 5.5, stemTop);
+  ctx.lineTo(stall.x + 5.5, stemTop);
+  ctx.lineTo(stall.x, stemTop + 6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm parchment sign plate
+  ctx.fillStyle = isHovered ? '#fffbeb' : '#fef3c7';
+  roundRectPath(ctx, signX, signY, signW, signH, 7);
+  ctx.fill();
+
+  ctx.strokeStyle = isHovered ? '#fbbf24' : '#92400e';
+  ctx.lineWidth = isHovered ? 2.2 : 1.8;
+  ctx.stroke();
+
+  // Seamless parchment inner pointer fill
+  ctx.fillStyle = isHovered ? '#fffbeb' : '#fef3c7';
+  ctx.beginPath();
+  ctx.moveTo(stall.x - 3.6, stemTop - 1);
+  ctx.lineTo(stall.x + 3.6, stemTop - 1);
+  ctx.lineTo(stall.x, stemTop + 3.8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle top bevel highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(signX + 7, signY + 2);
+  ctx.lineTo(signX + signW - 7, signY + 2);
+  ctx.stroke();
+
+  // Crisp bold shop title & listing count
+  ctx.fillStyle = '#451a03';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, stall.x, signY + signH / 2 + 0.5);
+
+  ctx.restore();
 }
 
 // === WHISPERING MEADOW ===

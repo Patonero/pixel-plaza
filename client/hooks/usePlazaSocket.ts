@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import { TREAT_DEFS, type PlayerEconomyState } from '@shared/economy';
+import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
   ArcadeScoreEntry,
   AuthUser,
@@ -10,11 +10,14 @@ import type {
   Direction,
   EmoteId,
   JukeboxTrackId,
+  MarketStallState,
   PlayerMoveDelta,
   PlayerState,
   RoomCelebrationState,
   RoomSummary,
   ServerMessage,
+  TradeInviteState,
+  TradeSessionState,
   TreatGiftEvent,
 } from '@shared/protocol';
 import type { RoomId } from '@shared/world';
@@ -40,6 +43,9 @@ export interface PlazaSocketState {
   celebration: RoomCelebrationState | null;
   treatEvents: TreatGiftEvent[];
   economyPush: PlayerEconomyState | null;
+  stalls: MarketStallState[];
+  pendingTradeInvite: TradeInviteState | null;
+  activeTrade: TradeSessionState | null;
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
@@ -58,6 +64,19 @@ export interface PlazaSocketState {
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   sendJukebox: (track: JukeboxTrackId) => void;
   sendArcadeScore: (score: number) => void;
+  openStall: (
+    matId: string,
+    title: string,
+    listings: { itemId: PocketItemId; qty: number; unitPrice: number }[]
+  ) => void;
+  closeStall: () => void;
+  buyStallListing: (matId: string, listingId: string, qty?: number) => void;
+  requestTrade: (targetId: string) => void;
+  respondTrade: (tradeId: string, accept: boolean) => void;
+  updateTradeOffer: (tradeId: string, items: PocketSlot[], sunbeams: number) => void;
+  lockTrade: (tradeId: string) => void;
+  confirmTrade: (tradeId: string) => void;
+  cancelTrade: (tradeId: string) => void;
 }
 
 export function usePlazaSocket(
@@ -73,6 +92,9 @@ export function usePlazaSocket(
   const [celebration, setCelebration] = useState<RoomCelebrationState | null>(null);
   const [treatEvents, setTreatEvents] = useState<TreatGiftEvent[]>([]);
   const [economyPush, setEconomyPush] = useState<PlayerEconomyState | null>(null);
+  const [stalls, setStalls] = useState<MarketStallState[]>([]);
+  const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
+  const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -101,6 +123,9 @@ export function usePlazaSocket(
       setCelebration(null);
       setTreatEvents([]);
       setEconomyPush(null);
+      setStalls([]);
+      setPendingTradeInvite(null);
+      setActiveTrade(null);
       return;
     }
 
@@ -164,6 +189,9 @@ export function usePlazaSocket(
               msg.celebration && msg.celebration.endsAt > Date.now() ? msg.celebration : null
             );
             setTreatEvents([]);
+            setStalls(msg.stalls ?? []);
+            setPendingTradeInvite(null);
+            setActiveTrade(null);
             setSelfId(msg.selfId);
             setPlayers(msg.players);
             setChatMessages(msg.chatHistory);
@@ -257,6 +285,23 @@ export function usePlazaSocket(
             showToast(`${def.emoji} ${msg.event.fromName} ${def.verb} ${msg.event.toName}!`);
             break;
           }
+          case 'room_stalls':
+            setStalls(msg.stalls);
+            break;
+          case 'trade_invite':
+            soundEngine.playJoinChime();
+            setPendingTradeInvite(msg.invite);
+            break;
+          case 'trade_state':
+            setPendingTradeInvite(null);
+            setActiveTrade(msg.trade);
+            break;
+          case 'trade_closed':
+            setPendingTradeInvite((prev) => (prev?.tradeId === msg.tradeId ? null : prev));
+            setActiveTrade((prev) => (prev?.id === msg.tradeId ? null : prev));
+            if (msg.reason === 'completed') soundEngine.playRewardChime();
+            if (msg.message) showToast(msg.message);
+            break;
           case 'error':
             showToast(msg.message);
             break;
@@ -305,6 +350,24 @@ export function usePlazaSocket(
         send({ type: 'switch_room', roomId: targetRoomId, spawnX: spawn?.x, spawnY: spawn?.y }),
       sendJukebox: (track: JukeboxTrackId) => send({ type: 'jukebox', track }),
       sendArcadeScore: (score: number) => send({ type: 'arcade_score', score }),
+      openStall: (
+        matId: string,
+        title: string,
+        listings: { itemId: PocketItemId; qty: number; unitPrice: number }[]
+      ) => send({ type: 'stall_open', matId, title, listings }),
+      closeStall: () => send({ type: 'stall_close' }),
+      buyStallListing: (matId: string, listingId: string, qty = 1) =>
+        send({ type: 'stall_buy', matId, listingId, qty }),
+      requestTrade: (targetId: string) => send({ type: 'trade_request', targetId }),
+      respondTrade: (tradeId: string, accept: boolean) => {
+        setPendingTradeInvite((prev) => (prev?.tradeId === tradeId ? null : prev));
+        send({ type: 'trade_respond', tradeId, accept });
+      },
+      updateTradeOffer: (tradeId: string, items: PocketSlot[], sunbeams: number) =>
+        send({ type: 'trade_update', tradeId, items, sunbeams }),
+      lockTrade: (tradeId: string) => send({ type: 'trade_lock', tradeId }),
+      confirmTrade: (tradeId: string) => send({ type: 'trade_confirm', tradeId }),
+      cancelTrade: (tradeId: string) => send({ type: 'trade_cancel', tradeId }),
     };
   }, []);
 
@@ -318,6 +381,9 @@ export function usePlazaSocket(
     celebration,
     treatEvents,
     economyPush,
+    stalls,
+    pendingTradeInvite,
+    activeTrade,
     selfId,
     players,
     liveCoordsRef,
