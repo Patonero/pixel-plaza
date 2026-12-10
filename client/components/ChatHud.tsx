@@ -28,6 +28,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { ConnectionStatus } from '../hooks/usePlazaSocket';
+import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 import { AvatarPickerPopover } from './AvatarPickerPopover';
 
@@ -110,23 +111,7 @@ export function ChatHud({
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const roomMenuRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!roomsOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (roomMenuRef.current && !roomMenuRef.current.contains(e.target as Node)) {
-        setRoomsOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRoomsOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, [roomsOpen]);
+  useDismissible(roomMenuRef, roomsOpen, () => setRoomsOpen(false));
 
   // Auto-scroll chat drawer when new messages arrive
   useEffect(() => {

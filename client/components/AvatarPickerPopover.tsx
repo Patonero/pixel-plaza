@@ -12,7 +12,56 @@ import {
 } from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
 import { Check, LogOut, RotateCcw } from 'lucide-react';
+import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
+
+interface SwatchOption {
+  readonly id: string;
+  readonly label: string;
+  readonly hex: string;
+}
+
+function ColorSwatchRow<T extends SwatchOption>({
+  label,
+  ariaPrefix,
+  options,
+  isSelected,
+  activeLabel,
+  onSelect,
+}: {
+  label: string;
+  ariaPrefix: string;
+  options: readonly T[];
+  isSelected: (option: T) => boolean;
+  activeLabel?: string;
+  onSelect: (option: T) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[11px] font-semibold text-slate-300">{label}</span>
+        {activeLabel && <span className="text-[10px] text-slate-400">{activeLabel}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {options.map((swatch) => (
+          <button
+            key={swatch.id}
+            type="button"
+            title={swatch.label}
+            aria-label={`${ariaPrefix} ${swatch.label}`}
+            onClick={() => onSelect(swatch)}
+            style={{ backgroundColor: swatch.hex }}
+            className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
+              isSelected(swatch)
+                ? 'scale-110 border-white ring-2 ring-amber-300/60'
+                : 'border-slate-800 hover:scale-105'
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface AvatarPickerPopoverProps {
   user: AuthUser;
@@ -38,26 +87,8 @@ export function AvatarPickerPopover({
   const [statusDraft, setStatusDraft] = useState(user.statusText ?? '');
   const [savedPing, setSavedPing] = useState(false);
 
-  useEffect(() => {
-    setStatusDraft(user.statusText ?? '');
-  }, [user.statusText]);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleEscape);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
-    };
-  }, [onClose]);
+  useEffect(() => setStatusDraft(user.statusText ?? ''), [user.statusText]);
+  useDismissible(containerRef, true, onClose);
 
   const commitStatus = () => {
     const trimmed = statusDraft.trim().slice(0, 40);
@@ -72,47 +103,33 @@ export function AvatarPickerPopover({
     commitStatus();
   };
 
-  const updateCustom = (partial: AvatarCustomization) => {
-    const merged: AvatarCustomization = {
-      ...(user.avatarCustom ?? {}),
-      ...partial,
-    };
-    onUpdateProfile({ avatarCustom: merged });
-  };
+  const updateCustom = (partial: AvatarCustomization) =>
+    onUpdateProfile({ avatarCustom: { ...(user.avatarCustom ?? {}), ...partial } });
 
   const activeColor = user.nameColor ?? 'default';
-  const resolvedAppearance = resolveAvatarAppearance(user.avatarId, user.avatarCustom);
+  const resolved = resolveAvatarAppearance(user.avatarId, user.avatarCustom);
 
   return (
     <div
       ref={containerRef}
       className="mt-2 w-80 rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
-      {/* Header + 2-tab switch (Krug: Presets default so new users never hit choice paralysis) */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setTab('presets')}
-            className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
-              tab === 'presets'
-                ? 'bg-emerald-500 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Presets
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('wardrobe')}
-            className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
-              tab === 'wardrobe'
-                ? 'bg-emerald-500 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Wardrobe
-          </button>
+          {(['presets', 'wardrobe'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 capitalize transition ${
+                tab === t
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
         </div>
         <span
           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -146,9 +163,7 @@ export function AvatarPickerPopover({
                   </span>
                 )}
                 <AvatarPortrait avatarId={preset.id} size={44} />
-                <span className="mt-1 text-xs font-semibold text-white">
-                  {preset.name}
-                </span>
+                <span className="mt-1 text-xs font-semibold text-white">{preset.name}</span>
                 <span className="text-[10px] text-slate-400">{preset.vibe}</span>
               </button>
             );
@@ -156,7 +171,6 @@ export function AvatarPickerPopover({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Live miniature preview + reset */}
           <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2">
             <div className="flex items-center gap-2.5">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-950/70">
@@ -184,125 +198,59 @@ export function AvatarPickerPopover({
             )}
           </div>
 
-          {/* Outfit color */}
-          <div>
-            <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
-              Outfit
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {OUTFIT_COLORS.map((swatch) => {
-                const selected = resolvedAppearance.bodyColor === swatch.hex;
-                return (
-                  <button
-                    key={swatch.id}
-                    type="button"
-                    title={swatch.label}
-                    aria-label={`Outfit color ${swatch.label}`}
-                    onClick={() => updateCustom({ outfitColor: swatch.id })}
-                    style={{ backgroundColor: swatch.hex }}
-                    className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
-                      selected
-                        ? 'scale-110 border-white ring-2 ring-amber-300/60'
-                        : 'border-slate-800 hover:scale-105'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
+          <ColorSwatchRow
+            label="Outfit"
+            ariaPrefix="Outfit color"
+            options={OUTFIT_COLORS}
+            isSelected={(s) => resolved.bodyColor === s.hex}
+            onSelect={(s) => updateCustom({ outfitColor: s.id })}
+          />
+          <ColorSwatchRow
+            label="Hair"
+            ariaPrefix="Hair color"
+            options={HAIR_COLORS}
+            isSelected={(s) => resolved.hairColor === s.hex}
+            onSelect={(s) => updateCustom({ hairColor: s.id })}
+          />
 
-          {/* Hair color */}
-          <div>
-            <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
-              Hair
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {HAIR_COLORS.map((swatch) => {
-                const selected = resolvedAppearance.hairColor === swatch.hex;
-                return (
-                  <button
-                    key={swatch.id}
-                    type="button"
-                    title={swatch.label}
-                    aria-label={`Hair color ${swatch.label}`}
-                    onClick={() => updateCustom({ hairColor: swatch.id })}
-                    style={{ backgroundColor: swatch.hex }}
-                    className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
-                      selected
-                        ? 'scale-110 border-white ring-2 ring-amber-300/60'
-                        : 'border-slate-800 hover:scale-105'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Accessory */}
           <div>
             <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
               Accessory
             </span>
             <div className="flex flex-wrap gap-1.5">
-              {ACCESSORY_OPTIONS.map((opt) => {
-                const selected = resolvedAppearance.accessory === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateCustom({ accessory: opt.id })}
-                    className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                      selected
-                        ? 'border-amber-300 bg-amber-300/20 text-amber-100'
-                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+              {ACCESSORY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateCustom({ accessory: opt.id })}
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                    resolved.accessory === opt.id
+                      ? 'border-amber-300 bg-amber-300/20 text-amber-100'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* Nameplate Color */}
       <div className="mt-3 border-t border-white/10 pt-2.5">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[11px] font-semibold text-slate-300">Name color</span>
-          <span className="text-[10px] text-slate-400">
-            {NAME_COLORS.find((c) => c.id === activeColor)?.label}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {NAME_COLORS.map((swatch) => {
-            const selected = swatch.id === activeColor;
-            return (
-              <button
-                key={swatch.id}
-                type="button"
-                title={swatch.label}
-                aria-label={`Name color ${swatch.label}`}
-                onClick={() => onUpdateProfile({ nameColor: swatch.id })}
-                style={{ backgroundColor: swatch.hex }}
-                className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
-                  selected
-                    ? 'scale-110 border-white ring-2 ring-amber-300/50'
-                    : 'border-slate-800 hover:scale-105'
-                }`}
-              />
-            );
-          })}
-        </div>
+        <ColorSwatchRow
+          label="Name color"
+          ariaPrefix="Name color"
+          options={NAME_COLORS}
+          activeLabel={NAME_COLORS.find((c) => c.id === activeColor)?.label}
+          isSelected={(s) => s.id === activeColor}
+          onSelect={(s) => onUpdateProfile({ nameColor: s.id })}
+        />
       </div>
 
-      {/* Short Status Line */}
       <form onSubmit={handleStatusSubmit} className="mt-3 border-t border-white/10 pt-2.5">
         <div className="mb-1 flex items-center justify-between">
-          <label
-            htmlFor="pp-status-input"
-            className="text-[11px] font-semibold text-slate-300"
-          >
+          <label htmlFor="pp-status-input" className="text-[11px] font-semibold text-slate-300">
             Status
           </label>
           <span className="text-[10px] text-emerald-300">
