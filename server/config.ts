@@ -1,7 +1,10 @@
 import 'dotenv/config';
 
+export const DEFAULT_DEV_SESSION_SECRET = 'pixel-plaza-dev-secret-change-in-production';
+
 export interface AppConfig {
   port: number;
+  host?: string;
   clientOrigin: string;
   sessionSecret: string;
   databasePath: string;
@@ -10,22 +13,41 @@ export interface AppConfig {
   discordRedirectUri: string;
   isDiscordConfigured: boolean;
   isProduction: boolean;
+  metricsToken?: string;
+  feedbackWebhookUrl?: string;
+}
+
+export function assertProductionConfig(config: AppConfig): void {
+  if (!config.isProduction) return;
+  if (
+    !config.sessionSecret ||
+    config.sessionSecret === DEFAULT_DEV_SESSION_SECRET ||
+    config.sessionSecret.includes('change-me') ||
+    config.sessionSecret.length < 16
+  ) {
+    throw new Error(
+      'Invalid SESSION_SECRET for production. Set a random SESSION_SECRET (>= 16 chars) via flyctl secrets set.'
+    );
+  }
 }
 
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT || 3001);
+  const host = (process.env.HOST || '0.0.0.0').trim();
   const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
-  const sessionSecret =
-    process.env.SESSION_SECRET || 'pixel-plaza-dev-secret-change-in-production';
+  const sessionSecret = (process.env.SESSION_SECRET || DEFAULT_DEV_SESSION_SECRET).trim();
   const databasePath = (process.env.DATABASE_PATH || 'data/pixel-plaza.sqlite').trim();
   const discordClientId = (process.env.DISCORD_CLIENT_ID || '').trim();
   const discordClientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
   const discordRedirectUri = (
     process.env.DISCORD_REDIRECT_URI || `http://localhost:${port}/api/auth/discord/callback`
   ).trim();
+  const metricsToken = (process.env.METRICS_TOKEN || '').trim();
+  const feedbackWebhookUrl = (process.env.FEEDBACK_WEBHOOK_URL || '').trim();
 
   return {
     port,
+    host,
     clientOrigin,
     sessionSecret,
     databasePath,
@@ -34,5 +56,7 @@ export function loadConfig(): AppConfig {
     discordRedirectUri,
     isDiscordConfigured: Boolean(discordClientId && discordClientSecret),
     isProduction: process.env.NODE_ENV === 'production',
+    metricsToken,
+    feedbackWebhookUrl,
   };
 }

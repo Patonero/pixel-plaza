@@ -1,9 +1,11 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Hono } from 'hono';
+import { performance } from 'node:perf_hooks';
+import { Hono, type Context } from 'hono';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer, WebSocket } from 'ws';
+import { z } from 'zod';
 import {
   BREW_HELPER_SUNBEAM_TIP,
   BREW_HOST_SUNBEAM_BONUS,
@@ -16,11 +18,39 @@ import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { createCodexRouter } from './codex.js';
 import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
+import { MetricsRegistry, logEvent } from './observability.js';
+import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
 import { TradingManager } from './trading.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
+
+const WS_HEARTBEAT_MS = 25_000;
+const WS_MAX_PAYLOAD_BYTES = 8 * 1024;
+
+const FeedbackSchema = z.object({
+  category: z.enum(['bug', 'idea', 'other']).default('bug'),
+  message: z.string().trim().min(2).max(500),
+  roomId: z.string().trim().max(40).optional(),
+  viewport: z.string().trim().max(32).optional(),
+});
+
+function getRemoteAddress(c: Context): string | undefined {
+  const env = c.env as { incoming?: http.IncomingMessage } | undefined;
+  return env?.incoming?.socket?.remoteAddress;
+}
+
+function isInternalAddress(addr: string | undefined): boolean {
+  if (!addr) return true;
+  const clean = addr.toLowerCase().replace(/^::ffff:/, '');
+  return (
+    clean === '127.0.0.1' ||
+    clean === '::1' ||
+    clean.startsWith('fdaa:') ||
+    clean.startsWith('172.')
+  );
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -40,6 +70,7 @@ export interface PlazaServerInstance {
   room: PlazaRoom;
   roomManager: RoomManager;
   profiles: ProfileStore;
+  metrics: MetricsRegistry;
   close: () => Promise<void>;
 }
 
@@ -48,7 +79,19 @@ export function createPlazaServer(
   options?: { enableNpcLoop?: boolean; staticDir?: string; databasePath?: string }
 ): PlazaServerInstance {
   const app = new Hono();
+  const startedAt = Date.now();
+  const metrics = new MetricsRegistry();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  const guestLimiter = new SlidingWindowLimiter({
+    windowMs: 60_000,
+    max: config.isProduction ? 20 : 1000,
+  });
+  const feedbackLimiter = new SlidingWindowLimiter({
+    windowMs: 60_000,
+    max: config.isProduction ? 5 : 100,
+  });
+  const maxWsPerIp = config.isProduction ? 8 : 50;
+  const activeWsByIp = new Map<string, number>();
   const arcadeRewardCooldowns = new Map<string, number>();
   const ARCADE_REWARD_COOLDOWN_MS = 15_000;
   const roomManager = new RoomManager({
@@ -60,6 +103,7 @@ export function createPlazaServer(
     getInitialHeldItem: (userId) => profiles.getEconomy(userId).equippedItemId,
     onPlayerAction: (userId, action) => {
       if (action.kind === 'arcade_score') {
+        metrics.recordActivity('minigame');
         if (action.score >= 5) {
           const now = Date.now();
           const lastAward = arcadeRewardCooldowns.get(userId) ?? 0;
@@ -80,6 +124,7 @@ export function createPlazaServer(
       const res = profiles.advanceErrand(userId, action);
       if (res.updated && res.economy) {
         if (res.completed) {
+          metrics.recordActivity('errand');
           const item = getPocketItemDef(res.completed.rewardItemId);
           roomManager.pushEconomyUpdate(
             userId,
@@ -92,6 +137,7 @@ export function createPlazaServer(
       }
     },
     onBrewComplete: (info) => {
+      metrics.recordActivity('brew');
       const recipe = getBrewRecipeDef(info.recipeId);
       const hostRes = profiles.awardSunbeams(info.hostUserId, BREW_HOST_SUNBEAM_BONUS, {
         bonusItemId: recipe.itemId,
@@ -117,6 +163,7 @@ export function createPlazaServer(
       }
     },
     onMinigameReward: (userId, baseSunbeams, toast) => {
+      metrics.recordActivity('minigame');
       const res = profiles.awardSunbeams(userId, baseSunbeams);
       const formattedToast = res.granted > 0 ? `${toast} +${res.granted} ☀` : toast;
       roomManager.pushEconomyUpdate(userId, res.economy, formattedToast);
@@ -126,14 +173,139 @@ export function createPlazaServer(
   roomManager.attachTradingHandler(trading);
   const room = roomManager.getDefaultRoom();
 
+  app.use('*', async (c, next) => {
+    const start = performance.now();
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const pathname = c.req.path;
+    if (pathname !== '/metrics') {
+      metrics.recordHttpRequest(pathname, c.res.status, performance.now() - start);
+      if (c.req.method === 'POST' && c.res.status >= 200 && c.res.status < 300) {
+        if (pathname === '/api/codex/fish/complete') {
+          metrics.recordActivity('fish_catch');
+        } else if (pathname === '/api/codex/forage') {
+          metrics.recordActivity('forage');
+        }
+      }
+    }
+  });
+
+  app.use('/api/auth/guest', async (c, next) => {
+    if (c.req.method === 'POST') {
+      const ip = getClientIp(c.req.raw.headers, getRemoteAddress(c), config.isProduction);
+      const verdict = guestLimiter.allow(ip);
+      if (!verdict.ok) {
+        c.header('Retry-After', String(Math.ceil(verdict.retryAfterMs / 1000)));
+        return c.json({ error: 'Too many requests.' }, 429);
+      }
+    }
+    await next();
+  });
+
   app.get('/api/health', (c) => {
-    return c.json({
-      ok: true,
-      room: room.roomName,
-      online: roomManager.getTotalOnline(),
+    const dbOk = profiles.ping();
+    const uptimeSec = Math.floor((Date.now() - startedAt) / 1000);
+    const memoryMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
+    return c.json(
+      {
+        ok: dbOk,
+        dbOk,
+        uptimeSec,
+        memoryMb,
+        room: room.roomName,
+        online: roomManager.getTotalOnline(),
+        rooms: roomManager.getRoomSummaries(),
+        discordConfigured: config.isDiscordConfigured,
+      },
+      dbOk ? 200 : 503
+    );
+  });
+
+  app.get('/metrics', (c) => {
+    if (config.isProduction) {
+      const authHeader = c.req.header('authorization');
+      const hasValidToken =
+        Boolean(config.metricsToken) && authHeader === `Bearer ${config.metricsToken}`;
+      const viaPublicProxy = Boolean(
+        c.req.header('fly-client-ip') || c.req.header('x-forwarded-for')
+      );
+      const remoteAddr = getRemoteAddress(c);
+      if (!hasValidToken && (viaPublicProxy || !isInternalAddress(remoteAddr))) {
+        return c.text('Forbidden', 403);
+      }
+    }
+
+    const body = metrics.renderPrometheus({
+      onlineTotal: roomManager.getTotalOnline(),
       rooms: roomManager.getRoomSummaries(),
-      discordConfigured: config.isDiscordConfigured,
+      sqliteBytes: profiles.getDatabaseSizeBytes(),
+      uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+      rssBytes: process.memoryUsage().rss,
     });
+    return c.text(body, 200, {
+      'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+  });
+
+  app.post('/api/feedback', async (c) => {
+    const cookies = parseCookies(c.req.header('cookie'));
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    if (!sessionUser) return c.json({ error: 'Not signed in' }, 401);
+
+    const ip = getClientIp(c.req.raw.headers, getRemoteAddress(c), config.isProduction);
+    const userLimit = feedbackLimiter.allow(`u:${sessionUser.id}`);
+    if (!userLimit.ok) {
+      c.header('Retry-After', String(Math.ceil(userLimit.retryAfterMs / 1000)));
+      return c.json({ error: 'Too many requests.' }, 429);
+    }
+    const ipLimit = feedbackLimiter.allow(`ip:${ip}`);
+    if (!ipLimit.ok) {
+      c.header('Retry-After', String(Math.ceil(ipLimit.retryAfterMs / 1000)));
+      return c.json({ error: 'Too many requests.' }, 429);
+    }
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = FeedbackSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: 'Invalid feedback payload' }, 400);
+
+    const roomId =
+      parsed.data.roomId || roomManager.getUserRoomId(sessionUser.id) || 'sunbeam-plaza';
+    const saved = profiles.saveFeedback({
+      userId: sessionUser.id,
+      username: sessionUser.username,
+      roomId,
+      category: parsed.data.category,
+      message: parsed.data.message,
+      viewport: parsed.data.viewport,
+      userAgent: c.req.header('user-agent'),
+    });
+
+    metrics.recordActivity('feedback');
+    logEvent(config.isProduction, 'info', 'feedback_submitted', {
+      id: saved.id,
+      userId: sessionUser.id,
+      roomId,
+      category: parsed.data.category,
+    });
+
+    if (config.feedbackWebhookUrl) {
+      void fetch(config.feedbackWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: `**[${parsed.data.category.toUpperCase()}]** \`${sessionUser.username}\` in \`${roomId}\`${parsed.data.viewport ? ` (${parsed.data.viewport})` : ''}\n${parsed.data.message}`,
+        }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => {
+        // Ignore webhook delivery failures
+      });
+    }
+
+    return c.json({ ok: true, id: saved.id });
   });
 
   app.route('/api/auth', createAuthRouter(config, profiles));
@@ -148,14 +320,22 @@ export function createPlazaServer(
       const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
       const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
       let filePath = path.join(staticDir, safePath);
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      const isIndexFallback = !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory();
+      if (isIndexFallback) {
         filePath = path.join(staticDir, 'index.html');
       }
       const ext = path.extname(filePath).toLowerCase();
       const content = fs.readFileSync(filePath);
+      const isAsset = !isIndexFallback && c.req.path.startsWith('/assets/');
+      const cacheControl = isAsset
+        ? 'public, max-age=31536000, immutable'
+        : path.basename(filePath) === 'index.html'
+          ? 'no-cache'
+          : 'public, max-age=3600';
       return new Response(content, {
         headers: {
           'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+          'Cache-Control': cacheControl,
         },
       });
     });
@@ -164,13 +344,36 @@ export function createPlazaServer(
   const requestListener = getRequestListener(app.fetch);
   const httpServer = http.createServer(requestListener);
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
+  const wsAlive = new WeakMap<WebSocket, boolean>();
+  const heartbeatTimer = setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAlive.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      wsAlive.set(client, false);
+      client.ping();
+    }
+  }, WS_HEARTBEAT_MS);
+  heartbeatTimer.unref();
 
   httpServer.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname !== '/ws') {
       socket.destroy();
       return;
+    }
+
+    const origin = req.headers.origin;
+    if (config.isProduction && origin) {
+      const normalizedOrigin = origin.replace(/\/$/, '');
+      if (normalizedOrigin !== config.clientOrigin) {
+        logEvent(config.isProduction, 'warn', 'ws_origin_rejected', { origin });
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
     }
 
     const cookies = parseCookies(req.headers.cookie);
@@ -181,45 +384,108 @@ export function createPlazaServer(
       return;
     }
 
+    const clientIp = getClientIp(req.headers, req.socket.remoteAddress, config.isProduction);
+    const currentForIp = activeWsByIp.get(clientIp) ?? 0;
+    if (currentForIp >= maxWsPerIp) {
+      metrics.wsRateLimitedTotal += 1;
+      logEvent(config.isProduction, 'warn', 'ws_ip_limit_exceeded', {
+        ip: clientIp,
+        active: currentForIp,
+      });
+      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     const hydratedUser = hydrateUserFromStore(sessionUser, profiles);
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req, hydratedUser);
+      activeWsByIp.set(clientIp, (activeWsByIp.get(clientIp) ?? 0) + 1);
+      wss.emit('connection', ws, req, hydratedUser, clientIp);
     });
   });
 
-  wss.on('connection', (ws: WebSocket, req: http.IncomingMessage, user: AuthUser) => {
-    const send = (payload: ServerMessage) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
-      }
-    };
+  wss.on(
+    'connection',
+    (ws: WebSocket, req: http.IncomingMessage, user: AuthUser, clientIp = 'local') => {
+      metrics.wsConnectionsTotal += 1;
+      wsAlive.set(ws, true);
+      ws.on('pong', () => {
+        wsAlive.set(ws, true);
+      });
 
-    const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
-    const requestedRoom = url.searchParams.get('room');
-    const initialRoom: RoomId =
-      requestedRoom && isValidRoomId(requestedRoom) ? requestedRoom : 'sunbeam-plaza';
+      const send = (payload: ServerMessage) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(payload));
+        }
+      };
 
-    const connectionId = roomManager.addPlayer(user, send, initialRoom);
+      const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+      const requestedRoom = url.searchParams.get('room');
+      const initialRoom: RoomId =
+        requestedRoom && isValidRoomId(requestedRoom) ? requestedRoom : 'sunbeam-plaza';
 
-    ws.on('message', (data) => {
-      const text = typeof data === 'string' ? data : data.toString('utf8');
-      try {
-        roomManager.handleClientRawMessage(connectionId, text);
-      } catch (err) {
-        console.error('[ws] Unhandled message error:', err);
-        send({ type: 'error', message: 'Action failed.' });
-      }
-    });
+      const connectionId = roomManager.addPlayer(user, send, initialRoom);
 
-    ws.on('close', () => {
-      roomManager.removePlayer(connectionId);
-    });
+      ws.on('message', (data) => {
+        const text = typeof data === 'string' ? data : data.toString('utf8');
+        if (
+          text.includes('"chat"') ||
+          text.includes('"trade_confirm"') ||
+          text.includes('"stall_buy"')
+        ) {
+          try {
+            const parsed = JSON.parse(text) as { type?: unknown };
+            if (parsed.type === 'chat') {
+              metrics.recordActivity('chat');
+            } else if (parsed.type === 'trade_confirm') {
+              metrics.recordActivity('trade');
+            } else if (parsed.type === 'stall_buy') {
+              metrics.recordActivity('stall_sale');
+            }
+          } catch {
+            // Room handler reports invalid JSON
+          }
+        }
+        try {
+          roomManager.handleClientRawMessage(connectionId, text);
+        } catch (err) {
+          metrics.wsErrorsTotal += 1;
+          logEvent(config.isProduction, 'error', 'ws_message_error', {
+            userId: user.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          send({ type: 'error', message: 'Action failed.' });
+        }
+      });
 
-    ws.on('error', () => {
-      roomManager.removePlayer(connectionId);
-    });
-  });
+      let cleanedUp = false;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        metrics.wsDisconnectsTotal += 1;
+        const count = activeWsByIp.get(clientIp) ?? 0;
+        if (count <= 1) {
+          activeWsByIp.delete(clientIp);
+        } else {
+          activeWsByIp.set(clientIp, count - 1);
+        }
+        wsAlive.delete(ws);
+        roomManager.removePlayer(connectionId);
+      };
+
+      ws.on('close', cleanup);
+
+      ws.on('error', (err) => {
+        metrics.wsErrorsTotal += 1;
+        logEvent(config.isProduction, 'warn', 'ws_socket_error', {
+          userId: user.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        cleanup();
+      });
+    }
+  );
 
   return {
     app,
@@ -228,7 +494,10 @@ export function createPlazaServer(
     room,
     roomManager,
     profiles,
+    metrics,
     close: async () => {
+      clearInterval(heartbeatTimer);
+      metrics.stop();
       roomManager.stopAll();
       for (const client of wss.clients) {
         client.terminate();

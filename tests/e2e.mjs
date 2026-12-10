@@ -791,6 +791,39 @@ async function main() {
       `[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (${beforeWish} -> ${beforeWish - 25} Sunbeams) OK`
     );
 
+    // 11. Launch.1-3: In-game Friends-Beta Feedback modal + /api/health & Prometheus /metrics check
+    await page.getByRole('button', { name: 'Feedback' }).click();
+    const feedbackDialog = page.getByRole('dialog', { name: 'Send Feedback' });
+    await feedbackDialog.waitFor({ timeout: 4000 });
+    await feedbackDialog.getByRole('button', { name: /^Idea$/i }).click();
+    await feedbackDialog.getByPlaceholder('What happened?').fill('Tug-of-war fishing feels great!');
+    await saveShot(page, 'e2e-launch-feedback.png');
+    await feedbackDialog.getByRole('button', { name: /^Send$/i }).click();
+    await feedbackDialog.waitFor({ state: 'hidden', timeout: 4000 });
+    await page.getByText('Thanks for the feedback!').waitFor({ timeout: 4000 });
+
+    const opsCheck = await page.evaluate(async () => {
+      const [h, m] = await Promise.all([fetch('/api/health'), fetch('/metrics')]);
+      const health = await h.json();
+      const metrics = await m.text();
+      return {
+        healthStatus: h.status,
+        dbOk: health.dbOk,
+        metricsStatus: m.status,
+        hasOnlineMetric: metrics.includes('pixelplaza_online_humans'),
+        hasFeedbackMetric: metrics.includes('pixelplaza_activity_events_total{activity="feedback"} 1'),
+      };
+    });
+    assert(
+      opsCheck.healthStatus === 200 &&
+        opsCheck.dbOk === true &&
+        opsCheck.metricsStatus === 200 &&
+        opsCheck.hasOnlineMetric &&
+        opsCheck.hasFeedbackMetric,
+      `Unexpected Launch /api/health or /metrics output: ${JSON.stringify(opsCheck)}`
+    );
+    console.log('[e2e] 11. Launch.1-3 Feedback modal, /api/health (dbOk) & Prometheus /metrics OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
