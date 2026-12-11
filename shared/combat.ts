@@ -54,6 +54,9 @@ export interface CombatGearDef {
   haste: number;
   spirit: number;
   cloakColor?: string; // visual canvas cape tint for cloaks
+  weaponTrailColor?: string; // prestige animated weapon/cape shimmer color
+  bindOnPickup?: boolean;
+  unlockRequirement?: string; // short badge e.g. 'Crypt Clear' / 'Eclipse Clear'
 }
 
 export interface CombatLoadout {
@@ -140,6 +143,45 @@ export const COMBAT_GEAR: readonly CombatGearDef[] = [
     haste: 3,
     spirit: 8,
     cloakColor: '#818cf8',
+  },
+  // Tier 2 & Tier 3 Bind-on-Pickup Prestige Gear
+  {
+    id: 'crypt-cloak',
+    name: 'Warden Cloak',
+    emoji: '🛡️',
+    slot: 'cloak',
+    power: 5,
+    haste: 4,
+    spirit: 10,
+    cloakColor: '#38bdf8',
+    bindOnPickup: true,
+    unlockRequirement: 'Sunken Crypt',
+  },
+  {
+    id: 'eclipse-cloak',
+    name: 'Eclipse Mantle',
+    emoji: '🌑',
+    slot: 'cloak',
+    power: 7,
+    haste: 6,
+    spirit: 12,
+    cloakColor: '#c084fc',
+    weaponTrailColor: '#facc15',
+    bindOnPickup: true,
+    unlockRequirement: 'Eclipse Sanctum',
+  },
+  {
+    id: 'starlit-blade',
+    name: 'Starlit Blade',
+    emoji: '🌟',
+    slot: 'weapon',
+    stance: 'lantern-blade',
+    power: 16,
+    haste: 6,
+    spirit: 6,
+    weaponTrailColor: '#fbbf24',
+    bindOnPickup: true,
+    unlockRequirement: 'Eclipse Sanctum',
   },
 ] as const;
 
@@ -412,6 +454,65 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
     visual: 'enemy-ring',
   },
+  // --- Tier 2 Sunken Crypt & Tier 3 Eclipse Sanctum Boss Abilities (100% Data-Driven!) ---
+  'crypt-sweep': {
+    id: 'crypt-sweep',
+    name: 'Crypt Cleave',
+    emoji: '🪓',
+    shape: 'cone',
+    range: 0,
+    radius: 165,
+    width: 55,
+    telegraphMs: 1050,
+    cooldownMs: 3100,
+    effects: [
+      { kind: 'damage', amount: 28, target: 'enemy' },
+      { kind: 'snare', amount: 0.3, durationMs: 2000, target: 'enemy' },
+    ],
+    visual: 'enemy-cone',
+  },
+  'crypt-beam': {
+    id: 'crypt-beam',
+    name: 'Sunken Lance',
+    emoji: '💠',
+    shape: 'line',
+    range: 0,
+    radius: 280,
+    width: 30,
+    telegraphMs: 1000,
+    cooldownMs: 3300,
+    effects: [{ kind: 'damage', amount: 26, target: 'enemy' }],
+    visual: 'enemy-line',
+  },
+  'eclipse-nova-ring': {
+    id: 'eclipse-nova-ring',
+    name: 'Eclipse Nova',
+    emoji: '🌑',
+    shape: 'ring',
+    range: 0,
+    radius: 215,
+    innerRadius: 78,
+    telegraphMs: 1150,
+    cooldownMs: 3500,
+    effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
+    visual: 'enemy-ring',
+  },
+  'eclipse-cross-beam': {
+    id: 'eclipse-cross-beam',
+    name: 'Starlit Ray',
+    emoji: '⚡',
+    shape: 'line',
+    range: 0,
+    radius: 340,
+    width: 34,
+    telegraphMs: 950,
+    cooldownMs: 2900,
+    effects: [
+      { kind: 'damage', amount: 32, target: 'enemy' },
+      { kind: 'snare', amount: 0.35, durationMs: 2200, target: 'enemy' },
+    ],
+    visual: 'enemy-line',
+  },
 };
 
 export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
@@ -518,6 +619,82 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
         hpPercentThreshold: 0.55,
         pattern: ['stag-lantern-ring', 'stag-antler-cone'],
         aggroSpeedMult: 1.18,
+      },
+    ],
+  },
+  'crypt-shade': {
+    id: 'crypt-shade',
+    name: 'Crypt Shade',
+    emoji: '👻',
+    kind: 'critter',
+    maxHp: 135,
+    radius: 18,
+    moveSpeed: 86,
+    aggroRange: 280,
+    leashRange: 440,
+    rewardSunbeams: 8,
+    masteryXp: 20,
+    respawnMs: 0, // dungeon encounter mobs do not respawn
+    color: '#818cf8',
+    phases: [{ hpPercentThreshold: 1, pattern: ['crypt-beam'] }],
+  },
+  'crypt-warden': {
+    id: 'crypt-warden',
+    name: 'Lantern Warden',
+    emoji: '🗿',
+    kind: 'boss',
+    maxHp: 460,
+    radius: 28,
+    moveSpeed: 88,
+    aggroRange: 380,
+    leashRange: 520,
+    rewardSunbeams: 30,
+    masteryXp: 80,
+    respawnMs: 0,
+    color: '#38bdf8',
+    phases: [
+      { hpPercentThreshold: 1, pattern: ['crypt-sweep', 'crypt-beam'], aggroSpeedMult: 1.0 },
+      {
+        hpPercentThreshold: 0.65,
+        pattern: ['stag-lantern-ring', 'crypt-sweep'],
+        aggroSpeedMult: 1.14,
+      },
+      {
+        hpPercentThreshold: 0.3,
+        pattern: ['crypt-beam', 'stag-lantern-ring', 'crypt-sweep'],
+        aggroSpeedMult: 1.25,
+      },
+    ],
+  },
+  'eclipse-archon': {
+    id: 'eclipse-archon',
+    name: 'Eclipse Archon',
+    emoji: '🌑',
+    kind: 'boss',
+    maxHp: 560,
+    radius: 30,
+    moveSpeed: 96,
+    aggroRange: 420,
+    leashRange: 560,
+    rewardSunbeams: 45,
+    masteryXp: 120,
+    respawnMs: 0,
+    color: '#c084fc',
+    phases: [
+      {
+        hpPercentThreshold: 1,
+        pattern: ['eclipse-cross-beam', 'crypt-sweep'],
+        aggroSpeedMult: 1.05,
+      },
+      {
+        hpPercentThreshold: 0.65,
+        pattern: ['eclipse-nova-ring', 'eclipse-cross-beam'],
+        aggroSpeedMult: 1.18,
+      },
+      {
+        hpPercentThreshold: 0.3,
+        pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'bramble-slam'],
+        aggroSpeedMult: 1.32,
       },
     ],
   },
@@ -659,9 +836,139 @@ export interface CombatVfxEvent {
 }
 
 export interface CombatSnapshotState {
-  roomId: RoomId;
+  roomId: string;
   serverNow: number;
   players: CombatPlayerState[];
   enemies: CombatEnemyState[];
   telegraphs: ActiveTelegraphState[];
+}
+
+/** Data-Driven Difficulty Modifier Table (Normal vs Starlit Hard Mode) */
+export type DifficultyId = 'normal' | 'starlit-hard';
+export const DIFFICULTY_IDS = ['normal', 'starlit-hard'] as const;
+
+export interface DifficultyModifierDef {
+  id: DifficultyId;
+  label: string;
+  badge: string;
+  hpScale: number;
+  damageScale: number;
+  telegraphSpeedScale: number; // < 1.0 = faster, tighter telegraphs
+  bonusPatterns: readonly string[];
+  rewardSunbeamsMult: number;
+}
+
+export const DIFFICULTY_MODIFIERS: Record<DifficultyId, DifficultyModifierDef> = {
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    badge: 'Tier 2',
+    hpScale: 1.0,
+    damageScale: 1.0,
+    telegraphSpeedScale: 1.0,
+    bonusPatterns: [],
+    rewardSunbeamsMult: 1.0,
+  },
+  'starlit-hard': {
+    id: 'starlit-hard',
+    label: 'Starlit Hard Mode',
+    badge: 'Tier 3 ★',
+    hpScale: 1.45,
+    damageScale: 1.25,
+    telegraphSpeedScale: 0.8,
+    bonusPatterns: ['eclipse-nova-ring', 'eclipse-cross-beam'],
+    rewardSunbeamsMult: 1.6,
+  },
+};
+
+/** Data-Driven Instanced Dungeon Registry (Tier 2 Sunken Crypt & Tier 3 Eclipse Sanctum) */
+export type DungeonId = 'sunken-crypt' | 'eclipse-sanctum';
+export const DUNGEON_IDS = ['sunken-crypt', 'eclipse-sanctum'] as const;
+
+export interface DungeonSwitchDef {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface DungeonDef {
+  id: DungeonId;
+  name: string;
+  tierLabel: string;
+  accentColor: string;
+  maxPlayers: number;
+  defaultDifficulty: DifficultyId;
+  encounterSpawns: readonly RoomEnemySpawnDef[];
+  switches: readonly DungeonSwitchDef[];
+  bossSpawn: RoomEnemySpawnDef;
+  clearSunbeams: number;
+  rewardGearIds: readonly string[];
+  rewardItemId?: string;
+  rewardTitle: string;
+}
+
+export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
+  'sunken-crypt': {
+    id: 'sunken-crypt',
+    name: 'Sunken Lantern Crypt',
+    tierLabel: 'Tier 2 · 1–4p',
+    accentColor: '#38bdf8',
+    maxPlayers: 4,
+    defaultDifficulty: 'normal',
+    encounterSpawns: [
+      { spawnId: 'crypt-shade-west', enemyId: 'crypt-shade', x: 370, y: 315 },
+      { spawnId: 'crypt-shade-east', enemyId: 'crypt-shade', x: 830, y: 315 },
+    ],
+    switches: [
+      { id: 'crypt-switch-west', label: 'West Rune', x: 360, y: 420 },
+      { id: 'crypt-switch-east', label: 'East Rune', x: 840, y: 420 },
+    ],
+    bossSpawn: { spawnId: 'crypt-warden-boss', enemyId: 'crypt-warden', x: 600, y: 545 },
+    clearSunbeams: 45,
+    rewardGearIds: ['crypt-cloak'],
+    rewardTitle: 'Crypt Delver',
+  },
+  'eclipse-sanctum': {
+    id: 'eclipse-sanctum',
+    name: 'Eclipse Sanctum',
+    tierLabel: 'Tier 3 · Starlit Hard',
+    accentColor: '#c084fc',
+    maxPlayers: 4,
+    defaultDifficulty: 'starlit-hard',
+    encounterSpawns: [], // direct boss gauntlet!
+    switches: [],
+    bossSpawn: { spawnId: 'eclipse-archon-boss', enemyId: 'eclipse-archon', x: 600, y: 470 },
+    clearSunbeams: 75,
+    rewardGearIds: ['eclipse-cloak', 'starlit-blade'],
+    rewardItemId: 'eclipse-trophy',
+    rewardTitle: 'Eclipse Victor',
+  },
+};
+
+export type DungeonStageKind = 'encounter' | 'puzzle' | 'boss' | 'cleared';
+
+export interface DungeonRunState {
+  instanceId: string;
+  dungeonId: DungeonId;
+  dungeonName: string;
+  difficulty: DifficultyId;
+  stage: DungeonStageKind;
+  stageLabel: string;
+  switchesActivated: string[];
+  totalSwitches: number;
+  clearedAt: number | null;
+}
+
+export interface CombatProgressionState {
+  loadout: CombatLoadout;
+  unlockedGearIds: string[];
+  titles: string[];
+  activeTitle: string | null;
+  masteryXp: Record<StanceId, number>;
+  clears: Record<string, number>;
+}
+
+export function getMasteryRank(xp: number): number {
+  return Math.max(1, Math.floor(Math.max(0, xp) / 100) + 1);
 }

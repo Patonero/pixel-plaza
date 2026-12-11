@@ -36,6 +36,19 @@ import {
   type SpeciesId,
   type UserCodexEntry,
 } from '../shared/codex.js';
+import {
+  COMBAT_GEAR,
+  DEFAULT_COMBAT_LOADOUT,
+  DIFFICULTY_MODIFIERS,
+  DUNGEON_DEFS,
+  STANCE_IDS,
+  getCombatGearDef,
+  type CombatLoadout,
+  type CombatProgressionState,
+  type DifficultyId,
+  type DungeonId,
+  type StanceId,
+} from '../shared/combat.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
@@ -79,6 +92,45 @@ interface EconomyRow {
   active_errand_json: string | null;
   completed_errands_json: string;
   updated_at: number;
+}
+
+interface CombatProgressRow {
+  user_id: string;
+  loadout_json: string;
+  unlocked_gear_json: string;
+  titles_json: string;
+  active_title: string | null;
+  mastery_json: string;
+  clears_json: string;
+  updated_at: number;
+}
+
+const STARTER_COMBAT_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
+  (g) => g.id
+);
+
+function createDefaultMasteryXp(): Record<StanceId, number> {
+  return {
+    'lantern-blade': 0,
+    starbow: 0,
+    'hearth-mender': 0,
+  };
+}
+
+function sanitizeCombatLoadout(raw: unknown, unlockedSet: Set<string>): CombatLoadout {
+  const candidate = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const pickSlot = (value: unknown, slot: 'weapon' | 'charm' | 'cloak', fallback: string): string => {
+    if (typeof value !== 'string') return fallback;
+    const def = getCombatGearDef(value);
+    if (!def || def.slot !== slot) return fallback;
+    if (def.bindOnPickup && !unlockedSet.has(def.id)) return fallback;
+    return def.id;
+  };
+  return {
+    weaponId: pickSlot(candidate.weaponId, 'weapon', DEFAULT_COMBAT_LOADOUT.weaponId),
+    charmId: pickSlot(candidate.charmId, 'charm', DEFAULT_COMBAT_LOADOUT.charmId),
+    cloakId: pickSlot(candidate.cloakId, 'cloak', DEFAULT_COMBAT_LOADOUT.cloakId),
+  };
 }
 
 export type ErrandAdvanceEvent =
@@ -189,6 +241,8 @@ export class ProfileStore {
   private countUserMuseumDonationsStmt: StatementSync;
   private insertFeedbackStmt: StatementSync;
   private recentFeedbackStmt: StatementSync;
+  private getCombatProgressStmt: StatementSync;
+  private upsertCombatProgressStmt: StatementSync;
 
   constructor(databasePath: string) {
     this.dbPath = databasePath;
@@ -274,6 +328,16 @@ export class ProfileStore {
         viewport TEXT,
         user_agent TEXT,
         created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS player_combat_progress (
+        user_id TEXT PRIMARY KEY,
+        loadout_json TEXT NOT NULL,
+        unlocked_gear_json TEXT NOT NULL DEFAULT '[]',
+        titles_json TEXT NOT NULL DEFAULT '[]',
+        active_title TEXT,
+        mastery_json TEXT NOT NULL DEFAULT '{}',
+        clears_json TEXT NOT NULL DEFAULT '{}',
+        updated_at INTEGER NOT NULL
       );
     `);
     try {
@@ -389,6 +453,23 @@ export class ProfileStore {
     this.recentFeedbackStmt = this.db.prepare(
       'SELECT id, user_id, username, room_id, category, message, viewport, created_at FROM beta_feedback ORDER BY created_at DESC LIMIT ?'
     );
+    this.getCombatProgressStmt = this.db.prepare(
+      'SELECT user_id, loadout_json, unlocked_gear_json, titles_json, active_title, mastery_json, clears_json, updated_at FROM player_combat_progress WHERE user_id = ?'
+    );
+    this.upsertCombatProgressStmt = this.db.prepare(`
+      INSERT INTO player_combat_progress (
+        user_id, loadout_json, unlocked_gear_json, titles_json, active_title, mastery_json, clears_json, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        loadout_json = excluded.loadout_json,
+        unlocked_gear_json = excluded.unlocked_gear_json,
+        titles_json = excluded.titles_json,
+        active_title = excluded.active_title,
+        mastery_json = excluded.mastery_json,
+        clears_json = excluded.clears_json,
+        updated_at = excluded.updated_at
+    `);
   }
 
   listFriends(userId: string): StoredFriend[] {
@@ -1227,6 +1308,197 @@ export class ProfileStore {
       viewport: r.viewport ?? null,
       createdAt: Number(r.created_at),
     }));
+  }
+
+  private saveCombatProgress(
+    userId: string,
+    state: CombatProgressionState,
+    nowMs: number = Date.now()
+  ): CombatProgressionState {
+    const bopUnlocks = Array.from(
+      new Set(state.unlockedGearIds.filter((id) => Boolean(getCombatGearDef(id)?.bindOnPickup)))
+    );
+    this.upsertCombatProgressStmt.run(
+      userId,
+      JSON.stringify(state.loadout),
+      JSON.stringify(bopUnlocks),
+      JSON.stringify(state.titles),
+      state.activeTitle,
+      JSON.stringify(state.masteryXp),
+      JSON.stringify(state.clears),
+      nowMs
+    );
+    return state;
+  }
+
+  getCombatProgress(userId: string): CombatProgressionState {
+    const row = this.getCombatProgressStmt.get(userId) as CombatProgressRow | undefined;
+    if (!row) {
+      return {
+        loadout: { ...DEFAULT_COMBAT_LOADOUT },
+        unlockedGearIds: [...STARTER_COMBAT_GEAR_IDS],
+        titles: [],
+        activeTitle: null,
+        masteryXp: createDefaultMasteryXp(),
+        clears: {},
+      };
+    }
+
+    const unlockedSet = new Set<string>(STARTER_COMBAT_GEAR_IDS);
+    const rawUnlocked = parseJsonSafe(row.unlocked_gear_json);
+    if (Array.isArray(rawUnlocked)) {
+      for (const id of rawUnlocked) {
+        if (typeof id === 'string' && getCombatGearDef(id)) {
+          unlockedSet.add(id);
+        }
+      }
+    }
+
+    const loadout = sanitizeCombatLoadout(parseJsonSafe(row.loadout_json), unlockedSet);
+
+    const rawTitles = parseJsonSafe(row.titles_json);
+    const titles: string[] = [];
+    if (Array.isArray(rawTitles)) {
+      for (const t of rawTitles) {
+        if (typeof t === 'string' && t.trim().length > 0 && !titles.includes(t)) {
+          titles.push(t);
+        }
+      }
+    }
+    const activeTitle =
+      row.active_title && titles.includes(row.active_title) ? row.active_title : null;
+
+    const masteryXp = createDefaultMasteryXp();
+    const rawMastery = parseJsonSafe(row.mastery_json);
+    if (rawMastery && typeof rawMastery === 'object') {
+      const candidate = rawMastery as Record<string, unknown>;
+      for (const stance of STANCE_IDS) {
+        const val = candidate[stance];
+        if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+          masteryXp[stance] = Math.floor(val);
+        }
+      }
+    }
+
+    const clears: Record<string, number> = {};
+    const rawClears = parseJsonSafe(row.clears_json);
+    if (rawClears && typeof rawClears === 'object') {
+      for (const [k, v] of Object.entries(rawClears as Record<string, unknown>)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          clears[k] = Math.floor(v);
+        }
+      }
+    }
+
+    return {
+      loadout,
+      unlockedGearIds: Array.from(unlockedSet),
+      titles,
+      activeTitle,
+      masteryXp,
+      clears,
+    };
+  }
+
+  saveCombatLoadout(userId: string, loadout: CombatLoadout): CombatProgressionState {
+    const current = this.getCombatProgress(userId);
+    const unlockedSet = new Set(current.unlockedGearIds);
+    const pick = (candidateId: string, slot: 'weapon' | 'charm' | 'cloak', prevId: string): string => {
+      const def = getCombatGearDef(candidateId);
+      if (!def || def.slot !== slot) return prevId;
+      if (def.bindOnPickup && !unlockedSet.has(def.id)) return prevId;
+      return def.id;
+    };
+    current.loadout = {
+      weaponId: pick(loadout.weaponId, 'weapon', current.loadout.weaponId),
+      charmId: pick(loadout.charmId, 'charm', current.loadout.charmId),
+      cloakId: pick(loadout.cloakId, 'cloak', current.loadout.cloakId),
+    };
+    return this.saveCombatProgress(userId, current);
+  }
+
+  setCombatActiveTitle(userId: string, title: string | null): CombatProgressionState {
+    const current = this.getCombatProgress(userId);
+    if (title !== null && !current.titles.includes(title)) {
+      return current;
+    }
+    current.activeTitle = title;
+    return this.saveCombatProgress(userId, current);
+  }
+
+  awardCombatMastery(userId: string, stance: StanceId, xp: number): CombatProgressionState {
+    const current = this.getCombatProgress(userId);
+    const delta = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
+    if (delta <= 0) return current;
+    current.masteryXp[stance] = (current.masteryXp[stance] ?? 0) + delta;
+    return this.saveCombatProgress(userId, current);
+  }
+
+  recordDungeonClear(
+    userId: string,
+    dungeonId: DungeonId,
+    difficulty: DifficultyId,
+    now: Date = new Date()
+  ): {
+    progress: CombatProgressionState;
+    newUnlocks: string[];
+    newTitle: string | null;
+    economy: PlayerEconomyState;
+    granted: number;
+  } {
+    const def = DUNGEON_DEFS[dungeonId];
+    const mod = DIFFICULTY_MODIFIERS[difficulty];
+    return this.runImmediateTransaction(() => {
+      const progress = this.getCombatProgress(userId);
+      const economy = this.getEconomy(userId, now);
+
+      const baseSunbeams = Math.round(def.clearSunbeams * mod.rewardSunbeamsMult);
+      const { granted } = calculateSoftDailyReward(baseSunbeams, economy.dailyEarned);
+      economy.sunbeams += granted;
+      economy.dailyEarned += granted;
+
+      if (
+        def.rewardItemId &&
+        isValidPocketItemId(def.rewardItemId) &&
+        !economy.pocket.some((slot) => slot.itemId === def.rewardItemId && slot.qty >= 1)
+      ) {
+        addPocketItem(economy.pocket, def.rewardItemId, 1);
+      }
+
+      const gearRewards = new Set<string>(def.rewardGearIds);
+      if (difficulty === 'starlit-hard') {
+        gearRewards.add('eclipse-cloak');
+        gearRewards.add('starlit-blade');
+      }
+
+      const newUnlocks: string[] = [];
+      for (const gearId of gearRewards) {
+        if (getCombatGearDef(gearId) && !progress.unlockedGearIds.includes(gearId)) {
+          progress.unlockedGearIds.push(gearId);
+          newUnlocks.push(gearId);
+        }
+      }
+
+      const targetTitle = difficulty === 'starlit-hard' ? 'Eclipse Victor' : def.rewardTitle;
+      let newTitle: string | null = null;
+      if (targetTitle && !progress.titles.includes(targetTitle)) {
+        progress.titles.push(targetTitle);
+        newTitle = targetTitle;
+      }
+
+      const clearKey = `${dungeonId}:${difficulty}`;
+      progress.clears[clearKey] = (progress.clears[clearKey] ?? 0) + 1;
+
+      const savedEconomy = this.saveEconomy(userId, economy, now);
+      const savedProgress = this.saveCombatProgress(userId, progress, now.getTime());
+      return {
+        progress: savedProgress,
+        newUnlocks,
+        newTitle,
+        economy: savedEconomy,
+        granted,
+      };
+    });
   }
 
   ping(): boolean {

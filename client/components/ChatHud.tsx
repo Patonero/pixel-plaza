@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type { DungeonRunState } from '@shared/combat';
 import type { TileFlipState } from '@shared/minigames';
 import {
   FOUNTAIN_WISH_COST,
@@ -35,6 +36,7 @@ import {
   Coffee,
   Compass,
   Fish,
+  Flame,
   Flower2,
   Footprints,
   Gamepad2,
@@ -52,6 +54,7 @@ import {
   Sprout,
   Store,
   Sun,
+  Swords,
   Users,
   Volume2,
   VolumeX,
@@ -120,6 +123,8 @@ interface ChatHudProps {
   onManageOwnStall?: (stall: MarketStallState) => void;
   onCloseOwnStall?: () => void;
   isCombatRoom?: boolean;
+  dungeon?: DungeonRunState | null;
+  onLeaveDungeon?: () => void;
 }
 
 export function ChatHud({
@@ -173,6 +178,8 @@ export function ChatHud({
   onManageOwnStall,
   onCloseOwnStall,
   isCombatRoom = false,
+  dungeon,
+  onLeaveDungeon,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -707,6 +714,52 @@ export function ChatHud({
         </div>
       )}
 
+      {/* Live Dungeon Stage HUD Pill (non-blocking) */}
+      {dungeon && (
+        <div className="pointer-events-auto fixed left-1/2 top-16 z-20 -translate-x-1/2">
+          <div
+            className={`inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-slate-900/92 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
+              dungeon.stage === 'cleared'
+                ? 'border-emerald-300/55 text-emerald-100'
+                : dungeon.difficulty === 'starlit-hard'
+                  ? 'border-violet-300/50 text-violet-100'
+                  : 'border-sky-300/45 text-sky-100'
+            }`}
+          >
+            <Swords className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            <span className="shrink-0 font-extrabold text-white">
+              {dungeon.dungeonName}
+            </span>
+            {dungeon.difficulty === 'starlit-hard' && (
+              <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
+                ★ Hard
+              </span>
+            )}
+            <span className="text-white/25">·</span>
+            <span
+              className={`truncate text-[11px] font-bold ${
+                dungeon.stage === 'cleared'
+                  ? 'text-emerald-300'
+                  : dungeon.stage === 'boss'
+                    ? 'text-amber-200'
+                    : 'text-slate-200'
+              }`}
+            >
+              {dungeon.stageLabel}
+            </span>
+            {onLeaveDungeon && (
+              <button
+                type="button"
+                onClick={onLeaveDungeon}
+                className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
+              >
+                Exit
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom-Center Contextual Stack (docked cleanly above chat bar, never occluding center canvas) */}
       <div
         className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
@@ -903,6 +956,24 @@ export function ChatHud({
               <>
                 <Zap className="h-3.5 w-3.5 text-amber-300" />
                 <span>Tile-Flip</span>
+              </>
+            )}
+            {nearbyProp.kind === 'dungeon_gate' && (
+              <>
+                <Swords className="h-3.5 w-3.5 text-sky-300" />
+                <span>Enter Gate</span>
+              </>
+            )}
+            {nearbyProp.kind === 'dungeon_switch' && (
+              <>
+                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                <span>Activate Rune</span>
+              </>
+            )}
+            {nearbyProp.kind === 'dungeon_campfire' && (
+              <>
+                <Flame className="h-3.5 w-3.5 text-amber-300" />
+                <span>Rest at Fire</span>
               </>
             )}
           </button>

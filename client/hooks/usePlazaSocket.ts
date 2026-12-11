@@ -8,8 +8,12 @@ import type {
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type {
+  CombatProgressionState,
   CombatSnapshotState,
   CombatVfxEvent,
+  DifficultyId,
+  DungeonId,
+  DungeonRunState,
   GearSlot,
   StanceId,
 } from '@shared/combat';
@@ -63,7 +67,7 @@ const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => 
 
 export interface PlazaSocketState {
   status: ConnectionStatus;
-  roomId: RoomId;
+  roomId: string;
   roomName: string;
   rooms: RoomSummary[];
   jukeboxTrack: JukeboxTrackId;
@@ -82,6 +86,8 @@ export interface PlazaSocketState {
   tileFlip: TileFlipState | null;
   combatState: CombatSnapshotState | null;
   combatVfx: CombatVfxEvent[];
+  dungeon: DungeonRunState | null;
+  combatProgress: CombatProgressionState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -135,6 +141,15 @@ export interface PlazaSocketState {
   cheerRevive: (targetId: string) => void;
   switchStance: (stance: StanceId) => void;
   equipCombatGear: (slot: GearSlot, gearId: string) => void;
+  enterDungeon: (
+    dungeonId: DungeonId,
+    difficulty?: DifficultyId,
+    partyWithNearby?: boolean
+  ) => void;
+  leaveDungeon: () => void;
+  interactDungeonSwitch: (propId: string) => void;
+  restAtDungeonCampfire: () => void;
+  selectCombatTitle: (title: string | null) => void;
 }
 
 export function usePlazaSocket(
@@ -142,7 +157,7 @@ export function usePlazaSocket(
   initialRoom: RoomId = 'sunbeam-plaza'
 ): PlazaSocketState {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
-  const [roomId, setRoomId] = useState<RoomId>(initialRoom);
+  const [roomId, setRoomId] = useState<string>(initialRoom);
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
@@ -163,6 +178,8 @@ export function usePlazaSocket(
   const [tileFlip, setTileFlip] = useState<TileFlipState | null>(null);
   const [combatState, setCombatState] = useState<CombatSnapshotState | null>(null);
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
+  const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
+  const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -172,7 +189,8 @@ export function usePlazaSocket(
 
   const wsRef = useRef<WebSocket | null>(null);
   const selfIdRef = useRef<string | null>(null);
-  const currentRoomRef = useRef<RoomId>(initialRoom);
+  const currentRoomRef = useRef<string>(initialRoom);
+  const dungeonStageRef = useRef<string | null>(null);
   const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
   const reconcileCounterRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -205,6 +223,9 @@ export function usePlazaSocket(
       setTileFlip(null);
       setCombatState(null);
       setCombatVfx([]);
+      setDungeon(null);
+      dungeonStageRef.current = null;
+      setCombatProgress(null);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -286,6 +307,9 @@ export function usePlazaSocket(
             setTileFlip(msg.tileFlip ?? null);
             setCombatState(msg.combat ?? null);
             setCombatVfx([]);
+            dungeonStageRef.current = msg.dungeon?.stage ?? null;
+            setDungeon(msg.dungeon ?? null);
+            setCombatProgress(msg.combatProgress ?? null);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -466,6 +490,16 @@ export function usePlazaSocket(
             );
             break;
           }
+          case 'dungeon_state':
+            if (msg.dungeon.stage === 'cleared' && dungeonStageRef.current !== 'cleared') {
+              soundEngine.playCelebrationChime();
+            }
+            dungeonStageRef.current = msg.dungeon.stage;
+            setDungeon(msg.dungeon);
+            break;
+          case 'combat_progress':
+            setCombatProgress(msg.progress);
+            break;
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -577,6 +611,23 @@ export function usePlazaSocket(
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
       equipCombatGear: (slot: GearSlot, gearId: string) =>
         send({ type: 'combat_equip', slot, gearId }),
+      enterDungeon: (
+        dungeonId: DungeonId,
+        difficulty?: DifficultyId,
+        partyWithNearby?: boolean
+      ) =>
+        send({
+          type: 'dungeon_enter',
+          dungeonId,
+          ...(difficulty ? { difficulty } : {}),
+          ...(partyWithNearby ? { partyWithNearby } : {}),
+        }),
+      leaveDungeon: () => send({ type: 'dungeon_leave' }),
+      interactDungeonSwitch: (propId: string) =>
+        send({ type: 'dungeon_interact_switch', propId }),
+      restAtDungeonCampfire: () => send({ type: 'dungeon_campfire_rest' }),
+      selectCombatTitle: (title: string | null) =>
+        send({ type: 'combat_select_title', title }),
     };
   }, []);
 
@@ -601,6 +652,8 @@ export function usePlazaSocket(
     tileFlip,
     combatState,
     combatVfx,
+    dungeon,
+    combatProgress,
     pendingTradeInvite,
     activeTrade,
     selfId,

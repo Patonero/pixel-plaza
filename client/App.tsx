@@ -37,6 +37,7 @@ import { CombatBar } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
+import { DungeonGateModal } from './components/DungeonGateModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import {
   FishingOverlay,
@@ -90,6 +91,7 @@ export function App() {
   const [nearbyNpc, setNearbyNpc] = useState<PlayerState | null>(null);
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
+  const [dungeonGateOpen, setDungeonGateOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
   const [activeTabletopProp, setActiveTabletopProp] = useState<InteractiveProp | null>(null);
@@ -135,9 +137,10 @@ export function App() {
   const aimWorldRef = useRef({ x: 600, y: 400 });
   const socket = usePlazaSocket(user, initialRoom);
   const isCombatRoom = Boolean(getRoomDefinition(socket.roomId).combatEnabled);
+  const overworldRoomId: RoomId = isValidRoomId(socket.roomId) ? socket.roomId : 'lantern-grove';
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isValidRoomId(socket.roomId)) return;
     const desired =
       socket.roomId === 'sunbeam-plaza' ? '/' : `/?room=${encodeURIComponent(socket.roomId)}`;
     if (`${window.location.pathname}${window.location.search}` !== desired) {
@@ -236,6 +239,7 @@ export function App() {
       setActiveBrewProp(null);
       setActiveJamProp(null);
       setActiveArcadeGame(null);
+      setDungeonGateOpen(false);
       if (activeTabletopProp) {
         socket.leaveTabletop(activeTabletopProp.id);
         setActiveTabletopProp(null);
@@ -324,6 +328,7 @@ export function App() {
       setActiveTabletopProp(null);
       setActiveSketchProp(null);
       setMuseumModalMode(null);
+      setDungeonGateOpen(false);
       return;
     }
     void refreshCodex();
@@ -612,6 +617,8 @@ export function App() {
   const joinSketch = socket.joinSketch;
   const leaveSketch = socket.leaveSketch;
   const startTileFlip = socket.startTileFlip;
+  const interactDungeonSwitch = socket.interactDungeonSwitch;
+  const restAtDungeonCampfire = socket.restAtDungeonCampfire;
 
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
@@ -716,6 +723,14 @@ export function App() {
       } else if (prop.kind === 'museum_case') {
         void refreshCodex();
         setMuseumModalMode('museum');
+      } else if (prop.kind === 'dungeon_gate') {
+        setDungeonGateOpen(true);
+      } else if (prop.kind === 'dungeon_switch') {
+        interactDungeonSwitch(prop.id);
+      } else if (prop.kind === 'dungeon_campfire') {
+        restAtDungeonCampfire();
+        soundEngine.playCombatHeal();
+        showToast('🔥 Rested at Campfire');
       }
     },
     [
@@ -731,6 +746,9 @@ export function App() {
       joinSketch,
       leaveSketch,
       startTileFlip,
+      interactDungeonSwitch,
+      restAtDungeonCampfire,
+      showToast,
       startFishing,
       handleForage,
       refreshCodex,
@@ -983,6 +1001,7 @@ export function App() {
     setActiveArcadeGame(null);
     setActiveTabletopProp(null);
     setActiveSketchProp(null);
+    setDungeonGateOpen(false);
   }, [socket.roomId]);
 
   return (
@@ -1012,6 +1031,7 @@ export function App() {
         tileFlip={socket.tileFlip}
         combatState={isCombatRoom ? socket.combatState : null}
         combatVfx={isCombatRoom ? socket.combatVfx : EMPTY_COMBAT_VFX}
+        dungeon={socket.dungeon}
         aimRef={aimWorldRef}
         jamMode={Boolean(activeJamProp || activeArcadeGame)}
         previewMode={!user}
@@ -1048,10 +1068,12 @@ export function App() {
       {user && (
         <ChatHud
           user={user}
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           roomName={socket.roomName}
           rooms={socket.rooms}
           isCombatRoom={isCombatRoom}
+          dungeon={socket.dungeon}
+          onLeaveDungeon={socket.leaveDungeon}
           friends={friends}
           followingName={followingName}
           onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}
@@ -1124,11 +1146,13 @@ export function App() {
       {user && isCombatRoom && (
         <CombatBar
           combatPlayer={selfCombatPlayer}
+          combatProgress={socket.combatProgress}
           nearbyFaintedAlly={nearbyFaintedAlly}
           onCastSlot={handleCombatBarCast}
           onDodge={handleCombatBarDodge}
           onSwitchStance={socket.switchStance}
           onEquipGear={socket.equipCombatGear}
+          onSelectTitle={socket.selectCombatTitle}
           onCheerRevive={socket.cheerRevive}
         />
       )}
@@ -1281,17 +1305,28 @@ export function App() {
 
       {user && atlasOpen && (
         <DistrictAtlasModal
-          currentRoomId={socket.roomId}
+          currentRoomId={overworldRoomId}
           rooms={socket.rooms}
           onSelectRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setAtlasOpen(false)}
         />
       )}
 
+      {user && dungeonGateOpen && (
+        <DungeonGateModal
+          combatProgress={socket.combatProgress}
+          onEnterDungeon={(dungeonId, difficulty, partyWithNearby) => {
+            socket.enterDungeon(dungeonId, difficulty, partyWithNearby);
+            setDungeonGateOpen(false);
+          }}
+          onClose={() => setDungeonGateOpen(false)}
+        />
+      )}
+
       {user && questJournalOpen && economy && (
         <QuestJournalModal
           economy={economy}
-          currentRoomId={socket.roomId}
+          currentRoomId={overworldRoomId}
           onAbandonErrand={handleAbandonErrand}
           onTravelToRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setQuestJournalOpen(false)}
@@ -1384,7 +1419,7 @@ export function App() {
 
       {user && guestbookOpen && (
         <GuestbookModal
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           roomName={socket.roomName}
           onClose={() => setGuestbookOpen(false)}
         />
@@ -1392,7 +1427,7 @@ export function App() {
 
       {user && feedbackOpen && (
         <FeedbackModal
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           onSubmitted={() => socket.showToast('Thanks for the feedback!')}
           onClose={() => setFeedbackOpen(false)}
         />

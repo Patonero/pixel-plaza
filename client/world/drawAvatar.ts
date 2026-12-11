@@ -35,6 +35,7 @@ export interface DrawAvatarOptions {
   emote?: { emote: EmoteId; ageMs: number } | null;
   cloakColor?: string | null;
   dodgeGlow?: boolean;
+  weaponTrailColor?: string | null;
 }
 
 export function drawAvatarSprite(
@@ -161,6 +162,18 @@ export function drawAvatarSprite(
     }
     ctx.stroke();
     ctx.restore();
+  }
+
+  // Prestige Weapon / Mantle animated orbiting shimmer trail behind avatar
+  if (opts.weaponTrailColor) {
+    drawPrestigeShimmerTrail(
+      ctx,
+      opts.weaponTrailColor,
+      opts.facing,
+      opts.isMoving && !opts.seated,
+      opts.time,
+      opts.x
+    );
   }
 
   // Fluttering Cloak cape behind torso (when not facing straight up)
@@ -399,6 +412,104 @@ function drawCloakCape(
     ctx.arc(0, -3.5, 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
+}
+
+function drawPrestigeShimmerTrail(
+  ctx: CanvasRenderingContext2D,
+  color: string,
+  facing: Direction,
+  isMoving: boolean,
+  time: number,
+  seedX: number
+): void {
+  const pulse = 0.72 + 0.28 * Math.sin(time * 0.0055 + seedX * 0.04);
+  const trailDirX = facing === 'left' ? 1 : facing === 'right' ? -1 : 0;
+  const trailDirY = facing === 'up' ? 1 : facing === 'down' ? -1 : 0;
+
+  ctx.save();
+
+  // Subtle trailing ribbon arcs when moving
+  if (isMoving) {
+    const sway = Math.sin(time * 0.013 + seedX * 0.05) * 3.2;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.34 * pulse;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    if (trailDirX !== 0) {
+      ctx.moveTo(trailDirX * 8, -4);
+      ctx.quadraticCurveTo(trailDirX * 18, -6 + sway, trailDirX * 28, -2 - sway * 0.6);
+      ctx.moveTo(trailDirX * 7, 4);
+      ctx.quadraticCurveTo(trailDirX * 16, 6 - sway * 0.7, trailDirX * 24, 3 + sway * 0.5);
+    } else {
+      ctx.moveTo(-8, trailDirY * 5);
+      ctx.quadraticCurveTo(-11 + sway * 0.5, trailDirY * 14, -6 - sway * 0.4, trailDirY * 22);
+      ctx.moveTo(8, trailDirY * 5);
+      ctx.quadraticCurveTo(11 - sway * 0.5, trailDirY * 14, 6 + sway * 0.4, trailDirY * 22);
+    }
+    ctx.stroke();
+  }
+
+  // Soft tilted orbiting halo ring
+  ctx.globalAlpha = (isMoving ? 0.24 : 0.16) * pulse;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(
+    trailDirX * (isMoving ? 4 : 0),
+    -4 + trailDirY * (isMoving ? 3 : 0),
+    isMoving ? 19 : 16.5,
+    isMoving ? 11.5 : 10,
+    -0.22,
+    0,
+    Math.PI * 2
+  );
+  ctx.stroke();
+
+  // 4 orbiting starlight shimmer motes
+  const speed = isMoving ? 0.0042 : 0.0024;
+  const rx = isMoving ? 19.5 : 16.5;
+  const ry = isMoving ? 11.5 : 9.8;
+  const cx = trailDirX * (isMoving ? 5 : 0);
+  const cy = -4 + trailDirY * (isMoving ? 3 : 0);
+
+  for (let i = 0; i < 4; i++) {
+    const a = time * speed + seedX * 0.03 + (i * Math.PI) / 2;
+    const ox = cx + Math.cos(a) * rx;
+    const oy = cy + Math.sin(a) * ry;
+    const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.006 + i * 1.7));
+
+    // Soft color glow dot
+    ctx.globalAlpha = 0.32 * twinkle;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(ox, oy, i % 2 === 0 ? 4.4 : 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp diamond starlight core
+    const s = (i % 2 === 0 ? 3.2 : 2.2) * (0.75 + 0.3 * twinkle);
+    ctx.globalAlpha = 0.88 * twinkle;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy - s);
+    ctx.lineTo(ox + s * 0.42, oy - s * 0.42);
+    ctx.lineTo(ox + s, oy);
+    ctx.lineTo(ox + s * 0.42, oy + s * 0.42);
+    ctx.lineTo(ox, oy + s);
+    ctx.lineTo(ox - s * 0.42, oy + s * 0.42);
+    ctx.lineTo(ox - s, oy);
+    ctx.lineTo(ox - s * 0.42, oy - s * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.globalAlpha = 0.9 * twinkle;
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(ox, oy, 1.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.restore();
 }
 
