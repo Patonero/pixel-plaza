@@ -824,6 +824,63 @@ async function main() {
     );
     console.log('[e2e] 11. Launch.1-3 Feedback modal, /api/health (dbOk) & Prometheus /metrics OK');
 
+    // 12. P3.1 Reusable Data-Driven Combat Engine & Lantern Grove Adventure Zone
+    const plazaDodgeCount = await page.getByRole('button', { name: 'Dodge Roll' }).count();
+    assert(
+      plazaDodgeCount === 0,
+      `Expected Combat Bar hidden in peaceful Sunbeam Plaza, found ${plazaDodgeCount} Dodge Roll button(s)`
+    );
+
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
+    const groveAtlasBtn = page.getByRole('button', { name: /Lantern Grove/i });
+    await groveAtlasBtn.waitFor({ timeout: 4000 });
+    await groveAtlasBtn.getByText('⚔️ Adventure').waitFor({ timeout: 4000 });
+    await groveAtlasBtn.click();
+
+    await page.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
+    const slashBtn = page.getByRole('button', { name: 'Cast Lantern Slash' });
+    const dodgeBtn = page.getByRole('button', { name: 'Dodge Roll' });
+    const bladeStanceBtn = page.getByRole('button', { name: /Blade/i });
+    const starbowStanceBtn = page.getByRole('button', { name: /Starbow/i });
+    const menderStanceBtn = page.getByRole('button', { name: /Mender/i });
+    await slashBtn.waitFor({ timeout: 6000 });
+    await dodgeBtn.waitFor({ timeout: 4000 });
+    await bladeStanceBtn.waitFor({ timeout: 4000 });
+    await starbowStanceBtn.waitFor({ timeout: 4000 });
+    await menderStanceBtn.waitFor({ timeout: 4000 });
+
+    // Walk toward west Grove Wisp, swap stance to Starbow, fire Star Bolt + Comet Beam, Dodge Roll
+    await page.mouse.click(400, 310);
+    await page.waitForTimeout(900);
+    await starbowStanceBtn.click();
+    const starBoltBtn = page.getByRole('button', { name: 'Cast Star Bolt' });
+    const cometBeamBtn = page.getByRole('button', { name: 'Cast Comet Beam' });
+    await starBoltBtn.waitFor({ timeout: 4000 });
+    await cometBeamBtn.waitFor({ timeout: 4000 });
+    await starBoltBtn.click();
+    await cometBeamBtn.click();
+    await dodgeBtn.click();
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-p31-lantern-grove.png');
+
+    // Switch back to Blade and verify 3-slot Gear popover (Weapon, Charm, Cloak)
+    await bladeStanceBtn.click();
+    await slashBtn.waitFor({ timeout: 4000 });
+    const gearBtn = page.getByRole('button', { name: 'Combat Gear' });
+    await gearBtn.click();
+    const weaponHeading = page.getByText('Weapon', { exact: true });
+    const charmHeading = page.getByText('Charm', { exact: true });
+    const cloakHeading = page.getByText('Cloak', { exact: true });
+    await weaponHeading.waitFor({ timeout: 4000 });
+    await charmHeading.waitFor({ timeout: 4000 });
+    await cloakHeading.waitFor({ timeout: 4000 });
+    await gearBtn.click();
+    await weaponHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    console.log(
+      '[e2e] 12. P3.1 Lantern Grove combat bar, stance swap, Starbow cast, Dodge Roll & 3-slot Gear popover OK'
+    );
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');

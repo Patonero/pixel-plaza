@@ -7,6 +7,12 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type {
+  CombatSnapshotState,
+  CombatVfxEvent,
+  GearSlot,
+  StanceId,
+} from '@shared/combat';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
   ArcadeGameId,
@@ -74,6 +80,8 @@ export interface PlazaSocketState {
   sketch: SketchSessionState | null;
   sketchSecret: string | null;
   tileFlip: TileFlipState | null;
+  combatState: CombatSnapshotState | null;
+  combatVfx: CombatVfxEvent[];
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -122,6 +130,11 @@ export interface PlazaSocketState {
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   clearSketch: (propId: string) => void;
   startTileFlip: (propId: string) => void;
+  castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
+  dodgeRoll: (dirX: number, dirY: number) => void;
+  cheerRevive: (targetId: string) => void;
+  switchStance: (stance: StanceId) => void;
+  equipCombatGear: (slot: GearSlot, gearId: string) => void;
 }
 
 export function usePlazaSocket(
@@ -148,6 +161,8 @@ export function usePlazaSocket(
   const [sketch, setSketch] = useState<SketchSessionState | null>(null);
   const [sketchSecret, setSketchSecret] = useState<string | null>(null);
   const [tileFlip, setTileFlip] = useState<TileFlipState | null>(null);
+  const [combatState, setCombatState] = useState<CombatSnapshotState | null>(null);
+  const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -188,6 +203,8 @@ export function usePlazaSocket(
       setSketch(null);
       setSketchSecret(null);
       setTileFlip(null);
+      setCombatState(null);
+      setCombatVfx([]);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -267,6 +284,8 @@ export function usePlazaSocket(
             setSketch(msg.sketch ?? null);
             setSketchSecret(null);
             setTileFlip(msg.tileFlip ?? null);
+            setCombatState(msg.combat ?? null);
+            setCombatVfx([]);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -414,6 +433,39 @@ export function usePlazaSocket(
               showToast(`⚡ Tile-Flip Winner: ${msg.tileFlip.winnerName}!`);
             }
             break;
+          case 'combat_state':
+            setCombatState(msg.state);
+            break;
+          case 'combat_vfx': {
+            if (msg.events.length === 0) break;
+            const now = Date.now();
+            const cutoff = now - 1200;
+            let playedParry = false;
+            let playedDodge = false;
+            let playedHeal = false;
+            let playedHit = false;
+            const incoming: CombatVfxEvent[] = [];
+            for (const ev of msg.events) {
+              incoming.push({ ...ev, timestamp: now });
+              if (ev.kind === 'parry' && !playedParry) {
+                playedParry = true;
+                soundEngine.playParryClang();
+              } else if (ev.kind === 'dodge' && !playedDodge) {
+                playedDodge = true;
+                soundEngine.playDodgeWhoosh();
+              } else if ((ev.kind === 'heal' || ev.kind === 'revive') && !playedHeal) {
+                playedHeal = true;
+                soundEngine.playCombatHeal();
+              } else if (ev.kind === 'damage' && !playedHit) {
+                playedHit = true;
+                soundEngine.playCombatHit();
+              }
+            }
+            setCombatVfx((prev) =>
+              [...prev.filter((e) => e.timestamp > cutoff), ...incoming].slice(-36)
+            );
+            break;
+          }
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -518,6 +570,13 @@ export function usePlazaSocket(
         send({ type: 'sketch_stroke', propId, ...stroke }),
       clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
       startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
+      castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) =>
+        send({ type: 'combat_cast', slot, aimX, aimY }),
+      dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
+      cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
+      switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
+      equipCombatGear: (slot: GearSlot, gearId: string) =>
+        send({ type: 'combat_equip', slot, gearId }),
     };
   }, []);
 
@@ -540,6 +599,8 @@ export function usePlazaSocket(
     sketch,
     sketchSecret,
     tileFlip,
+    combatState,
+    combatVfx,
     pendingTradeInvite,
     activeTrade,
     selfId,

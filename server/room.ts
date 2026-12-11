@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { CombatEngine } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
+import type { StanceId } from '../shared/combat.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
@@ -347,6 +349,37 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
     ];
   }
 
+  if (roomId === 'lantern-grove') {
+    return [
+      {
+        player: {
+          id: 'npc-rowan',
+          username: 'Rowan',
+          provider: 'npc',
+          avatarId: 'cinder',
+          statusText: 'Grove Guide',
+          x: 545,
+          y: 145,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [],
+        waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
+        lines: [
+          'Welcome to Lantern Grove! Watch the painted ground telegraphs before they flash.',
+          'Everyone who lands a hit shares full Sunbeams when a spirit falls.',
+          'Parry at the right moment or cheer beside a dizzy friend to lend a hand!',
+        ],
+        emotes: ['wave', 'sparkle'],
+      },
+    ];
+  }
+
   // Default: sunbeam-plaza
   return [
     {
@@ -490,6 +523,17 @@ function createInitialSeedChat(roomId: RoomId): ChatMessage {
       timestamp: Date.now(),
     };
   }
+  if (roomId === 'lantern-grove') {
+    return {
+      id: 'welcome-grove',
+      playerId: 'npc-rowan',
+      username: 'Rowan',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Welcome to Lantern Grove! Step south when you are ready to spar with the spirits.',
+      timestamp: Date.now(),
+    };
+  }
   return {
     id: 'welcome-seed',
     playerId: 'npc-milo',
@@ -523,6 +567,7 @@ export class PlazaRoom {
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
   private onBrewComplete?: (info: BrewCompleteInfo) => void;
   readonly minigames: RoomMinigameController;
+  readonly combat: CombatEngine | null;
   private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -545,6 +590,13 @@ export class PlazaRoom {
     onPlayerMove?: (connectionId: string, x: number, y: number) => void;
     onBrewComplete?: (info: BrewCompleteInfo) => void;
     onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
+    onCombatReward?: (
+      userId: string,
+      sunbeams: number,
+      enemyName: string,
+      masteryXp: number,
+      stance: StanceId
+    ) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
@@ -576,6 +628,39 @@ export class PlazaRoom {
         options?.onMinigameReward?.(userId, baseSunbeams, toast);
       },
     });
+    this.combat = def.combatEnabled
+      ? new CombatEngine({
+          roomId: this.roomId,
+          getHumanPositions: () =>
+            Array.from(this.clients.values(), (c) => ({
+              connectionId: c.connectionId,
+              userId: c.user.id,
+              username: c.player.username,
+              x: c.player.x,
+              y: c.player.y,
+              facing: c.player.facing,
+            })),
+          moveHuman: (connId, x, y, facing) => {
+            const c = this.clients.get(connId);
+            if (!c) return;
+            c.player.x = x;
+            c.player.y = y;
+            c.player.facing = facing;
+            c.player.seated = false;
+            c.lastMoveAt = Date.now();
+            this.dirtyMoves.set(connId, {
+              delta: { id: connId, x, y, facing, seated: false },
+              forceSelf: true,
+            });
+            this.flushDirtyMoves();
+            this.onPlayerMove?.(connId, x, y);
+          },
+          broadcast: (payload) => this.broadcast(payload),
+          onEnemyDefeatedReward: (userId, sunbeams, enemyName, masteryXp, stance) => {
+            options?.onCombatReward?.(userId, sunbeams, enemyName, masteryXp, stance);
+          },
+        })
+      : null;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -651,7 +736,7 @@ export class PlazaRoom {
     });
   }
 
-  flushMovementTick(): void {
+  private flushDirtyMoves(): void {
     if (this.dirtyMoves.size === 0 || this.clients.size === 0) {
       this.dirtyMoves.clear();
       return;
@@ -670,6 +755,20 @@ export class PlazaRoom {
         client.send({ type: 'player_moves', moves: batch });
       }
     }
+  }
+
+  flushMovementTick(): void {
+    this.flushDirtyMoves();
+    if (this.clients.size > 0 && this.combat) {
+      this.combat.tick(ROOM_TICK_MS, Date.now());
+      this.flushDirtyMoves();
+    }
+  }
+
+  tickCombat(dtMs = ROOM_TICK_MS, now = Date.now()): void {
+    if (!this.combat) return;
+    this.combat.tick(dtMs, now);
+    this.flushDirtyMoves();
   }
 
   getAllPlayers(): PlayerState[] {
@@ -749,6 +848,7 @@ export class PlazaRoom {
       lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
+    this.combat?.addPlayer(connectionId, user.id);
 
     send({
       type: 'welcome',
@@ -768,12 +868,19 @@ export class PlazaRoom {
       tabletops: this.minigames.getTabletops(),
       sketch: this.minigames.getSketch(),
       tileFlip: this.minigames.getTileFlip(),
+      combat: this.combat?.getSnapshot() ?? null,
     });
 
     this.broadcastExcept(connectionId, {
       type: 'player_join',
       player,
     });
+    if (this.combat) {
+      this.broadcastExcept(connectionId, {
+        type: 'combat_state',
+        state: this.combat.getSnapshot(),
+      });
+    }
 
     return connectionId;
   }
@@ -785,10 +892,17 @@ export class PlazaRoom {
     this.dirtyMoves.delete(connectionId);
     this.clearTalkingClient(connectionId);
     this.minigames.handleDisconnect(connectionId);
+    this.combat?.removePlayer(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
     });
+    if (this.combat && this.clients.size > 0) {
+      this.broadcast({
+        type: 'combat_state',
+        state: this.combat.getSnapshot(),
+      });
+    }
     return existing;
   }
 
@@ -905,7 +1019,7 @@ export class PlazaRoom {
       },
       forceSelf: true,
     });
-    this.flushMovementTick();
+    this.flushDirtyMoves();
   }
 
   broadcastStalls(stalls: MarketStallState[]): void {
@@ -1217,7 +1331,7 @@ export class PlazaRoom {
             },
             forceSelf: true,
           });
-          this.flushMovementTick();
+          this.flushDirtyMoves();
         }
         break;
       }
@@ -1379,6 +1493,26 @@ export class PlazaRoom {
       }
       case 'tile_flip_start': {
         this.minigames.startTileFlip(msg.propId);
+        break;
+      }
+      case 'combat_cast': {
+        this.combat?.castPlayerAbility(connectionId, msg.slot, msg.aimX, msg.aimY);
+        break;
+      }
+      case 'combat_dodge': {
+        this.combat?.dodgeRoll(connectionId, msg.dirX, msg.dirY);
+        break;
+      }
+      case 'combat_cheer_revive': {
+        this.combat?.cheerRevive(connectionId, msg.targetId);
+        break;
+      }
+      case 'combat_stance': {
+        this.combat?.switchStance(connectionId, msg.stance);
+        break;
+      }
+      case 'combat_equip': {
+        this.combat?.equipGear(connectionId, msg.slot, msg.gearId);
         break;
       }
       case 'switch_room':
@@ -1558,6 +1692,13 @@ export class RoomManager {
     onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
     onBrewComplete?: (info: BrewCompleteInfo) => void;
     onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
+    onCombatReward?: (
+      userId: string,
+      sunbeams: number,
+      enemyName: string,
+      masteryXp: number,
+      stance: StanceId
+    ) => void;
   }) {
     this.onPlayerAction = options?.onPlayerAction;
     for (const roomId of ROOM_IDS) {
@@ -1575,6 +1716,7 @@ export class RoomManager {
           onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
           onBrewComplete: options?.onBrewComplete,
           onMinigameReward: options?.onMinigameReward,
+          onCombatReward: options?.onCombatReward,
         })
       );
     }

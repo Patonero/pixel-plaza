@@ -12,6 +12,7 @@ export const ROOM_IDS = [
   'harbor-boardwalk',
   'lantern-market',
   'whispering-meadow',
+  'lantern-grove',
 ] as const;
 
 export type RoomId = (typeof ROOM_IDS)[number];
@@ -110,6 +111,7 @@ export interface RoomDefinition {
   accentColor: string;
   mapPos: { col: number; row: number };
   outdoor?: boolean;
+  combatEnabled?: boolean;
   defaultSpawn: { x: number; y: number };
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
@@ -841,6 +843,19 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         accent: '#f59e0b',
         edge: 'left',
       },
+      {
+        id: 'meadow-to-grove',
+        label: '↓ Lantern Grove ⚔️',
+        targetRoomId: 'lantern-grove',
+        x: 600,
+        y: 716,
+        width: 165,
+        height: 44,
+        spawnX: 600,
+        spawnY: 132,
+        accent: '#34d399',
+        edge: 'bottom',
+      },
     ],
     props: [
       {
@@ -886,6 +901,55 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 245,
         y: 185,
         radius: 62,
+      },
+    ],
+  },
+  'lantern-grove': {
+    id: 'lantern-grove',
+    name: 'Lantern Grove',
+    tagline: 'Co-op adventure glade',
+    backdropColor: '#0f2922',
+    accentColor: '#34d399',
+    mapPos: { col: 3, row: 2 },
+    outdoor: true,
+    combatEnabled: true,
+    defaultSpawn: { x: 600, y: 155 },
+    zones: [
+      { id: 'grove-entry', label: 'Lantern Trail', x: 460, y: 90, width: 280, height: 120, accent: '#34d399' },
+      { id: 'grove-west', label: 'Wisp Hollow', x: 150, y: 215, width: 310, height: 220, accent: '#38bdf8' },
+      { id: 'grove-east', label: 'Bramble Patch', x: 740, y: 215, width: 310, height: 220, accent: '#4ade80' },
+      { id: 'grove-shrine', label: 'Stag Clearing', x: 410, y: 420, width: 380, height: 260, accent: '#fbbf24' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'grove-pillar-nw', x: 420, y: 265, radius: 26 },
+      { kind: 'circle', id: 'grove-pillar-ne', x: 780, y: 265, radius: 26 },
+      { kind: 'circle', id: 'grove-pillar-sw', x: 350, y: 580, radius: 28 },
+      { kind: 'circle', id: 'grove-pillar-se', x: 850, y: 580, radius: 28 },
+    ],
+    portals: [
+      {
+        id: 'grove-to-meadow',
+        label: '↑ Whispering Meadow',
+        targetRoomId: 'whispering-meadow',
+        x: 600,
+        y: 66,
+        width: 165,
+        height: 44,
+        spawnX: 600,
+        spawnY: 645,
+        accent: '#a3e635',
+        edge: 'top',
+      },
+    ],
+    props: [
+      {
+        id: 'grove-lantern-stone',
+        kind: 'landmark',
+        label: 'Grove Waystone',
+        x: 500,
+        y: 145,
+        radius: 64,
+        loreLine: 'One-hit tag shares 100% rewards with every helper.',
       },
     ],
   },

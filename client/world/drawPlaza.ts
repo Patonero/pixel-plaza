@@ -7,6 +7,7 @@ import {
   type JamNoteEvent,
 } from '@shared/activities';
 import type { FishingRodId } from '@shared/codex';
+import type { CombatSnapshotState, CombatVfxEvent } from '@shared/combat';
 import {
   TILE_FLIP_TILE_RADIUS,
   type SketchSessionState,
@@ -24,6 +25,7 @@ import {
   type RoomId,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
+import { drawCombatForeground, drawCombatGround } from './drawCombat';
 
 export interface DrawPlazaOptions {
   brews?: readonly BrewStationState[];
@@ -32,9 +34,13 @@ export interface DrawPlazaOptions {
   tabletops?: readonly TabletopSessionState[];
   sketch?: SketchSessionState | null;
   tileFlip?: TileFlipState | null;
+  combatState?: CombatSnapshotState | null;
+  combatVfx?: readonly CombatVfxEvent[];
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
 }
+
+const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
 
 const BREW_EVENT_DURATION_MS = 2200;
 const JAM_NOTE_DURATION_MS = 1600;
@@ -135,6 +141,23 @@ const LIBRARY_MOTES = Array.from({ length: 16 }, (_, i) => ({
   phase: i * 1.3,
 }));
 
+const LANTERN_GROVE_PILLARS = [
+  { x: 420, y: 265, r: 26 },
+  { x: 780, y: 265, r: 26 },
+  { x: 350, y: 580, r: 28 },
+  { x: 850, y: 580, r: 28 },
+] as const;
+
+const GROVE_FIREFLIES = Array.from({ length: 22 }, (_, i) => ({
+  x: 90 + ((i * 113) % 1020),
+  y: 95 + ((i * 79) % 620),
+  driftX: 10 + (i % 4) * 5,
+  driftY: 8 + (i % 3) * 4,
+  speed: 0.0014 + (i % 5) * 0.00035,
+  phase: i * 1.35,
+  warm: i % 3 !== 0,
+}));
+
 const CELEBRATION_CONFETTI_COLORS = [
   '#facc15',
   '#fde047',
@@ -173,6 +196,7 @@ function getStaticRoomCanvas(roomId: RoomId): HTMLCanvasElement | null {
   else if (roomId === 'harbor-boardwalk') drawHarborStatic(octx);
   else if (roomId === 'lantern-market') drawMarketStatic(octx);
   else if (roomId === 'whispering-meadow') drawMeadowStatic(octx);
+  else if (roomId === 'lantern-grove') drawLanternGroveStatic(octx);
   else drawPlazaStatic(octx);
 
   drawZonePlaques(octx, roomId);
@@ -197,6 +221,7 @@ export function drawRoomGround(
   else if (roomId === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
   else if (roomId === 'lantern-market') drawMarketAnimated(ctx, time);
   else if (roomId === 'whispering-meadow') drawMeadowAnimated(ctx, time);
+  else if (roomId === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else drawPlazaAnimated(ctx, time);
 
   const roomDef = getRoomDefinition(roomId);
@@ -253,6 +278,11 @@ export function drawRoomGround(
   if (tileFlip && tileFlip.active) {
     drawTileFlipArena(ctx, tileFlip, time);
   }
+
+  // Co-op Combat Telegraphs & Enemies (combat-enabled rooms only)
+  if (options?.combatState) {
+    drawCombatGround(ctx, time, options.combatState, wallNow ?? Date.now());
+  }
 }
 
 export function drawRoomForegroundEffects(
@@ -262,6 +292,16 @@ export function drawRoomForegroundEffects(
   celebrating = false,
   options?: DrawPlazaOptions
 ): void {
+  if (options?.combatState) {
+    drawCombatForeground(
+      ctx,
+      time,
+      options.combatState,
+      options.combatVfx ?? EMPTY_COMBAT_VFX,
+      options.wallNow ?? Date.now(),
+      options.getPlayerPos
+    );
+  }
   if (options?.brewEvents && options.brewEvents.length > 0) {
     drawBrewCompletedBursts(ctx, roomId, options.brewEvents, options.wallNow ?? Date.now());
   }
@@ -1689,6 +1729,217 @@ function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
     ctx.fillStyle = `rgba(254, 249, 195, ${alpha})`;
     ctx.beginPath();
     ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// === LANTERN GROVE (CO-OP ADVENTURE GLADE) ===
+
+function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
+  // Deep mossy emerald glade backdrop
+  const gladeGrad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  gladeGrad.addColorStop(0, '#133a2c');
+  gladeGrad.addColorStop(0.55, '#0f2f24');
+  gladeGrad.addColorStop(1, '#0a221a');
+  ctx.fillStyle = gladeGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Subtle dappled moss patches across the forest floor
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.06)';
+  for (let i = 0; i < 24; i++) {
+    const mx = 80 + ((i * 137) % 1040);
+    const my = 80 + ((i * 89) % 640);
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 46 + (i % 4) * 14, 28 + (i % 3) * 10, (i % 5) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Deep forest canopy border frame
+  ctx.strokeStyle = '#061a14';
+  ctx.lineWidth = 24;
+  ctx.strokeRect(12, 12, WORLD_WIDTH - 24, WORLD_HEIGHT - 24);
+  ctx.strokeStyle = '#144935';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(24, 24, WORLD_WIDTH - 48, WORLD_HEIGHT - 48);
+
+  // Soft glade clearings (Wisp Hollow, Bramble Patch, Stag Clearing)
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
+  ctx.beginPath();
+  ctx.ellipse(305, 325, 138, 92, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(74, 222, 128, 0.08)';
+  ctx.beginPath();
+  ctx.ellipse(895, 325, 138, 92, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Stag Clearing ancient mossy stone arena ring
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.06)';
+  ctx.beginPath();
+  ctx.arc(600, 535, 165, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.beginPath();
+  ctx.arc(600, 535, 146, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.16)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(600, 535, 76, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Stepping stone trails from northern portal to all 3 clearings
+  const trails: readonly (readonly [number, number, number, number])[] = [
+    // North entry spine: (600, 86) -> (600, 410)
+    [600, 102, 18, 11],
+    [594, 140, 16, 10],
+    [605, 178, 19, 12],
+    [598, 218, 17, 11],
+    [604, 260, 18, 11],
+    [596, 304, 16, 10],
+    [602, 348, 19, 12],
+    [599, 392, 18, 11],
+    // West trail toward Wisp Hollow
+    [546, 224, 16, 10],
+    [496, 250, 15, 10],
+    [454, 288, 16, 10],
+    [402, 314, 17, 11],
+    [352, 324, 16, 10],
+    // East trail toward Bramble Patch
+    [654, 224, 16, 10],
+    [704, 250, 15, 10],
+    [746, 288, 16, 10],
+    [798, 314, 17, 11],
+    [848, 324, 16, 10],
+  ];
+  for (let i = 0; i < trails.length; i++) {
+    const [sx, sy, rx, ry] = trails[i]!;
+    ctx.fillStyle = 'rgba(6, 26, 20, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2.5, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = i % 2 === 0 ? '#4b665c' : '#577368';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, rx, ry, (i % 3 - 1) * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(167, 243, 208, 0.18)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+
+  // Grove Waystone landmark at (500, 145)
+  ctx.fillStyle = 'rgba(6, 26, 20, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(500, 154, 18, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#475569';
+  roundRectPath(ctx, 488, 126, 24, 28, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#34d399';
+  ctx.beginPath();
+  ctx.arc(500, 138, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Four carved mossy stone lantern pillars around obstacles
+  for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
+    const p = LANTERN_GROVE_PILLARS[i]!;
+    // Ground shadow
+    ctx.fillStyle = 'rgba(6, 26, 20, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 6, p.r + 3, p.r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mossy stone pedestal
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Moss rim accents
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath();
+    ctx.arc(p.x - p.r * 0.45, p.y + p.r * 0.35, 6.5, 0, Math.PI * 2);
+    ctx.arc(p.x + p.r * 0.42, p.y - p.r * 0.38, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner stone lantern housing & warm amber glass core
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 0.56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(p.x - 1.5, p.y - 1.5, p.r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Scattered little forest ferns & glowing moss pebbles near perimeter
+  for (let i = 0; i < 28; i++) {
+    const fx = 65 + ((i * 107) % 1070);
+    const fy = 68 + ((i * 71) % 664);
+    if (fx > 220 && fx < 980 && fy > 160 && fy < 660) continue;
+    ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#166534';
+    ctx.beginPath();
+    ctx.ellipse(fx, fy, 9, 4.5, (i % 6) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  // Warm flickering lantern glow halos around the 4 stone pillars
+  for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
+    const p = LANTERN_GROVE_PILLARS[i]!;
+    const pulse = 0.78 + 0.22 * Math.sin(time * 0.0048 + i * 1.6);
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + 30, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(254, 240, 138, ${0.24 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Soft pulsing Waystone rune glow at (500, 138)
+  const runePulse = 0.65 + 0.35 * Math.sin(time * 0.005);
+  ctx.fillStyle = `rgba(52, 211, 153, ${0.26 * runePulse})`;
+  ctx.beginPath();
+  ctx.arc(500, 138, 12, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Drifting golden & emerald firefly glow motes
+  for (let i = 0; i < GROVE_FIREFLIES.length; i++) {
+    const f = GROVE_FIREFLIES[i]!;
+    const fx = f.x + Math.sin(time * f.speed + f.phase) * f.driftX;
+    const fy = f.y + Math.cos(time * f.speed * 0.85 + f.phase) * f.driftY;
+    const glow = 0.3 + 0.7 * Math.abs(Math.sin(time * 0.0032 + f.phase));
+
+    ctx.fillStyle = f.warm
+      ? `rgba(253, 224, 71, ${0.22 * glow})`
+      : `rgba(110, 231, 183, ${0.22 * glow})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = f.warm
+      ? `rgba(254, 249, 195, ${0.9 * glow})`
+      : `rgba(167, 243, 208, ${0.9 * glow})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.1, 0, Math.PI * 2);
     ctx.fill();
   }
 }
