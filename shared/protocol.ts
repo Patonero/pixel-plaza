@@ -27,6 +27,16 @@ import {
   type TileFlipState,
 } from './minigames.js';
 import {
+  DIFFICULTY_IDS,
+  DUNGEON_IDS,
+  GEAR_SLOTS,
+  STANCE_IDS,
+  type CombatProgressionState,
+  type CombatSnapshotState,
+  type CombatVfxEvent,
+  type DungeonRunState,
+} from './combat.js';
+import {
   POCKET_ITEM_IDS,
   STALL_MAX_LISTINGS,
   STALL_MAX_PRICE,
@@ -417,6 +427,50 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('tile_flip_start'),
     propId: z.string().trim().min(1).max(40),
   }),
+  z.object({
+    type: z.literal('combat_cast'),
+    slot: z.number().int().min(0).max(3),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+  }),
+  z.object({
+    type: z.literal('combat_dodge'),
+    dirX: z.number().finite(),
+    dirY: z.number().finite(),
+  }),
+  z.object({
+    type: z.literal('combat_cheer_revive'),
+    targetId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('combat_stance'),
+    stance: z.enum(STANCE_IDS),
+  }),
+  z.object({
+    type: z.literal('combat_equip'),
+    slot: z.enum(GEAR_SLOTS),
+    gearId: z.string().trim().min(1).max(48),
+  }),
+  z.object({
+    type: z.literal('combat_select_title'),
+    title: z.string().trim().max(40).nullable(),
+  }),
+  z.object({
+    type: z.literal('dungeon_enter'),
+    dungeonId: z.enum(DUNGEON_IDS),
+    difficulty: z.enum(DIFFICULTY_IDS).optional(),
+    partyWithNearby: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('dungeon_leave'),
+  }),
+  z.object({
+    type: z.literal('dungeon_interact_switch'),
+    propId: z.string().trim().min(1).max(40),
+  }),
+  z.object({
+    type: z.literal('dungeon_campfire_rest'),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -432,7 +486,7 @@ export interface PlayerMoveDelta {
 export type ServerMessage =
   | {
     type: 'welcome';
-    roomId: RoomId;
+    roomId: string;
     roomName: string;
     selfId: string;
     players: PlayerState[];
@@ -447,6 +501,9 @@ export type ServerMessage =
     tabletops?: TabletopSessionState[];
     sketch?: SketchSessionState | null;
     tileFlip?: TileFlipState | null;
+    combat?: CombatSnapshotState | null;
+    dungeon?: DungeonRunState | null;
+    combatProgress?: CombatProgressionState | null;
   }
   | {
     type: 'rooms_update';
@@ -560,6 +617,22 @@ export type ServerMessage =
   | {
     type: 'tile_flip_state';
     tileFlip: TileFlipState;
+  }
+  | {
+    type: 'combat_state';
+    state: CombatSnapshotState;
+  }
+  | {
+    type: 'combat_vfx';
+    events: CombatVfxEvent[];
+  }
+  | {
+    type: 'dungeon_state';
+    dungeon: DungeonRunState;
+  }
+  | {
+    type: 'combat_progress';
+    progress: CombatProgressionState;
   }
   | {
     type: 'trade_invite';

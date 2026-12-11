@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
   getSpeciesDef,
@@ -6,6 +6,7 @@ import {
   type SpeciesDef,
   type SpeciesId,
 } from '@shared/codex';
+import { CHEER_REVIVE_RANGE, type CombatVfxEvent } from '@shared/combat';
 import {
   COZY_ERRANDS,
   getErrandDef,
@@ -25,16 +26,18 @@ import {
   type MarketStallState,
   type PlayerState,
 } from '@shared/protocol';
-import { isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
+import { getRoomDefinition, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { useStoredIdSet } from './hooks/useUiHelpers';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
+import { CombatBar } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
+import { DungeonGateModal } from './components/DungeonGateModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import {
   FishingOverlay,
@@ -56,6 +59,8 @@ const AUTH_NOTICES: Record<string, string> = {
   discord_not_configured: 'Discord sign-in unavailable.',
   discord_failed: 'Discord sign-in failed.',
 };
+
+const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
 
 function getInitialRoomFromUrl(): RoomId {
   const r = new URLSearchParams(window.location.search).get('room');
@@ -86,6 +91,7 @@ export function App() {
   const [nearbyNpc, setNearbyNpc] = useState<PlayerState | null>(null);
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
+  const [dungeonGateOpen, setDungeonGateOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
   const [activeTabletopProp, setActiveTabletopProp] = useState<InteractiveProp | null>(null);
@@ -128,10 +134,13 @@ export function App() {
 
   const mutedPlayers = useStoredIdSet('pp_muted_players');
   const hiddenPlayers = useStoredIdSet('pp_hidden_players');
+  const aimWorldRef = useRef({ x: 600, y: 400 });
   const socket = usePlazaSocket(user, initialRoom);
+  const isCombatRoom = Boolean(getRoomDefinition(socket.roomId).combatEnabled);
+  const overworldRoomId: RoomId = isValidRoomId(socket.roomId) ? socket.roomId : 'lantern-grove';
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isValidRoomId(socket.roomId)) return;
     const desired =
       socket.roomId === 'sunbeam-plaza' ? '/' : `/?room=${encodeURIComponent(socket.roomId)}`;
     if (`${window.location.pathname}${window.location.search}` !== desired) {
@@ -230,6 +239,7 @@ export function App() {
       setActiveBrewProp(null);
       setActiveJamProp(null);
       setActiveArcadeGame(null);
+      setDungeonGateOpen(false);
       if (activeTabletopProp) {
         socket.leaveTabletop(activeTabletopProp.id);
         setActiveTabletopProp(null);
@@ -318,6 +328,7 @@ export function App() {
       setActiveTabletopProp(null);
       setActiveSketchProp(null);
       setMuseumModalMode(null);
+      setDungeonGateOpen(false);
       return;
     }
     void refreshCodex();
@@ -606,6 +617,8 @@ export function App() {
   const joinSketch = socket.joinSketch;
   const leaveSketch = socket.leaveSketch;
   const startTileFlip = socket.startTileFlip;
+  const interactDungeonSwitch = socket.interactDungeonSwitch;
+  const restAtDungeonCampfire = socket.restAtDungeonCampfire;
 
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
@@ -710,6 +723,14 @@ export function App() {
       } else if (prop.kind === 'museum_case') {
         void refreshCodex();
         setMuseumModalMode('museum');
+      } else if (prop.kind === 'dungeon_gate') {
+        setDungeonGateOpen(true);
+      } else if (prop.kind === 'dungeon_switch') {
+        interactDungeonSwitch(prop.id);
+      } else if (prop.kind === 'dungeon_campfire') {
+        restAtDungeonCampfire();
+        soundEngine.playCombatHeal();
+        showToast('🔥 Rested at Campfire');
       }
     },
     [
@@ -725,6 +746,9 @@ export function App() {
       joinSketch,
       leaveSketch,
       startTileFlip,
+      interactDungeonSwitch,
+      restAtDungeonCampfire,
+      showToast,
       startFishing,
       handleForage,
       refreshCodex,
@@ -872,6 +896,97 @@ export function App() {
     ? (socket.stalls.find((s) => s.matId === stallModal.matId) ?? null)
     : null;
 
+  const selfCombatPlayer = useMemo(
+    () =>
+      isCombatRoom && socket.combatState && socket.selfId
+        ? (socket.combatState.players.find((p) => p.connectionId === socket.selfId) ?? null)
+        : null,
+    [isCombatRoom, socket.combatState, socket.selfId]
+  );
+
+  const nearbyFaintedAlly = useMemo(() => {
+    if (!isCombatRoom || !socket.combatState || !socket.selfId || selfCombatPlayer?.fainted) {
+      return null;
+    }
+    const liveCoords = socket.liveCoordsRef.current;
+    const selfPlayer = socket.players.find((p) => p.id === socket.selfId);
+    const selfCoord = liveCoords.get(socket.selfId) ?? selfPlayer;
+    if (!selfCoord) return null;
+
+    let closest: { connectionId: string; username: string } | null = null;
+    let bestDistSq = CHEER_REVIVE_RANGE * CHEER_REVIVE_RANGE;
+    for (const cp of socket.combatState.players) {
+      if (!cp.fainted || cp.connectionId === socket.selfId) continue;
+      const otherPlayer = socket.players.find((p) => p.id === cp.connectionId);
+      const otherCoord = liveCoords.get(cp.connectionId) ?? otherPlayer;
+      if (!otherCoord) continue;
+      const dx = otherCoord.x - selfCoord.x;
+      const dy = otherCoord.y - selfCoord.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        closest = {
+          connectionId: cp.connectionId,
+          username: otherPlayer?.username ?? 'Ally',
+        };
+      }
+    }
+    return closest;
+  }, [
+    isCombatRoom,
+    selfCombatPlayer?.fainted,
+    socket.combatState,
+    socket.liveCoordsRef,
+    socket.players,
+    socket.selfId,
+  ]);
+
+  const castAbility = socket.castAbility;
+  const dodgeRoll = socket.dodgeRoll;
+
+  const handleCombatBarCast = useCallback(
+    (slot: 0 | 1 | 2 | 3) => {
+      const liveCoords = socket.liveCoordsRef.current;
+      const selfPlayer = socket.selfId
+        ? socket.players.find((p) => p.id === socket.selfId)
+        : undefined;
+      const selfCoord = (socket.selfId ? liveCoords.get(socket.selfId) : undefined) ?? selfPlayer;
+      let aimX = aimWorldRef.current.x;
+      let aimY = aimWorldRef.current.y;
+      if (selfCoord && socket.combatState) {
+        let bestDistSq = 340 * 340;
+        for (const enemy of socket.combatState.enemies) {
+          if (!enemy.alive) continue;
+          const dx = enemy.x - selfCoord.x;
+          const dy = enemy.y - selfCoord.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq <= bestDistSq) {
+            bestDistSq = distSq;
+            aimX = enemy.x;
+            aimY = enemy.y;
+          }
+        }
+      }
+      castAbility(slot, aimX, aimY);
+    },
+    [castAbility, socket.combatState, socket.liveCoordsRef, socket.players, socket.selfId]
+  );
+
+  const handleCombatBarDodge = useCallback(() => {
+    const liveCoords = socket.liveCoordsRef.current;
+    const selfPlayer = socket.selfId
+      ? socket.players.find((p) => p.id === socket.selfId)
+      : undefined;
+    const facing =
+      (socket.selfId ? liveCoords.get(socket.selfId)?.facing : undefined) ??
+      selfPlayer?.facing ??
+      'down';
+    if (facing === 'up') dodgeRoll(0, -1);
+    else if (facing === 'left') dodgeRoll(-1, 0);
+    else if (facing === 'right') dodgeRoll(1, 0);
+    else dodgeRoll(0, 1);
+  }, [dodgeRoll, socket.liveCoordsRef, socket.players, socket.selfId]);
+
   useEffect(() => {
     if (stallModal?.mode === 'browse' && !activeModalStall) {
       setStallModal(null);
@@ -886,6 +1001,7 @@ export function App() {
     setActiveArcadeGame(null);
     setActiveTabletopProp(null);
     setActiveSketchProp(null);
+    setDungeonGateOpen(false);
   }, [socket.roomId]);
 
   return (
@@ -913,6 +1029,10 @@ export function App() {
         tabletops={socket.tabletops}
         sketch={socket.sketch}
         tileFlip={socket.tileFlip}
+        combatState={isCombatRoom ? socket.combatState : null}
+        combatVfx={isCombatRoom ? socket.combatVfx : EMPTY_COMBAT_VFX}
+        dungeon={socket.dungeon}
+        aimRef={aimWorldRef}
         jamMode={Boolean(activeJamProp || activeArcadeGame)}
         previewMode={!user}
         sitRequest={sitRequest}
@@ -927,6 +1047,8 @@ export function App() {
         onNearbyPropChange={handleNearbyPropChange}
         onNearbyNpcChange={setNearbyNpc}
         onPropInteract={handlePropInteract}
+        onCombatCast={socket.castAbility}
+        onCombatDodge={socket.dodgeRoll}
       />
 
       <div
@@ -946,9 +1068,12 @@ export function App() {
       {user && (
         <ChatHud
           user={user}
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           roomName={socket.roomName}
           rooms={socket.rooms}
+          isCombatRoom={isCombatRoom}
+          dungeon={socket.dungeon}
+          onLeaveDungeon={socket.leaveDungeon}
           friends={friends}
           followingName={followingName}
           onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}
@@ -1015,6 +1140,20 @@ export function App() {
           onUpdateProfile={handleUpdateProfile}
           onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
+        />
+      )}
+
+      {user && isCombatRoom && (
+        <CombatBar
+          combatPlayer={selfCombatPlayer}
+          combatProgress={socket.combatProgress}
+          nearbyFaintedAlly={nearbyFaintedAlly}
+          onCastSlot={handleCombatBarCast}
+          onDodge={handleCombatBarDodge}
+          onSwitchStance={socket.switchStance}
+          onEquipGear={socket.equipCombatGear}
+          onSelectTitle={socket.selectCombatTitle}
+          onCheerRevive={socket.cheerRevive}
         />
       )}
 
@@ -1166,17 +1305,28 @@ export function App() {
 
       {user && atlasOpen && (
         <DistrictAtlasModal
-          currentRoomId={socket.roomId}
+          currentRoomId={overworldRoomId}
           rooms={socket.rooms}
           onSelectRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setAtlasOpen(false)}
         />
       )}
 
+      {user && dungeonGateOpen && (
+        <DungeonGateModal
+          combatProgress={socket.combatProgress}
+          onEnterDungeon={(dungeonId, difficulty, partyWithNearby) => {
+            socket.enterDungeon(dungeonId, difficulty, partyWithNearby);
+            setDungeonGateOpen(false);
+          }}
+          onClose={() => setDungeonGateOpen(false)}
+        />
+      )}
+
       {user && questJournalOpen && economy && (
         <QuestJournalModal
           economy={economy}
-          currentRoomId={socket.roomId}
+          currentRoomId={overworldRoomId}
           onAbandonErrand={handleAbandonErrand}
           onTravelToRoom={(id) => handleSwitchRoom(id)}
           onClose={() => setQuestJournalOpen(false)}
@@ -1269,7 +1419,7 @@ export function App() {
 
       {user && guestbookOpen && (
         <GuestbookModal
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           roomName={socket.roomName}
           onClose={() => setGuestbookOpen(false)}
         />
@@ -1277,7 +1427,7 @@ export function App() {
 
       {user && feedbackOpen && (
         <FeedbackModal
-          roomId={socket.roomId}
+          roomId={overworldRoomId}
           onSubmitted={() => socket.showToast('Thanks for the feedback!')}
           onClose={() => setFeedbackOpen(false)}
         />

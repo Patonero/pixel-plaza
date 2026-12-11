@@ -127,8 +127,13 @@ export function DistrictAtlasModal({
                     </span>
                   </div>
 
-                  <div className="mt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     <p className="text-xs font-extrabold text-white">{def.name}</p>
+                    {def.combatEnabled && (
+                      <span className="inline-flex items-center rounded-full border border-amber-300/40 bg-gradient-to-r from-emerald-500/20 to-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                        ⚔️ Adventure
+                      </span>
+                    )}
                   </div>
 
                   {isCurrent && (

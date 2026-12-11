@@ -1,6 +1,15 @@
 import crypto from 'node:crypto';
+import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
+import {
+  DUNGEON_DEFS,
+  type CombatLoadout,
+  type CombatProgressionState,
+  type DifficultyId,
+  type DungeonId,
+  type StanceId,
+} from '../shared/combat.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
@@ -41,7 +50,9 @@ import {
   ROOM_IDS,
   getRoomDefinition,
   getSpawnPoint,
+  isValidRoomId,
   resolveCollisions,
+  resolveRoomTemplateId,
   type RoomId,
 } from '../shared/world.js';
 
@@ -137,8 +148,12 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
   return result.data;
 }
 
-function createSeededNpcs(roomId: RoomId): SeededNpc[] {
-  if (roomId === 'rooftop-lounge') {
+function createSeededNpcs(roomId: string): SeededNpc[] {
+  const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') {
+    return [];
+  }
+  if (tpl === 'rooftop-lounge') {
     return [
       {
         player: {
@@ -347,6 +362,37 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
     ];
   }
 
+  if (roomId === 'lantern-grove') {
+    return [
+      {
+        player: {
+          id: 'npc-rowan',
+          username: 'Rowan',
+          provider: 'npc',
+          avatarId: 'cinder',
+          statusText: 'Grove Guide',
+          x: 545,
+          y: 145,
+          facing: 'down',
+          lastMessage: null,
+          lastEmote: null,
+        },
+        waypoints: [],
+        waypointIndex: 0,
+        idleFacings: ['down', 'right'],
+        patrolEveryTicks: 0,
+        selectCount: 0,
+        talkingClients: new Set(),
+        lines: [
+          'Welcome to Lantern Grove! Watch the painted ground telegraphs before they flash.',
+          'Everyone who lands a hit shares full Sunbeams when a spirit falls.',
+          'Parry at the right moment or cheer beside a dizzy friend to lend a hand!',
+        ],
+        emotes: ['wave', 'sparkle'],
+      },
+    ];
+  }
+
   // Default: sunbeam-plaza
   return [
     {
@@ -434,8 +480,31 @@ function createSeededNpcs(roomId: RoomId): SeededNpc[] {
   ];
 }
 
-function createInitialSeedChat(roomId: RoomId): ChatMessage {
-  if (roomId === 'rooftop-lounge') {
+function createInitialSeedChat(roomId: string): ChatMessage {
+  const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'sunken-crypt') {
+    return {
+      id: 'welcome-sunken-crypt',
+      playerId: 'npc-rowan',
+      username: 'Rowan',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Sunken Lantern Crypt — clear the shades, light both runes, and face the Warden!',
+      timestamp: Date.now(),
+    };
+  }
+  if (tpl === 'eclipse-sanctum') {
+    return {
+      id: 'welcome-eclipse-sanctum',
+      playerId: 'npc-rowan',
+      username: 'Rowan',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Eclipse Sanctum — brace for Starlit Hard Mode!',
+      timestamp: Date.now(),
+    };
+  }
+  if (tpl === 'rooftop-lounge') {
     return {
       id: 'welcome-rooftop',
       playerId: 'npc-lyra',
@@ -490,6 +559,17 @@ function createInitialSeedChat(roomId: RoomId): ChatMessage {
       timestamp: Date.now(),
     };
   }
+  if (roomId === 'lantern-grove') {
+    return {
+      id: 'welcome-grove',
+      playerId: 'npc-rowan',
+      username: 'Rowan',
+      provider: 'npc',
+      avatarId: 'cinder',
+      text: 'Welcome to Lantern Grove! Step south when you are ready to spar with the spirits.',
+      timestamp: Date.now(),
+    };
+  }
   return {
     id: 'welcome-seed',
     playerId: 'npc-milo',
@@ -502,7 +582,7 @@ function createInitialSeedChat(roomId: RoomId): ChatMessage {
 }
 
 export class PlazaRoom {
-  readonly roomId: RoomId;
+  readonly roomId: string;
   readonly roomName: string;
   readonly tagline: string;
   private clients = new Map<string, ConnectedClient>();
@@ -522,7 +602,10 @@ export class PlazaRoom {
   private getInitialStalls?: () => MarketStallState[];
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
   private onBrewComplete?: (info: BrewCompleteInfo) => void;
+  private getInitialCombatProgress?: (userId: string) => CombatProgressionState;
+  private onCombatSelectTitle?: (userId: string, title: string | null) => void;
   readonly minigames: RoomMinigameController;
+  readonly combat: CombatEngine | null;
   private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -530,7 +613,8 @@ export class PlazaRoom {
   private npcTickCount = 0;
 
   constructor(options?: {
-    roomId?: RoomId;
+    roomId?: string;
+    dungeonConfig?: DungeonEngineConfig;
     enableNpcLoop?: boolean;
     initialArcadeScores?: ArcadeScoreEntry[];
     initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
@@ -545,6 +629,21 @@ export class PlazaRoom {
     onPlayerMove?: (connectionId: string, x: number, y: number) => void;
     onBrewComplete?: (info: BrewCompleteInfo) => void;
     onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
+    onCombatReward?: (
+      userId: string,
+      sunbeams: number,
+      enemyName: string,
+      masteryXp: number,
+      stance: StanceId
+    ) => void;
+    getInitialCombatProgress?: (userId: string) => CombatProgressionState;
+    onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
+    onCombatSelectTitle?: (userId: string, title: string | null) => void;
+    onDungeonCleared?: (
+      userIds: string[],
+      dungeonId: DungeonId,
+      difficulty: DifficultyId
+    ) => void;
   }) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     const def = getRoomDefinition(this.roomId);
@@ -565,8 +664,10 @@ export class PlazaRoom {
     this.getInitialStalls = options?.getInitialStalls;
     this.onPlayerMove = options?.onPlayerMove;
     this.onBrewComplete = options?.onBrewComplete;
+    this.getInitialCombatProgress = options?.getInitialCombatProgress;
+    this.onCombatSelectTitle = options?.onCombatSelectTitle;
     this.minigames = new RoomMinigameController({
-      roomId: this.roomId,
+      roomId: isValidRoomId(this.roomId) ? this.roomId : 'lantern-grove',
       getProp: (propId) => getRoomDefinition(this.roomId).props.find((p) => p.id === propId),
       sendToClient: (connId, payload) => {
         this.clients.get(connId)?.send(payload);
@@ -576,6 +677,51 @@ export class PlazaRoom {
         options?.onMinigameReward?.(userId, baseSunbeams, toast);
       },
     });
+    this.combat = def.combatEnabled
+      ? new CombatEngine({
+          roomId: this.roomId,
+          dungeonConfig: options?.dungeonConfig,
+          getHumanPositions: () =>
+            Array.from(this.clients.values(), (c) => ({
+              connectionId: c.connectionId,
+              userId: c.user.id,
+              username: c.player.username,
+              x: c.player.x,
+              y: c.player.y,
+              facing: c.player.facing,
+            })),
+          moveHuman: (connId, x, y, facing) => {
+            const c = this.clients.get(connId);
+            if (!c) return;
+            c.player.x = x;
+            c.player.y = y;
+            c.player.facing = facing;
+            c.player.seated = false;
+            c.lastMoveAt = Date.now();
+            this.dirtyMoves.set(connId, {
+              delta: { id: connId, x, y, facing, seated: false },
+              forceSelf: true,
+            });
+            this.flushDirtyMoves();
+            this.onPlayerMove?.(connId, x, y);
+          },
+          broadcast: (payload) => this.broadcast(payload),
+          onEnemyDefeatedReward: (userId, sunbeams, enemyName, masteryXp, stance) => {
+            options?.onCombatReward?.(userId, sunbeams, enemyName, masteryXp, stance);
+          },
+          getInitialCombatLoadout: options?.getInitialCombatProgress
+            ? (userId) => {
+                const progress = options.getInitialCombatProgress!(userId);
+                return {
+                  loadout: progress.loadout,
+                  unlockedGearIds: progress.unlockedGearIds,
+                };
+              }
+            : undefined,
+          onLoadoutChanged: options?.onCombatLoadoutChanged,
+          onDungeonCleared: options?.onDungeonCleared,
+        })
+      : null;
     this.chatHistory.push(createInitialSeedChat(this.roomId));
 
     if (options?.enableNpcLoop !== false) {
@@ -651,7 +797,7 @@ export class PlazaRoom {
     });
   }
 
-  flushMovementTick(): void {
+  private flushDirtyMoves(): void {
     if (this.dirtyMoves.size === 0 || this.clients.size === 0) {
       this.dirtyMoves.clear();
       return;
@@ -670,6 +816,20 @@ export class PlazaRoom {
         client.send({ type: 'player_moves', moves: batch });
       }
     }
+  }
+
+  flushMovementTick(): void {
+    this.flushDirtyMoves();
+    if (this.clients.size > 0 && this.combat) {
+      this.combat.tick(ROOM_TICK_MS, Date.now());
+      this.flushDirtyMoves();
+    }
+  }
+
+  tickCombat(dtMs = ROOM_TICK_MS, now = Date.now()): void {
+    if (!this.combat) return;
+    this.combat.tick(dtMs, now);
+    this.flushDirtyMoves();
   }
 
   getAllPlayers(): PlayerState[] {
@@ -696,7 +856,7 @@ export class PlazaRoom {
 
   getSummary(): RoomSummary {
     return {
-      id: this.roomId,
+      id: this.roomId as RoomId,
       name: this.roomName,
       tagline: this.tagline,
       onlineCount: this.getHumanCount(),
@@ -749,6 +909,7 @@ export class PlazaRoom {
       lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
+    this.combat?.addPlayer(connectionId, user.id);
 
     send({
       type: 'welcome',
@@ -768,12 +929,21 @@ export class PlazaRoom {
       tabletops: this.minigames.getTabletops(),
       sketch: this.minigames.getSketch(),
       tileFlip: this.minigames.getTileFlip(),
+      combat: this.combat?.getSnapshot() ?? null,
+      dungeon: this.combat?.getDungeonState() ?? null,
+      combatProgress: this.getInitialCombatProgress?.(user.id) ?? null,
     });
 
     this.broadcastExcept(connectionId, {
       type: 'player_join',
       player,
     });
+    if (this.combat) {
+      this.broadcastExcept(connectionId, {
+        type: 'combat_state',
+        state: this.combat.getSnapshot(),
+      });
+    }
 
     return connectionId;
   }
@@ -785,10 +955,17 @@ export class PlazaRoom {
     this.dirtyMoves.delete(connectionId);
     this.clearTalkingClient(connectionId);
     this.minigames.handleDisconnect(connectionId);
+    this.combat?.removePlayer(connectionId);
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
     });
+    if (this.combat && this.clients.size > 0) {
+      this.broadcast({
+        type: 'combat_state',
+        state: this.combat.getSnapshot(),
+      });
+    }
     return existing;
   }
 
@@ -905,7 +1082,7 @@ export class PlazaRoom {
       },
       forceSelf: true,
     });
-    this.flushMovementTick();
+    this.flushDirtyMoves();
   }
 
   broadcastStalls(stalls: MarketStallState[]): void {
@@ -1217,7 +1394,7 @@ export class PlazaRoom {
             },
             forceSelf: true,
           });
-          this.flushMovementTick();
+          this.flushDirtyMoves();
         }
         break;
       }
@@ -1381,6 +1558,40 @@ export class PlazaRoom {
         this.minigames.startTileFlip(msg.propId);
         break;
       }
+      case 'combat_cast': {
+        this.combat?.castPlayerAbility(connectionId, msg.slot, msg.aimX, msg.aimY);
+        break;
+      }
+      case 'combat_dodge': {
+        this.combat?.dodgeRoll(connectionId, msg.dirX, msg.dirY);
+        break;
+      }
+      case 'combat_cheer_revive': {
+        this.combat?.cheerRevive(connectionId, msg.targetId);
+        break;
+      }
+      case 'combat_stance': {
+        this.combat?.switchStance(connectionId, msg.stance);
+        break;
+      }
+      case 'combat_equip': {
+        this.combat?.equipGear(connectionId, msg.slot, msg.gearId);
+        break;
+      }
+      case 'combat_select_title': {
+        this.onCombatSelectTitle?.(client.user.id, msg.title);
+        break;
+      }
+      case 'dungeon_interact_switch': {
+        this.combat?.activateSwitch(connectionId, msg.propId);
+        break;
+      }
+      case 'dungeon_campfire_rest': {
+        this.combat?.restAtCampfire(connectionId);
+        break;
+      }
+      case 'dungeon_enter':
+      case 'dungeon_leave':
       case 'switch_room':
       case 'stall_open':
       case 'stall_close':
@@ -1539,26 +1750,45 @@ export interface TradingHandler {
   ): void;
 }
 
+export interface RoomManagerOptions {
+  enableNpcLoop?: boolean;
+  initialArcadeScores?: ArcadeScoreEntry[];
+  initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
+  onRecordArcadeScore?: (
+    username: string,
+    score: number,
+    gameId?: ArcadeGameId
+  ) => ArcadeScoreEntry[];
+  getInitialHeldItem?: (userId: string) => PocketItemId | null;
+  onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+  onBrewComplete?: (info: BrewCompleteInfo) => void;
+  onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
+  onCombatReward?: (
+    userId: string,
+    sunbeams: number,
+    enemyName: string,
+    masteryXp: number,
+    stance: StanceId
+  ) => void;
+  getInitialCombatProgress?: (userId: string) => CombatProgressionState;
+  onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
+  onCombatSelectTitle?: (userId: string, title: string | null) => void;
+  onDungeonCleared?: (
+    userIds: string[],
+    dungeonId: DungeonId,
+    difficulty: DifficultyId
+  ) => void;
+}
+
 export class RoomManager {
-  private rooms = new Map<RoomId, PlazaRoom>();
-  private playerRooms = new Map<string, RoomId>();
+  private rooms = new Map<string, PlazaRoom>();
+  private playerRooms = new Map<string, string>();
+  private options: RoomManagerOptions;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private tradingHandler?: TradingHandler;
 
-  constructor(options?: {
-    enableNpcLoop?: boolean;
-    initialArcadeScores?: ArcadeScoreEntry[];
-    initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
-    onRecordArcadeScore?: (
-      username: string,
-      score: number,
-      gameId?: ArcadeGameId
-    ) => ArcadeScoreEntry[];
-    getInitialHeldItem?: (userId: string) => PocketItemId | null;
-    onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
-    onBrewComplete?: (info: BrewCompleteInfo) => void;
-    onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
-  }) {
+  constructor(options?: RoomManagerOptions) {
+    this.options = options ?? {};
     this.onPlayerAction = options?.onPlayerAction;
     for (const roomId of ROOM_IDS) {
       this.rooms.set(
@@ -1575,6 +1805,11 @@ export class RoomManager {
           onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
           onBrewComplete: options?.onBrewComplete,
           onMinigameReward: options?.onMinigameReward,
+          onCombatReward: options?.onCombatReward,
+          getInitialCombatProgress: options?.getInitialCombatProgress,
+          onCombatLoadoutChanged: options?.onCombatLoadoutChanged,
+          onCombatSelectTitle: options?.onCombatSelectTitle,
+          onDungeonCleared: options?.onDungeonCleared,
         })
       );
     }
@@ -1594,15 +1829,15 @@ export class RoomManager {
     provider: 'discord' | 'guest' | 'npc';
     send: SendFn;
   } | null {
-    const roomId = this.playerRooms.get(connectionId);
-    if (!roomId) return null;
-    const client = this.getRoom(roomId).getClient(connectionId);
+    const roomKey = this.playerRooms.get(connectionId);
+    if (!roomKey) return null;
+    const client = this.getRoom(roomKey).getClient(connectionId);
     if (!client) return null;
     return {
       connectionId,
       userId: client.user.id,
       username: client.player.username,
-      roomId,
+      roomId: roomKey as RoomId,
       x: client.player.x,
       y: client.player.y,
       provider: client.player.provider,
@@ -1611,17 +1846,21 @@ export class RoomManager {
   }
 
   seatClient(connectionId: string, x: number, y: number, facing: Direction): void {
-    const roomId = this.playerRooms.get(connectionId);
-    if (!roomId) return;
-    this.getRoom(roomId).seatPlayer(connectionId, x, y, facing);
+    const roomKey = this.playerRooms.get(connectionId);
+    if (!roomKey) return;
+    this.getRoom(roomKey).seatPlayer(connectionId, x, y, facing);
   }
 
   broadcastStalls(roomId: RoomId, stalls: MarketStallState[]): void {
     this.getRoom(roomId).broadcastStalls(stalls);
   }
 
-  getRoom(roomId: RoomId): PlazaRoom {
-    return this.rooms.get(roomId) ?? this.rooms.get('sunbeam-plaza')!;
+  getRoom(roomKey: string): PlazaRoom {
+    return this.rooms.get(roomKey) ?? this.rooms.get('sunbeam-plaza')!;
+  }
+
+  hasRoom(roomKey: string): boolean {
+    return this.rooms.has(roomKey);
   }
 
   getDefaultRoom(): PlazaRoom {
@@ -1633,10 +1872,11 @@ export class RoomManager {
   }
 
   getTotalOnline(): number {
-    return ROOM_IDS.reduce(
-      (sum, id) => sum + this.getRoom(id).getHumanCount(),
-      0
-    );
+    let total = 0;
+    for (const room of this.rooms.values()) {
+      total += room.getHumanCount();
+    }
+    return total;
   }
 
   getOnlinePresenceMap(): Map<
@@ -1647,14 +1887,14 @@ export class RoomManager {
       string,
       { username: string; avatarId: AuthUser['avatarId']; roomId: RoomId; roomName: string; x: number; y: number }
     >();
-    for (const roomId of ROOM_IDS) {
-      const room = this.getRoom(roomId);
+    for (const [roomKey, room] of this.rooms.entries()) {
+      const displayRoomId: RoomId = isValidRoomId(roomKey) ? roomKey : 'lantern-grove';
       for (const p of room.getHumanClients()) {
         const baseId = p.id.split('#')[0] ?? p.id;
         map.set(baseId, {
           username: p.username,
           avatarId: p.avatarId,
-          roomId,
+          roomId: displayRoomId,
           roomName: room.roomName,
           x: p.x,
           y: p.y,
@@ -1683,17 +1923,31 @@ export class RoomManager {
     return connectionId;
   }
 
+  private cleanupIfEmptyDungeon(roomKey: string): void {
+    if (!roomKey.startsWith('dungeon:')) return;
+    const instance = this.rooms.get(roomKey);
+    if (instance && instance.getHumanCount() === 0) {
+      instance.stopNpcLoop();
+      this.rooms.delete(roomKey);
+    }
+  }
+
   switchRoom(
     connectionId: string,
-    targetRoomId: RoomId,
+    targetRoomKey: string,
     spawn?: { x: number; y: number }
   ): boolean {
-    const currentRoomId = this.playerRooms.get(connectionId);
-    if (!currentRoomId || currentRoomId === targetRoomId) return false;
+    const currentRoomKey = this.playerRooms.get(connectionId);
+    if (!currentRoomKey || currentRoomKey === targetRoomKey) return false;
 
-    const currentRoom = this.getRoom(currentRoomId);
-    const nextRoom = this.getRoom(targetRoomId);
-    if (nextRoom.getHumanCount() >= MAX_HUMANS_PER_ROOM) {
+    const currentRoom = this.getRoom(currentRoomKey);
+    const nextRoom = this.rooms.get(targetRoomKey);
+    if (!nextRoom) return false;
+
+    const maxCap = targetRoomKey.startsWith('dungeon:')
+      ? (DUNGEON_DEFS[resolveRoomTemplateId(targetRoomKey) as DungeonId]?.maxPlayers ?? 4)
+      : MAX_HUMANS_PER_ROOM;
+    if (nextRoom.getHumanCount() >= maxCap) {
       currentRoom.getClient(connectionId)?.send({
         type: 'error',
         message: `${nextRoom.roomName} is full right now!`,
@@ -1704,32 +1958,105 @@ export class RoomManager {
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'cancelled');
     const removed = currentRoom.removePlayer(connectionId);
     if (!removed) return false;
+    this.cleanupIfEmptyDungeon(currentRoomKey);
 
-    this.playerRooms.set(connectionId, targetRoomId);
+    this.playerRooms.set(connectionId, targetRoomKey);
     nextRoom.addPlayer(removed.user, removed.send, {
       connectionId,
       spawn,
       rooms: this.getRoomSummaries(),
     });
     this.broadcastRoomsUpdate();
-    this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomId });
+    if (isValidRoomId(targetRoomKey)) {
+      this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomKey });
+    }
     return true;
   }
 
+  enterDungeon(
+    connectionId: string,
+    dungeonId: DungeonId,
+    difficulty?: DifficultyId,
+    partyWithNearby = false
+  ): string | null {
+    const def = DUNGEON_DEFS[dungeonId];
+    if (!def) return null;
+
+    const currentRoomKey = this.playerRooms.get(connectionId);
+    if (!currentRoomKey) return null;
+    const currentRoom = this.getRoom(currentRoomKey);
+    const caller = currentRoom.getClient(connectionId);
+    if (!caller) return null;
+
+    const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;
+    const instanceId = `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
+
+    const memberIds: string[] = [connectionId];
+    if (partyWithNearby) {
+      const nearby = currentRoom
+        .getHumanClients()
+        .filter((p) => p.id !== connectionId)
+        .map((p) => ({
+          id: p.id,
+          dist: Math.hypot(p.x - caller.player.x, p.y - caller.player.y),
+        }))
+        .filter((entry) => entry.dist <= 200)
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, Math.max(0, Math.min(3, def.maxPlayers - 1)));
+      for (const entry of nearby) {
+        memberIds.push(entry.id);
+      }
+    }
+
+    const instance = new PlazaRoom({
+      roomId: instanceId,
+      dungeonConfig: {
+        instanceId,
+        dungeonId,
+        difficulty: resolvedDifficulty,
+      },
+      enableNpcLoop: this.options.enableNpcLoop,
+      getInitialHeldItem: this.options.getInitialHeldItem,
+      onPlayerAction: this.options.onPlayerAction,
+      onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+      onCombatReward: this.options.onCombatReward,
+      getInitialCombatProgress: this.options.getInitialCombatProgress,
+      onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
+      onCombatSelectTitle: this.options.onCombatSelectTitle,
+      onDungeonCleared: this.options.onDungeonCleared,
+    });
+    this.rooms.set(instanceId, instance);
+
+    for (const memberId of memberIds) {
+      this.switchRoom(memberId, instanceId);
+    }
+
+    if (instance.getHumanCount() === 0) {
+      this.cleanupIfEmptyDungeon(instanceId);
+      return null;
+    }
+    return instanceId;
+  }
+
+  leaveDungeon(connectionId: string): boolean {
+    return this.switchRoom(connectionId, 'lantern-grove', { x: 985, y: 455 });
+  }
+
   removePlayer(connectionId: string): void {
-    const roomId = this.playerRooms.get(connectionId);
-    if (!roomId) return;
+    const roomKey = this.playerRooms.get(connectionId);
+    if (!roomKey) return;
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'disconnected');
     this.playerRooms.delete(connectionId);
-    this.getRoom(roomId).removePlayer(connectionId);
+    this.getRoom(roomKey).removePlayer(connectionId);
+    this.cleanupIfEmptyDungeon(roomKey);
     this.broadcastRoomsUpdate();
   }
 
   handleClientRawMessage(connectionId: string, rawText: string): void {
-    const roomId = this.playerRooms.get(connectionId);
-    if (!roomId) return;
+    const roomKey = this.playerRooms.get(connectionId);
+    if (!roomKey) return;
 
-    const room = this.getRoom(roomId);
+    const room = this.getRoom(roomKey);
     const client = room.getClient(connectionId);
     if (!client) return;
 
@@ -1742,6 +2069,21 @@ export class RoomManager {
           ? { x: msg.spawnX, y: msg.spawnY }
           : undefined;
       this.switchRoom(connectionId, msg.roomId, spawn);
+      return;
+    }
+
+    if (msg.type === 'dungeon_enter') {
+      this.enterDungeon(
+        connectionId,
+        msg.dungeonId,
+        msg.difficulty,
+        Boolean(msg.partyWithNearby)
+      );
+      return;
+    }
+
+    if (msg.type === 'dungeon_leave') {
+      this.leaveDungeon(connectionId);
       return;
     }
 
@@ -1779,7 +2121,8 @@ export class RoomManager {
 
   getUserRoomId(userId: string): RoomId | null {
     const found = this.findUserRoom(userId);
-    return found ? found.room.roomId : null;
+    if (!found) return null;
+    return isValidRoomId(found.room.roomId) ? found.room.roomId : 'lantern-grove';
   }
 
   setUserHeldItem(userId: string, heldItemId: PocketItemId | null): void {
@@ -1843,6 +2186,14 @@ export class RoomManager {
       ? { type: 'economy_update', economy, toast }
       : { type: 'economy_update', economy };
     for (const room of this.rooms.values()) {
+      room.sendToUser(userId, payload);
+    }
+  }
+
+  pushCombatProgress(userId: string, progress: CombatProgressionState): void {
+    const payload: ServerMessage = { type: 'combat_progress', progress };
+    for (const room of this.rooms.values()) {
+      room.combat?.syncPlayerUnlocks(userId, progress.unlockedGearIds);
       room.sendToUser(userId, payload);
     }
   }

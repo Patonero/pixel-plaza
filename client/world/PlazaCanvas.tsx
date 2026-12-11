@@ -5,6 +5,13 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
+import {
+  getCombatGearDef,
+  type CombatEnemyState,
+  type CombatSnapshotState,
+  type CombatVfxEvent,
+  type DungeonRunState,
+} from '@shared/combat';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
   SketchSessionState,
@@ -49,7 +56,7 @@ export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
 interface PlazaCanvasProps {
-  roomId: RoomId;
+  roomId: string;
   chatScope?: ChatScope;
   players: PlayerState[];
   liveCoordsRef?: RefObject<Map<string, LiveEntityCoord>>;
@@ -68,6 +75,10 @@ interface PlazaCanvasProps {
   tabletops?: readonly TabletopSessionState[];
   sketch?: SketchSessionState | null;
   tileFlip?: TileFlipState | null;
+  combatState?: CombatSnapshotState | null;
+  combatVfx?: readonly CombatVfxEvent[];
+  dungeon?: DungeonRunState | null;
+  aimRef?: RefObject<{ x: number; y: number }>;
   jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
   activeErrandNpcId?: string | null;
@@ -86,6 +97,8 @@ interface PlazaCanvasProps {
   onNearbyNpcChange?: (npc: PlayerState | null) => void;
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
+  onCombatCast?: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
+  onCombatDodge?: (dirX: number, dirY: number) => void;
 }
 
 interface RenderEntity {
@@ -130,6 +143,19 @@ function isTypingInField(): boolean {
   return tag === 'input' || tag === 'textarea' || (active as HTMLElement).isContentEditable;
 }
 
+function directionToVector(facing: Direction): { x: number; y: number } {
+  switch (facing) {
+    case 'up':
+      return { x: 0, y: -1 };
+    case 'down':
+      return { x: 0, y: 1 };
+    case 'left':
+      return { x: -1, y: 0 };
+    case 'right':
+      return { x: 1, y: 0 };
+  }
+}
+
 export function PlazaCanvas(props: PlazaCanvasProps) {
   const { previewMode = false } = props;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -155,7 +181,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let hoverWorld: WorldPoint | null = null;
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
-    let lastRoomId: RoomId = propsRef.current.roomId;
+    let lastRoomId: string = propsRef.current.roomId;
     let lastNearbyPropId: string | null = null;
     let lastNearbyNpcId: string | null = null;
     let lastHandledSitNonce = -1;
@@ -201,7 +227,46 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return closest;
     };
 
-    const findPropAt = (worldPt: WorldPoint, roomId: RoomId): InteractiveProp | null => {
+    const findEnemyAt = (worldPt: WorldPoint): CombatEnemyState | null => {
+      const enemies = propsRef.current.combatState?.enemies;
+      if (!enemies || enemies.length === 0) return null;
+      let closest: CombatEnemyState | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < enemies.length; i++) {
+        const enemy = enemies[i]!;
+        if (!enemy.alive) continue;
+        const hitR = enemy.radius + 10;
+        const dx = worldPt.x - enemy.x;
+        const dy = worldPt.y - enemy.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= hitR * hitR && distSq < bestDistSq) {
+          bestDistSq = distSq;
+          closest = enemy;
+        }
+      }
+      return closest;
+    };
+
+    const findNearestEnemy = (x: number, y: number, maxDist: number): CombatEnemyState | null => {
+      const enemies = propsRef.current.combatState?.enemies;
+      if (!enemies || enemies.length === 0) return null;
+      let closest: CombatEnemyState | null = null;
+      let bestDistSq = maxDist * maxDist;
+      for (let i = 0; i < enemies.length; i++) {
+        const enemy = enemies[i]!;
+        if (!enemy.alive) continue;
+        const dx = enemy.x - x;
+        const dy = enemy.y - y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          closest = enemy;
+        }
+      }
+      return closest;
+    };
+
+    const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
       let closest: InteractiveProp | null = null;
       let bestDistSq = 32 * 32;
@@ -357,6 +422,60 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (previewMode || isTypingInField()) return;
       const key = e.key.toLowerCase();
+      if (getRoomDefinition(propsRef.current.roomId).combatEnabled) {
+        if ((key === '1' || key === '2' || key === '3' || key === '4') && !e.repeat) {
+          const { selfId, onCombatCast } = propsRef.current;
+          if (onCombatCast) {
+            e.preventDefault();
+            const selfEnt = selfId ? entities.get(selfId) : null;
+            let aimX = 600;
+            let aimY = 400;
+            if (hoverWorld) {
+              aimX = hoverWorld.x;
+              aimY = hoverWorld.y;
+            } else if (selfEnt) {
+              const nearest = findNearestEnemy(selfEnt.x, selfEnt.y, 320);
+              if (nearest) {
+                aimX = nearest.x;
+                aimY = nearest.y;
+              } else {
+                const dir = directionToVector(selfEnt.facing);
+                aimX = selfEnt.x + dir.x * 120;
+                aimY = selfEnt.y + dir.y * 120;
+              }
+            }
+            if (selfEnt) {
+              const dx = aimX - selfEnt.x;
+              const dy = aimY - selfEnt.y;
+              if (dx * dx + dy * dy > 1) {
+                selfEnt.facing = vectorToDirection(dx, dy);
+              }
+            }
+            onCombatCast((Number(key) - 1) as 0 | 1 | 2 | 3, aimX, aimY);
+            return;
+          }
+        }
+        if (e.code === 'Space' && !e.repeat) {
+          const { selfId, onCombatDodge } = propsRef.current;
+          if (onCombatDodge) {
+            e.preventDefault();
+            let dx = 0;
+            let dy = 0;
+            if (pressedKeys.has('w') || pressedKeys.has('arrowup')) dy -= 1;
+            if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) dy += 1;
+            if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) dx -= 1;
+            if (pressedKeys.has('d') || pressedKeys.has('arrowright')) dx += 1;
+            if (dx === 0 && dy === 0) {
+              const selfEnt = selfId ? entities.get(selfId) : null;
+              const dir = directionToVector(selfEnt?.facing ?? 'down');
+              dx = dir.x;
+              dy = dir.y;
+            }
+            onCombatDodge(dx, dy);
+            return;
+          }
+        }
+      }
       if (key === 'e' && !e.repeat) {
         const {
           selfId,
@@ -411,9 +530,39 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const handlePointerDown = (e: PointerEvent) => {
       if (previewMode || e.button !== 0) return;
-      const { selfId, roomId, stalls, onSelectPlayer, onPropInteract, onFirstMove } =
-        propsRef.current;
+      const {
+        selfId,
+        roomId,
+        stalls,
+        onSelectPlayer,
+        onPropInteract,
+        onFirstMove,
+        onCombatCast,
+      } = propsRef.current;
       const worldPt = screenToWorld(e.clientX, e.clientY);
+
+      if (getRoomDefinition(roomId).combatEnabled && onCombatCast) {
+        const hitEnemy = findEnemyAt(worldPt);
+        if (hitEnemy) {
+          const aim = propsRef.current.aimRef?.current;
+          if (aim) {
+            aim.x = hitEnemy.x;
+            aim.y = hitEnemy.y;
+          }
+          const selfEnt = selfId ? entities.get(selfId) : null;
+          if (selfEnt) {
+            const dx = hitEnemy.x - selfEnt.x;
+            const dy = hitEnemy.y - selfEnt.y;
+            if (dx * dx + dy * dy > 1) {
+              selfEnt.facing = vectorToDirection(dx, dy);
+              propsRef.current.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, selfEnt.seated);
+              lastSendTime = performance.now();
+            }
+          }
+          onCombatCast(0, hitEnemy.x, hitEnemy.y);
+          return;
+        }
+      }
 
       const clickedStall = findStallAt(worldPt, stalls);
       if (clickedStall && isPointOnStallSign(worldPt, clickedStall)) {
@@ -503,7 +652,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!previewMode) hoverWorld = screenToWorld(e.clientX, e.clientY);
+      if (!previewMode) {
+        hoverWorld = screenToWorld(e.clientX, e.clientY);
+        const aim = propsRef.current.aimRef?.current;
+        if (aim) {
+          aim.x = hoverWorld.x;
+          aim.y = hoverWorld.y;
+        }
+      }
     };
     const handlePointerLeave = () => {
       hoverWorld = null;
@@ -884,6 +1040,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       camera.x += (camX - camera.x) * camSmooth;
       camera.y += (camY - camera.y) * camSmooth;
 
+      const hoveredEnemy =
+        !previewMode && hoverWorld && getRoomDefinition(cur.roomId).combatEnabled
+          ? findEnemyAt(hoverWorld)
+          : null;
       const rawHoveredStall =
         !previewMode && hoverWorld ? findStallAt(hoverWorld, cur.stalls) : null;
       const hoveringStallSign =
@@ -894,7 +1054,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         !previewMode && hoverWorld && !hoveringStallSign ? findAvatarAt(hoverWorld) : null;
       const hoveredStall = hoveredAvatar ? null : rawHoveredStall;
       const rawHoveredProp =
-        !previewMode && hoverWorld && !hoveredAvatar && !hoveredStall
+        !previewMode && hoverWorld && !hoveredAvatar && !hoveredStall && !hoveredEnemy
           ? findPropAt(hoverWorld, cur.roomId)
           : null;
       let hoveredProp = rawHoveredProp;
@@ -907,7 +1067,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       const nextCursor =
-        !previewMode && (hoveredAvatar || hoveredProp || hoveredStall) ? 'pointer' : 'default';
+        !previewMode && (hoveredEnemy || hoveredAvatar || hoveredProp || hoveredStall)
+          ? 'pointer'
+          : 'default';
       if (nextCursor !== lastCursor) {
         lastCursor = nextCursor;
         canvas.style.cursor = nextCursor;
@@ -926,6 +1088,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawOptions.tabletops = cur.tabletops;
       drawOptions.sketch = cur.sketch;
       drawOptions.tileFlip = cur.tileFlip;
+      drawOptions.combatState = cur.combatState;
+      drawOptions.combatVfx = cur.combatVfx;
+      drawOptions.dungeon = cur.dungeon;
       drawOptions.wallNow = wallNow;
 
       ctx.save();
@@ -960,6 +1125,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (
         !previewMode &&
         hoverWorld &&
+        !hoveredEnemy &&
         !hoveredAvatar &&
         !hoveredProp &&
         !hoveredStall &&
@@ -1077,6 +1243,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               ? 'available'
               : null;
 
+        const combatPlayer = cur.combatState?.players.find((cp) => cp.connectionId === p.id);
+        const cloakColor = combatPlayer
+          ? (getCombatGearDef(combatPlayer.loadout.cloakId)?.cloakColor ?? null)
+          : null;
+        const weaponTrailColor = combatPlayer
+          ? (getCombatGearDef(combatPlayer.loadout.weaponId)?.weaponTrailColor ??
+              getCombatGearDef(combatPlayer.loadout.cloakId)?.weaponTrailColor ??
+              null)
+          : null;
+        const dodgeGlow = Boolean(combatPlayer && combatPlayer.dodgeIframeUntil > wallNow);
+
         drawAvatarSprite(ctx, {
           x: ent.x,
           y: ent.y,
@@ -1098,6 +1275,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           errandBadge,
           speech,
           emote,
+          cloakColor,
+          weaponTrailColor,
+          dodgeGlow,
         });
       }
 

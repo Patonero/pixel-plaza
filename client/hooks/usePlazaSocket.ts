@@ -7,6 +7,16 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type {
+  CombatProgressionState,
+  CombatSnapshotState,
+  CombatVfxEvent,
+  DifficultyId,
+  DungeonId,
+  DungeonRunState,
+  GearSlot,
+  StanceId,
+} from '@shared/combat';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
   ArcadeGameId,
@@ -57,7 +67,7 @@ const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => 
 
 export interface PlazaSocketState {
   status: ConnectionStatus;
-  roomId: RoomId;
+  roomId: string;
   roomName: string;
   rooms: RoomSummary[];
   jukeboxTrack: JukeboxTrackId;
@@ -74,6 +84,10 @@ export interface PlazaSocketState {
   sketch: SketchSessionState | null;
   sketchSecret: string | null;
   tileFlip: TileFlipState | null;
+  combatState: CombatSnapshotState | null;
+  combatVfx: CombatVfxEvent[];
+  dungeon: DungeonRunState | null;
+  combatProgress: CombatProgressionState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -122,6 +136,20 @@ export interface PlazaSocketState {
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   clearSketch: (propId: string) => void;
   startTileFlip: (propId: string) => void;
+  castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
+  dodgeRoll: (dirX: number, dirY: number) => void;
+  cheerRevive: (targetId: string) => void;
+  switchStance: (stance: StanceId) => void;
+  equipCombatGear: (slot: GearSlot, gearId: string) => void;
+  enterDungeon: (
+    dungeonId: DungeonId,
+    difficulty?: DifficultyId,
+    partyWithNearby?: boolean
+  ) => void;
+  leaveDungeon: () => void;
+  interactDungeonSwitch: (propId: string) => void;
+  restAtDungeonCampfire: () => void;
+  selectCombatTitle: (title: string | null) => void;
 }
 
 export function usePlazaSocket(
@@ -129,7 +157,7 @@ export function usePlazaSocket(
   initialRoom: RoomId = 'sunbeam-plaza'
 ): PlazaSocketState {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
-  const [roomId, setRoomId] = useState<RoomId>(initialRoom);
+  const [roomId, setRoomId] = useState<string>(initialRoom);
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
@@ -148,6 +176,10 @@ export function usePlazaSocket(
   const [sketch, setSketch] = useState<SketchSessionState | null>(null);
   const [sketchSecret, setSketchSecret] = useState<string | null>(null);
   const [tileFlip, setTileFlip] = useState<TileFlipState | null>(null);
+  const [combatState, setCombatState] = useState<CombatSnapshotState | null>(null);
+  const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
+  const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
+  const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -157,7 +189,8 @@ export function usePlazaSocket(
 
   const wsRef = useRef<WebSocket | null>(null);
   const selfIdRef = useRef<string | null>(null);
-  const currentRoomRef = useRef<RoomId>(initialRoom);
+  const currentRoomRef = useRef<string>(initialRoom);
+  const dungeonStageRef = useRef<string | null>(null);
   const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
   const reconcileCounterRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -188,6 +221,11 @@ export function usePlazaSocket(
       setSketch(null);
       setSketchSecret(null);
       setTileFlip(null);
+      setCombatState(null);
+      setCombatVfx([]);
+      setDungeon(null);
+      dungeonStageRef.current = null;
+      setCombatProgress(null);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -267,6 +305,11 @@ export function usePlazaSocket(
             setSketch(msg.sketch ?? null);
             setSketchSecret(null);
             setTileFlip(msg.tileFlip ?? null);
+            setCombatState(msg.combat ?? null);
+            setCombatVfx([]);
+            dungeonStageRef.current = msg.dungeon?.stage ?? null;
+            setDungeon(msg.dungeon ?? null);
+            setCombatProgress(msg.combatProgress ?? null);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -414,6 +457,49 @@ export function usePlazaSocket(
               showToast(`⚡ Tile-Flip Winner: ${msg.tileFlip.winnerName}!`);
             }
             break;
+          case 'combat_state':
+            setCombatState(msg.state);
+            break;
+          case 'combat_vfx': {
+            if (msg.events.length === 0) break;
+            const now = Date.now();
+            const cutoff = now - 1200;
+            let playedParry = false;
+            let playedDodge = false;
+            let playedHeal = false;
+            let playedHit = false;
+            const incoming: CombatVfxEvent[] = [];
+            for (const ev of msg.events) {
+              incoming.push({ ...ev, timestamp: now });
+              if (ev.kind === 'parry' && !playedParry) {
+                playedParry = true;
+                soundEngine.playParryClang();
+              } else if (ev.kind === 'dodge' && !playedDodge) {
+                playedDodge = true;
+                soundEngine.playDodgeWhoosh();
+              } else if ((ev.kind === 'heal' || ev.kind === 'revive') && !playedHeal) {
+                playedHeal = true;
+                soundEngine.playCombatHeal();
+              } else if (ev.kind === 'damage' && !playedHit) {
+                playedHit = true;
+                soundEngine.playCombatHit();
+              }
+            }
+            setCombatVfx((prev) =>
+              [...prev.filter((e) => e.timestamp > cutoff), ...incoming].slice(-36)
+            );
+            break;
+          }
+          case 'dungeon_state':
+            if (msg.dungeon.stage === 'cleared' && dungeonStageRef.current !== 'cleared') {
+              soundEngine.playCelebrationChime();
+            }
+            dungeonStageRef.current = msg.dungeon.stage;
+            setDungeon(msg.dungeon);
+            break;
+          case 'combat_progress':
+            setCombatProgress(msg.progress);
+            break;
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -518,6 +604,30 @@ export function usePlazaSocket(
         send({ type: 'sketch_stroke', propId, ...stroke }),
       clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
       startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
+      castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) =>
+        send({ type: 'combat_cast', slot, aimX, aimY }),
+      dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
+      cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
+      switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
+      equipCombatGear: (slot: GearSlot, gearId: string) =>
+        send({ type: 'combat_equip', slot, gearId }),
+      enterDungeon: (
+        dungeonId: DungeonId,
+        difficulty?: DifficultyId,
+        partyWithNearby?: boolean
+      ) =>
+        send({
+          type: 'dungeon_enter',
+          dungeonId,
+          ...(difficulty ? { difficulty } : {}),
+          ...(partyWithNearby ? { partyWithNearby } : {}),
+        }),
+      leaveDungeon: () => send({ type: 'dungeon_leave' }),
+      interactDungeonSwitch: (propId: string) =>
+        send({ type: 'dungeon_interact_switch', propId }),
+      restAtDungeonCampfire: () => send({ type: 'dungeon_campfire_rest' }),
+      selectCombatTitle: (title: string | null) =>
+        send({ type: 'combat_select_title', title }),
     };
   }, []);
 
@@ -540,6 +650,10 @@ export function usePlazaSocket(
     sketch,
     sketchSecret,
     tileFlip,
+    combatState,
+    combatVfx,
+    dungeon,
+    combatProgress,
     pendingTradeInvite,
     activeTrade,
     selfId,

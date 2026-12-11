@@ -81,6 +81,23 @@ import {
   pickConnect4BotMove,
   resolveElementDuel,
 } from '../shared/minigames.js';
+import {
+  CHEER_REVIVE_RANGE,
+  COMBAT_ABILITIES,
+  COMBAT_STANCES,
+  DEFAULT_COMBAT_LOADOUT,
+  DIFFICULTY_MODIFIERS,
+  DUNGEON_DEFS,
+  ENEMY_DEFS,
+  PARRY_STUN_MS,
+  STANCE_IDS,
+  computeCombatStats,
+  isPointInAbilityShape,
+  type CombatProgressionState,
+  type CombatSnapshotState,
+  type CombatVfxEvent,
+  type DungeonRunState,
+} from '../shared/combat.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
@@ -351,7 +368,8 @@ describe('PlazaRoom realtime logic', () => {
     const southPortal = findTriggeredPortal('sunbeam-plaza', 600, 716);
     expect(southPortal?.targetRoomId).toBe('lantern-market');
 
-    expect(ROOM_IDS).toHaveLength(6);
+    expect(ROOM_IDS).toHaveLength(7);
+    expect(ROOM_IDS).toContain('lantern-grove');
     expect(getActiveSeason(new Date('2026-12-10'))).toBe('winter');
     expect(getActiveSeason(new Date('2026-04-15'))).toBe('spring');
     expect(findNearestProp('harbor-boardwalk', 425, 555)?.kind).toBe('landmark');
@@ -3588,5 +3606,1025 @@ describe('Launch.1–3: Production config, observability /metrics, rate limits &
     const metricsRes = await srv.app.request('/metrics');
     const metricsText = await metricsRes.text();
     expect(metricsText).toContain('pixelplaza_activity_events_total{activity="feedback"} 1');
+  });
+});
+
+describe('P3.1 Reusable Data-Driven Combat Engine', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  function bootCombatServer(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-combat-'));
+    const dbFile = path.join(tmpDir, 'combat.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      host: '127.0.0.1',
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: '',
+      discordClientSecret: '',
+      discordRedirectUri: 'http://localhost:3000/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return server;
+  }
+
+  function latestCombatState(inbox: ServerMessage[]): CombatSnapshotState | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'combat_state') return m.state;
+      if (m?.type === 'welcome' && m.combat) return m.combat;
+    }
+    return undefined;
+  }
+
+  function collectVfx(inbox: ServerMessage[]): CombatVfxEvent[] {
+    const out: CombatVfxEvent[] = [];
+    for (const m of inbox) {
+      if (m.type === 'combat_vfx') out.push(...m.events);
+    }
+    return out;
+  }
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('evaluates unified isPointInAbilityShape geometry accurately across all 6 shapes', () => {
+    // 1. ring: hits targets inside [innerRadius, radius] and misses targets in donut center or outside
+    const ring = COMBAT_ABILITIES['stag-lantern-ring']!; // radius 175, innerRadius 72
+    expect(isPointInAbilityShape(ring, 500, 500, 0, 620, 500, 0)).toBe(true); // dist 120 in [72, 175]
+    expect(isPointInAbilityShape(ring, 500, 500, 0, 500, 500, 0)).toBe(false); // exact center safe
+    expect(isPointInAbilityShape(ring, 500, 500, 0, 530, 500, 0)).toBe(false); // dist 30 < 72 safe
+    expect(isPointInAbilityShape(ring, 500, 500, 0, 700, 500, 0)).toBe(false); // dist 200 > 175
+
+    // 2. arc: hits targets in front along aimAngleRad and misses targets behind or out of range
+    const arc = COMBAT_ABILITIES['blade-slash']!; // radius 86, width 68 deg
+    expect(isPointInAbilityShape(arc, 300, 300, 0, 360, 300, 0)).toBe(true); // straight ahead
+    expect(isPointInAbilityShape(arc, 300, 300, 0, 340, 335, 0)).toBe(true); // ~41 deg within 68 deg
+    expect(isPointInAbilityShape(arc, 300, 300, 0, 240, 300, 0)).toBe(false); // directly behind
+    expect(isPointInAbilityShape(arc, 300, 300, 0, 410, 300, 0)).toBe(false); // beyond radius 86
+
+    // 3. cone: hits targets in front along aimAngleRad and misses targets behind or outside cone angle
+    const cone = COMBAT_ABILITIES['stag-antler-cone']!; // radius 150, width 48 deg
+    expect(isPointInAbilityShape(cone, 400, 400, Math.PI / 2, 400, 510, 0)).toBe(true); // straight down
+    expect(isPointInAbilityShape(cone, 400, 400, Math.PI / 2, 400, 290, 0)).toBe(false); // behind (up)
+    expect(isPointInAbilityShape(cone, 400, 400, Math.PI / 2, 510, 400, 0)).toBe(false); // 90 deg off-axis
+
+    // 4. line: hits targets along beam and misses targets outside width, beyond radius, or behind
+    const line = COMBAT_ABILITIES['starlight-bolt']!; // radius 270, width 24
+    expect(isPointInAbilityShape(line, 200, 200, 0, 350, 212, 0)).toBe(true); // proj 150, perp 12 <= 24
+    expect(isPointInAbilityShape(line, 200, 200, 0, 350, 245, 0)).toBe(false); // perp 45 > 24
+    expect(isPointInAbilityShape(line, 200, 200, 0, 500, 200, 0)).toBe(false); // proj 300 > 270
+    expect(isPointInAbilityShape(line, 200, 200, 0, 160, 200, 0)).toBe(false); // behind origin
+
+    // 5. circle: both self-centered and ranged offset circles
+    const selfCircle = COMBAT_ABILITIES['whirlwind-cleave']!; // range 0, radius 102
+    expect(isPointInAbilityShape(selfCircle, 300, 300, 0, 380, 300, 0)).toBe(true);
+    expect(isPointInAbilityShape(selfCircle, 300, 300, 0, 430, 300, 0)).toBe(false);
+
+    const rangedCircle = COMBAT_ABILITIES['briar-snare']!; // range 170, radius 82
+    expect(isPointInAbilityShape(rangedCircle, 200, 200, 0, 370, 200, 0)).toBe(true); // at offset center
+    expect(isPointInAbilityShape(rangedCircle, 200, 200, 0, 200, 200, 0)).toBe(false); // caster origin outside
+
+    // 6. self: hits caster origin and misses distant targets
+    const selfShape = COMBAT_ABILITIES['parry-ward']!; // radius 40
+    expect(isPointInAbilityShape(selfShape, 300, 300, 0, 300, 300, 0)).toBe(true);
+    expect(isPointInAbilityShape(selfShape, 300, 300, 0, 390, 300, 0)).toBe(false);
+  });
+
+  it('resolves all 3 stances to 4 valid abilities each and updates computeCombatStats across gear slots', () => {
+    expect(STANCE_IDS).toEqual(['lantern-blade', 'starbow', 'hearth-mender']);
+    for (const stanceId of STANCE_IDS) {
+      const stance = COMBAT_STANCES[stanceId];
+      expect(stance.abilityIds).toHaveLength(4);
+      for (const abilityId of stance.abilityIds) {
+        const def = COMBAT_ABILITIES[abilityId];
+        expect(def, `Missing AbilityDef for ${abilityId}`).toBeDefined();
+        expect(def!.effects.length).toBeGreaterThan(0);
+      }
+    }
+
+    const baseStats = computeCombatStats(DEFAULT_COMBAT_LOADOUT);
+    expect(baseStats).toEqual({
+      power: 17,
+      haste: 11,
+      spirit: 13,
+      maxHp: 116,
+    });
+
+    const withTwilightCloak = computeCombatStats({
+      ...DEFAULT_COMBAT_LOADOUT,
+      cloakId: 'twilight-cloak',
+    });
+    expect(withTwilightCloak).toEqual({
+      power: 18,
+      haste: 12,
+      spirit: 15,
+      maxHp: 120,
+    });
+
+    const withBreezeAndTwilight = computeCombatStats({
+      weaponId: 'lantern-blade-starter',
+      charmId: 'breeze-talisman',
+      cloakId: 'twilight-cloak',
+    });
+    expect(withBreezeAndTwilight).toEqual({
+      power: 17,
+      haste: 15,
+      spirit: 14,
+      maxHp: 118,
+    });
+
+    // Live combat_equip updates player maxHp & loadout in lantern-grove
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_equip', slot: 'cloak', gearId: 'twilight-cloak' })
+    );
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_equip', slot: 'charm', gearId: 'breeze-talisman' })
+    );
+    const snap = latestCombatState(inbox);
+    const pState = snap?.players.find((p) => p.connectionId === conn);
+    expect(pState?.loadout.cloakId).toBe('twilight-cloak');
+    expect(pState?.loadout.charmId).toBe('breeze-talisman');
+    expect(pState?.maxHp).toBe(withBreezeAndTwilight.maxHp);
+  });
+
+  it('keeps peaceful rooms combat-free and initializes CombatEngine with 3 enemies in lantern-grove', () => {
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+
+    expect(srv.roomManager.getRoom('sunbeam-plaza').combat).toBeNull();
+    const plazaWelcome = inbox.find((m) => m.type === 'welcome');
+    expect(plazaWelcome?.type).toBe('welcome');
+    if (plazaWelcome?.type === 'welcome') {
+      expect(plazaWelcome.combat).toBeNull();
+    }
+
+    inbox.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 })
+    );
+
+    const groveWelcome = inbox.find((m) => m.type === 'welcome');
+    expect(groveWelcome?.type).toBe('welcome');
+    if (!groveWelcome || groveWelcome.type !== 'welcome') {
+      throw new Error('Expected welcome on switching to lantern-grove');
+    }
+    expect(groveWelcome.roomId).toBe('lantern-grove');
+    expect(groveWelcome.combat).not.toBeNull();
+    expect(groveWelcome.combat?.enemies).toHaveLength(3);
+    expect(groveWelcome.combat?.enemies.map((e) => e.enemyId)).toEqual([
+      'grove-wisp',
+      'moss-bramble',
+      'lantern-stag',
+    ]);
+    expect(groveWelcome.combat?.enemies.every((e) => e.alive)).toBe(true);
+
+    const playerSnap = groveWelcome.combat?.players.find((p) => p.connectionId === conn);
+    expect(playerSnap).toBeDefined();
+    expect(playerSnap?.hp).toBe(playerSnap?.maxHp);
+    expect(playerSnap?.stance).toBe('lantern-blade');
+    expect(playerSnap?.fainted).toBe(false);
+  });
+
+  it('awards 100% shared one-hit-tag Sunbeam credit to both players across stance switches and enforces cooldowns', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:00:00Z'));
+
+    const srv = bootCombatServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'combat-hero-a', username: 'BladeA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'combat-hero-b', username: 'ArcherB' };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+
+    // Place both heroes near grove-wisp (310, 310)
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 215, spawnY: 340 })
+    );
+
+    inboxA.length = 0;
+    inboxB.length = 0;
+
+    // connA tags grove-wisp with slot 0 (blade-slash)
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_cast', slot: 0, aimX: 310, aimY: 310 })
+    );
+    const afterTag = latestCombatState(inboxA)!;
+    const wispAfterTag = afterTag.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+    const hpAfterFirstHit = wispAfterTag.hp;
+    expect(hpAfterFirstHit).toBeLessThan(ENEMY_DEFS['grove-wisp']!.maxHp);
+    expect(wispAfterTag.taggedCount).toBe(1);
+    const playerAState = afterTag.players.find((p) => p.connectionId === connA)!;
+    expect(playerAState.cooldownEndsAt[0]).toBeGreaterThan(Date.now());
+
+    // Casting slot 0 immediately again is blocked by cooldown
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_cast', slot: 0, aimX: 310, aimY: 310 })
+    );
+    expect(
+      latestCombatState(inboxA)!.enemies.find((e) => e.enemyId === 'grove-wisp')!.hp
+    ).toBe(hpAfterFirstHit);
+
+    // connB switches to starbow and finishes grove-wisp with starlight-bolt + comet-beam
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_stance', stance: 'starbow' })
+    );
+    expect(
+      latestCombatState(inboxB)!.players.find((p) => p.connectionId === connB)!.stance
+    ).toBe('starbow');
+
+    // Cast starlight-bolt (slot 0) and comet-beam (slot 1) until grove-wisp is defeated
+    for (let i = 0; i < 6; i += 1) {
+      const wisp = latestCombatState(inboxB)!.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+      if (!wisp.alive) break;
+      srv.roomManager.handleClientRawMessage(
+        connB,
+        JSON.stringify({ type: 'combat_cast', slot: i === 0 ? 1 : 0, aimX: 310, aimY: 310 })
+      );
+      vi.advanceTimersByTime(600);
+    }
+
+    const finalState = latestCombatState(inboxB)!;
+    const defeatedWisp = finalState.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+    expect(defeatedWisp.alive).toBe(false);
+    expect(defeatedWisp.hp).toBe(0);
+
+    // Both connA (who only tagged once) AND connB receive 100% reward (+6 ☀ each)
+    const reward = ENEMY_DEFS['grove-wisp']!.rewardSunbeams;
+    expect(reward).toBe(6);
+
+    const econA = inboxA.find((m) => m.type === 'economy_update');
+    const econB = inboxB.find((m) => m.type === 'economy_update');
+    expect(econA).toBeDefined();
+    expect(econB).toBeDefined();
+    if (
+      !econA ||
+      econA.type !== 'economy_update' ||
+      !econB ||
+      econB.type !== 'economy_update'
+    ) {
+      throw new Error('Expected economy_update for both tagged players');
+    }
+    expect(econA.economy.sunbeams).toBe(STARTING_SUNBEAMS + 6);
+    expect(econA.toast).toContain('+6 ☀');
+    expect(econB.economy.sunbeams).toBe(STARTING_SUNBEAMS + 6);
+    expect(econB.toast).toContain('+6 ☀');
+  });
+
+  it('telegraphs enemy attacks, counter-stuns on timed parry-ward, and negates damage via dodge-roll i-frames', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:10:00Z'));
+
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+
+    // Enter lantern-grove inside grove-wisp (310, 310) aggro range
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const startMaxHp = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!.maxHp;
+
+    // Tick until grove-wisp spawns a telegraphed wisp-bolt
+    inbox.length = 0;
+    grove.tickCombat(100, Date.now());
+    const afterTelegraph = latestCombatState(inbox)!;
+    const wispTelegraph = afterTelegraph.telegraphs.find((t) => t.abilityId === 'wisp-bolt');
+    expect(wispTelegraph).toBeDefined();
+
+    // Advance close to telegraph resolution, then cast parry-ward (slot 2 of lantern-blade)
+    const timeUntilResolve = wispTelegraph!.resolvesAt - Date.now();
+    vi.advanceTimersByTime(Math.max(0, timeUntilResolve - 250));
+    inbox.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_cast', slot: 2, aimX: 310, aimY: 310 })
+    );
+
+    // Advance past telegraph resolution -> parry negates damage & stuns grove-wisp
+    vi.advanceTimersByTime(300);
+    const resolveNow = Date.now();
+    grove.tickCombat(100, resolveNow);
+
+    const afterParry = latestCombatState(inbox)!;
+    const playerAfterParry = afterParry.players.find((p) => p.connectionId === conn)!;
+    const wispAfterParry = afterParry.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+    expect(playerAfterParry.hp).toBe(startMaxHp);
+    expect(wispAfterParry.stunUntil).toBeGreaterThan(resolveNow);
+    expect(wispAfterParry.stunUntil).toBeGreaterThanOrEqual(resolveNow + PARRY_STUN_MS - 100);
+    expect(collectVfx(inbox).some((v) => v.kind === 'parry')).toBe(true);
+
+    // Advance past stun + wisp cooldown + parry window so grove-wisp telegraphs again
+    vi.advanceTimersByTime(3600);
+    inbox.length = 0;
+    grove.tickCombat(100, Date.now());
+    const secondTelegraph = latestCombatState(inbox)!.telegraphs.find(
+      (t) => t.abilityId === 'wisp-bolt'
+    );
+    expect(secondTelegraph).toBeDefined();
+
+    // Cast combat_dodge right before resolution, rolling west along the beam so player stays inside the hitbox during i-frames
+    const waitToDodge = secondTelegraph!.resolvesAt - Date.now() - 180;
+    vi.advanceTimersByTime(Math.max(0, waitToDodge));
+    inbox.length = 0;
+    const dodgeAt = Date.now();
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_dodge', dirX: -1, dirY: 0 })
+    );
+
+    const afterDodgeCast = latestCombatState(inbox)!;
+    const playerDodging = afterDodgeCast.players.find((p) => p.connectionId === conn)!;
+    expect(playerDodging.dodgeIframeUntil).toBeGreaterThan(dodgeAt);
+
+    // Resolve telegraph while dodgeIframeUntil > now -> 0 damage taken & 'dodge' VFX emitted
+    inbox.length = 0;
+    vi.advanceTimersByTime(220);
+    grove.tickCombat(100, Date.now());
+
+    const afterDodgeResolve = latestCombatState(inbox)!;
+    const playerAfterDodge = afterDodgeResolve.players.find((p) => p.connectionId === conn)!;
+    expect(playerAfterDodge.hp).toBe(startMaxHp);
+    expect(collectVfx(inbox).some((v) => v.kind === 'dodge' && v.label === 'DODGE!')).toBe(true);
+  });
+
+  it('handles Dizzy Faint + Cheer-Revive, Hearth Mender healing/shield/haste, and Revival Lantern', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:20:00Z'));
+
+    const srv = bootCombatServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'faint-hero-a', username: 'TankA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'mender-hero-b', username: 'MenderB' };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+
+    // connA enters lantern-grove next to lantern-stag (600, 530); connB waits in sunbeam-plaza
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 560, spawnY: 530 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+
+    // Advance combat ticks until enemy telegraphs knock connA to 0 HP (Dizzy Faint)
+    for (let step = 0; step < 120; step += 1) {
+      const pA = latestCombatState(inboxA)?.players.find((p) => p.connectionId === connA);
+      if (pA?.fainted) break;
+      vi.advanceTimersByTime(250);
+      grove.tickCombat(250, Date.now());
+    }
+
+    const faintedA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
+    expect(faintedA.fainted).toBe(true);
+    expect(faintedA.hp).toBe(0);
+
+    // connB enters within CHEER_REVIVE_RANGE (dist 50 <= 96) and cheers connA back up
+    const posA = grove.getClient(connA)!.player;
+    const cheerSpawnY = posA.y - Math.min(50, CHEER_REVIVE_RANGE - 10);
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'switch_room',
+        roomId: 'lantern-grove',
+        spawnX: posA.x,
+        spawnY: cheerSpawnY,
+      })
+    );
+
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_cheer_revive', targetId: connA })
+    );
+
+    const revivedA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
+    expect(revivedA.fainted).toBe(false);
+    expect(revivedA.hp).toBeGreaterThan(0);
+    expect(revivedA.hp).toBeLessThan(revivedA.maxHp);
+    expect(collectVfx(inboxA).some((v) => v.kind === 'revive')).toBe(true);
+
+    // connB switches to hearth-mender and casts warmth-pulse (slot 1) -> heals & shields connA
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_stance', stance: 'hearth-mender' })
+    );
+    const hpBeforeWarmth = revivedA.hp;
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_cast', slot: 1, aimX: posA.x, aimY: posA.y })
+    );
+
+    const afterWarmthA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
+    expect(afterWarmthA.hp).toBeGreaterThan(hpBeforeWarmth);
+    expect(afterWarmthA.shield).toBeGreaterThan(0);
+    const warmthVfx = collectVfx(inboxA);
+    expect(warmthVfx.some((v) => v.kind === 'heal')).toBe(true);
+    expect(warmthVfx.some((v) => v.kind === 'shield')).toBe(true);
+
+    // connB casts breeze-haste (slot 2) -> grants haste to allies in range
+    const hasteNow = Date.now();
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_cast', slot: 2, aimX: posA.x, aimY: posA.y })
+    );
+    const afterHaste = latestCombatState(inboxA)!;
+    expect(afterHaste.players.find((p) => p.connectionId === connA)!.hasteUntil).toBeGreaterThan(
+      hasteNow
+    );
+    expect(afterHaste.players.find((p) => p.connectionId === connB)!.hasteUntil).toBeGreaterThan(
+      hasteNow
+    );
+
+    // Move connB safely out while connA faints again, then revive connA with Revival Lantern (slot 3)
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 })
+    );
+    for (let step = 0; step < 160; step += 1) {
+      const pA = latestCombatState(inboxA)?.players.find((p) => p.connectionId === connA);
+      if (pA?.fainted) break;
+      vi.advanceTimersByTime(250);
+      grove.tickCombat(250, Date.now());
+    }
+    expect(
+      latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!.fainted
+    ).toBe(true);
+
+    const posA2 = grove.getClient(connA)!.player;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({
+        type: 'switch_room',
+        roomId: 'lantern-grove',
+        spawnX: posA2.x,
+        spawnY: posA2.y - 60,
+      })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_stance', stance: 'hearth-mender' })
+    );
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_cast', slot: 3, aimX: posA2.x, aimY: posA2.y })
+    );
+
+    const lanternRevivedA = latestCombatState(inboxA)!.players.find(
+      (p) => p.connectionId === connA
+    )!;
+    expect(lanternRevivedA.fainted).toBe(false);
+    expect(lanternRevivedA.hp).toBeGreaterThan(0);
+    expect(lanternRevivedA.shield).toBeGreaterThan(0);
+    expect(collectVfx(inboxA).some((v) => v.kind === 'revive')).toBe(true);
+  });
+});
+
+describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sanctum)', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  function bootAdventureServer(): { srv: PlazaServerInstance; dbFile: string } {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-adventure-'));
+    const dbFile = path.join(tmpDir, 'adventure.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      host: '127.0.0.1',
+      publicBaseUrl: 'http://localhost:3000',
+      sessionSecret: DEFAULT_DEV_SESSION_SECRET,
+      databasePath: dbFile,
+      discordClientId: '',
+      discordClientSecret: '',
+      discordRedirectUri: 'http://localhost:3000/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return { srv: server, dbFile };
+  }
+
+  function latestWelcome(
+    inbox: ServerMessage[]
+  ): Extract<ServerMessage, { type: 'welcome' }> | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'welcome') return m;
+    }
+    return undefined;
+  }
+
+  function latestCombatState(inbox: ServerMessage[]): CombatSnapshotState | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'combat_state') return m.state;
+      if (m?.type === 'welcome' && m.combat) return m.combat;
+    }
+    return undefined;
+  }
+
+  function latestDungeonState(inbox: ServerMessage[]): DungeonRunState | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'dungeon_state') return m.dungeon;
+      if (m?.type === 'welcome' && m.dungeon) return m.dungeon;
+    }
+    return undefined;
+  }
+
+  function latestCombatProgress(inbox: ServerMessage[]): CombatProgressionState | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'combat_progress') return m.progress;
+      if (m?.type === 'welcome' && m.combatProgress) return m.combatProgress;
+    }
+    return undefined;
+  }
+
+  function collectVfx(inbox: ServerMessage[]): CombatVfxEvent[] {
+    const out: CombatVfxEvent[] = [];
+    for (const m of inbox) {
+      if (m.type === 'combat_vfx') out.push(...m.events);
+    }
+    return out;
+  }
+
+  function walkPlayerTo(
+    srv: PlazaServerInstance,
+    connId: string,
+    targetX: number,
+    targetY: number
+  ): void {
+    for (let step = 0; step < 6; step += 1) {
+      vi.advanceTimersByTime(1000);
+      srv.roomManager.handleClientRawMessage(
+        connId,
+        JSON.stringify({ type: 'move', x: targetX, y: targetY, facing: 'down' })
+      );
+      const info = srv.roomManager.getClientInfo(connId);
+      if (info && Math.hypot(info.x - targetX, info.y - targetY) <= 12) break;
+    }
+  }
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('scales Tier 1 Lantern Grove mini-boss lantern-stag HP with human player count while idle', () => {
+    const { srv } = bootAdventureServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'grove-scale-a', username: 'RangerA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'grove-scale-b', username: 'RangerB' };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+
+    // 1st human enters lantern-grove -> lantern-stag spawns at base 340 HP
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 })
+    );
+
+    const soloSnap = latestCombatState(inboxA)!;
+    const soloStag = soloSnap.enemies.find((e) => e.enemyId === 'lantern-stag')!;
+    const soloWisp = soloSnap.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+    expect(ENEMY_DEFS['lantern-stag']!.maxHp).toBe(340);
+    expect(soloStag.maxHp).toBe(340);
+    expect(soloStag.hp).toBe(340);
+    expect(soloWisp.maxHp).toBe(ENEMY_DEFS['grove-wisp']!.maxHp);
+
+    // 2nd human joins lantern-grove -> idle lantern-stag scales upward to Math.round(340 * 1.45) = 493
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 650, spawnY: 155 })
+    );
+
+    const expectedTwoPlayerHp = Math.round(340 * 1.45);
+    expect(expectedTwoPlayerHp).toBe(493);
+
+    const duoStagA = latestCombatState(inboxA)!.enemies.find((e) => e.enemyId === 'lantern-stag')!;
+    const duoStagB = latestCombatState(inboxB)!.enemies.find((e) => e.enemyId === 'lantern-stag')!;
+    const duoWispB = latestCombatState(inboxB)!.enemies.find((e) => e.enemyId === 'grove-wisp')!;
+    expect(duoStagA.maxHp).toBe(493);
+    expect(duoStagA.hp).toBe(493);
+    expect(duoStagB.maxHp).toBe(493);
+    expect(duoStagB.hp).toBe(493);
+    // Critters do not scale with player count
+    expect(duoWispB.maxHp).toBe(ENEMY_DEFS['grove-wisp']!.maxHp);
+
+    // When 2nd human departs while idle, lantern-stag rescales back down to 340
+    inboxA.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 })
+    );
+    const rescaledStag = latestCombatState(inboxA)!.enemies.find(
+      (e) => e.enemyId === 'lantern-stag'
+    )!;
+    expect(rescaledStag.maxHp).toBe(340);
+    expect(rescaledStag.hp).toBe(340);
+  });
+
+  it('runs Tier 2 Sunken Lantern Crypt 3-stage instanced flow, persists BoP prestige unlocks across SQLite reopen, and evicts empty instances', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T03:00:00Z'));
+
+    const { srv, dbFile } = bootAdventureServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'crypt-delver-a', username: 'DelverA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'crypt-delver-b', username: 'DelverB' };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+
+    // Place both friends within 200px near the Crypt Gate in lantern-grove
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 575, spawnY: 630 })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 635, spawnY: 630 })
+    );
+
+    // Locked BoP crypt-cloak is rejected before clearing Sunken Crypt
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_equip', slot: 'cloak', gearId: 'crypt-cloak' })
+    );
+    expect(
+      latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!.loadout.cloakId
+    ).toBe(DEFAULT_COMBAT_LOADOUT.cloakId);
+    expect(srv.profiles.getCombatProgress(userA.id).unlockedGearIds).not.toContain('crypt-cloak');
+
+    // Enter Sunken Lantern Crypt with nearby friend (partyWithNearby: true)
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({
+        type: 'dungeon_enter',
+        dungeonId: 'sunken-crypt',
+        difficulty: 'normal',
+        partyWithNearby: true,
+      })
+    );
+
+    const welcomeA = latestWelcome(inboxA)!;
+    const welcomeB = latestWelcome(inboxB)!;
+    expect(welcomeA).toBeDefined();
+    expect(welcomeB).toBeDefined();
+    expect(welcomeA.roomId.startsWith('dungeon:sunken-crypt:')).toBe(true);
+    expect(welcomeB.roomId).toBe(welcomeA.roomId);
+
+    const instanceId = welcomeA.roomId;
+    expect(srv.roomManager.hasRoom(instanceId)).toBe(true);
+
+    // Stage 1: encounter with 2 crypt-shade mobs spawned
+    const encounterDungeon = latestDungeonState(inboxA)!;
+    expect(encounterDungeon.dungeonId).toBe('sunken-crypt');
+    expect(encounterDungeon.difficulty).toBe('normal');
+    expect(encounterDungeon.stage).toBe('encounter');
+    const initialShades = latestCombatState(inboxA)!.enemies.filter(
+      (e) => e.enemyId === 'crypt-shade' && e.alive
+    );
+    expect(initialShades).toHaveLength(2);
+
+    // Defeat both crypt-shade mobs -> transitions to stage 'puzzle'
+    for (const shadeSpawn of DUNGEON_DEFS['sunken-crypt'].encounterSpawns) {
+      walkPlayerTo(srv, connA, shadeSpawn.x, shadeSpawn.y - 45);
+      for (let i = 0; i < 20; i += 1) {
+        const currentShade = latestCombatState(inboxA)!.enemies.find(
+          (e) => e.id === shadeSpawn.spawnId
+        );
+        if (!currentShade || !currentShade.alive) break;
+        srv.roomManager.handleClientRawMessage(
+          connA,
+          JSON.stringify({
+            type: 'combat_cast',
+            slot: i % 3 === 0 ? 1 : 0,
+            aimX: currentShade.x,
+            aimY: currentShade.y,
+          })
+        );
+        vi.advanceTimersByTime(600);
+      }
+    }
+
+    const puzzleDungeon = latestDungeonState(inboxA)!;
+    expect(puzzleDungeon.stage).toBe('puzzle');
+    expect(puzzleDungeon.switchesActivated).toEqual([]);
+    expect(puzzleDungeon.totalSwitches).toBe(2);
+
+    // Stage 2: activate crypt-switch-west then crypt-switch-east -> transitions to stage 'boss'
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' })
+    );
+    expect(latestDungeonState(inboxA)!.stage).toBe('puzzle');
+    expect(latestDungeonState(inboxA)!.switchesActivated).toEqual(['crypt-switch-west']);
+
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-east' })
+    );
+    const bossDungeon = latestDungeonState(inboxA)!;
+    expect(bossDungeon.stage).toBe('boss');
+    expect(bossDungeon.switchesActivated).toEqual(['crypt-switch-west', 'crypt-switch-east']);
+
+    const wardenSpawned = latestCombatState(inboxA)!.enemies.find(
+      (e) => e.enemyId === 'crypt-warden' && e.alive
+    );
+    expect(wardenSpawned).toBeDefined();
+    expect(ENEMY_DEFS['crypt-warden']!.phases).toHaveLength(3);
+
+    // Stage 3: defeat 3-phase crypt-warden (observing phase transitions 0 -> 1 -> 2)
+    walkPlayerTo(srv, connA, wardenSpawned!.x, wardenSpawned!.y - 45);
+    const observedPhases = new Set<number>([wardenSpawned!.phaseIndex]);
+    inboxA.length = 0;
+    inboxB.length = 0;
+
+    for (let i = 0; i < 45; i += 1) {
+      const warden = latestCombatState(inboxA)?.enemies.find((e) => e.enemyId === 'crypt-warden');
+      if (warden) {
+        observedPhases.add(warden.phaseIndex);
+        if (!warden.alive) break;
+      }
+      const aimX = warden?.x ?? wardenSpawned!.x;
+      const aimY = warden?.y ?? wardenSpawned!.y;
+      srv.roomManager.handleClientRawMessage(
+        connA,
+        JSON.stringify({ type: 'combat_cast', slot: i % 4 === 0 ? 3 : i % 2, aimX, aimY })
+      );
+      vi.advanceTimersByTime(600);
+    }
+
+    expect(observedPhases.has(0)).toBe(true);
+    expect(observedPhases.has(1)).toBe(true);
+    expect(observedPhases.has(2)).toBe(true);
+
+    // Verify cleared stage, +45 ☀ Sunbeam clear reward, BoP crypt-cloak & 'Crypt Delver' title
+    const clearedDungeon = latestDungeonState(inboxA)!;
+    expect(clearedDungeon.stage).toBe('cleared');
+    expect(clearedDungeon.clearedAt).not.toBeNull();
+
+    const clearEconA = inboxA.find(
+      (m) => m.type === 'economy_update' && m.toast?.includes('Sunken Lantern Crypt Cleared!')
+    );
+    const clearEconB = inboxB.find(
+      (m) => m.type === 'economy_update' && m.toast?.includes('Sunken Lantern Crypt Cleared!')
+    );
+    expect(clearEconA).toBeDefined();
+    expect(clearEconB).toBeDefined();
+    if (
+      !clearEconA ||
+      clearEconA.type !== 'economy_update' ||
+      !clearEconB ||
+      clearEconB.type !== 'economy_update'
+    ) {
+      throw new Error('Expected dungeon clear economy_update for both party members');
+    }
+    expect(clearEconA.toast).toContain('+45 ☀');
+    expect(clearEconB.toast).toContain('+45 ☀');
+    expect(clearEconB.economy.sunbeams).toBe(STARTING_SUNBEAMS + 45);
+
+    const progressA = latestCombatProgress(inboxA)!;
+    const progressB = latestCombatProgress(inboxB)!;
+    expect(progressA.unlockedGearIds).toContain('crypt-cloak');
+    expect(progressA.titles).toContain('Crypt Delver');
+    expect(progressA.clears['sunken-crypt:normal']).toBe(1);
+    expect(progressB.unlockedGearIds).toContain('crypt-cloak');
+    expect(progressB.titles).toContain('Crypt Delver');
+
+    // Now equipping BoP crypt-cloak and selecting 'Crypt Delver' title both succeed
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_equip', slot: 'cloak', gearId: 'crypt-cloak' })
+    );
+    expect(
+      latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!.loadout.cloakId
+    ).toBe('crypt-cloak');
+
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_select_title', title: 'Crypt Delver' })
+    );
+    expect(latestCombatProgress(inboxA)!.activeTitle).toBe('Crypt Delver');
+
+    // Both players leave -> both return to lantern-grove and empty instance is evicted
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'dungeon_leave' }));
+    expect(latestWelcome(inboxA)?.roomId).toBe('lantern-grove');
+    // Still occupied by connB -> instance remains active
+    expect(srv.roomManager.hasRoom(instanceId)).toBe(true);
+
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'dungeon_leave' }));
+    expect(latestWelcome(inboxB)?.roomId).toBe('lantern-grove');
+    expect(srv.roomManager.hasRoom(instanceId)).toBe(false);
+
+    // Close server and reopen SQLite ProfileStore to confirm persistence
+    await srv.close();
+    server = null;
+
+    const reopened = new ProfileStore(dbFile);
+    try {
+      const persistedA = reopened.getCombatProgress(userA.id);
+      expect(persistedA.unlockedGearIds).toContain('crypt-cloak');
+      expect(persistedA.titles).toContain('Crypt Delver');
+      expect(persistedA.activeTitle).toBe('Crypt Delver');
+      expect(persistedA.loadout.cloakId).toBe('crypt-cloak');
+      expect(persistedA.clears['sunken-crypt:normal']).toBe(1);
+
+      const persistedB = reopened.getCombatProgress(userB.id);
+      expect(persistedB.unlockedGearIds).toContain('crypt-cloak');
+      expect(persistedB.titles).toContain('Crypt Delver');
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('applies Tier 3 Eclipse Sanctum Starlit Hard Mode modifiers, heals via Campfire Checkpoint, and grants BoP prestige rewards', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T03:30:00Z'));
+
+    const { srv } = bootAdventureServer();
+    const hero: AuthUser = { ...TEST_USER, id: 'eclipse-victor-a', username: 'StarKnight' };
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(hero, (m) => inbox.push(m));
+
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 635 })
+    );
+
+    // Enter Eclipse Sanctum in Starlit Hard Mode -> starts directly in stage 'boss'
+    inbox.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({
+        type: 'dungeon_enter',
+        dungeonId: 'eclipse-sanctum',
+        difficulty: 'starlit-hard',
+      })
+    );
+
+    const welcome = latestWelcome(inbox)!;
+    expect(welcome.roomId.startsWith('dungeon:eclipse-sanctum:')).toBe(true);
+    const sanctumRoom = srv.roomManager.getRoom(welcome.roomId);
+
+    const startDungeon = latestDungeonState(inbox)!;
+    expect(startDungeon.dungeonId).toBe('eclipse-sanctum');
+    expect(startDungeon.difficulty).toBe('starlit-hard');
+    expect(startDungeon.stage).toBe('boss');
+
+    const hardMod = DIFFICULTY_MODIFIERS['starlit-hard'];
+    expect(hardMod.hpScale).toBe(1.45);
+    expect(hardMod.telegraphSpeedScale).toBe(0.8);
+
+    const expectedArchonHp = Math.round(ENEMY_DEFS['eclipse-archon']!.maxHp * hardMod.hpScale);
+    expect(expectedArchonHp).toBe(812);
+
+    const archon = latestCombatState(inbox)!.enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(archon).toBeDefined();
+    expect(archon.maxHp).toBe(812);
+    expect(archon.hp).toBe(812);
+
+    // Tick combat so eclipse-archon telegraphs eclipse-cross-beam with faster Starlit Hard timing (0.8x)
+    inbox.length = 0;
+    sanctumRoom.tickCombat(100, Date.now());
+    const telegraph = latestCombatState(inbox)!.telegraphs.find(
+      (t) => t.abilityId === 'eclipse-cross-beam'
+    );
+    expect(telegraph).toBeDefined();
+    const expectedTelegraphMs = Math.round(
+      COMBAT_ABILITIES['eclipse-cross-beam']!.telegraphMs * hardMod.telegraphSpeedScale
+    );
+    expect(telegraph!.resolvesAt - telegraph!.startedAt).toBe(expectedTelegraphMs);
+
+    // Let the beam resolve so player takes damage, then restore to 100% HP via dungeon_campfire_rest
+    const startMaxHp = latestCombatState(inbox)!.players.find(
+      (p) => p.connectionId === conn
+    )!.maxHp;
+    vi.advanceTimersByTime(expectedTelegraphMs + 50);
+    sanctumRoom.tickCombat(100, Date.now());
+    const damagedPlayer = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    expect(damagedPlayer.hp).toBeLessThan(startMaxHp);
+
+    inbox.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'dungeon_campfire_rest' })
+    );
+    const healedPlayer = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    expect(healedPlayer.hp).toBe(startMaxHp);
+    expect(collectVfx(inbox).some((v) => v.kind === 'heal' && v.label === 'CAMPFIRE')).toBe(true);
+
+    // Defeat eclipse-archon and verify Starlit Hard prestige rewards
+    walkPlayerTo(srv, conn, archon.x, archon.y - 45);
+    inbox.length = 0;
+
+    for (let i = 0; i < 65; i += 1) {
+      const boss = latestCombatState(inbox)?.enemies.find((e) => e.enemyId === 'eclipse-archon');
+      if (boss && !boss.alive) break;
+      const aimX = boss?.x ?? archon.x;
+      const aimY = boss?.y ?? archon.y;
+      srv.roomManager.handleClientRawMessage(
+        conn,
+        JSON.stringify({ type: 'combat_cast', slot: i % 4 === 0 ? 3 : i % 2, aimX, aimY })
+      );
+      vi.advanceTimersByTime(600);
+    }
+
+    expect(latestDungeonState(inbox)!.stage).toBe('cleared');
+
+    const progress = latestCombatProgress(inbox)!;
+    expect(progress.unlockedGearIds).toContain('eclipse-cloak');
+    expect(progress.unlockedGearIds).toContain('starlit-blade');
+    expect(progress.titles).toContain('Eclipse Victor');
+    expect(progress.clears['eclipse-sanctum:starlit-hard']).toBe(1);
+
+    const economy = srv.profiles.getEconomy(hero.id);
+    const trophySlot = economy.pocket.find((slot) => slot.itemId === 'eclipse-trophy');
+    expect(trophySlot).toBeDefined();
+    expect(trophySlot!.qty).toBeGreaterThanOrEqual(1);
+    expect(isItemTradable('eclipse-trophy')).toBe(false);
+
+    // Newly unlocked Starlit Hard BoP weapon & cloak can be equipped
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_equip', slot: 'cloak', gearId: 'eclipse-cloak' })
+    );
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'combat_equip', slot: 'weapon', gearId: 'starlit-blade' })
+    );
+    const equippedPlayer = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    expect(equippedPlayer.loadout.cloakId).toBe('eclipse-cloak');
+    expect(equippedPlayer.loadout.weaponId).toBe('starlit-blade');
+
+    // Leaving Eclipse Sanctum evicts the empty instance cleanly
+    srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_leave' }));
+    expect(srv.roomManager.hasRoom(welcome.roomId)).toBe(false);
   });
 });
