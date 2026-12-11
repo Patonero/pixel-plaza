@@ -168,6 +168,13 @@ export function createPlazaServer(
       const formattedToast = res.granted > 0 ? `${toast} +${res.granted} ☀` : toast;
       roomManager.pushEconomyUpdate(userId, res.economy, formattedToast);
     },
+    onCombatReward: (userId, sunbeams, enemyName) => {
+      metrics.recordActivity('minigame');
+      const res = profiles.awardSunbeams(userId, sunbeams);
+      const toast =
+        res.granted > 0 ? `⚔️ ${enemyName} (+${res.granted} ☀)` : `⚔️ ${enemyName}`;
+      roomManager.pushEconomyUpdate(userId, res.economy, toast);
+    },
   });
   const trading = new TradingManager(profiles, roomManager);
   roomManager.attachTradingHandler(trading);
