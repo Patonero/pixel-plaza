@@ -1,11 +1,14 @@
 import {
   CHEER_REVIVE_RANGE,
   COMBAT_ABILITIES,
+  COMBAT_GEAR,
   COMBAT_STANCES,
   DEFAULT_COMBAT_LOADOUT,
+  DIFFICULTY_MODIFIERS,
   DODGE_COOLDOWN_MS,
   DODGE_DISTANCE,
   DODGE_IFRAME_MS,
+  DUNGEON_DEFS,
   ENEMY_DEFS,
   FAINT_AUTO_RECOVER_MS,
   PARRY_STUN_MS,
@@ -22,16 +25,20 @@ import {
   type CombatPlayerState,
   type CombatSnapshotState,
   type CombatVfxEvent,
+  type DifficultyId,
+  type DungeonId,
+  type DungeonRunState,
   type EnemyDef,
   type GearSlot,
+  type RoomEnemySpawnDef,
   type StanceId,
 } from '../shared/combat.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
   getRoomDefinition,
+  isValidRoomId,
   resolveCollisions,
-  type RoomId,
 } from '../shared/world.js';
 
 export interface HumanCombatPosition {
@@ -43,8 +50,15 @@ export interface HumanCombatPosition {
   facing: Direction;
 }
 
+export interface DungeonEngineConfig {
+  instanceId: string;
+  dungeonId: DungeonId;
+  difficulty: DifficultyId;
+}
+
 export interface CombatEngineOptions {
-  roomId: RoomId;
+  roomId: string;
+  dungeonConfig?: DungeonEngineConfig;
   getHumanPositions: () => HumanCombatPosition[];
   moveHuman: (connectionId: string, x: number, y: number, facing: Direction) => void;
   broadcast: (payload: ServerMessage) => void;
@@ -55,12 +69,28 @@ export interface CombatEngineOptions {
     masteryXp: number,
     stance: StanceId
   ) => void;
+  getInitialCombatLoadout?: (userId: string) => {
+    loadout: CombatLoadout;
+    unlockedGearIds: string[];
+  };
+  onLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
+  onDungeonCleared?: (
+    userIds: string[],
+    dungeonId: DungeonId,
+    difficulty: DifficultyId
+  ) => void;
 }
+
+const STARTER_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
+  (g) => g.id
+);
+const SWITCH_WALK_ACTIVATE_RADIUS = 56;
 
 interface CombatPlayerRuntime {
   connectionId: string;
   userId: string;
   loadout: CombatLoadout;
+  unlockedGearIds: Set<string>;
   maxHp: number;
   hp: number;
   shield: number;
@@ -84,6 +114,7 @@ interface CombatEnemyRuntime {
   x: number;
   y: number;
   hp: number;
+  maxHp: number;
   phaseIndex: number;
   patternIndex: number;
   nextCastAt: number;
@@ -120,11 +151,16 @@ function vectorToDirection(dx: number, dy: number, fallback: Direction): Directi
 }
 
 export class CombatEngine {
-  readonly roomId: RoomId;
+  readonly roomId: string;
+  private dungeonConfig?: DungeonEngineConfig;
+  private dungeonState: DungeonRunState | null = null;
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
   private broadcast: CombatEngineOptions['broadcast'];
   private onEnemyDefeatedReward: CombatEngineOptions['onEnemyDefeatedReward'];
+  private getInitialCombatLoadout?: CombatEngineOptions['getInitialCombatLoadout'];
+  private onLoadoutChanged?: CombatEngineOptions['onLoadoutChanged'];
+  private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
 
   private players = new Map<string, CombatPlayerRuntime>();
   private enemies = new Map<string, CombatEnemyRuntime>();
@@ -136,45 +172,175 @@ export class CombatEngine {
 
   constructor(options: CombatEngineOptions) {
     this.roomId = options.roomId;
+    this.dungeonConfig = options.dungeonConfig;
     this.getHumanPositions = options.getHumanPositions;
     this.moveHuman = options.moveHuman;
     this.broadcast = options.broadcast;
     this.onEnemyDefeatedReward = options.onEnemyDefeatedReward;
+    this.getInitialCombatLoadout = options.getInitialCombatLoadout;
+    this.onLoadoutChanged = options.onLoadoutChanged;
+    this.onDungeonCleared = options.onDungeonCleared;
 
-    const spawns = ROOM_ENEMY_SPAWNS[this.roomId] ?? [];
-    for (const spawn of spawns) {
-      const def = ENEMY_DEFS[spawn.enemyId];
-      if (!def) continue;
-      this.enemies.set(spawn.spawnId, {
-        id: spawn.spawnId,
-        enemyId: spawn.enemyId,
-        def,
-        homeX: spawn.x,
-        homeY: spawn.y,
-        x: spawn.x,
-        y: spawn.y,
-        hp: def.maxHp,
-        phaseIndex: 0,
-        patternIndex: 0,
-        nextCastAt: 0,
-        stunUntil: 0,
-        snareUntil: 0,
-        snareAmount: 0,
-        alive: true,
-        respawnAt: 0,
-        lastRegenAt: 0,
-        taggedUsers: new Map(),
-      });
+    if (this.dungeonConfig) {
+      const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
+      if (def.encounterSpawns.length > 0) {
+        this.dungeonState = {
+          instanceId: this.dungeonConfig.instanceId,
+          dungeonId: this.dungeonConfig.dungeonId,
+          dungeonName: def.name,
+          difficulty: this.dungeonConfig.difficulty,
+          stage: 'encounter',
+          stageLabel: 'Clear Crypt Shades',
+          switchesActivated: [],
+          totalSwitches: def.switches.length,
+          clearedAt: null,
+        };
+        for (const spawn of def.encounterSpawns) {
+          this.spawnEnemy(spawn);
+        }
+      } else {
+        const bossDef = ENEMY_DEFS[def.bossSpawn.enemyId];
+        this.dungeonState = {
+          instanceId: this.dungeonConfig.instanceId,
+          dungeonId: this.dungeonConfig.dungeonId,
+          dungeonName: def.name,
+          difficulty: this.dungeonConfig.difficulty,
+          stage: 'boss',
+          stageLabel: bossDef ? `Defeat ${bossDef.name}` : 'Defeat Boss',
+          switchesActivated: [],
+          totalSwitches: def.switches.length,
+          clearedAt: null,
+        };
+        this.spawnEnemy(def.bossSpawn);
+      }
+    } else if (isValidRoomId(this.roomId)) {
+      const spawns = ROOM_ENEMY_SPAWNS[this.roomId] ?? [];
+      for (const spawn of spawns) {
+        this.spawnEnemy(spawn);
+      }
+    }
+  }
+
+  private getEffectiveHumanCount(): number {
+    return Math.max(1, this.players.size, this.getHumanPositions().length);
+  }
+
+  private computeScaledEnemyMaxHp(def: EnemyDef, humanCount: number): number {
+    const humans = Math.max(1, humanCount);
+    if (this.dungeonConfig) {
+      const mod = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty];
+      const partyScale = 1 + 0.35 * Math.max(0, humans - 1);
+      return Math.max(1, Math.round(def.maxHp * mod.hpScale * partyScale));
+    }
+    if (def.kind === 'miniboss' || def.kind === 'boss') {
+      const scale = 1 + 0.45 * Math.max(0, humans - 1);
+      return Math.max(1, Math.round(def.maxHp * scale));
+    }
+    return def.maxHp;
+  }
+
+  private spawnEnemy(spawn: RoomEnemySpawnDef, now = 0): void {
+    const def = ENEMY_DEFS[spawn.enemyId];
+    if (!def) return;
+    const maxHp = this.computeScaledEnemyMaxHp(def, this.getEffectiveHumanCount());
+    this.enemies.set(spawn.spawnId, {
+      id: spawn.spawnId,
+      enemyId: spawn.enemyId,
+      def,
+      homeX: spawn.x,
+      homeY: spawn.y,
+      x: spawn.x,
+      y: spawn.y,
+      hp: maxHp,
+      maxHp,
+      phaseIndex: 0,
+      patternIndex: 0,
+      nextCastAt: now > 0 ? now + 800 : 0,
+      stunUntil: 0,
+      snareUntil: 0,
+      snareAmount: 0,
+      alive: true,
+      respawnAt: 0,
+      lastRegenAt: 0,
+      taggedUsers: new Map(),
+    });
+  }
+
+  private rescaleIdleEnemies(): void {
+    const humanCount = this.getEffectiveHumanCount();
+    for (const enemy of this.enemies.values()) {
+      if (!enemy.alive || enemy.taggedUsers.size > 0 || enemy.hp < enemy.maxHp) continue;
+      const nextMaxHp = this.computeScaledEnemyMaxHp(enemy.def, humanCount);
+      if (nextMaxHp !== enemy.maxHp) {
+        enemy.maxHp = nextMaxHp;
+        enemy.hp = nextMaxHp;
+      }
+    }
+  }
+
+  private getEffectiveEnemyPattern(enemy: CombatEnemyRuntime): readonly string[] {
+    const activePhase = enemy.def.phases[enemy.phaseIndex] ?? enemy.def.phases[0];
+    if (!activePhase) return [];
+    if (this.dungeonConfig && enemy.def.kind === 'boss' && enemy.phaseIndex >= 1) {
+      const bonus = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].bonusPatterns;
+      if (bonus.length > 0) {
+        const combined = [...activePhase.pattern];
+        for (const id of bonus) {
+          if (!combined.includes(id)) combined.push(id);
+        }
+        return combined;
+      }
+    }
+    return activePhase.pattern;
+  }
+
+  getDungeonState(): DungeonRunState | null {
+    if (!this.dungeonState) return null;
+    return {
+      ...this.dungeonState,
+      switchesActivated: [...this.dungeonState.switchesActivated],
+    };
+  }
+
+  syncPlayerUnlocks(userId: string, unlockedGearIds: string[]): void {
+    for (const p of this.players.values()) {
+      if (p.userId !== userId) continue;
+      for (const id of unlockedGearIds) {
+        p.unlockedGearIds.add(id);
+      }
     }
   }
 
   addPlayer(connectionId: string, userId: string): void {
-    const loadout: CombatLoadout = { ...DEFAULT_COMBAT_LOADOUT };
+    const initial = this.getInitialCombatLoadout?.(userId);
+    const unlockedGearIds = new Set<string>(STARTER_GEAR_IDS);
+    if (initial?.unlockedGearIds) {
+      for (const id of initial.unlockedGearIds) {
+        unlockedGearIds.add(id);
+      }
+    }
+    const pickSlot = (
+      gearId: string | undefined,
+      slot: GearSlot,
+      fallback: string
+    ): string => {
+      if (!gearId) return fallback;
+      const def = getCombatGearDef(gearId);
+      if (!def || def.slot !== slot) return fallback;
+      if (def.bindOnPickup && !unlockedGearIds.has(def.id)) return fallback;
+      return def.id;
+    };
+    const loadout: CombatLoadout = {
+      weaponId: pickSlot(initial?.loadout.weaponId, 'weapon', DEFAULT_COMBAT_LOADOUT.weaponId),
+      charmId: pickSlot(initial?.loadout.charmId, 'charm', DEFAULT_COMBAT_LOADOUT.charmId),
+      cloakId: pickSlot(initial?.loadout.cloakId, 'cloak', DEFAULT_COMBAT_LOADOUT.cloakId),
+    };
     const stats = computeCombatStats(loadout);
     this.players.set(connectionId, {
       connectionId,
       userId,
       loadout,
+      unlockedGearIds,
       maxHp: stats.maxHp,
       hp: stats.maxHp,
       shield: 0,
@@ -188,10 +354,12 @@ export class CombatEngine {
       dodgeReadyAt: 0,
       cooldownEndsAt: [0, 0, 0, 0],
     });
+    this.rescaleIdleEnemies();
   }
 
   removePlayer(connectionId: string): void {
     this.players.delete(connectionId);
+    this.rescaleIdleEnemies();
   }
 
   castPlayerAbility(
@@ -326,6 +494,7 @@ export class CombatEngine {
     if (!player) return false;
     const weapon = getDefaultWeaponForStance(stance);
     this.applyLoadoutUpdate(player, { ...player.loadout, weaponId: weapon.id });
+    this.onLoadoutChanged?.(player.userId, { ...player.loadout });
     this.flushBroadcasts(now, true);
     return true;
   }
@@ -340,6 +509,7 @@ export class CombatEngine {
     if (!player) return false;
     const gear = getCombatGearDef(gearId);
     if (!gear || gear.slot !== slot) return false;
+    if (gear.bindOnPickup && !player.unlockedGearIds.has(gear.id)) return false;
 
     const nextLoadout: CombatLoadout = { ...player.loadout };
     if (slot === 'weapon') nextLoadout.weaponId = gear.id;
@@ -347,15 +517,174 @@ export class CombatEngine {
     else nextLoadout.cloakId = gear.id;
 
     this.applyLoadoutUpdate(player, nextLoadout);
+    this.onLoadoutChanged?.(player.userId, { ...player.loadout });
     this.flushBroadcasts(now, true);
     return true;
+  }
+
+  activateSwitch(connId: string, propId: string, now: number = Date.now()): boolean {
+    if (!this.dungeonConfig || !this.dungeonState || this.dungeonState.stage !== 'puzzle') {
+      return false;
+    }
+    const player = this.players.get(connId);
+    if (!player || player.fainted) return false;
+
+    const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
+    const sw = def.switches.find((s) => s.id === propId);
+    if (!sw) return false;
+    if (this.dungeonState.switchesActivated.includes(propId)) return false;
+
+    this.dungeonState.switchesActivated.push(propId);
+    this.pushVfx(
+      {
+        kind: 'shield',
+        x: sw.x,
+        y: sw.y,
+        label: `${sw.label} Lit!`,
+        color: '#38bdf8',
+      },
+      now
+    );
+
+    if (this.dungeonState.switchesActivated.length >= def.switches.length) {
+      this.healParty(1.0, true, 'CHECKPOINT', '#f59e0b', now);
+      const bossDef = ENEMY_DEFS[def.bossSpawn.enemyId];
+      this.dungeonState.stage = 'boss';
+      this.dungeonState.stageLabel = bossDef ? `Defeat ${bossDef.name}` : 'Defeat Boss';
+      this.enemies.clear();
+      this.spawnEnemy(def.bossSpawn, now);
+    } else {
+      const remaining = def.switches.length - this.dungeonState.switchesActivated.length;
+      this.dungeonState.stageLabel = `Activate ${remaining} Rune${remaining === 1 ? '' : 's'}`;
+    }
+
+    const state = this.getDungeonState();
+    if (state) {
+      this.broadcast({ type: 'dungeon_state', dungeon: state });
+    }
+    this.flushBroadcasts(now, true);
+    return true;
+  }
+
+  restAtCampfire(connId: string, now: number = Date.now()): boolean {
+    if (!this.players.has(connId)) return false;
+    this.healParty(1.0, true, 'CAMPFIRE', '#f59e0b', now);
+    this.flushBroadcasts(now, true);
+    return true;
+  }
+
+  private healParty(
+    hpFraction: number,
+    reviveFainted: boolean,
+    label: string,
+    color: string,
+    now: number
+  ): void {
+    const posByConn = new Map<string, HumanCombatPosition>(
+      this.getHumanPositions().map((h) => [h.connectionId, h])
+    );
+    for (const p of this.players.values()) {
+      const pos = posByConn.get(p.connectionId);
+      if (p.fainted) {
+        if (!reviveFainted) continue;
+        p.fainted = false;
+        p.faintRecoverAt = 0;
+        p.hp = Math.max(1, Math.min(p.maxHp, Math.round(p.maxHp * hpFraction)));
+        p.snareUntil = 0;
+        if (pos) {
+          this.pushVfx(
+            {
+              kind: 'revive',
+              x: pos.x,
+              y: pos.y,
+              value: p.hp,
+              label,
+              color,
+            },
+            now
+          );
+        }
+      } else {
+        const targetHp =
+          hpFraction >= 1
+            ? p.maxHp
+            : Math.min(p.maxHp, p.hp + Math.max(1, Math.round(p.maxHp * hpFraction)));
+        const gained = Math.max(0, targetHp - p.hp);
+        p.hp = targetHp;
+        p.snareUntil = 0;
+        if (pos) {
+          this.pushVfx(
+            {
+              kind: 'heal',
+              x: pos.x,
+              y: pos.y,
+              value: gained > 0 ? gained : p.maxHp,
+              label,
+              color,
+            },
+            now
+          );
+        }
+      }
+    }
   }
 
   tick(dtMs: number, now: number = Date.now()): void {
     const dtSec = Math.max(0, Math.min(1.0, dtMs / 1000));
     let stateChanged = false;
 
-    // 1. Player upkeep: shield expiry & faint auto-recovery
+    // 1. Player upkeep: shield expiry, full-party dungeon wipe reset, & faint auto-recovery
+    if (this.dungeonConfig && this.players.size > 0) {
+      let allFainted = true;
+      for (const player of this.players.values()) {
+        if (!player.fainted) {
+          allFainted = false;
+          break;
+        }
+      }
+      if (allFainted) {
+        const spawn = getRoomDefinition(this.roomId).defaultSpawn;
+        for (const player of this.players.values()) {
+          player.fainted = false;
+          player.faintRecoverAt = 0;
+          player.hp = player.maxHp;
+          player.shield = 0;
+          player.shieldUntil = 0;
+          player.parryUntil = 0;
+          player.snareUntil = 0;
+          const resolved = resolveCollisions(spawn.x, spawn.y, PLAYER_RADIUS, this.roomId);
+          this.moveHuman(player.connectionId, resolved.x, resolved.y, 'down');
+          this.pushVfx(
+            {
+              kind: 'revive',
+              x: resolved.x,
+              y: resolved.y,
+              value: player.maxHp,
+              label: 'CHECKPOINT',
+              color: '#f59e0b',
+            },
+            now
+          );
+        }
+        this.telegraphs = [];
+        for (const enemy of this.enemies.values()) {
+          if (!enemy.alive) continue;
+          enemy.x = enemy.homeX;
+          enemy.y = enemy.homeY;
+          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, this.getEffectiveHumanCount());
+          enemy.hp = enemy.maxHp;
+          enemy.phaseIndex = 0;
+          enemy.patternIndex = 0;
+          enemy.stunUntil = 0;
+          enemy.snareUntil = 0;
+          enemy.snareAmount = 0;
+          enemy.nextCastAt = now + 1000;
+          enemy.taggedUsers.clear();
+        }
+        stateChanged = true;
+      }
+    }
+
     for (const player of this.players.values()) {
       if (player.shield > 0 && player.shieldUntil <= now) {
         player.shield = 0;
@@ -387,6 +716,25 @@ export class CombatEngine {
     }
 
     const humans = this.getHumanPositions();
+
+    // 1b. Dungeon puzzle stage: walking within 56px of an unlit switch activates it
+    if (this.dungeonConfig && this.dungeonState?.stage === 'puzzle') {
+      const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
+      for (const sw of def.switches) {
+        if (this.dungeonState.stage !== 'puzzle') break;
+        if (this.dungeonState.switchesActivated.includes(sw.id)) continue;
+        for (const h of humans) {
+          const p = this.players.get(h.connectionId);
+          if (!p || p.fainted) continue;
+          if (Math.hypot(h.x - sw.x, h.y - sw.y) <= SWITCH_WALK_ACTIVATE_RADIUS) {
+            if (this.activateSwitch(h.connectionId, sw.id, now)) {
+              stateChanged = true;
+            }
+            break;
+          }
+        }
+      }
+    }
 
     // 2. Resolve ready telegraphs via the unified ability pipeline
     if (this.telegraphs.length > 0) {
@@ -420,13 +768,18 @@ export class CombatEngine {
     }
 
     // 3. Step each data-driven enemy
+    const difficultyMod = this.dungeonConfig
+      ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty]
+      : null;
+
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) {
-        if (now >= enemy.respawnAt) {
+        if (enemy.def.respawnMs > 0 && enemy.respawnAt > 0 && now >= enemy.respawnAt) {
           enemy.alive = true;
           enemy.x = enemy.homeX;
           enemy.y = enemy.homeY;
-          enemy.hp = enemy.def.maxHp;
+          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, this.getEffectiveHumanCount());
+          enemy.hp = enemy.maxHp;
           enemy.phaseIndex = 0;
           enemy.patternIndex = 0;
           enemy.stunUntil = 0;
@@ -451,6 +804,7 @@ export class CombatEngine {
 
       const activePhase = enemy.def.phases[enemy.phaseIndex] ?? enemy.def.phases[0];
       if (!activePhase) continue;
+      const effectivePattern = this.getEffectiveEnemyPattern(enemy);
 
       // Nearest living non-fainted human within aggroRange & leashRange
       let target: { x: number; y: number; dist: number } | null = null;
@@ -475,14 +829,21 @@ export class CombatEngine {
 
       if (target) {
         // Attempt telegraph cast if off cooldown and within ability reach
-        if (!hasActiveTelegraph && now >= enemy.nextCastAt && activePhase.pattern.length > 0) {
-          const abilityId = activePhase.pattern[enemy.patternIndex % activePhase.pattern.length]!;
+        if (!hasActiveTelegraph && now >= enemy.nextCastAt && effectivePattern.length > 0) {
+          const abilityId = effectivePattern[enemy.patternIndex % effectivePattern.length]!;
           const ability = COMBAT_ABILITIES[abilityId];
           if (ability) {
             const castReach = ability.range + ability.radius + PLAYER_RADIUS + 8;
             if (target.dist <= castReach) {
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
-              if (ability.telegraphMs > 0) {
+              const telegraphMs =
+                ability.telegraphMs > 0
+                  ? Math.max(
+                      250,
+                      Math.round(ability.telegraphMs * (difficultyMod?.telegraphSpeedScale ?? 1))
+                    )
+                  : 0;
+              if (telegraphMs > 0) {
                 this.telegraphs.push({
                   id: `tg-${++this.telegraphSeq}`,
                   abilityId: ability.id,
@@ -499,7 +860,7 @@ export class CombatEngine {
                     : {}),
                   ...(ability.width !== undefined ? { width: ability.width } : {}),
                   startedAt: now,
-                  resolvesAt: now + ability.telegraphMs,
+                  resolvesAt: now + telegraphMs,
                   visual: ability.visual,
                 });
               } else {
@@ -514,7 +875,7 @@ export class CombatEngine {
                   humans
                 );
               }
-              enemy.patternIndex = (enemy.patternIndex + 1) % activePhase.pattern.length;
+              enemy.patternIndex = (enemy.patternIndex + 1) % effectivePattern.length;
               enemy.nextCastAt = now + ability.cooldownMs;
               stateChanged = true;
             }
@@ -559,16 +920,26 @@ export class CombatEngine {
           );
           enemy.x = resolved.x;
           enemy.y = resolved.y;
-        } else if (enemy.hp < enemy.def.maxHp && now - enemy.lastRegenAt >= 1000) {
+        } else if (enemy.hp < enemy.maxHp && now - enemy.lastRegenAt >= 1000) {
           enemy.lastRegenAt = now;
           enemy.hp = Math.min(
-            enemy.def.maxHp,
-            enemy.hp + Math.max(1, Math.round(enemy.def.maxHp * 0.08))
+            enemy.maxHp,
+            enemy.hp + Math.max(1, Math.round(enemy.maxHp * 0.08))
           );
-          if (enemy.hp >= enemy.def.maxHp) {
+          if (enemy.hp >= enemy.maxHp) {
             enemy.taggedUsers.clear();
           }
           stateChanged = true;
+        } else if (enemy.hp >= enemy.maxHp && enemy.taggedUsers.size === 0) {
+          const scaledMaxHp = this.computeScaledEnemyMaxHp(
+            enemy.def,
+            this.getEffectiveHumanCount()
+          );
+          if (scaledMaxHp !== enemy.maxHp) {
+            enemy.maxHp = scaledMaxHp;
+            enemy.hp = scaledMaxHp;
+            stateChanged = true;
+          }
         }
       }
     }
@@ -613,7 +984,7 @@ export class CombatEngine {
         x: Math.round(e.x * 10) / 10,
         y: Math.round(e.y * 10) / 10,
         hp: e.hp,
-        maxHp: e.def.maxHp,
+        maxHp: e.maxHp,
         radius: e.def.radius,
         color: e.def.color,
         phaseIndex: e.phaseIndex,
@@ -789,7 +1160,10 @@ export class CombatEngine {
               }
             }
           } else {
-            const dmg = Math.max(1, Math.round(effect.amount));
+            const dmgScale = this.dungeonConfig
+              ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale
+              : 1;
+            const dmg = Math.max(1, Math.round(effect.amount * dmgScale));
             for (const { player: target, pos } of getTargetedPlayers(effect.target, false)) {
               if (target.dodgeIframeUntil > now) {
                 evadedConns.add(target.connectionId);
@@ -970,7 +1344,7 @@ export class CombatEngine {
   }
 
   private syncEnemyPhase(enemy: CombatEnemyRuntime): boolean {
-    const hpPct = enemy.def.maxHp > 0 ? enemy.hp / enemy.def.maxHp : 1;
+    const hpPct = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
     let nextPhaseIdx = 0;
     let lowestThreshold = Infinity;
     for (let i = 0; i < enemy.def.phases.length; i++) {
@@ -991,7 +1365,7 @@ export class CombatEngine {
   private handleEnemyDefeated(enemy: CombatEnemyRuntime, now: number): void {
     enemy.alive = false;
     enemy.hp = 0;
-    enemy.respawnAt = now + enemy.def.respawnMs;
+    enemy.respawnAt = enemy.def.respawnMs > 0 ? now + enemy.def.respawnMs : 0;
     enemy.stunUntil = 0;
     enemy.snareUntil = 0;
     enemy.snareAmount = 0;
@@ -1017,6 +1391,52 @@ export class CombatEngine {
         enemy.def.masteryXp,
         currentStance
       );
+    }
+
+    if (this.dungeonConfig && this.dungeonState) {
+      const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
+      if (this.dungeonState.stage === 'encounter') {
+        let anyAlive = false;
+        for (const e of this.enemies.values()) {
+          if (e.alive) {
+            anyAlive = true;
+            break;
+          }
+        }
+        if (!anyAlive) {
+          this.enemies.clear();
+          if (def.switches.length > 0) {
+            this.dungeonState.stage = 'puzzle';
+            this.dungeonState.stageLabel = `Activate ${def.switches.length} Runes`;
+            this.healParty(0.35, true, 'STAGE CLEAR', '#34d399', now);
+          } else {
+            const bossDef = ENEMY_DEFS[def.bossSpawn.enemyId];
+            this.dungeonState.stage = 'boss';
+            this.dungeonState.stageLabel = bossDef ? `Defeat ${bossDef.name}` : 'Defeat Boss';
+            this.spawnEnemy(def.bossSpawn, now);
+          }
+          const state = this.getDungeonState();
+          if (state) {
+            this.broadcast({ type: 'dungeon_state', dungeon: state });
+          }
+        }
+      } else if (this.dungeonState.stage === 'boss' && enemy.id === def.bossSpawn.spawnId) {
+        this.dungeonState.stage = 'cleared';
+        this.dungeonState.stageLabel = 'Victory!';
+        this.dungeonState.clearedAt = now;
+        const state = this.getDungeonState();
+        if (state) {
+          this.broadcast({ type: 'dungeon_state', dungeon: state });
+        }
+        const participantIds = Array.from(
+          new Set(Array.from(this.players.values(), (p) => p.userId))
+        );
+        this.onDungeonCleared?.(
+          participantIds,
+          this.dungeonConfig.dungeonId,
+          this.dungeonConfig.difficulty
+        );
+      }
     }
   }
 

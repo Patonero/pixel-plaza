@@ -11,6 +11,7 @@ import {
   BREW_HOST_SUNBEAM_BONUS,
   getBrewRecipeDef,
 } from '../shared/activities.js';
+import { DUNGEON_DEFS, getCombatGearDef } from '../shared/combat.js';
 import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
@@ -168,12 +169,50 @@ export function createPlazaServer(
       const formattedToast = res.granted > 0 ? `${toast} +${res.granted} ☀` : toast;
       roomManager.pushEconomyUpdate(userId, res.economy, formattedToast);
     },
-    onCombatReward: (userId, sunbeams, enemyName) => {
+    onCombatReward: (userId, sunbeams, enemyName, masteryXp, stance) => {
       metrics.recordActivity('minigame');
       const res = profiles.awardSunbeams(userId, sunbeams);
       const toast =
         res.granted > 0 ? `⚔️ ${enemyName} (+${res.granted} ☀)` : `⚔️ ${enemyName}`;
       roomManager.pushEconomyUpdate(userId, res.economy, toast);
+      if (masteryXp > 0) {
+        const progress = profiles.awardCombatMastery(userId, stance, masteryXp);
+        roomManager.pushCombatProgress(userId, progress);
+      }
+    },
+    getInitialCombatProgress: (userId) => profiles.getCombatProgress(userId),
+    onCombatLoadoutChanged: (userId, loadout) => {
+      const progress = profiles.saveCombatLoadout(userId, loadout);
+      roomManager.pushCombatProgress(userId, progress);
+    },
+    onCombatSelectTitle: (userId, title) => {
+      const progress = profiles.setCombatActiveTitle(userId, title);
+      roomManager.pushCombatProgress(userId, progress);
+    },
+    onDungeonCleared: (userIds, dungeonId, difficulty) => {
+      metrics.recordActivity('minigame');
+      const def = DUNGEON_DEFS[dungeonId];
+      for (const userId of userIds) {
+        const clear = profiles.recordDungeonClear(userId, dungeonId, difficulty);
+        const rewardParts: string[] = [];
+        if (clear.granted > 0) rewardParts.push(`+${clear.granted} ☀`);
+        if (clear.newUnlocks.length > 0) {
+          const gearNames = clear.newUnlocks
+            .map((id) => getCombatGearDef(id)?.name ?? id)
+            .join(', ');
+          rewardParts.push(gearNames);
+        }
+        if (clear.newTitle) {
+          rewardParts.push(`Title: ${clear.newTitle}`);
+        }
+        const suffix = rewardParts.length > 0 ? ` · ${rewardParts.join(' · ')}` : '';
+        roomManager.pushEconomyUpdate(
+          userId,
+          clear.economy,
+          `🏆 ${def.name} Cleared!${suffix}`
+        );
+        roomManager.pushCombatProgress(userId, clear.progress);
+      }
     },
   });
   const trading = new TradingManager(profiles, roomManager);

@@ -7,7 +7,7 @@ import {
   type JamNoteEvent,
 } from '@shared/activities';
 import type { FishingRodId } from '@shared/codex';
-import type { CombatSnapshotState, CombatVfxEvent } from '@shared/combat';
+import type { CombatSnapshotState, CombatVfxEvent, DungeonRunState } from '@shared/combat';
 import {
   TILE_FLIP_TILE_RADIUS,
   type SketchSessionState,
@@ -20,9 +20,9 @@ import {
   WORLD_WIDTH,
   getActiveSeason,
   getRoomDefinition,
+  resolveRoomTemplateId,
   type InteractiveProp,
   type PortalDefinition,
-  type RoomId,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
@@ -36,6 +36,8 @@ export interface DrawPlazaOptions {
   tileFlip?: TileFlipState | null;
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
+  dungeon?: DungeonRunState | null;
+  weaponTrailColor?: string | null;
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
 }
@@ -158,6 +160,43 @@ const GROVE_FIREFLIES = Array.from({ length: 22 }, (_, i) => ({
   warm: i % 3 !== 0,
 }));
 
+const SUNKEN_CRYPT_PILLARS = [
+  { x: 460, y: 345, r: 24 },
+  { x: 740, y: 345, r: 24 },
+  { x: 420, y: 585, r: 26 },
+  { x: 780, y: 585, r: 26 },
+] as const;
+
+const CRYPT_MOTES = Array.from({ length: 20 }, (_, i) => ({
+  x: 110 + ((i * 131) % 980),
+  y: 110 + ((i * 83) % 590),
+  driftX: 8 + (i % 4) * 4,
+  driftY: 7 + (i % 3) * 4,
+  speed: 0.0011 + (i % 5) * 0.00028,
+  phase: i * 1.42,
+  cyan: i % 3 !== 0,
+}));
+
+const ECLIPSE_OBELISKS = [
+  { x: 365, y: 315, r: 24 },
+  { x: 835, y: 315, r: 24 },
+  { x: 365, y: 615, r: 24 },
+  { x: 835, y: 615, r: 24 },
+] as const;
+
+const ECLIPSE_STARLIGHT_DUST = Array.from({ length: 28 }, (_, i) => ({
+  x: 75 + ((i * 139) % 1050),
+  y: 75 + ((i * 89) % 650),
+  speedY: 0.008 + (i % 5) * 0.003,
+  driftX: 10 + (i % 4) * 5,
+  size: 2.2 + (i % 3) * 1.1,
+  phase: i * 1.27,
+  gold: i % 3 !== 2,
+}));
+
+const ECLIPSE_RING_DASH = [10, 8];
+const RUNE_RING_DASH = [6, 5];
+
 const CELEBRATION_CONFETTI_COLORS = [
   '#facc15',
   '#fde047',
@@ -177,12 +216,15 @@ const CELEBRATION_SPARKLES = Array.from({ length: 36 }, (_, i) => ({
   color: CELEBRATION_CONFETTI_COLORS[i % CELEBRATION_CONFETTI_COLORS.length]!,
 }));
 
-// Offscreen cache of static room floors/furniture/plaques (rendered once per room!)
-const staticRoomCache = new Map<RoomId, HTMLCanvasElement>();
+type RoomTemplateId = ReturnType<typeof resolveRoomTemplateId>;
 
-function getStaticRoomCanvas(roomId: RoomId): HTMLCanvasElement | null {
+// Offscreen cache of static room floors/furniture/plaques (rendered once per room template!)
+const staticRoomCache = new Map<RoomTemplateId, HTMLCanvasElement>();
+
+function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const cached = staticRoomCache.get(roomId);
+  const tpl = resolveRoomTemplateId(roomId);
+  const cached = staticRoomCache.get(tpl);
   if (cached) return cached;
 
   const offscreen = document.createElement('canvas');
@@ -191,52 +233,58 @@ function getStaticRoomCanvas(roomId: RoomId): HTMLCanvasElement | null {
   const octx = offscreen.getContext('2d');
   if (!octx) return null;
 
-  if (roomId === 'rooftop-lounge') drawRooftopStatic(octx);
-  else if (roomId === 'cozy-library') drawLibraryStatic(octx);
-  else if (roomId === 'harbor-boardwalk') drawHarborStatic(octx);
-  else if (roomId === 'lantern-market') drawMarketStatic(octx);
-  else if (roomId === 'whispering-meadow') drawMeadowStatic(octx);
-  else if (roomId === 'lantern-grove') drawLanternGroveStatic(octx);
+  if (tpl === 'rooftop-lounge') drawRooftopStatic(octx);
+  else if (tpl === 'cozy-library') drawLibraryStatic(octx);
+  else if (tpl === 'harbor-boardwalk') drawHarborStatic(octx);
+  else if (tpl === 'lantern-market') drawMarketStatic(octx);
+  else if (tpl === 'whispering-meadow') drawMeadowStatic(octx);
+  else if (tpl === 'lantern-grove') drawLanternGroveStatic(octx);
+  else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
+  else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
   else drawPlazaStatic(octx);
 
-  drawZonePlaques(octx, roomId);
-  staticRoomCache.set(roomId, offscreen);
+  drawZonePlaques(octx, tpl);
+  staticRoomCache.set(tpl, offscreen);
   return offscreen;
 }
 
 export function drawRoomGround(
   ctx: CanvasRenderingContext2D,
   time: number,
-  roomId: RoomId = 'sunbeam-plaza',
+  roomId: string = 'sunbeam-plaza',
   options?: DrawPlazaOptions
 ): void {
-  const cached = getStaticRoomCanvas(roomId);
+  const tpl = resolveRoomTemplateId(roomId);
+  const cached = getStaticRoomCanvas(tpl);
   if (cached) {
     ctx.drawImage(cached, 0, 0);
   }
 
   // Lightweight animated per-room details only
-  if (roomId === 'rooftop-lounge') drawRooftopAnimated(ctx, time);
-  else if (roomId === 'cozy-library') drawLibraryAnimated(ctx, time);
-  else if (roomId === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
-  else if (roomId === 'lantern-market') drawMarketAnimated(ctx, time);
-  else if (roomId === 'whispering-meadow') drawMeadowAnimated(ctx, time);
-  else if (roomId === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
+  if (tpl === 'rooftop-lounge') drawRooftopAnimated(ctx, time);
+  else if (tpl === 'cozy-library') drawLibraryAnimated(ctx, time);
+  else if (tpl === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
+  else if (tpl === 'lantern-market') drawMarketAnimated(ctx, time);
+  else if (tpl === 'whispering-meadow') drawMeadowAnimated(ctx, time);
+  else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
+  else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time, options?.dungeon ?? null);
+  else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
   else drawPlazaAnimated(ctx, time);
 
-  const roomDef = getRoomDefinition(roomId);
+  const roomDef = getRoomDefinition(tpl);
 
   // Pulsing walkable edge portals
   for (let i = 0; i < roomDef.portals.length; i++) {
     drawPortal(ctx, roomDef.portals[i]!, time);
   }
 
-  // Co-op Café Brew Stations, Beat-Synced Jam Circles, & P2.5 Minigame Props
+  // Co-op Café Brew Stations, Beat-Synced Jam Circles, Minigame Props & P3.2 Dungeon Props
   const props = roomDef.props;
   const brews = options?.brews;
   const tabletops = options?.tabletops;
   const sketch = options?.sketch ?? null;
   const tileFlip = options?.tileFlip ?? null;
+  const dungeon = options?.dungeon ?? null;
   let wallNow = options?.wallNow;
   for (let i = 0; i < props.length; i++) {
     const prop = props[i]!;
@@ -271,6 +319,12 @@ export function drawRoomGround(
       drawSketchEaselProp(ctx, prop, activeSketch, time);
     } else if (prop.kind === 'tile_flip') {
       drawTileFlipGateProp(ctx, prop, tileFlip, time);
+    } else if (prop.kind === 'dungeon_gate') {
+      drawDungeonGateProp(ctx, prop, time);
+    } else if (prop.kind === 'dungeon_campfire') {
+      drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum');
+    } else if (prop.kind === 'dungeon_switch') {
+      drawDungeonSwitchProp(ctx, prop, isSwitchActivated(dungeon, prop.id), time);
     }
   }
 
@@ -288,10 +342,11 @@ export function drawRoomGround(
 export function drawRoomForegroundEffects(
   ctx: CanvasRenderingContext2D,
   time: number,
-  roomId: RoomId = 'sunbeam-plaza',
+  roomId: string = 'sunbeam-plaza',
   celebrating = false,
   options?: DrawPlazaOptions
 ): void {
+  const tpl = resolveRoomTemplateId(roomId);
   if (options?.combatState) {
     drawCombatForeground(
       ctx,
@@ -299,27 +354,28 @@ export function drawRoomForegroundEffects(
       options.combatState,
       options.combatVfx ?? EMPTY_COMBAT_VFX,
       options.wallNow ?? Date.now(),
-      options.getPlayerPos
+      options.getPlayerPos,
+      options.weaponTrailColor
     );
   }
   if (options?.brewEvents && options.brewEvents.length > 0) {
-    drawBrewCompletedBursts(ctx, roomId, options.brewEvents, options.wallNow ?? Date.now());
+    drawBrewCompletedBursts(ctx, tpl, options.brewEvents, options.wallNow ?? Date.now());
   }
   if (options?.jamNotes && options.jamNotes.length > 0) {
     drawJamNoteParticles(
       ctx,
-      roomId,
+      tpl,
       options.jamNotes,
       options.getPlayerPos,
       options.wallNow ?? Date.now()
     );
   }
 
-  if (roomId === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
-  else if (roomId === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
-  else if (roomId === 'cozy-library') drawLibraryMotes(ctx, time);
+  if (tpl === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
+  else if (tpl === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
+  else if (tpl === 'cozy-library') drawLibraryMotes(ctx, time);
 
-  if (getRoomDefinition(roomId).outdoor) {
+  if (getRoomDefinition(tpl).outdoor) {
     drawSeasonalOverlay(ctx, time);
   }
 
@@ -328,7 +384,7 @@ export function drawRoomForegroundEffects(
   }
 }
 
-function drawZonePlaques(ctx: CanvasRenderingContext2D, roomId: RoomId): void {
+function drawZonePlaques(ctx: CanvasRenderingContext2D, roomId: string): void {
   const roomDef = getRoomDefinition(roomId);
   ctx.save();
   ctx.font = '700 11px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -1944,6 +2000,529 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
   }
 }
 
+// === SUNKEN LANTERN CRYPT (TIER 2 INSTANCED DUNGEON) ===
+
+function isSwitchActivated(
+  dungeon: DungeonRunState | null | undefined,
+  switchId: string
+): boolean {
+  const list = dungeon?.switchesActivated;
+  if (!list) return false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === switchId) return true;
+  }
+  return false;
+}
+
+function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
+  // Deep mossy slate crypt backdrop
+  const floorGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  floorGrad.addColorStop(0, '#0c1526');
+  floorGrad.addColorStop(0.5, '#111c30');
+  floorGrad.addColorStop(1, '#09101d');
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Carved stone flagstone tile grid
+  const tile = 56;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+  ctx.lineWidth = 1.4;
+  for (let x = 32; x < WORLD_WIDTH - 24; x += tile) {
+    ctx.beginPath();
+    ctx.moveTo(x, 28);
+    ctx.lineTo(x, WORLD_HEIGHT - 28);
+    ctx.stroke();
+  }
+  for (let y = 32; y < WORLD_HEIGHT - 24; y += tile) {
+    ctx.beginPath();
+    ctx.moveTo(28, y);
+    ctx.lineTo(WORLD_WIDTH - 28, y);
+    ctx.stroke();
+  }
+
+  // Subtle shaded slate tiles & mossy crevices
+  for (let i = 0; i < 36; i++) {
+    const tx = 32 + ((i * 3) % 19) * tile;
+    const ty = 32 + ((i * 5) % 12) * tile;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(30, 41, 59, 0.34)' : 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(tx + 2, ty + 2, tile - 4, tile - 4);
+  }
+  for (let i = 0; i < 24; i++) {
+    const mx = 68 + ((i * 127) % 1060);
+    const my = 72 + ((i * 83) % 656);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(16, 185, 129, 0.07)' : 'rgba(20, 83, 45, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 24 + (i % 4) * 10, 14 + (i % 3) * 6, (i % 5) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Heavy ancient crypt perimeter walls & cyan rune border engravings
+  ctx.strokeStyle = '#060a14';
+  ctx.lineWidth = 26;
+  ctx.strokeRect(13, 13, WORLD_WIDTH - 26, WORLD_HEIGHT - 26);
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(26, 26, WORLD_WIDTH - 52, WORLD_HEIGHT - 52);
+
+  // Ancient cyan rune border engravings along all 4 walls
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(36, 36, WORLD_WIDTH - 72, WORLD_HEIGHT - 72);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+  for (let x = 90; x <= WORLD_WIDTH - 90; x += 68) {
+    ctx.fillRect(x - 6, 28, 12, 3);
+    ctx.fillRect(x - 2, 25, 4, 9);
+    ctx.fillRect(x - 6, WORLD_HEIGHT - 31, 12, 3);
+    ctx.fillRect(x - 2, WORLD_HEIGHT - 34, 4, 9);
+  }
+  for (let y = 96; y <= WORLD_HEIGHT - 96; y += 68) {
+    ctx.fillRect(28, y - 6, 3, 12);
+    ctx.fillRect(25, y - 2, 9, 4);
+    ctx.fillRect(WORLD_WIDTH - 31, y - 6, 3, 12);
+    ctx.fillRect(WORLD_WIDTH - 34, y - 2, 9, 4);
+  }
+
+  // Glowing northern sanctuary alcove (Campfire Checkpoint zone: 470..730, 88..208)
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+  roundRectPath(ctx, 466, 84, 268, 126, 18);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.32)';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.56)';
+  roundRectPath(ctx, 480, 96, 240, 102, 12);
+  ctx.fill();
+
+  // Central ceremonial stone runner from sanctuary to Rune Hall & Warden Sanctum
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.52)';
+  roundRectPath(ctx, 558, 210, 84, 275, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Rune Hall wing walkways toward West Rune (360, 420) & East Rune (840, 420)
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.45)';
+  roundRectPath(ctx, 310, 388, 580, 64, 14);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Static carved conduit channels connecting switches to Warden Sanctum (600, 560)
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.72)';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(360, 420);
+  ctx.lineTo(360, 520);
+  ctx.lineTo(520, 560);
+  ctx.moveTo(840, 420);
+  ctx.lineTo(840, 520);
+  ctx.lineTo(680, 560);
+  ctx.stroke();
+
+  // Warden Sanctum sunken stone boss arena circle (centered around 600, 565)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
+  ctx.beginPath();
+  ctx.arc(600, 565, 162, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.26)';
+  ctx.lineWidth = 2.8;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(129, 140, 248, 0.24)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([12, 10]);
+  ctx.beginPath();
+  ctx.arc(600, 565, 132, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(600, 565, 76, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4 carved stone crypt pillars at exact obstacle coordinates
+  for (let i = 0; i < SUNKEN_CRYPT_PILLARS.length; i++) {
+    const p = SUNKEN_CRYPT_PILLARS[i]!;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.54)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 7, p.r + 4, p.r * 0.74, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Octagonal carved stone column base
+    drawOctagonPath(ctx, p.x, p.y, p.r);
+    ctx.fillStyle = '#334155';
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Moss accent patch
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath();
+    ctx.arc(p.x - p.r * 0.42, p.y + p.r * 0.34, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner engraved cap & cyan lantern crystal socket
+    drawOctagonPath(ctx, p.x, p.y, p.r * 0.58);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(p.x - 1, p.y - 1, p.r * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawSunkenCryptAnimated(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  dungeon: DungeonRunState | null
+): void {
+  const pulse = 0.72 + 0.28 * Math.sin(time * 0.0045);
+
+  // Subtle warm breathing glow inside the northern sanctuary alcove
+  ctx.fillStyle = `rgba(251, 191, 36, ${0.06 * pulse})`;
+  ctx.beginPath();
+  ctx.ellipse(600, 148, 128, 52, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated cyan rune glow halos around the 4 carved pillars
+  for (let i = 0; i < SUNKEN_CRYPT_PILLARS.length; i++) {
+    const p = SUNKEN_CRYPT_PILLARS[i]!;
+    const pPulse = 0.72 + 0.28 * Math.sin(time * 0.0048 + i * 1.5);
+    ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * pPulse})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Energy conduits lighting up bright cyan-gold when West / East Runes activate
+  const westLit = isSwitchActivated(dungeon, 'crypt-switch-west');
+  const eastLit = isSwitchActivated(dungeon, 'crypt-switch-east');
+  if (westLit || eastLit) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.65 + 0.3 * pulse})`;
+    ctx.beginPath();
+    if (westLit) {
+      ctx.moveTo(360, 420);
+      ctx.lineTo(360, 520);
+      ctx.lineTo(520, 560);
+    }
+    if (eastLit) {
+      ctx.moveTo(840, 420);
+      ctx.lineTo(840, 520);
+      ctx.lineTo(680, 560);
+    }
+    ctx.stroke();
+
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = `rgba(254, 240, 138, ${0.72 * pulse})`;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Drifting subterranean cyan & indigo spirit motes
+  for (let i = 0; i < CRYPT_MOTES.length; i++) {
+    const m = CRYPT_MOTES[i]!;
+    const mx = m.x + Math.sin(time * m.speed + m.phase) * m.driftX;
+    const my = m.y + Math.cos(time * m.speed * 0.8 + m.phase) * m.driftY;
+    const glow = 0.28 + 0.72 * Math.abs(Math.sin(time * 0.003 + m.phase));
+
+    ctx.fillStyle = m.cyan
+      ? `rgba(56, 189, 248, ${0.2 * glow})`
+      : `rgba(129, 140, 248, ${0.2 * glow})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = m.cyan
+      ? `rgba(224, 242, 254, ${0.82 * glow})`
+      : `rgba(199, 210, 254, ${0.82 * glow})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// === ECLIPSE SANCTUM (TIER 3 STARLIT HARD MODE ARENA) ===
+
+function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {
+  // Deep twilight starlit obsidian backdrop
+  const skyGrad = ctx.createRadialGradient(600, 470, 60, 600, 430, 660);
+  skyGrad.addColorStop(0, '#221042');
+  skyGrad.addColorStop(0.52, '#140a29');
+  skyGrad.addColorStop(1, '#090414');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Subtle background starfield around perimeter void
+  for (let i = 0; i < 64; i++) {
+    const sx = 32 + ((i * 173) % (WORLD_WIDTH - 64));
+    const sy = 32 + ((i * 97) % (WORLD_HEIGHT - 64));
+    const sr = i % 4 === 0 ? 1.8 : 1.1;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(254, 240, 138, 0.36)' : 'rgba(216, 180, 254, 0.32)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Ornate obsidian-and-gold border frame
+  ctx.strokeStyle = '#070312';
+  ctx.lineWidth = 24;
+  ctx.strokeRect(12, 12, WORLD_WIDTH - 24, WORLD_HEIGHT - 24);
+  ctx.strokeStyle = '#3b0764';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(25, 25, WORLD_WIDTH - 50, WORLD_HEIGHT - 50);
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.32)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(33, 33, WORLD_WIDTH - 66, WORLD_HEIGHT - 66);
+
+  // Northern Starlit Campfire sanctuary landing & gilded bridge
+  ctx.fillStyle = 'rgba(30, 16, 56, 0.84)';
+  roundRectPath(ctx, 468, 86, 264, 120, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(30, 16, 56, 0.82)';
+  roundRectPath(ctx, 562, 204, 76, 56, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.36)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Grand Twilight Starlit Obsidian Dais centered at (600, 470)
+  const cx = 600;
+  const cy = 470;
+  ctx.fillStyle = 'rgba(5, 2, 12, 0.55)';
+  ctx.beginPath();
+  ctx.arc(cx, cy + 8, 242, 0, Math.PI * 2);
+  ctx.fill();
+
+  const daisGrad = ctx.createRadialGradient(cx, cy, 24, cx, cy, 236);
+  daisGrad.addColorStop(0, '#2e1065');
+  daisGrad.addColorStop(0.65, '#1a0c36');
+  daisGrad.addColorStop(1, '#110724');
+  ctx.fillStyle = daisGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 236, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric astronomical eclipse rings
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.48)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 234, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.34)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 198, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.26)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 132, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Astronomical elliptical orbital inlays & 8-way compass rays
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.18)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 215, 108, 0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 215, 108, -0.35, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(250, 204, 21, 0.2)' : 'rgba(192, 132, 252, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 68, cy + Math.sin(a) * 68);
+    ctx.lineTo(cx + Math.cos(a) * 232, cy + Math.sin(a) * 232);
+    ctx.stroke();
+  }
+
+  // Central Eclipsed Sun mosaic inlay at (600, 470)
+  ctx.fillStyle = '#0d051c';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.56)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.42)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 46, -Math.PI * 0.75, Math.PI * 0.35);
+  ctx.stroke();
+
+  // Ground pedestals for the 4 floating amethyst obelisks
+  for (let i = 0; i < ECLIPSE_OBELISKS.length; i++) {
+    const ob = ECLIPSE_OBELISKS[i]!;
+    drawOctagonPath(ctx, ob.x, ob.y, ob.r + 3);
+    ctx.fillStyle = 'rgba(15, 7, 32, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+}
+
+function drawEclipseSanctumAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  const cx = 600;
+  const cy = 470;
+  const pulse = 0.72 + 0.28 * Math.sin(time * 0.0042);
+
+  // Slow rotating outer astronomical gold ring
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(time * 0.00035);
+  ctx.strokeStyle = `rgba(250, 204, 21, ${0.32 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.setLineDash(ECLIPSE_RING_DASH);
+  ctx.beginPath();
+  ctx.arc(0, 0, 216, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Counter-rotating inner amethyst astrolabe arc
+  ctx.rotate(-time * 0.0009);
+  ctx.strokeStyle = `rgba(192, 132, 252, ${0.4 * pulse})`;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash(RUNE_RING_DASH);
+  ctx.beginPath();
+  ctx.arc(0, 0, 96, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Breathing central eclipse corona glow
+  ctx.fillStyle = `rgba(250, 204, 21, ${0.09 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 72 + pulse * 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4 floating amethyst obelisks at exact obstacle positions
+  for (let i = 0; i < ECLIPSE_OBELISKS.length; i++) {
+    const ob = ECLIPSE_OBELISKS[i]!;
+    const hover = Math.sin(time * 0.0032 + i * 1.55) * 3.8;
+    const obPulse = 0.74 + 0.26 * Math.sin(time * 0.005 + i * 1.3);
+
+    // Amethyst floor aura & void shadow
+    ctx.fillStyle = `rgba(168, 85, 247, ${0.18 * obPulse})`;
+    ctx.beginPath();
+    ctx.arc(ob.x, ob.y, ob.r + 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(5, 2, 14, 0.56)';
+    ctx.beginPath();
+    ctx.ellipse(ob.x, ob.y + 8, ob.r * 0.76, ob.r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Levitating faceted amethyst crystal spire
+    const oy = ob.y - 6 + hover;
+    ctx.fillStyle = '#581c87';
+    ctx.beginPath();
+    ctx.moveTo(ob.x, oy - 24);
+    ctx.lineTo(ob.x + 15, oy - 2);
+    ctx.lineTo(ob.x + 10, oy + 14);
+    ctx.lineTo(ob.x, oy + 18);
+    ctx.lineTo(ob.x - 10, oy + 14);
+    ctx.lineTo(ob.x - 15, oy - 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lit left crystal facet
+    ctx.fillStyle = '#9333ea';
+    ctx.beginPath();
+    ctx.moveTo(ob.x, oy - 24);
+    ctx.lineTo(ob.x, oy + 18);
+    ctx.lineTo(ob.x - 10, oy + 14);
+    ctx.lineTo(ob.x - 15, oy - 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Specular lavender crest & gold rune band
+    ctx.fillStyle = 'rgba(233, 213, 255, 0.48)';
+    ctx.beginPath();
+    ctx.moveTo(ob.x, oy - 22);
+    ctx.lineTo(ob.x - 8, oy - 3);
+    ctx.lineTo(ob.x, oy - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(ob.x - 12, oy + 2);
+    ctx.lineTo(ob.x, oy + 6);
+    ctx.lineTo(ob.x + 12, oy + 2);
+    ctx.stroke();
+
+    // Outer crystal rim stroke
+    ctx.strokeStyle = `rgba(216, 180, 254, ${0.75 * obPulse})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(ob.x, oy - 24);
+    ctx.lineTo(ob.x + 15, oy - 2);
+    ctx.lineTo(ob.x + 10, oy + 14);
+    ctx.lineTo(ob.x, oy + 18);
+    ctx.lineTo(ob.x - 10, oy + 14);
+    ctx.lineTo(ob.x - 15, oy - 2);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // Drifting golden & starlit dust across the sanctum
+  for (let i = 0; i < ECLIPSE_STARLIGHT_DUST.length; i++) {
+    const d = ECLIPSE_STARLIGHT_DUST[i]!;
+    const px = d.x + Math.sin(time * 0.0014 + d.phase) * d.driftX;
+    const py = WORLD_HEIGHT - ((d.y + time * d.speedY) % WORLD_HEIGHT);
+    const twinkle = 0.32 + 0.68 * Math.abs(Math.sin(time * 0.0044 + d.phase));
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.fillStyle = d.gold
+      ? `rgba(250, 204, 21, ${0.24 * twinkle})`
+      : `rgba(192, 132, 252, ${0.24 * twinkle})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, d.size * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = d.gold
+      ? `rgba(254, 240, 138, ${0.92 * twinkle})`
+      : `rgba(243, 232, 255, ${0.9 * twinkle})`;
+    drawFourPointStarPath(ctx, d.size * (0.85 + 0.35 * twinkle));
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawCedarPlanterBox(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -2581,7 +3160,7 @@ export function drawJamCircle(
 
 export function drawBrewCompletedBursts(
   ctx: CanvasRenderingContext2D,
-  roomId: RoomId,
+  roomId: string,
   brewEvents: readonly BrewCompletedEvent[],
   wallNow: number = Date.now()
 ): void {
@@ -2684,7 +3263,7 @@ export function drawBrewCompletedBursts(
 
 export function drawJamNoteParticles(
   ctx: CanvasRenderingContext2D,
-  roomId: RoomId,
+  roomId: string,
   jamNotes: readonly JamNoteEvent[],
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined,
   wallNow: number = Date.now()
@@ -3189,6 +3768,348 @@ function drawTileFlipArena(
       drawFourPointStarPath(ctx, 3.8 * (0.75 + 0.3 * pulse));
       ctx.fill();
       ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+// === P3.2 DUNGEON PROPS: CRYPT & SANCTUM GATE, CHECKPOINT CAMPFIRE, RUNE SWITCHES ===
+
+function drawDungeonGateProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  time: number
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const pulse = 0.72 + 0.28 * Math.sin(time * 0.0046);
+  const shimmer = 0.5 + 0.5 * Math.sin(time * 0.0032);
+
+  ctx.save();
+
+  // Wide twilight portal floor glow
+  ctx.fillStyle = `rgba(56, 189, 248, ${0.15 * pulse})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 6, 56, 24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = `rgba(192, 132, 252, ${0.16 * (1 - shimmer * 0.4)})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 4, 38, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Stepped stone threshold pad
+  ctx.fillStyle = '#1e293b';
+  roundRectPath(ctx, x - 44, y - 4, 88, 20, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Swirling cyan-violet dungeon rift interior beneath arch
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(x - 24, y + 8);
+  ctx.lineTo(x - 24, y - 16);
+  ctx.arc(x, y - 16, 24, Math.PI, 0, false);
+  ctx.lineTo(x + 24, y + 8);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = `rgba(56, 189, 248, ${0.28 + 0.16 * pulse})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y - 10, 17, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(192, 132, 252, ${0.55 + 0.35 * shimmer})`;
+  ctx.lineWidth = 2;
+  ctx.save();
+  ctx.translate(x, y - 10);
+  ctx.rotate(time * 0.0024);
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0.3, Math.PI * 1.45);
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(254, 240, 138, ${0.5 + 0.35 * pulse})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7, Math.PI, Math.PI * 2.1);
+  ctx.stroke();
+  ctx.restore();
+
+  // Carved stone archway pillars & heavy lintel
+  ctx.fillStyle = '#334155';
+  roundRectPath(ctx, x - 38, y - 22, 15, 32, 4);
+  ctx.fill();
+  roundRectPath(ctx, x + 23, y - 22, 15, 32, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.6;
+  roundRectPath(ctx, x - 38, y - 22, 15, 32, 4);
+  ctx.stroke();
+  roundRectPath(ctx, x + 23, y - 22, 15, 32, 4);
+  ctx.stroke();
+
+  // Stone arch ring
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.arc(x, y - 16, 29, Math.PI, 0, false);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(x, y - 16, 34, Math.PI, 0, false);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y - 16, 24, Math.PI, 0, false);
+  ctx.stroke();
+
+  // Glowing keystone rune at arch apex
+  ctx.fillStyle = '#1e293b';
+  roundRectPath(ctx, x - 8, y - 52, 16, 13, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(x, y - 45.5);
+  ctx.fillStyle = `rgba(254, 240, 138, ${0.75 + 0.25 * pulse})`;
+  drawFourPointStarPath(ctx, 4.4 + pulse * 1.2);
+  ctx.fill();
+  ctx.restore();
+
+  // Twin hanging wrought-iron lanterns flanking the archway
+  const lanternSway = Math.sin(time * 0.0038) * 1.6;
+  for (let side = -1; side <= 1; side += 2) {
+    const lx = x + side * 42 + lanternSway * 0.5;
+    const ly = y - 14;
+
+    // Iron bracket arm
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x + side * 35, y - 21);
+    ctx.lineTo(x + side * 42, y - 21);
+    ctx.lineTo(lx, ly - 5);
+    ctx.stroke();
+
+    // Warm flickering lantern halo
+    ctx.fillStyle =
+      side < 0
+        ? `rgba(56, 189, 248, ${0.26 * pulse})`
+        : `rgba(192, 132, 252, ${0.26 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lantern housing & bright core
+    ctx.fillStyle = '#1e293b';
+    roundRectPath(ctx, lx - 4, ly - 5, 8, 10, 2.5);
+    ctx.fill();
+    ctx.fillStyle = side < 0 ? '#7dd3fc' : '#e9d5ff';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp shimmering badge pill above archway
+  const bob = Math.sin(time * 0.004) * 1.6;
+  drawCompactPropPill(
+    ctx,
+    x,
+    y - 64 + bob,
+    '⚔️ Crypt & Sanctum',
+    shimmer > 0.5 ? '#38bdf8' : '#c084fc'
+  );
+
+  ctx.restore();
+}
+
+function drawDungeonCampfireProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  time: number,
+  starlit: boolean
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const flicker = 0.82 + 0.18 * Math.sin(time * 0.015);
+  const auraPulse = 0.72 + 0.28 * Math.sin(time * 0.0045);
+
+  ctx.save();
+
+  // Gentle pulsing golden heal aura ring
+  ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * auraPulse})`;
+  ctx.beginPath();
+  ctx.arc(x, y, 42 + auraPulse * 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = starlit
+    ? `rgba(250, 204, 21, ${0.42 * auraPulse})`
+    : `rgba(52, 211, 153, ${0.38 * auraPulse})`;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash(RUNE_RING_DASH);
+  ctx.beginPath();
+  ctx.arc(x, y, 32, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Stone fire pit ring
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.fillStyle = starlit
+      ? i % 2 === 0
+        ? '#4c1d95'
+        : '#6b21a8'
+      : i % 2 === 0
+        ? '#475569'
+        : '#64748b';
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(a) * 16, y + Math.sin(a) * 13, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Charred crossed logs
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 4.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - 10, y - 6);
+  ctx.lineTo(x + 10, y + 6);
+  ctx.moveTo(x + 10, y - 6);
+  ctx.lineTo(x - 10, y + 6);
+  ctx.stroke();
+
+  // Warm crackling multi-layered flames
+  const flameH = 16 + Math.sin(time * 0.019) * 3.2;
+  ctx.fillStyle = `rgba(251, 146, 60, ${0.42 * flicker})`;
+  ctx.beginPath();
+  ctx.arc(x, y - 3, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#f97316';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 4, 9.5, flameH * 0.65, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.ellipse(x + Math.sin(time * 0.022) * 1.2, y - 3, 5.8, flameH * 0.44, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fffbeb';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 1, 2.8, flameH * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rising warm ember sparks
+  for (let i = 0; i < 3; i++) {
+    const cycle = (time * 0.001 + i * 0.33) % 1;
+    const ex = x + Math.sin(cycle * Math.PI * 3 + i * 2) * 7;
+    const ey = y - 10 - cycle * 22;
+    ctx.fillStyle = starlit
+      ? `rgba(254, 240, 138, ${(1 - cycle) * 0.88})`
+      : `rgba(253, 186, 116, ${(1 - cycle) * 0.85})`;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 1.8 * (1 - cycle * 0.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawDungeonSwitchProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  activated: boolean,
+  time: number
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const pulse = 0.68 + 0.32 * Math.sin(time * (activated ? 0.0075 : 0.004));
+
+  ctx.save();
+
+  if (activated) {
+    // Bursting bright glowing cyan-gold activation halo
+    ctx.fillStyle = `rgba(56, 189, 248, ${0.26 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(x, y, 36 + pulse * 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(250, 204, 21, ${0.2 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(x, y, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating golden outer sigil ring
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(time * 0.0022);
+    ctx.strokeStyle = `rgba(253, 224, 71, ${0.85 * pulse})`;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash(RUNE_RING_DASH);
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else {
+    // Dim slate-blue dormant aura
+    ctx.fillStyle = `rgba(148, 163, 184, ${0.09 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(x, y, 29, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Carved octagonal rune stone pad
+  drawOctagonPath(ctx, x, y, 22);
+  ctx.fillStyle = activated ? 'rgba(14, 116, 144, 0.72)' : 'rgba(30, 41, 59, 0.85)';
+  ctx.fill();
+  ctx.strokeStyle = activated ? '#7dd3fc' : '#475569';
+  ctx.lineWidth = activated ? 2.6 : 2;
+  ctx.stroke();
+
+  // Inner concentric rune groove
+  drawOctagonPath(ctx, x, y, 15);
+  ctx.strokeStyle = activated ? '#fef08a' : 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Engraved rune diamond + crosshair sigil
+  ctx.strokeStyle = activated ? '#e0f2fe' : `rgba(148, 163, 184, ${0.42 + 0.16 * pulse})`;
+  ctx.lineWidth = activated ? 2.2 : 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 10);
+  ctx.lineTo(x + 9, y);
+  ctx.lineTo(x, y + 10);
+  ctx.lineTo(x - 9, y);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Center crystal glyph
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = activated ? '#fef08a' : 'rgba(148, 163, 184, 0.52)';
+  drawFourPointStarPath(ctx, activated ? 6.5 + pulse * 1.6 : 4.2);
+  ctx.fill();
+  ctx.restore();
+
+  // Orbiting cyan-gold sparks when active
+  if (activated) {
+    for (let i = 0; i < 4; i++) {
+      const a = time * 0.0038 + (i * Math.PI) / 2;
+      ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#7dd3fc';
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * 23, y + Math.sin(a) * 23, 2.2, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 

@@ -86,7 +86,10 @@ export type PropKind =
   | 'jam_circle'
   | 'tabletop'
   | 'sketch_easel'
-  | 'tile_flip';
+  | 'tile_flip'
+  | 'dungeon_gate'
+  | 'dungeon_switch'
+  | 'dungeon_campfire';
 
 export interface InteractiveProp {
   id: string;
@@ -104,7 +107,7 @@ export interface InteractiveProp {
 }
 
 export interface RoomDefinition {
-  id: RoomId;
+  id: RoomId | 'sunken-crypt' | 'eclipse-sanctum';
   name: string;
   tagline: string;
   backdropColor: string;
@@ -112,6 +115,7 @@ export interface RoomDefinition {
   mapPos: { col: number; row: number };
   outdoor?: boolean;
   combatEnabled?: boolean;
+  instancedOnly?: boolean;
   defaultSpawn: { x: number; y: number };
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
@@ -951,16 +955,152 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         radius: 64,
         loreLine: 'One-hit tag shares 100% rewards with every helper.',
       },
+      {
+        id: 'grove-dungeon-gate',
+        kind: 'dungeon_gate',
+        label: 'Crypt & Sanctum Gate',
+        x: 1055,
+        y: 455,
+        radius: 82,
+      },
     ],
   },
 };
+
+export const DUNGEON_ROOM_DEFINITIONS: Record<'sunken-crypt' | 'eclipse-sanctum', RoomDefinition> = {
+  'sunken-crypt': {
+    id: 'sunken-crypt',
+    name: 'Sunken Lantern Crypt',
+    tagline: 'Tier 2 instanced dungeon',
+    backdropColor: '#0f172a',
+    accentColor: '#38bdf8',
+    mapPos: { col: 3, row: 2 },
+    outdoor: false,
+    combatEnabled: true,
+    instancedOnly: true,
+    defaultSpawn: { x: 600, y: 155 },
+    zones: [
+      { id: 'crypt-camp', label: 'Campfire Checkpoint', x: 470, y: 88, width: 260, height: 120, accent: '#f59e0b' },
+      { id: 'crypt-hall', label: 'Rune Hall', x: 250, y: 245, width: 700, height: 225, accent: '#38bdf8' },
+      { id: 'crypt-altar', label: 'Warden Sanctum', x: 380, y: 475, width: 440, height: 230, accent: '#818cf8' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'crypt-pillar-1', x: 460, y: 345, radius: 24 },
+      { kind: 'circle', id: 'crypt-pillar-2', x: 740, y: 345, radius: 24 },
+      { kind: 'circle', id: 'crypt-pillar-3', x: 420, y: 585, radius: 26 },
+      { kind: 'circle', id: 'crypt-pillar-4', x: 780, y: 585, radius: 26 },
+    ],
+    portals: [
+      {
+        id: 'crypt-exit',
+        label: '↑ Return to Lantern Grove',
+        targetRoomId: 'lantern-grove',
+        x: 600,
+        y: 66,
+        width: 175,
+        height: 44,
+        spawnX: 985,
+        spawnY: 455,
+        accent: '#34d399',
+        edge: 'top',
+      },
+    ],
+    props: [
+      {
+        id: 'crypt-campfire',
+        kind: 'dungeon_campfire',
+        label: 'Checkpoint Fire',
+        x: 525,
+        y: 145,
+        radius: 66,
+      },
+      {
+        id: 'crypt-switch-west',
+        kind: 'dungeon_switch',
+        label: 'West Rune',
+        x: 360,
+        y: 420,
+        radius: 56,
+      },
+      {
+        id: 'crypt-switch-east',
+        kind: 'dungeon_switch',
+        label: 'East Rune',
+        x: 840,
+        y: 420,
+        radius: 56,
+      },
+    ],
+  },
+  'eclipse-sanctum': {
+    id: 'eclipse-sanctum',
+    name: 'Eclipse Sanctum',
+    tagline: 'Starlit Hard Mode gauntlet',
+    backdropColor: '#130b24',
+    accentColor: '#c084fc',
+    mapPos: { col: 3, row: 2 },
+    outdoor: true,
+    combatEnabled: true,
+    instancedOnly: true,
+    defaultSpawn: { x: 600, y: 155 },
+    zones: [
+      { id: 'eclipse-camp', label: 'Starlit Campfire', x: 470, y: 88, width: 260, height: 118, accent: '#facc15' },
+      { id: 'eclipse-arena', label: 'Eclipse Dais', x: 290, y: 240, width: 620, height: 455, accent: '#c084fc' },
+    ],
+    obstacles: [
+      { kind: 'circle', id: 'eclipse-obelisk-nw', x: 365, y: 315, radius: 24 },
+      { kind: 'circle', id: 'eclipse-obelisk-ne', x: 835, y: 315, radius: 24 },
+      { kind: 'circle', id: 'eclipse-obelisk-sw', x: 365, y: 615, radius: 24 },
+      { kind: 'circle', id: 'eclipse-obelisk-se', x: 835, y: 615, radius: 24 },
+    ],
+    portals: [
+      {
+        id: 'eclipse-exit',
+        label: '↑ Return to Lantern Grove',
+        targetRoomId: 'lantern-grove',
+        x: 600,
+        y: 66,
+        width: 175,
+        height: 44,
+        spawnX: 985,
+        spawnY: 455,
+        accent: '#34d399',
+        edge: 'top',
+      },
+    ],
+    props: [
+      {
+        id: 'eclipse-campfire',
+        kind: 'dungeon_campfire',
+        label: 'Starlit Fire',
+        x: 525,
+        y: 145,
+        radius: 66,
+      },
+    ],
+  },
+};
+
+export function resolveRoomTemplateId(roomKey: string): RoomId | 'sunken-crypt' | 'eclipse-sanctum' {
+  if (roomKey.startsWith('dungeon:')) {
+    const parts = roomKey.split(':');
+    const tpl = parts[1];
+    if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') return tpl;
+  }
+  if (roomKey === 'sunken-crypt' || roomKey === 'eclipse-sanctum') return roomKey;
+  return isValidRoomId(roomKey) ? roomKey : 'sunbeam-plaza';
+}
 
 export function isValidRoomId(value: string): value is RoomId {
   return (ROOM_IDS as readonly string[]).includes(value);
 }
 
-export function getRoomDefinition(roomId: RoomId): RoomDefinition {
-  return ROOM_DEFINITIONS[roomId] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
+export function getRoomDefinition(roomId: string): RoomDefinition {
+  const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') {
+    return DUNGEON_ROOM_DEFINITIONS[tpl];
+  }
+  return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
 }
 
 export function clampToWorld(x: number, y: number): { x: number; y: number } {
@@ -974,7 +1114,7 @@ export function resolveCollisions(
   targetX: number,
   targetY: number,
   radius: number = PLAYER_RADIUS,
-  roomId: RoomId = 'sunbeam-plaza'
+  roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
   let { x, y } = clampToWorld(targetX, targetY);
@@ -1028,7 +1168,7 @@ export function resolveCollisions(
 
 export function getSpawnPoint(
   seed?: number,
-  roomId: RoomId = 'sunbeam-plaza'
+  roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const def = getRoomDefinition(roomId);
   if (roomId === 'sunbeam-plaza') {
@@ -1052,7 +1192,7 @@ export function getSpawnPoint(
 }
 
 export function findTriggeredPortal(
-  roomId: RoomId,
+  roomId: string,
   x: number,
   y: number
 ): PortalDefinition | null {
@@ -1073,7 +1213,7 @@ export function findTriggeredPortal(
 }
 
 export function findNearestProp(
-  roomId: RoomId,
+  roomId: string,
   x: number,
   y: number
 ): InteractiveProp | null {
@@ -1113,12 +1253,12 @@ const NAV_DIRS: readonly [number, number, number][] = [
   [-1, -1, Math.SQRT2],
 ];
 
-const walkGridCache = new Map<RoomId, Uint8Array>();
+const walkGridCache = new Map<string, Uint8Array>();
 
 function isPointBlocked(
   x: number,
   y: number,
-  roomId: RoomId,
+  roomId: string,
   radius: number = PLAYER_RADIUS + 2
 ): boolean {
   if (
@@ -1147,7 +1287,7 @@ function isPointBlocked(
 }
 
 export function hasLineOfSight(
-  roomId: RoomId,
+  roomId: string,
   from: WorldPoint,
   to: WorldPoint
 ): boolean {
@@ -1169,8 +1309,9 @@ export function hasLineOfSight(
   return true;
 }
 
-function getWalkGrid(roomId: RoomId): Uint8Array {
-  const cached = walkGridCache.get(roomId);
+function getWalkGrid(roomId: string): Uint8Array {
+  const key = resolveRoomTemplateId(roomId);
+  const cached = walkGridCache.get(key);
   if (cached) return cached;
   const grid = new Uint8Array(NAV_COLS * NAV_ROWS);
   for (let r = 0; r < NAV_ROWS; r++) {
@@ -1178,13 +1319,13 @@ function getWalkGrid(roomId: RoomId): Uint8Array {
       grid[r * NAV_COLS + c] = isPointBlocked(
         c * NAV_CELL + NAV_CELL / 2,
         r * NAV_CELL + NAV_CELL / 2,
-        roomId
+        key
       )
         ? 1
         : 0;
     }
   }
-  walkGridCache.set(roomId, grid);
+  walkGridCache.set(key, grid);
   return grid;
 }
 
@@ -1216,7 +1357,7 @@ function snapWalkable(grid: Uint8Array, col: number, row: number): [number, numb
 }
 
 function smoothWaypoints(
-  roomId: RoomId,
+  roomId: string,
   start: WorldPoint,
   points: WorldPoint[]
 ): WorldPoint[] {
@@ -1241,7 +1382,7 @@ function smoothWaypoints(
 }
 
 export function findPath(
-  roomId: RoomId,
+  roomId: string,
   from: WorldPoint,
   to: WorldPoint
 ): WorldPoint[] {
