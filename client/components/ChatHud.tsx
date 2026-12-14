@@ -119,6 +119,7 @@ interface ChatHudProps {
   onRespondTradeInvite?: (tradeId: string, accept: boolean) => void;
   onManageOwnStall?: (stall: MarketStallState) => void;
   onCloseOwnStall?: () => void;
+  isCombatRoom?: boolean;
 }
 
 export function ChatHud({
@@ -171,6 +172,7 @@ export function ChatHud({
   onRespondTradeInvite,
   onManageOwnStall,
   onCloseOwnStall,
+  isCombatRoom = false,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -290,16 +292,18 @@ export function ChatHud({
           onOpenQuestJournal();
           return;
         }
-        const match = EMOTES.find((em) => em.shortcut === e.key);
-        if (match) {
-          onSendEmote(match.id);
+        if (!isCombatRoom) {
+          const match = EMOTES.find((em) => em.shortcut === e.key);
+          if (match) {
+            onSendEmote(match.id);
+          }
         }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
-  }, [onSendEmote, onOpenAtlas, onOpenQuestJournal]);
+  }, [onSendEmote, onOpenAtlas, onOpenQuestJournal, isCombatRoom]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -704,7 +708,11 @@ export function ChatHud({
       )}
 
       {/* Bottom-Center Contextual Stack (docked cleanly above chat bar, never occluding center canvas) */}
-      <div className="pointer-events-none fixed bottom-20 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
+      <div
+        className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
+          isCombatRoom ? 'bottom-44' : 'bottom-20'
+        }`}
+      >
         {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
         {(toast || loreBanner) && (
           <div className="max-w-md rounded-2xl border border-amber-300/35 bg-slate-900/92 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md">
@@ -1037,7 +1045,7 @@ export function ChatHud({
                 key={em.id}
                 type="button"
                 onClick={() => onSendEmote(em.id)}
-                title={`${em.label} (${em.shortcut})`}
+                title={isCombatRoom ? em.label : `${em.label} (${em.shortcut})`}
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base transition hover:scale-110 hover:bg-white/15 active:scale-95"
               >
                 {em.emoji}

@@ -223,6 +223,38 @@ class SoundEngine {
     this.tone(ctx, 1320, now + 0.065, 0.075, 0.024, 'sine');
   }
 
+  playCombatHit(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    // Crisp soft percussive chime (260 -> 160Hz triangle, 75ms)
+    this.sweepTone(ctx, 260, 160, ctx.currentTime, 0.075, 0.03, 'triangle');
+  }
+
+  playCombatHeal(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Warm ascending fifth sine (C5 -> G5, 160ms)
+    this.tone(ctx, 523.25, now, 0.1, 0.026, 'sine');
+    this.tone(ctx, 783.99, now + 0.05, 0.16, 0.03, 'sine');
+  }
+
+  playParryClang(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Bright crystalline metallic shimmer (1046Hz + 1568Hz triangle, 180ms)
+    this.tone(ctx, 1046, now, 0.18, 0.038, 'triangle');
+    this.tone(ctx, 1568, now + 0.012, 0.18, 0.03, 'triangle');
+  }
+
+  playDodgeWhoosh(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    // Quick gentle airy sine sweep (420 -> 220Hz, 90ms)
+    this.sweepTone(ctx, 420, 220, ctx.currentTime, 0.09, 0.024, 'sine');
+  }
+
   playJamNote(instrument: JamInstrumentId, noteIndex: number): void {
     const ctx = this.readyContext();
     if (!ctx) return;
@@ -294,6 +326,32 @@ class SoundEngine {
 
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.02);
+  }
+
+  private sweepTone(
+    ctx: AudioContext,
+    startFreq: number,
+    endFreq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    type: OscillatorType
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(startFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + duration);
+
+    const attack = Math.min(0.012, duration * 0.2);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(peakGain, startTime + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(gain);
