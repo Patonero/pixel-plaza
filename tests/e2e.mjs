@@ -932,6 +932,72 @@ async function main() {
       '[e2e] 13. P3.2 Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard) OK'
     );
 
+    // 14. P3.3 Cozy Clubs, Instanced Club Lounge & Pin-and-Swap Decor
+    // Return to peaceful Sunbeam Plaza via Atlas before opening Cozy Clubs
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await atlasHeading.waitFor({ timeout: 4000 });
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
+    await atlasHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 6000 });
+    await dodgeBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    await page.waitForTimeout(300);
+
+    // Open Cozy Clubs modal from top-left Club button
+    await page.getByRole('button', { name: /^Club$/i }).click();
+    const clubDialog = page.getByRole('dialog', { name: 'Cozy Clubs' });
+    await clubDialog.waitFor({ timeout: 4000 });
+    await clubDialog.getByRole('button', { name: /^My Club$/i }).waitFor({ timeout: 3000 });
+    await clubDialog.getByRole('button', { name: /^Browse$/i }).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(150);
+    await saveShot(page, 'e2e-p33-club-modal.png');
+
+    // Create club "Cozy Hearth" [COZY] with Lantern emblem
+    await clubDialog.getByPlaceholder('Club name').fill('Cozy Hearth');
+    await clubDialog.getByPlaceholder('TAG').fill('COZY');
+    await clubDialog.getByRole('button', { name: 'Lantern' }).click();
+    await clubDialog.getByRole('button', { name: /^Create Club$/i }).click();
+
+    await clubDialog.getByRole('heading', { name: 'Cozy Hearth' }).waitFor({ timeout: 6000 });
+    await clubDialog.getByText('[COZY]', { exact: true }).waitFor({ timeout: 4000 });
+    const clubHudBtn = page.locator('button[title="Clubs"]');
+    await clubHudBtn.getByText('[COZY]').waitFor({ timeout: 5000 });
+
+    // Visit instanced Club Lounge
+    await clubDialog.getByRole('button', { name: /^Visit Lounge$/i }).click();
+    await clubDialog.waitFor({ state: 'hidden', timeout: 5000 });
+
+    const loungeExitBtn = page.getByRole('button', { name: /^Exit$/i });
+    const loungePill = page.locator('div.rounded-full', { has: loungeExitBtn });
+    await loungeExitBtn.waitFor({ timeout: 6000 });
+    await loungePill.getByText('Cozy Hearth').waitFor({ timeout: 4000 });
+    await loungePill.getByText('[COZY]').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(700);
+    await saveShot(page, 'e2e-p33-lounge.png');
+
+    // Click Center Rug decor slot (world 600, 425 -> screen 640, 425) -> walks up & opens ClubDecorPopover
+    await page.mouse.click(640, 425);
+    const decorDialog = page.getByRole('dialog', { name: 'Center Rug' });
+    await decorDialog.waitFor({ timeout: 8000 });
+    await decorDialog.getByRole('button', { name: /Starlit Rug/i }).click();
+    await decorDialog.waitFor({ state: 'hidden', timeout: 4000 });
+
+    // Send a short chat message in lounge to tick Weekly Hearth Vibe & capture [COZY] nameplate + speech bubble + Starlit Rug
+    const loungeChatInput = page.getByPlaceholder(/Message (room|nearby)/i);
+    await loungeChatInput.fill('Cozy hearth vibes!');
+    await loungeChatInput.press('Enter');
+    await page.getByText('Cozy hearth vibes!').waitFor({ timeout: 5000 });
+    await loungePill.getByText(/🔥\s+\w+\s+·\s+[1-9]\d*/).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    await saveShot(page, 'e2e-p33-decor.png');
+
+    // Exit Club Lounge cleanly back to Sunbeam Plaza
+    await loungeExitBtn.click();
+    await loungeExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 6000 });
+    console.log(
+      '[e2e] 14. P3.3 Cozy Clubs ([COZY]), instanced Club Lounge, Pin-and-Swap Starlit Rug & Hearth Vibe OK'
+    );
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');

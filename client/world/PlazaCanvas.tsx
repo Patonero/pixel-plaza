@@ -4,6 +4,7 @@ import type {
   BrewStationState,
   JamNoteEvent,
 } from '@shared/activities';
+import type { ClubLoungeState } from '@shared/clubs';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
   getCombatGearDef,
@@ -32,7 +33,6 @@ import {
   PROXIMITY_CHAT_RADIUS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  findNearestProp,
   findPath,
   findTriggeredPortal,
   getRoomDefinition,
@@ -78,6 +78,7 @@ interface PlazaCanvasProps {
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
   dungeon?: DungeonRunState | null;
+  clubLounge?: ClubLoungeState | null;
   aimRef?: RefObject<{ x: number; y: number }>;
   jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
@@ -161,6 +162,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+  const clubLoungeRef = useRef<ClubLoungeState | null>(props.clubLounge ?? null);
+  clubLoungeRef.current = props.clubLounge ?? null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -268,9 +271,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
+      const canDecorate = Boolean(clubLoungeRef.current?.canDecorate);
       let closest: InteractiveProp | null = null;
       let bestDistSq = 32 * 32;
       for (const prop of roomProps) {
+        if (prop.kind === 'club_decor_slot' && !canDecorate) continue;
         const dx = worldPt.x - prop.x;
         const dy = worldPt.y - prop.y;
         const distSq = dx * dx + dy * dy;
@@ -280,6 +285,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       return closest;
+    };
+
+    const findInteractableNearestProp = (
+      roomId: string,
+      x: number,
+      y: number
+    ): InteractiveProp | null => {
+      const roomProps = getRoomDefinition(roomId).props;
+      const canDecorate = Boolean(clubLoungeRef.current?.canDecorate);
+      let nearest: InteractiveProp | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < roomProps.length; i++) {
+        const prop = roomProps[i]!;
+        if (prop.kind === 'club_decor_slot' && !canDecorate) continue;
+        const dx = x - prop.x;
+        const dy = y - prop.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= prop.radius * prop.radius && distSq < bestDistSq) {
+          bestDistSq = distSq;
+          nearest = prop;
+        }
+      }
+      return nearest;
     };
 
     const findNearestNpc = (
@@ -488,7 +516,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         } = propsRef.current;
         const selfEnt = selfId ? entities.get(selfId) : null;
         if (selfEnt) {
-          const prop = findNearestProp(roomId, selfEnt.x, selfEnt.y);
+          const prop = findInteractableNearestProp(roomId, selfEnt.x, selfEnt.y);
           if (prop) {
             e.preventDefault();
             onPropInteract?.(prop);
@@ -909,7 +937,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const targetProp = getRoomDefinition(cur.roomId).props.find(
             (pr) => pr.id === pendingPropInteractId
           );
-          if (!targetProp) {
+          if (
+            !targetProp ||
+            (targetProp.kind === 'club_decor_slot' && !clubLoungeRef.current?.canDecorate)
+          ) {
             pendingPropInteractId = null;
           } else if (
             Math.hypot(selfEntity.x - targetProp.x, selfEntity.y - targetProp.y) <=
@@ -977,7 +1008,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
-        const nearProp = findNearestProp(cur.roomId, selfEntity.x, selfEntity.y);
+        const nearProp = findInteractableNearestProp(cur.roomId, selfEntity.x, selfEntity.y);
         const nearPropId = nearProp?.id ?? null;
         if (nearPropId !== lastNearbyPropId) {
           lastNearbyPropId = nearPropId;
@@ -1091,6 +1122,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawOptions.combatState = cur.combatState;
       drawOptions.combatVfx = cur.combatVfx;
       drawOptions.dungeon = cur.dungeon;
+      drawOptions.clubLounge = clubLoungeRef.current;
+      drawOptions.hoveredPropId = hoveredProp?.id ?? null;
       drawOptions.wallNow = wallNow;
 
       ctx.save();
@@ -1278,6 +1311,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           cloakColor,
           weaponTrailColor,
           dodgeGlow,
+          clubBadge: p.clubBadge ?? null,
         });
       }
 

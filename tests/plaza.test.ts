@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import {
+  CLUB_LOUNGE_ROOM_DEFINITION,
   ROOM_IDS,
   findNearestProp,
   findPath,
@@ -14,6 +15,13 @@ import {
   WORLD_PADDING,
   WORLD_WIDTH,
 } from '../shared/world.js';
+import {
+  CLUB_DECOR_SLOTS,
+  CLUB_EMBLEMS,
+  type ClubDetail,
+  type ClubLoungeState,
+  type ClubSummary,
+} from '../shared/clubs.js';
 import {
   AVATAR_PRESETS,
   NAME_COLORS,
@@ -4626,5 +4634,449 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     // Leaving Eclipse Sanctum evicts the empty instance cleanly
     srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_leave' }));
     expect(srv.roomManager.hasRoom(welcome.roomId)).toBe(false);
+  });
+});
+
+describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  const cookieFor = (user: AuthUser) =>
+    `${SESSION_COOKIE_NAME}=${signSession(user, TEST_SECRET)}`;
+
+  function bootClubServer(): { srv: PlazaServerInstance; dbFile: string } {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-clubs-'));
+    const dbFile = path.join(tmpDir, 'clubs.sqlite');
+    const config: AppConfig = {
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: TEST_SECRET,
+      databasePath: dbFile,
+      discordClientId: 'demo-client-id',
+      discordClientSecret: 'demo-client-secret',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    };
+    server = createPlazaServer(config, {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    return { srv: server, dbFile };
+  }
+
+  function latestWelcome(
+    inbox: ServerMessage[]
+  ): Extract<ServerMessage, { type: 'welcome' }> | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const msg = inbox[i];
+      if (msg?.type === 'welcome') return msg;
+    }
+    return undefined;
+  }
+
+  function latestClubLounge(inbox: ServerMessage[]): ClubLoungeState | undefined {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const msg = inbox[i];
+      if (msg?.type === 'club_lounge_state') return msg.lounge;
+    }
+    return undefined;
+  }
+
+  afterEach(async () => {
+    if (server) {
+      await server.close();
+      server = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it('handles Club CRUD, [TAG] validation, 12 emblems & live nameplate badge broadcast', async () => {
+    expect(CLUB_EMBLEMS).toHaveLength(12);
+    expect(new Set(CLUB_EMBLEMS.map((e) => e.id)).size).toBe(12);
+
+    const { srv } = bootClubServer();
+    const guestA: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-club-a',
+      provider: 'guest',
+      username: 'LanternHost',
+    };
+    const inboxA: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(guestA, (m) => inboxA.push(m));
+
+    // Rejects invalid 1-char tag
+    const badTagRes = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: {
+        cookie: cookieFor(guestA),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Tiny Tag Club',
+        tag: 'x',
+        emblemId: 'lantern',
+        isPublicRoom: true,
+        membersCanDecorate: true,
+      }),
+    });
+    expect(badTagRes.status).toBe(400);
+
+    // Creates club with lowercase tag -> normalizes to 'LNTN' and broadcasts player_club_badge
+    inboxA.length = 0;
+    const createRes = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: {
+        cookie: cookieFor(guestA),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Lantern Guild',
+        tag: 'lntn',
+        emblemId: 'lantern',
+        isPublicRoom: true,
+        membersCanDecorate: true,
+      }),
+    });
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as { club: ClubDetail };
+    expect(created.club.name).toBe('Lantern Guild');
+    expect(created.club.tag).toBe('LNTN');
+    expect(created.club.emblemId).toBe('lantern');
+    expect(created.club.hostUserId).toBe(guestA.id);
+
+    const badgeMsg = inboxA.find(
+      (m): m is Extract<ServerMessage, { type: 'player_club_badge' }> =>
+        m.type === 'player_club_badge' && m.id === connA
+    );
+    expect(badgeMsg).toBeDefined();
+    expect(badgeMsg?.clubBadge).toEqual({
+      clubId: created.club.id,
+      tag: 'LNTN',
+      emblemId: 'lantern',
+    });
+
+    // GET /api/clubs returns myClub with Guest A as role 'host'
+    const getRes = await srv.app.request('/api/clubs', {
+      headers: { cookie: cookieFor(guestA) },
+    });
+    expect(getRes.status).toBe(200);
+    const clubList = (await getRes.json()) as {
+      myClub: ClubDetail | null;
+      publicClubs: ClubSummary[];
+    };
+    expect(clubList.myClub).not.toBeNull();
+    expect(clubList.myClub?.id).toBe(created.club.id);
+    expect(clubList.myClub?.tag).toBe('LNTN');
+    expect(clubList.myClub?.members.find((m) => m.userId === guestA.id)?.role).toBe('host');
+
+    // Rejects creating a second club while already a member
+    const dupCreateRes = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: {
+        cookie: cookieFor(guestA),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Second Guild',
+        tag: 'TWO',
+        emblemId: 'sun',
+        isPublicRoom: true,
+        membersCanDecorate: true,
+      }),
+    });
+    expect(dupCreateRes.status).toBe(400);
+  });
+
+  it('supports lazy club:<clubId> instantiation, Pin-and-Swap decor permissions, passive Hearth Vibe, SQLite persistence & zero collision griefing', async () => {
+    const { srv, dbFile } = bootClubServer();
+    const guestA: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-lounge-a',
+      provider: 'guest',
+      username: 'HearthHost',
+    };
+    const guestB: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-lounge-b',
+      provider: 'guest',
+      username: 'DecorPal',
+      avatarId: 'mochi',
+    };
+
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(guestA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(guestB, (m) => inboxB.push(m));
+
+    const createRes = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestA), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Lantern Guild',
+        tag: 'lntn',
+        emblemId: 'lantern',
+        isPublicRoom: true,
+        membersCanDecorate: true,
+      }),
+    });
+    expect(createRes.status).toBe(200);
+    const { club } = (await createRes.json()) as { club: ClubDetail };
+    const clubRoomKey = `club:${club.id}`;
+
+    // Guest B joins as 'member'
+    const joinRes = await srv.app.request(`/api/clubs/${club.id}/join`, {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestB) },
+    });
+    expect(joinRes.status).toBe(200);
+    const joined = (await joinRes.json()) as { club: ClubDetail };
+    expect(joined.club.members.find((m) => m.userId === guestB.id)?.role).toBe('member');
+
+    // Lazy instantiation: lounge room does not exist until someone enters
+    expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(false);
+
+    // Snapshot obstacles before any decor swaps
+    const obstaclesBefore = CLUB_LOUNGE_ROOM_DEFINITION.obstacles.map((o) => ({ ...o }));
+
+    // Both enter the club lounge via WS
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'club_enter_lounge', clubId: club.id })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'club_enter_lounge', clubId: club.id })
+    );
+
+    expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(true);
+    const welcomeA = latestWelcome(inboxA);
+    const welcomeB = latestWelcome(inboxB);
+    expect(welcomeA?.roomId).toBe(clubRoomKey);
+    expect(welcomeB?.roomId).toBe(clubRoomKey);
+    expect(welcomeA?.clubLounge?.canDecorate).toBe(true);
+    expect(welcomeA?.clubLounge?.isHost).toBe(true);
+    expect(welcomeB?.clubLounge?.canDecorate).toBe(true);
+    expect(welcomeB?.clubLounge?.isHost).toBe(false);
+
+    // Guest B swaps center-rug -> rug-starlit; both receive club_lounge_state & vibePoints >= 2
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-starlit' })
+    );
+
+    const stateAfterDecorA = latestClubLounge(inboxA);
+    const stateAfterDecorB = latestClubLounge(inboxB);
+    expect(stateAfterDecorA?.decor['center-rug']).toBe('rug-starlit');
+    expect(stateAfterDecorB?.decor['center-rug']).toBe('rug-starlit');
+    expect(stateAfterDecorA?.vibePoints).toBeGreaterThanOrEqual(2);
+    expect(stateAfterDecorB?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
+
+    // Host flips membersCanDecorate: false -> Guest B gets updated state and next decor edit errors
+    inboxB.length = 0;
+    const settingsRes = await srv.app.request(`/api/clubs/${club.id}/settings`, {
+      method: 'PATCH',
+      headers: { cookie: cookieFor(guestA), 'content-type': 'application/json' },
+      body: JSON.stringify({ membersCanDecorate: false }),
+    });
+    expect(settingsRes.status).toBe(200);
+    expect(latestClubLounge(inboxB)?.canDecorate).toBe(false);
+
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-meadow' })
+    );
+    expect(inboxB.some((m) => m.type === 'error')).toBe(true);
+    expect(srv.profiles.getClubById(club.id)?.decor['center-rug']).toBe('rug-starlit');
+
+    // Passive Weekly Hearth Vibe increments on member chat inside the lounge
+    const vibeBeforeChat = srv.profiles.getClubById(club.id)!.vibePoints;
+    inboxA.length = 0;
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'chat', text: 'Warm cocoa by the club hearth!' })
+    );
+    const stateAfterChatA = latestClubLounge(inboxA);
+    const stateAfterChatB = latestClubLounge(inboxB);
+    expect(stateAfterChatA?.vibePoints).toBe(vibeBeforeChat + 1);
+    expect(stateAfterChatB?.vibePoints).toBe(vibeBeforeChat + 1);
+    const expectedVibe = stateAfterChatA!.vibePoints;
+
+    // Zero collision griefing: swapping decor never mutates obstacles and all 10 slots remain reachable
+    expect(CLUB_DECOR_SLOTS).toHaveLength(10);
+    expect(CLUB_LOUNGE_ROOM_DEFINITION.obstacles).toEqual(obstaclesBefore);
+    for (const slot of CLUB_DECOR_SLOTS) {
+      const prop = CLUB_LOUNGE_ROOM_DEFINITION.props.find((p) => p.id === slot.id);
+      expect(prop).toBeDefined();
+      const target = resolveCollisions(slot.x, slot.y, undefined, clubRoomKey);
+      const pathPts = findPath(clubRoomKey, CLUB_LOUNGE_ROOM_DEFINITION.defaultSpawn, target);
+      expect(pathPts.length).toBeGreaterThan(0);
+      const endPt = pathPts[pathPts.length - 1]!;
+      expect(Math.hypot(endPt.x - slot.x, endPt.y - slot.y)).toBeLessThanOrEqual(prop!.radius);
+    }
+
+    // Close server and reopen a fresh ProfileStore on the same SQLite file to verify persistence
+    await srv.close();
+    server = null;
+
+    const reopened = new ProfileStore(dbFile);
+    try {
+      const persisted = reopened.getClubById(club.id);
+      expect(persisted).not.toBeNull();
+      expect(persisted?.name).toBe('Lantern Guild');
+      expect(persisted?.tag).toBe('LNTN');
+      expect(persisted?.emblemId).toBe('lantern');
+      expect(persisted?.membersCanDecorate).toBe(false);
+      expect(persisted?.decor['center-rug']).toBe('rug-starlit');
+      expect(persisted?.vibePoints).toBe(expectedVibe);
+      expect(persisted?.members.map((m) => [m.userId, m.role])).toEqual([
+        [guestA.id, 'host'],
+        [guestB.id, 'member'],
+      ]);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('evicts non-members on privacy switch, transfers host on leave, evicts empty lounge, and deletes club on last member leave', async () => {
+    const { srv } = bootClubServer();
+    const guestA: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-priv-a',
+      provider: 'guest',
+      username: 'FounderA',
+    };
+    const guestB: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-priv-b',
+      provider: 'guest',
+      username: 'MemberB',
+      avatarId: 'mochi',
+    };
+    const guestC: AuthUser = {
+      ...TEST_USER,
+      id: 'guest-priv-c',
+      provider: 'guest',
+      username: 'VisitorC',
+      avatarId: 'sprout',
+    };
+
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    const inboxC: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(guestA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(guestB, (m) => inboxB.push(m));
+    const connC = srv.roomManager.addPlayer(guestC, (m) => inboxC.push(m));
+
+    // Guest A creates public club; Guest B joins
+    const createRes = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestA), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Starlit Hearth',
+        tag: 'star',
+        emblemId: 'star',
+        isPublicRoom: true,
+        membersCanDecorate: true,
+      }),
+    });
+    expect(createRes.status).toBe(200);
+    const { club } = (await createRes.json()) as { club: ClubDetail };
+    const clubRoomKey = `club:${club.id}`;
+
+    const joinRes = await srv.app.request(`/api/clubs/${club.id}/join`, {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestB) },
+    });
+    expect(joinRes.status).toBe(200);
+
+    // Guest A, Guest B, and non-member Guest C all enter the public lounge
+    inboxC.length = 0;
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'club_enter_lounge', clubId: club.id })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'club_enter_lounge', clubId: club.id })
+    );
+    srv.roomManager.handleClientRawMessage(
+      connC,
+      JSON.stringify({ type: 'club_enter_lounge', clubId: club.id })
+    );
+    expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(true);
+    expect(latestWelcome(inboxC)?.roomId).toBe(clubRoomKey);
+    expect(latestWelcome(inboxC)?.clubLounge?.canDecorate).toBe(false);
+
+    // Host flips isPublicRoom: false -> non-member Guest C is automatically evicted to sunbeam-plaza
+    inboxA.length = 0;
+    inboxB.length = 0;
+    inboxC.length = 0;
+    const lockRes = await srv.app.request(`/api/clubs/${club.id}/settings`, {
+      method: 'PATCH',
+      headers: { cookie: cookieFor(guestA), 'content-type': 'application/json' },
+      body: JSON.stringify({ isPublicRoom: false }),
+    });
+    expect(lockRes.status).toBe(200);
+    expect(latestWelcome(inboxC)?.roomId).toBe('sunbeam-plaza');
+    expect(inboxC.some((m) => m.type === 'error')).toBe(true);
+    expect(latestClubLounge(inboxA)?.isPublicRoom).toBe(false);
+    expect(latestClubLounge(inboxB)?.isPublicRoom).toBe(false);
+
+    // Host (Guest A) leaves club -> Guest B is promoted to 'host', Guest A is evicted from private lounge
+    inboxA.length = 0;
+    inboxB.length = 0;
+    const hostLeaveRes = await srv.app.request('/api/clubs/leave', {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestA) },
+    });
+    expect(hostLeaveRes.status).toBe(200);
+    expect(latestWelcome(inboxA)?.roomId).toBe('sunbeam-plaza');
+    expect(
+      inboxA.some(
+        (m) => m.type === 'player_club_badge' && m.id === connA && m.clubBadge === null
+      )
+    ).toBe(true);
+
+    const afterTransfer = srv.profiles.getClubById(club.id);
+    expect(afterTransfer?.hostUserId).toBe(guestB.id);
+    expect(afterTransfer?.members.find((m) => m.userId === guestB.id)?.role).toBe('host');
+    expect(latestClubLounge(inboxB)?.isHost).toBe(true);
+
+    // Still occupied by Guest B -> lounge instance stays alive until Guest B leaves
+    expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(true);
+    inboxB.length = 0;
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'club_leave_lounge' }));
+    expect(latestWelcome(inboxB)?.roomId).toBe('sunbeam-plaza');
+    expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(false);
+
+    // Guest B (last member) leaves -> club is deleted cleanly
+    const lastLeaveRes = await srv.app.request('/api/clubs/leave', {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestB) },
+    });
+    expect(lastLeaveRes.status).toBe(200);
+    expect(srv.profiles.getClubById(club.id)).toBeNull();
+
+    const checkRes = await srv.app.request('/api/clubs', {
+      headers: { cookie: cookieFor(guestB) },
+    });
+    expect(checkRes.status).toBe(200);
+    const checkData = (await checkRes.json()) as {
+      myClub: ClubDetail | null;
+      publicClubs: ClubSummary[];
+    };
+    expect(checkData.myClub).toBeNull();
+    expect(checkData.publicClubs.some((c) => c.id === club.id)).toBe(false);
   });
 });

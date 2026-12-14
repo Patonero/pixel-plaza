@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
 import type { DungeonRunState } from '@shared/combat';
 import type { TileFlipState } from '@shared/minigames';
 import {
@@ -50,6 +51,7 @@ import {
   Radio,
   ScrollText,
   Send,
+  Shield,
   Sparkles,
   Sprout,
   Store,
@@ -65,6 +67,7 @@ import type { ConnectionStatus } from '../hooks/usePlazaSocket';
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 import { AvatarPickerPopover } from './AvatarPickerPopover';
+import { ClubEmblemIcon } from './ClubEmblemIcon';
 import { PocketPopover } from './PocketPopover';
 
 interface ChatHudProps {
@@ -125,6 +128,10 @@ interface ChatHudProps {
   isCombatRoom?: boolean;
   dungeon?: DungeonRunState | null;
   onLeaveDungeon?: () => void;
+  myClubBadge?: ClubBadge | null;
+  clubLounge?: ClubLoungeState | null;
+  onOpenClubModal?: () => void;
+  onLeaveClubLounge?: () => void;
 }
 
 export function ChatHud({
@@ -180,6 +187,10 @@ export function ChatHud({
   isCombatRoom = false,
   dungeon,
   onLeaveDungeon,
+  myClubBadge,
+  clubLounge,
+  onOpenClubModal,
+  onLeaveClubLounge,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -251,6 +262,11 @@ export function ChatHud({
   const topTileScores = tileFlip?.active
     ? [...tileFlip.scores].sort((a, b) => b.score - a.score).slice(0, 3)
     : [];
+
+  const visibleNearbyProp =
+    nearbyProp && (nearbyProp.kind !== 'club_decor_slot' || Boolean(clubLounge?.canDecorate))
+      ? nearbyProp
+      : null;
 
   const handleCopyInvite = async () => {
     const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
@@ -379,6 +395,27 @@ export function ChatHud({
               <span className="hidden sm:inline">Quests</span>
               {activeErrandDef && (
                 <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+              )}
+            </button>
+          )}
+
+          {onOpenClubModal && (
+            <button
+              type="button"
+              onClick={onOpenClubModal}
+              title="Clubs"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-amber-300/40 hover:bg-slate-800/90 hover:text-white"
+            >
+              {myClubBadge ? (
+                <>
+                  <ClubEmblemIcon emblemId={myClubBadge.emblemId} size={15} />
+                  <span className="font-bold text-amber-200">[{myClubBadge.tag}]</span>
+                </>
+              ) : (
+                <>
+                  <Shield className="h-3.5 w-3.5 text-amber-300" />
+                  <span className="hidden sm:inline">Club</span>
+                </>
               )}
             </button>
           )}
@@ -760,6 +797,32 @@ export function ChatHud({
         </div>
       )}
 
+      {/* Live Club Lounge HUD Pill (non-blocking) */}
+      {clubLounge && (
+        <div className="pointer-events-auto fixed left-1/2 top-16 z-20 -translate-x-1/2">
+          <div className="inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/92 py-1 pl-3 pr-1.5 text-xs font-bold text-amber-100 shadow-xl shadow-black/45 backdrop-blur-md">
+            <ClubEmblemIcon emblemId={clubLounge.emblemId} size={15} className="shrink-0" />
+            <span className="truncate font-extrabold text-white">{clubLounge.name}</span>
+            <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200">
+              [{clubLounge.tag}]
+            </span>
+            <span className="text-white/25">·</span>
+            <span className="shrink-0 text-[11px] font-bold tabular-nums text-amber-200">
+              🔥 {clubLounge.vibeTier.label} · {clubLounge.vibePoints}
+            </span>
+            {onLeaveClubLounge && (
+              <button
+                type="button"
+                onClick={onLeaveClubLounge}
+                className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
+              >
+                Exit
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom-Center Contextual Stack (docked cleanly above chat bar, never occluding center canvas) */}
       <div
         className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
@@ -839,56 +902,56 @@ export function ChatHud({
       )}
 
       {/* Contextual [E] Prompt (Interactive Prop or Nearby NPC) */}
-      {nearbyProp ? (
+      {visibleNearbyProp ? (
         <div className="pointer-events-auto mx-auto mb-1">
           <button
             type="button"
-            onClick={() => onPropInteract(nearbyProp)}
+            onClick={() => onPropInteract(visibleNearbyProp)}
             className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-amber-300/45 bg-slate-900/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-xl shadow-black/40 backdrop-blur-md transition hover:scale-[1.02] hover:border-amber-300 hover:bg-slate-800"
           >
             <span className="rounded bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
               E
             </span>
-            {nearbyProp.kind === 'seat' && (
+            {visibleNearbyProp.kind === 'seat' && (
               <>
                 <Armchair className="h-3.5 w-3.5 text-amber-300" />
-                <span>Sit on {nearbyProp.label}</span>
+                <span>Sit on {visibleNearbyProp.label}</span>
               </>
             )}
-            {nearbyProp.kind === 'jukebox' && (
+            {visibleNearbyProp.kind === 'jukebox' && (
               <>
                 <Music className="h-3.5 w-3.5 text-indigo-300" />
                 <span>
-                  {nearbyProp.label}:{' '}
+                  {visibleNearbyProp.label}:{' '}
                   {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label ?? 'Off'}
                 </span>
               </>
             )}
-            {nearbyProp.kind === 'arcade' && (
+            {visibleNearbyProp.kind === 'arcade' && (
               <>
                 <Gamepad2 className="h-3.5 w-3.5 text-cyan-300" />
-                <span>Play {nearbyProp.label}</span>
+                <span>Play {visibleNearbyProp.label}</span>
               </>
             )}
-            {nearbyProp.kind === 'landmark' && (
+            {visibleNearbyProp.kind === 'landmark' && (
               <>
                 <BookOpen className="h-3.5 w-3.5 text-amber-300" />
-                <span>Inspect {nearbyProp.label}</span>
+                <span>Inspect {visibleNearbyProp.label}</span>
               </>
             )}
-            {nearbyProp.kind === 'guestbook' && (
+            {visibleNearbyProp.kind === 'guestbook' && (
               <>
                 <BookHeart className="h-3.5 w-3.5 text-rose-300" />
-                <span>Sign {nearbyProp.label}</span>
+                <span>Sign {visibleNearbyProp.label}</span>
               </>
             )}
-            {nearbyProp.kind === 'wish_fountain' && (
+            {visibleNearbyProp.kind === 'wish_fountain' && (
               <>
                 <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                 <span>Make a Wish ({FOUNTAIN_WISH_COST} ☀)</span>
               </>
             )}
-            {nearbyProp.kind === 'market_mat' && (
+            {visibleNearbyProp.kind === 'market_mat' && (
               <>
                 <Store className="h-3.5 w-3.5 text-amber-300" />
                 <span>
@@ -900,31 +963,31 @@ export function ChatHud({
                 </span>
               </>
             )}
-            {nearbyProp.kind === 'fishing_spot' && (
+            {visibleNearbyProp.kind === 'fishing_spot' && (
               <>
                 <Fish className="h-3.5 w-3.5 text-sky-300" />
-                <span>Fish · {nearbyProp.label}</span>
+                <span>Fish · {visibleNearbyProp.label}</span>
               </>
             )}
-            {nearbyProp.kind === 'forage_spot' && (
+            {visibleNearbyProp.kind === 'forage_spot' && (
               <>
                 <Flower2 className="h-3.5 w-3.5 text-emerald-300" />
                 <span>Forage</span>
               </>
             )}
-            {nearbyProp.kind === 'planter_box' && (
+            {visibleNearbyProp.kind === 'planter_box' && (
               <>
                 <Sprout className="h-3.5 w-3.5 text-lime-300" />
                 <span>Tend Planter</span>
               </>
             )}
-            {nearbyProp.kind === 'museum_case' && (
+            {visibleNearbyProp.kind === 'museum_case' && (
               <>
                 <BookOpen className="h-3.5 w-3.5 text-amber-300" />
                 <span>Museum</span>
               </>
             )}
-            {nearbyProp.kind === 'brew_station' && (
+            {visibleNearbyProp.kind === 'brew_station' && (
               <>
                 <Coffee
                   className={`h-3.5 w-3.5 ${
@@ -934,46 +997,58 @@ export function ChatHud({
                 <span>{canHelpStirNearbyBrew ? 'Help Stir' : 'Brew'}</span>
               </>
             )}
-            {nearbyProp.kind === 'jam_circle' && (
+            {visibleNearbyProp.kind === 'jam_circle' && (
               <>
                 <Music className="h-3.5 w-3.5 text-violet-300" />
                 <span>Jam</span>
               </>
             )}
-            {nearbyProp.kind === 'tabletop' && (
+            {visibleNearbyProp.kind === 'tabletop' && (
               <>
                 <Gamepad2 className="h-3.5 w-3.5 text-amber-300" />
                 <span>Play</span>
               </>
             )}
-            {nearbyProp.kind === 'sketch_easel' && (
+            {visibleNearbyProp.kind === 'sketch_easel' && (
               <>
                 <Palette className="h-3.5 w-3.5 text-cyan-300" />
                 <span>Sketch</span>
               </>
             )}
-            {nearbyProp.kind === 'tile_flip' && (
+            {visibleNearbyProp.kind === 'tile_flip' && (
               <>
                 <Zap className="h-3.5 w-3.5 text-amber-300" />
                 <span>Tile-Flip</span>
               </>
             )}
-            {nearbyProp.kind === 'dungeon_gate' && (
+            {visibleNearbyProp.kind === 'dungeon_gate' && (
               <>
                 <Swords className="h-3.5 w-3.5 text-sky-300" />
                 <span>Enter Gate</span>
               </>
             )}
-            {nearbyProp.kind === 'dungeon_switch' && (
+            {visibleNearbyProp.kind === 'dungeon_switch' && (
               <>
                 <Sparkles className="h-3.5 w-3.5 text-violet-300" />
                 <span>Activate Rune</span>
               </>
             )}
-            {nearbyProp.kind === 'dungeon_campfire' && (
+            {visibleNearbyProp.kind === 'dungeon_campfire' && (
               <>
                 <Flame className="h-3.5 w-3.5 text-amber-300" />
                 <span>Rest at Fire</span>
+              </>
+            )}
+            {visibleNearbyProp.kind === 'club_decor_slot' && (
+              <>
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>Swap {visibleNearbyProp.label}</span>
+              </>
+            )}
+            {visibleNearbyProp.kind === 'club_hearth' && (
+              <>
+                <Flame className="h-3.5 w-3.5 text-amber-300" />
+                <span>Club Hearth</span>
               </>
             )}
           </button>

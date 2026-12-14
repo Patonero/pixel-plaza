@@ -37,6 +37,11 @@ import {
   type DungeonRunState,
 } from './combat.js';
 import {
+  CLUB_DECOR_ITEM_IDS,
+  type ClubBadge,
+  type ClubLoungeState,
+} from './clubs.js';
+import {
   POCKET_ITEM_IDS,
   STALL_MAX_LISTINGS,
   STALL_MAX_PRICE,
@@ -215,6 +220,7 @@ export interface PlayerState {
   nameColor?: NameColorId;
   heldItemId?: PocketItemId | null;
   fishing?: FishingVisualState | null;
+  clubBadge?: ClubBadge | null;
   x: number;
   y: number;
   facing: Direction;
@@ -471,6 +477,18 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('dungeon_campfire_rest'),
   }),
+  z.object({
+    type: z.literal('club_enter_lounge'),
+    clubId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('club_leave_lounge'),
+  }),
+  z.object({
+    type: z.literal('club_set_decor'),
+    slotId: z.string().trim().min(1).max(40),
+    itemId: z.enum(CLUB_DECOR_ITEM_IDS),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -504,6 +522,7 @@ export type ServerMessage =
     combat?: CombatSnapshotState | null;
     dungeon?: DungeonRunState | null;
     combatProgress?: CombatProgressionState | null;
+    clubLounge?: ClubLoungeState | null;
   }
   | {
     type: 'rooms_update';
@@ -633,6 +652,15 @@ export type ServerMessage =
   | {
     type: 'combat_progress';
     progress: CombatProgressionState;
+  }
+  | {
+    type: 'club_lounge_state';
+    lounge: ClubLoungeState;
+  }
+  | {
+    type: 'player_club_badge';
+    id: string;
+    clubBadge: ClubBadge | null;
   }
   | {
     type: 'trade_invite';

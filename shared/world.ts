@@ -1,3 +1,5 @@
+import { CLUB_DECOR_SLOTS } from './clubs.js';
+
 export const WORLD_WIDTH = 1200;
 export const WORLD_HEIGHT = 800;
 export const WORLD_PADDING = 36;
@@ -89,7 +91,9 @@ export type PropKind =
   | 'tile_flip'
   | 'dungeon_gate'
   | 'dungeon_switch'
-  | 'dungeon_campfire';
+  | 'dungeon_campfire'
+  | 'club_decor_slot'
+  | 'club_hearth';
 
 export interface InteractiveProp {
   id: string;
@@ -107,7 +111,7 @@ export interface InteractiveProp {
 }
 
 export interface RoomDefinition {
-  id: RoomId | 'sunken-crypt' | 'eclipse-sanctum';
+  id: RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge';
   name: string;
   tagline: string;
   backdropColor: string;
@@ -1081,7 +1085,138 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<'sunken-crypt' | 'eclipse-sanctum'
   },
 };
 
-export function resolveRoomTemplateId(roomKey: string): RoomId | 'sunken-crypt' | 'eclipse-sanctum' {
+export const CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = {
+  id: 'club-lounge',
+  name: 'Club Lounge',
+  tagline: 'Warm hearth & pin-and-swap club hangout',
+  backdropColor: '#291d19',
+  accentColor: '#f59e0b',
+  mapPos: { col: 1, row: 1 },
+  instancedOnly: true,
+  defaultSpawn: { x: 600, y: 585 },
+  zones: [
+    {
+      id: 'club-hearth-zone',
+      label: 'Club Hearth',
+      x: 420,
+      y: 120,
+      width: 360,
+      height: 145,
+      accent: '#fb923c',
+    },
+    {
+      id: 'club-gathering-zone',
+      label: 'Gathering Rug',
+      x: 410,
+      y: 315,
+      width: 380,
+      height: 220,
+      accent: '#fbbf24',
+    },
+  ],
+  obstacles: [
+    // Warm stone fireplace hearth on north wall (never blocks decor slots or spawn)
+    { kind: 'rect', id: 'club-hearth-mantel', x: 525, y: 60, width: 150, height: 68 },
+    // Two slim wooden side tables (east & west) — decor pins rest on top safely
+    { kind: 'circle', id: 'club-side-table-w', x: 290, y: 390, radius: 24 },
+    { kind: 'circle', id: 'club-side-table-e', x: 910, y: 390, radius: 24 },
+  ],
+  portals: [
+    {
+      id: 'club-exit-plaza',
+      label: 'Return to Sunbeam Plaza',
+      targetRoomId: 'sunbeam-plaza',
+      x: 600,
+      y: 734,
+      width: 195,
+      height: 44,
+      spawnX: 600,
+      spawnY: 545,
+      accent: '#fbbf24',
+      edge: 'bottom',
+    },
+  ],
+  props: [
+    {
+      id: 'club-hearth',
+      kind: 'club_hearth',
+      label: 'Club Hearth',
+      x: 600,
+      y: 162,
+      radius: 66,
+      loreLine: 'A warm club hearth that glows brighter as friends gather each week.',
+    },
+    {
+      id: 'club-jukebox',
+      kind: 'jukebox',
+      label: 'Lounge Jukebox',
+      x: 1005,
+      y: 268,
+      radius: 62,
+    },
+    {
+      id: 'club-seat-nw',
+      kind: 'seat',
+      label: 'Hearth Armchair',
+      x: 430,
+      y: 270,
+      radius: 52,
+      seatX: 430,
+      seatY: 270,
+      seatFacing: 'down',
+    },
+    {
+      id: 'club-seat-ne',
+      kind: 'seat',
+      label: 'Hearth Armchair',
+      x: 770,
+      y: 270,
+      radius: 52,
+      seatX: 770,
+      seatY: 270,
+      seatFacing: 'down',
+    },
+    {
+      id: 'club-seat-sw',
+      kind: 'seat',
+      label: 'Velvet Pouf',
+      x: 430,
+      y: 525,
+      radius: 52,
+      seatX: 430,
+      seatY: 525,
+      seatFacing: 'up',
+    },
+    {
+      id: 'club-seat-se',
+      kind: 'seat',
+      label: 'Velvet Pouf',
+      x: 770,
+      y: 525,
+      radius: 52,
+      seatX: 770,
+      seatY: 525,
+      seatFacing: 'up',
+    },
+    ...CLUB_DECOR_SLOTS.map(
+      (slot): InteractiveProp => ({
+        id: slot.id,
+        kind: 'club_decor_slot',
+        label: slot.label,
+        x: slot.x,
+        y: slot.y,
+        radius: slot.id === 'hearth-mantel' ? 76 : 64,
+      })
+    ),
+  ],
+};
+
+export function resolveRoomTemplateId(
+  roomKey: string
+): RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge' {
+  if (roomKey.startsWith('club:') || roomKey === 'club-lounge') {
+    return 'club-lounge';
+  }
   if (roomKey.startsWith('dungeon:')) {
     const parts = roomKey.split(':');
     const tpl = parts[1];
@@ -1097,6 +1232,9 @@ export function isValidRoomId(value: string): value is RoomId {
 
 export function getRoomDefinition(roomId: string): RoomDefinition {
   const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'club-lounge') {
+    return CLUB_LOUNGE_ROOM_DEFINITION;
+  }
   if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') {
     return DUNGEON_ROOM_DEFINITIONS[tpl];
   }

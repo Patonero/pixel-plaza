@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
+  getClubDecorSlotDef,
+  type ClubBadge,
+  type ClubDetail,
+  type ClubSummary,
+} from '@shared/clubs';
+import {
   getSpeciesDef,
   type CodexOverviewState,
   type SpeciesDef,
@@ -36,6 +42,8 @@ import { ChatHud } from './components/ChatHud';
 import { CombatBar } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
+import { ClubDecorPopover } from './components/ClubDecorPopover';
+import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
 import { FeedbackModal } from './components/FeedbackModal';
@@ -113,6 +121,10 @@ export function App() {
   const [activeJamProp, setActiveJamProp] = useState<InteractiveProp | null>(null);
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [economy, setEconomy] = useState<PlayerEconomyState | null>(null);
+  const [myClub, setMyClub] = useState<ClubDetail | null>(null);
+  const [publicClubs, setPublicClubs] = useState<ClubSummary[]>([]);
+  const [clubModalOpen, setClubModalOpen] = useState(false);
+  const [activeDecorSlotId, setActiveDecorSlotId] = useState<string | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [activeNpcDialogueId, setActiveNpcDialogueId] = useState<string | null>(null);
@@ -137,10 +149,21 @@ export function App() {
   const aimWorldRef = useRef({ x: 600, y: 400 });
   const socket = usePlazaSocket(user, initialRoom);
   const isCombatRoom = Boolean(getRoomDefinition(socket.roomId).combatEnabled);
-  const overworldRoomId: RoomId = isValidRoomId(socket.roomId) ? socket.roomId : 'lantern-grove';
+  const overworldRoomId: RoomId = isValidRoomId(socket.roomId)
+    ? socket.roomId
+    : socket.roomId.startsWith('club:')
+      ? 'sunbeam-plaza'
+      : 'lantern-grove';
 
   useEffect(() => {
-    if (!user || !isValidRoomId(socket.roomId)) return;
+    if (
+      !user ||
+      socket.roomId.startsWith('club:') ||
+      socket.roomId.startsWith('dungeon:') ||
+      !isValidRoomId(socket.roomId)
+    ) {
+      return;
+    }
     const desired =
       socket.roomId === 'sunbeam-plaza' ? '/' : `/?room=${encodeURIComponent(socket.roomId)}`;
     if (`${window.location.pathname}${window.location.search}` !== desired) {
@@ -240,6 +263,7 @@ export function App() {
       setActiveJamProp(null);
       setActiveArcadeGame(null);
       setDungeonGateOpen(false);
+      setActiveDecorSlotId(null);
       if (activeTabletopProp) {
         socket.leaveTabletop(activeTabletopProp.id);
         setActiveTabletopProp(null);
@@ -318,9 +342,28 @@ export function App() {
     }
   }, []);
 
+  const refreshClubs = useCallback(async () => {
+    try {
+      const res = await fetch('/api/clubs');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        myClub?: ClubDetail | null;
+        publicClubs?: ClubSummary[];
+      };
+      setMyClub(data.myClub ?? null);
+      setPublicClubs(data.publicClubs ?? []);
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
+
   useEffect(() => {
     if (!user) {
       setCodex({ discovered: [], museum: [] });
+      setMyClub(null);
+      setPublicClubs([]);
+      setClubModalOpen(false);
+      setActiveDecorSlotId(null);
       setActiveFishing(null);
       setActiveBrewProp(null);
       setActiveJamProp(null);
@@ -332,7 +375,8 @@ export function App() {
       return;
     }
     void refreshCodex();
-  }, [user?.id, refreshCodex]);
+    void refreshClubs();
+  }, [user?.id, refreshCodex, refreshClubs]);
 
   useEffect(() => {
     if (socket.economyPush) setEconomy(socket.economyPush);
@@ -731,12 +775,19 @@ export function App() {
         restAtDungeonCampfire();
         soundEngine.playCombatHeal();
         showToast('🔥 Rested at Campfire');
+      } else if (prop.kind === 'club_decor_slot') {
+        if (socket.clubLounge?.canDecorate) {
+          setActiveDecorSlotId(prop.id);
+        }
+      } else if (prop.kind === 'club_hearth') {
+        setLoreBanner(prop.loreLine ?? 'A warm club hearth.');
       }
     },
     [
       handleCycleJukebox,
       postEconomyAction,
       socket.stalls,
+      socket.clubLounge?.canDecorate,
       activeFishing,
       activeTabletopProp,
       activeSketchProp,
@@ -795,6 +846,12 @@ export function App() {
         leaveSketch(activeSketchProp.id);
         setActiveSketchProp(null);
       }
+      if (activeDecorSlotId) {
+        const slot = getClubDecorSlotDef(activeDecorSlotId);
+        if (slot && Math.hypot(x - slot.x, y - slot.y) > 115) {
+          setActiveDecorSlotId(null);
+        }
+      }
     },
     [
       sendMove,
@@ -804,6 +861,7 @@ export function App() {
       activeJamProp,
       activeTabletopProp,
       activeSketchProp,
+      activeDecorSlotId,
       leaveTabletop,
       leaveSketch,
     ]
@@ -815,7 +873,7 @@ export function App() {
 
   const handleNearbyPropChange = useCallback((prop: InteractiveProp | null) => {
     setNearbyProp(prop);
-    if (!prop || prop.kind !== 'landmark') {
+    if (!prop || (prop.kind !== 'landmark' && prop.kind !== 'club_hearth')) {
       setLoreBanner(null);
     }
   }, []);
@@ -895,6 +953,13 @@ export function App() {
   const activeModalStall = stallModal
     ? (socket.stalls.find((s) => s.matId === stallModal.matId) ?? null)
     : null;
+  const myClubBadge = useMemo<ClubBadge | null>(
+    () =>
+      myClub
+        ? { clubId: myClub.id, tag: myClub.tag, emblemId: myClub.emblemId }
+        : null,
+    [myClub]
+  );
 
   const selfCombatPlayer = useMemo(
     () =>
@@ -1002,7 +1067,14 @@ export function App() {
     setActiveTabletopProp(null);
     setActiveSketchProp(null);
     setDungeonGateOpen(false);
+    setActiveDecorSlotId(null);
   }, [socket.roomId]);
+
+  useEffect(() => {
+    if (!socket.clubLounge?.canDecorate) {
+      setActiveDecorSlotId(null);
+    }
+  }, [socket.clubLounge?.canDecorate]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
@@ -1032,6 +1104,7 @@ export function App() {
         combatState={isCombatRoom ? socket.combatState : null}
         combatVfx={isCombatRoom ? socket.combatVfx : EMPTY_COMBAT_VFX}
         dungeon={socket.dungeon}
+        clubLounge={socket.clubLounge}
         aimRef={aimWorldRef}
         jamMode={Boolean(activeJamProp || activeArcadeGame)}
         previewMode={!user}
@@ -1074,6 +1147,10 @@ export function App() {
           isCombatRoom={isCombatRoom}
           dungeon={socket.dungeon}
           onLeaveDungeon={socket.leaveDungeon}
+          myClubBadge={myClubBadge}
+          clubLounge={socket.clubLounge}
+          onOpenClubModal={() => setClubModalOpen((prev) => !prev)}
+          onLeaveClubLounge={socket.leaveClubLounge}
           friends={friends}
           followingName={followingName}
           onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}
@@ -1095,7 +1172,8 @@ export function App() {
             activeJamProp ||
             activeTabletopProp ||
             activeSketchProp ||
-            activeArcadeGame
+            activeArcadeGame ||
+            activeDecorSlotId
               ? null
               : nearbyProp
           }
@@ -1105,7 +1183,8 @@ export function App() {
             activeJamProp ||
             activeTabletopProp ||
             activeSketchProp ||
-            activeArcadeGame
+            activeArcadeGame ||
+            activeDecorSlotId
               ? null
               : nearbyNpc
           }
@@ -1430,6 +1509,34 @@ export function App() {
           roomId={overworldRoomId}
           onSubmitted={() => socket.showToast('Thanks for the feedback!')}
           onClose={() => setFeedbackOpen(false)}
+        />
+      )}
+
+      {user && clubModalOpen && (
+        <ClubModal
+          user={user}
+          myClub={myClub}
+          publicClubs={publicClubs}
+          activeLoungeClubId={socket.clubLounge?.clubId ?? null}
+          onClubChanged={(next) => {
+            setMyClub(next);
+            void refreshClubs();
+          }}
+          onRefreshClubs={refreshClubs}
+          onVisitLounge={(clubId) => {
+            setClubModalOpen(false);
+            socket.enterClubLounge(clubId);
+          }}
+          onClose={() => setClubModalOpen(false)}
+        />
+      )}
+
+      {user && activeDecorSlotId && socket.clubLounge?.canDecorate && (
+        <ClubDecorPopover
+          slotId={activeDecorSlotId}
+          currentItemId={socket.clubLounge.decor[activeDecorSlotId] ?? 'none'}
+          onSelectDecor={socket.setClubDecor}
+          onClose={() => setActiveDecorSlotId(null)}
         />
       )}
     </main>
