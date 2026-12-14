@@ -7,7 +7,9 @@ import {
   GEAR_SLOTS,
   STANCE_IDS,
   computeCombatStats,
+  getMasteryRank,
   type CombatPlayerState,
+  type CombatProgressionState,
   type GearSlot,
   type StanceId,
 } from '@shared/combat';
@@ -16,11 +18,13 @@ import { useDismissible } from '../hooks/useUiHelpers';
 
 export interface CombatBarProps {
   combatPlayer: CombatPlayerState | null;
+  combatProgress?: CombatProgressionState | null;
   nearbyFaintedAlly: { connectionId: string; username: string } | null;
   onCastSlot: (slot: 0 | 1 | 2 | 3) => void;
   onDodge: () => void;
   onSwitchStance: (stance: StanceId) => void;
   onEquipGear: (slot: GearSlot, gearId: string) => void;
+  onSelectTitle?: (title: string | null) => void;
   onCheerRevive: (targetId: string) => void;
 }
 
@@ -34,11 +38,13 @@ const ABILITY_SLOTS = [0, 1, 2, 3] as const;
 
 export function CombatBar({
   combatPlayer,
+  combatProgress,
   nearbyFaintedAlly,
   onCastSlot,
   onDodge,
   onSwitchStance,
   onEquipGear,
+  onSelectTitle,
   onCheerRevive,
 }: CombatBarProps) {
   const [gearOpen, setGearOpen] = useState(false);
@@ -99,6 +105,9 @@ export function CombatBar({
     charm: combatPlayer.loadout.charmId,
     cloak: combatPlayer.loadout.cloakId,
   };
+  const unlockedGearIds = combatProgress?.unlockedGearIds ?? [];
+  const unlockedTitles = combatProgress?.titles ?? [];
+  const activeTitle = combatProgress?.activeTitle ?? null;
 
   return (
     <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl border border-emerald-400/25 bg-slate-900/92 px-3 py-2 shadow-2xl backdrop-blur-md">
@@ -125,6 +134,12 @@ export function CombatBar({
               <Shield className="h-2.5 w-2.5" />+{shield}
             </span>
           ) : null}
+
+          {activeTitle && (
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-violet-300/40 bg-violet-500/20 px-2 py-0.5 text-[10px] font-extrabold text-violet-200">
+              ★ {activeTitle}
+            </span>
+          )}
         </div>
 
         {/* 1-click Stance Switcher */}
@@ -132,6 +147,9 @@ export function CombatBar({
           {STANCE_IDS.map((id) => {
             const def = COMBAT_STANCES[id];
             const active = combatPlayer.stance === id;
+            const masteryRank = combatProgress
+              ? getMasteryRank(combatProgress.masteryXp[id] ?? 0)
+              : null;
             return (
               <button
                 key={id}
@@ -145,6 +163,11 @@ export function CombatBar({
               >
                 <span>{def.emoji}</span>
                 <span>{def.shortName}</span>
+                {active && masteryRank !== null && (
+                  <span className="rounded bg-emerald-400/25 px-1 text-[9px] font-extrabold tabular-nums text-emerald-200">
+                    Lv.{masteryRank}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -172,7 +195,7 @@ export function CombatBar({
           </button>
 
           {gearOpen && (
-            <div className="absolute bottom-full right-0 z-30 mb-2 w-64 rounded-2xl border border-emerald-400/25 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/60 backdrop-blur-xl">
+            <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-2xl border border-emerald-400/25 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/60 backdrop-blur-xl">
               <div className="space-y-2">
                 {GEAR_SLOTS.map((slot) => {
                   const items = COMBAT_GEAR.filter((g) => g.slot === slot);
@@ -185,24 +208,48 @@ export function CombatBar({
                       <div className="space-y-1">
                         {items.map((item) => {
                           const isEquipped = item.id === equippedId;
+                          const isPrestige = Boolean(item.bindOnPickup);
+                          const isLocked =
+                            isPrestige && !unlockedGearIds.includes(item.id);
                           return (
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => onEquipGear(slot, item.id)}
-                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-1 text-left text-[11px] font-semibold transition ${
-                                isEquipped
-                                  ? 'bg-emerald-500/20 text-white ring-1 ring-emerald-400/50'
-                                  : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                              disabled={isLocked}
+                              onClick={() => {
+                                if (!isLocked) onEquipGear(slot, item.id);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-left text-[11px] font-semibold transition ${
+                                isLocked
+                                  ? 'cursor-not-allowed bg-white/[0.03] text-slate-500'
+                                  : isEquipped
+                                    ? isPrestige
+                                      ? 'cursor-pointer bg-amber-500/20 text-amber-100 ring-1 ring-amber-300/65'
+                                      : 'cursor-pointer bg-emerald-500/20 text-white ring-1 ring-emerald-400/50'
+                                    : isPrestige
+                                      ? 'cursor-pointer border border-amber-300/30 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                                      : 'cursor-pointer bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                               }`}
                             >
                               <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <span>{item.emoji}</span>
+                                <span className={isLocked ? 'opacity-50' : ''}>
+                                  {item.emoji}
+                                </span>
                                 <span className="truncate">{item.name}</span>
                               </span>
-                              <span className="shrink-0 text-[10px] font-bold tabular-nums text-slate-400">
-                                {item.power}/{item.haste}/{item.spirit}
-                              </span>
+                              {isLocked ? (
+                                <span className="shrink-0 rounded-full border border-white/10 bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-slate-400">
+                                  🔒 {item.unlockRequirement ?? 'Locked'}
+                                </span>
+                              ) : (
+                                <span
+                                  className={`shrink-0 text-[10px] font-bold tabular-nums ${
+                                    isPrestige ? 'text-amber-200/90' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {item.power}/{item.haste}/{item.spirit}
+                                </span>
+                              )}
                             </button>
                           );
                         })}
@@ -210,6 +257,44 @@ export function CombatBar({
                     </div>
                   );
                 })}
+
+                {unlockedTitles.length > 0 && (
+                  <div className="border-t border-white/10 pt-2">
+                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Title
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onSelectTitle?.(null)}
+                        className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                          activeTitle === null
+                            ? 'bg-emerald-500/25 text-white ring-1 ring-emerald-400/50'
+                            : 'bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        None
+                      </button>
+                      {unlockedTitles.map((title) => {
+                        const selected = activeTitle === title;
+                        return (
+                          <button
+                            key={title}
+                            type="button"
+                            onClick={() => onSelectTitle?.(title)}
+                            className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                              selected
+                                ? 'bg-violet-500/30 text-violet-100 ring-1 ring-violet-300/60'
+                                : 'bg-white/5 text-slate-300 hover:bg-violet-500/20 hover:text-violet-100'
+                            }`}
+                          >
+                            ★ {title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

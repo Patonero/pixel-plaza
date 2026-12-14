@@ -189,6 +189,16 @@ export const POCKET_ITEMS = [
     bindOnPickup: true,
     heldVisual: 'sparkler',
   },
+  {
+    id: 'eclipse-trophy',
+    name: 'Eclipse Trophy',
+    emoji: '🏆',
+    category: 'keepsake',
+    description: 'Starlit Hard trophy',
+    tradable: false,
+    bindOnPickup: true,
+    heldVisual: 'sparkler',
+  },
   // Fishing Rod Gear Upgrades (non-tradable personal proficiency gear!)
   {
     id: 'cedar-rod',

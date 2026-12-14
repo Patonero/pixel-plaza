@@ -10,6 +10,7 @@ import {
   type CombatEnemyState,
   type CombatSnapshotState,
   type CombatVfxEvent,
+  type DungeonRunState,
 } from '@shared/combat';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
@@ -55,7 +56,7 @@ export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
 interface PlazaCanvasProps {
-  roomId: RoomId;
+  roomId: string;
   chatScope?: ChatScope;
   players: PlayerState[];
   liveCoordsRef?: RefObject<Map<string, LiveEntityCoord>>;
@@ -76,6 +77,7 @@ interface PlazaCanvasProps {
   tileFlip?: TileFlipState | null;
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
+  dungeon?: DungeonRunState | null;
   aimRef?: RefObject<{ x: number; y: number }>;
   jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
@@ -179,7 +181,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let hoverWorld: WorldPoint | null = null;
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
-    let lastRoomId: RoomId = propsRef.current.roomId;
+    let lastRoomId: string = propsRef.current.roomId;
     let lastNearbyPropId: string | null = null;
     let lastNearbyNpcId: string | null = null;
     let lastHandledSitNonce = -1;
@@ -264,7 +266,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return closest;
     };
 
-    const findPropAt = (worldPt: WorldPoint, roomId: RoomId): InteractiveProp | null => {
+    const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
       let closest: InteractiveProp | null = null;
       let bestDistSq = 32 * 32;
@@ -1088,6 +1090,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawOptions.tileFlip = cur.tileFlip;
       drawOptions.combatState = cur.combatState;
       drawOptions.combatVfx = cur.combatVfx;
+      drawOptions.dungeon = cur.dungeon;
       drawOptions.wallNow = wallNow;
 
       ctx.save();
@@ -1244,6 +1247,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const cloakColor = combatPlayer
           ? (getCombatGearDef(combatPlayer.loadout.cloakId)?.cloakColor ?? null)
           : null;
+        const weaponTrailColor = combatPlayer
+          ? (getCombatGearDef(combatPlayer.loadout.weaponId)?.weaponTrailColor ??
+              getCombatGearDef(combatPlayer.loadout.cloakId)?.weaponTrailColor ??
+              null)
+          : null;
         const dodgeGlow = Boolean(combatPlayer && combatPlayer.dodgeIframeUntil > wallNow);
 
         drawAvatarSprite(ctx, {
@@ -1268,6 +1276,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           speech,
           emote,
           cloakColor,
+          weaponTrailColor,
           dodgeGlow,
         });
       }
