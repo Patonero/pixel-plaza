@@ -10,6 +10,7 @@ import {
   type DungeonId,
   type StanceId,
 } from '../shared/combat.js';
+import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
@@ -121,6 +122,13 @@ const CHAT_RATE_MAX = 5;
 const JAM_RATE_WINDOW_MS = 1000;
 const JAM_RATE_MAX = 10;
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
+const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
+
+function formatClubRoomName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return 'Club Lounge';
+  return /lounge$/i.test(trimmed) ? trimmed : `${trimmed} Lounge`;
+}
 
 function inferChatEmote(text: string): EmoteId | null {
   const lower = text.toLowerCase();
@@ -150,7 +158,7 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
 
 function createSeededNpcs(roomId: string): SeededNpc[] {
   const tpl = resolveRoomTemplateId(roomId);
-  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') {
+  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum' || tpl === 'club-lounge') {
     return [];
   }
   if (tpl === 'rooftop-lounge') {
@@ -480,8 +488,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
   ];
 }
 
-function createInitialSeedChat(roomId: string): ChatMessage {
+function createInitialSeedChat(roomId: string): ChatMessage | null {
   const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'club-lounge') {
+    return null;
+  }
   if (tpl === 'sunken-crypt') {
     return {
       id: 'welcome-sunken-crypt',
@@ -581,10 +592,53 @@ function createInitialSeedChat(roomId: string): ChatMessage {
   };
 }
 
+export interface PlazaRoomOptions {
+  roomId?: string;
+  dungeonConfig?: DungeonEngineConfig;
+  clubConfig?: { clubId: string; initialName: string };
+  enableNpcLoop?: boolean;
+  initialArcadeScores?: ArcadeScoreEntry[];
+  initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
+  onRecordArcadeScore?: (
+    username: string,
+    score: number,
+    gameId?: ArcadeGameId
+  ) => ArcadeScoreEntry[];
+  getInitialHeldItem?: (userId: string) => PocketItemId | null;
+  getInitialClubBadge?: (userId: string) => ClubBadge | null;
+  getClubLoungeSnapshot?: (
+    clubId: string,
+    viewerUserId: string
+  ) => { allowed: boolean; error?: string; lounge?: ClubLoungeState };
+  onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
+  onClubVibeUpdated?: (clubId: string) => void;
+  onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
+  getInitialStalls?: () => MarketStallState[];
+  onPlayerMove?: (connectionId: string, x: number, y: number) => void;
+  onBrewComplete?: (info: BrewCompleteInfo) => void;
+  onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
+  onCombatReward?: (
+    userId: string,
+    sunbeams: number,
+    enemyName: string,
+    masteryXp: number,
+    stance: StanceId
+  ) => void;
+  getInitialCombatProgress?: (userId: string) => CombatProgressionState;
+  onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
+  onCombatSelectTitle?: (userId: string, title: string | null) => void;
+  onDungeonCleared?: (
+    userIds: string[],
+    dungeonId: DungeonId,
+    difficulty: DifficultyId
+  ) => void;
+}
+
 export class PlazaRoom {
   readonly roomId: string;
-  readonly roomName: string;
+  roomName: string;
   readonly tagline: string;
+  private clubConfig?: { clubId: string; initialName: string };
   private clients = new Map<string, ConnectedClient>();
   private npcs: SeededNpc[];
   private chatHistory: ChatMessage[] = [];
@@ -598,6 +652,14 @@ export class PlazaRoom {
     gameId?: ArcadeGameId
   ) => ArcadeScoreEntry[];
   private getInitialHeldItem?: (userId: string) => PocketItemId | null;
+  private getInitialClubBadge?: (userId: string) => ClubBadge | null;
+  private getClubLoungeSnapshot?: (
+    clubId: string,
+    viewerUserId: string
+  ) => { allowed: boolean; error?: string; lounge?: ClubLoungeState };
+  private onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
+  private onClubVibeUpdated?: (clubId: string) => void;
+  private vibePulseTimestamps = new Map<string, number>();
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private getInitialStalls?: () => MarketStallState[];
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
@@ -612,42 +674,13 @@ export class PlazaRoom {
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
-  constructor(options?: {
-    roomId?: string;
-    dungeonConfig?: DungeonEngineConfig;
-    enableNpcLoop?: boolean;
-    initialArcadeScores?: ArcadeScoreEntry[];
-    initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
-    onRecordArcadeScore?: (
-      username: string,
-      score: number,
-      gameId?: ArcadeGameId
-    ) => ArcadeScoreEntry[];
-    getInitialHeldItem?: (userId: string) => PocketItemId | null;
-    onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
-    getInitialStalls?: () => MarketStallState[];
-    onPlayerMove?: (connectionId: string, x: number, y: number) => void;
-    onBrewComplete?: (info: BrewCompleteInfo) => void;
-    onMinigameReward?: (userId: string, baseSunbeams: number, toast: string) => void;
-    onCombatReward?: (
-      userId: string,
-      sunbeams: number,
-      enemyName: string,
-      masteryXp: number,
-      stance: StanceId
-    ) => void;
-    getInitialCombatProgress?: (userId: string) => CombatProgressionState;
-    onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
-    onCombatSelectTitle?: (userId: string, title: string | null) => void;
-    onDungeonCleared?: (
-      userIds: string[],
-      dungeonId: DungeonId,
-      difficulty: DifficultyId
-    ) => void;
-  }) {
+  constructor(options?: PlazaRoomOptions) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
+    this.clubConfig = options?.clubConfig;
     const def = getRoomDefinition(this.roomId);
-    this.roomName = def.name;
+    this.roomName = options?.clubConfig
+      ? formatClubRoomName(options.clubConfig.initialName)
+      : def.name;
     this.tagline = def.tagline;
     this.npcs = createSeededNpcs(this.roomId);
     const starCatchScores =
@@ -660,6 +693,10 @@ export class PlazaRoom {
     this.arcadeHighScores = this.arcadeScoresByGame['star-catch'];
     this.onRecordArcadeScore = options?.onRecordArcadeScore;
     this.getInitialHeldItem = options?.getInitialHeldItem;
+    this.getInitialClubBadge = options?.getInitialClubBadge;
+    this.getClubLoungeSnapshot = options?.getClubLoungeSnapshot;
+    this.onClubVibePulse = options?.onClubVibePulse;
+    this.onClubVibeUpdated = options?.onClubVibeUpdated;
     this.onPlayerAction = options?.onPlayerAction;
     this.getInitialStalls = options?.getInitialStalls;
     this.onPlayerMove = options?.onPlayerMove;
@@ -667,7 +704,11 @@ export class PlazaRoom {
     this.getInitialCombatProgress = options?.getInitialCombatProgress;
     this.onCombatSelectTitle = options?.onCombatSelectTitle;
     this.minigames = new RoomMinigameController({
-      roomId: isValidRoomId(this.roomId) ? this.roomId : 'lantern-grove',
+      roomId: isValidRoomId(this.roomId)
+        ? this.roomId
+        : this.roomId.startsWith('club:')
+          ? 'sunbeam-plaza'
+          : 'lantern-grove',
       getProp: (propId) => getRoomDefinition(this.roomId).props.find((p) => p.id === propId),
       sendToClient: (connId, payload) => {
         this.clients.get(connId)?.send(payload);
@@ -722,11 +763,41 @@ export class PlazaRoom {
           onDungeonCleared: options?.onDungeonCleared,
         })
       : null;
-    this.chatHistory.push(createInitialSeedChat(this.roomId));
+    const seedChat = createInitialSeedChat(this.roomId);
+    if (seedChat) {
+      this.chatHistory.push(seedChat);
+    }
 
     if (options?.enableNpcLoop !== false) {
-      this.startNpcLoop();
+      if (this.npcs.length > 0) {
+        this.startNpcLoop();
+      }
       this.startTickLoop();
+    }
+  }
+
+  setClubRoomName(name: string): void {
+    this.roomName = formatClubRoomName(name);
+  }
+
+  getConnectedClientSnapshots(): Array<{ connectionId: string; userId: string; send: SendFn }> {
+    return Array.from(this.clients.values(), (c) => ({
+      connectionId: c.connectionId,
+      userId: c.user.id,
+      send: c.send,
+    }));
+  }
+
+  private tryPulseClubVibe(client: ConnectedClient, now: number): void {
+    if (!this.clubConfig || !this.onClubVibePulse) return;
+    const { clubId } = this.clubConfig;
+    if (client.player.clubBadge?.clubId !== clubId) return;
+    const lastPulse = this.vibePulseTimestamps.get(client.user.id) ?? 0;
+    if (now - lastPulse < CLUB_VIBE_PULSE_COOLDOWN_MS) return;
+    this.vibePulseTimestamps.set(client.user.id, now);
+    const res = this.onClubVibePulse(clubId, 1);
+    if (res.ok) {
+      this.onClubVibeUpdated?.(clubId);
     }
   }
 
@@ -892,6 +963,7 @@ export class PlazaRoom {
       statusText: user.statusText ?? null,
       nameColor: user.nameColor ?? 'default',
       heldItemId: this.getInitialHeldItem?.(user.id) ?? null,
+      clubBadge: this.getInitialClubBadge?.(user.id) ?? null,
       x: spawn.x,
       y: spawn.y,
       facing: 'down',
@@ -910,6 +982,10 @@ export class PlazaRoom {
     };
     this.clients.set(connectionId, client);
     this.combat?.addPlayer(connectionId, user.id);
+
+    const clubLounge = this.clubConfig
+      ? (this.getClubLoungeSnapshot?.(this.clubConfig.clubId, user.id)?.lounge ?? null)
+      : null;
 
     send({
       type: 'welcome',
@@ -932,6 +1008,7 @@ export class PlazaRoom {
       combat: this.combat?.getSnapshot() ?? null,
       dungeon: this.combat?.getDungeonState() ?? null,
       combatProgress: this.getInitialCombatProgress?.(user.id) ?? null,
+      clubLounge,
     });
 
     this.broadcastExcept(connectionId, {
@@ -1015,6 +1092,17 @@ export class PlazaRoom {
       type: 'player_held_item',
       id: connectionId,
       heldItemId,
+    });
+  }
+
+  setPlayerClubBadge(connectionId: string, clubBadge: ClubBadge | null): void {
+    const client = this.clients.get(connectionId);
+    if (!client) return;
+    client.player.clubBadge = clubBadge;
+    this.broadcast({
+      type: 'player_club_badge',
+      id: connectionId,
+      clubBadge,
     });
   }
 
@@ -1248,6 +1336,7 @@ export class PlazaRoom {
             timestamp: now,
           });
         }
+        this.tryPulseClubVibe(client, now);
         break;
       }
       case 'emote': {
@@ -1260,6 +1349,7 @@ export class PlazaRoom {
           timestamp: now,
         });
         this.onPlayerAction?.(client.user.id, { kind: 'emote' });
+        this.tryPulseClubVibe(client, now);
         break;
       }
       case 'avatar': {
@@ -1592,6 +1682,9 @@ export class PlazaRoom {
       }
       case 'dungeon_enter':
       case 'dungeon_leave':
+      case 'club_enter_lounge':
+      case 'club_leave_lounge':
+      case 'club_set_decor':
       case 'switch_room':
       case 'stall_open':
       case 'stall_close':
@@ -1778,6 +1871,18 @@ export interface RoomManagerOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
+  getInitialClubBadge?: (userId: string) => ClubBadge | null;
+  getClubLoungeSnapshot?: (
+    clubId: string,
+    viewerUserId: string
+  ) => { allowed: boolean; error?: string; lounge?: ClubLoungeState };
+  onClubSetDecor?: (
+    userId: string,
+    clubId: string,
+    slotId: string,
+    itemId: ClubDecorItemId
+  ) => { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number } | { ok: false; error: string };
+  onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
 }
 
 export class RoomManager {
@@ -1800,6 +1905,7 @@ export class RoomManager {
           initialArcadeScoresByGame: options?.initialArcadeScoresByGame,
           onRecordArcadeScore: options?.onRecordArcadeScore,
           getInitialHeldItem: options?.getInitialHeldItem,
+          getInitialClubBadge: options?.getInitialClubBadge,
           onPlayerAction: options?.onPlayerAction,
           getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
           onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
@@ -1888,7 +1994,11 @@ export class RoomManager {
       { username: string; avatarId: AuthUser['avatarId']; roomId: RoomId; roomName: string; x: number; y: number }
     >();
     for (const [roomKey, room] of this.rooms.entries()) {
-      const displayRoomId: RoomId = isValidRoomId(roomKey) ? roomKey : 'lantern-grove';
+      const displayRoomId: RoomId = isValidRoomId(roomKey)
+        ? roomKey
+        : roomKey.startsWith('club:')
+          ? 'sunbeam-plaza'
+          : 'lantern-grove';
       for (const p of room.getHumanClients()) {
         const baseId = p.id.split('#')[0] ?? p.id;
         map.set(baseId, {
@@ -1923,8 +2033,8 @@ export class RoomManager {
     return connectionId;
   }
 
-  private cleanupIfEmptyDungeon(roomKey: string): void {
-    if (!roomKey.startsWith('dungeon:')) return;
+  private cleanupIfEmptyInstance(roomKey: string): void {
+    if (!roomKey.startsWith('dungeon:') && !roomKey.startsWith('club:')) return;
     const instance = this.rooms.get(roomKey);
     if (instance && instance.getHumanCount() === 0) {
       instance.stopNpcLoop();
@@ -1958,7 +2068,7 @@ export class RoomManager {
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'cancelled');
     const removed = currentRoom.removePlayer(connectionId);
     if (!removed) return false;
-    this.cleanupIfEmptyDungeon(currentRoomKey);
+    this.cleanupIfEmptyInstance(currentRoomKey);
 
     this.playerRooms.set(connectionId, targetRoomKey);
     nextRoom.addPlayer(removed.user, removed.send, {
@@ -2017,6 +2127,7 @@ export class RoomManager {
       },
       enableNpcLoop: this.options.enableNpcLoop,
       getInitialHeldItem: this.options.getInitialHeldItem,
+      getInitialClubBadge: this.options.getInitialClubBadge,
       onPlayerAction: this.options.onPlayerAction,
       onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
       onCombatReward: this.options.onCombatReward,
@@ -2032,7 +2143,7 @@ export class RoomManager {
     }
 
     if (instance.getHumanCount() === 0) {
-      this.cleanupIfEmptyDungeon(instanceId);
+      this.cleanupIfEmptyInstance(instanceId);
       return null;
     }
     return instanceId;
@@ -2042,13 +2153,110 @@ export class RoomManager {
     return this.switchRoom(connectionId, 'lantern-grove', { x: 985, y: 455 });
   }
 
+  getClubLoungeOnlineCount(clubId: string): number {
+    return this.rooms.get(`club:${clubId}`)?.getHumanCount() ?? 0;
+  }
+
+  broadcastClubBadge(userId: string, clubBadge: ClubBadge | null): void {
+    for (const room of this.rooms.values()) {
+      for (const connectionId of room.getConnectionIdsForUser(userId)) {
+        room.setPlayerClubBadge(connectionId, clubBadge);
+      }
+    }
+  }
+
+  syncClubLounge(clubId: string, deleted = false): void {
+    const roomKey = `club:${clubId}`;
+    const room = this.rooms.get(roomKey);
+    if (!room) return;
+
+    const clients = room.getConnectedClientSnapshots();
+    if (deleted) {
+      for (const c of clients) {
+        this.switchRoom(c.connectionId, 'sunbeam-plaza', { x: 600, y: 545 });
+        c.send({ type: 'error', message: 'This club has been disbanded.' });
+      }
+      this.cleanupIfEmptyInstance(roomKey);
+      return;
+    }
+
+    if (!this.options.getClubLoungeSnapshot) {
+      this.cleanupIfEmptyInstance(roomKey);
+      return;
+    }
+
+    for (const c of clients) {
+      const snap = this.options.getClubLoungeSnapshot(clubId, c.userId);
+      if (!snap.allowed || !snap.lounge) {
+        this.switchRoom(c.connectionId, 'sunbeam-plaza', { x: 600, y: 545 });
+        c.send({ type: 'error', message: snap.error ?? 'Club lounge is now members-only' });
+      } else {
+        room.setClubRoomName(snap.lounge.name);
+        c.send({ type: 'club_lounge_state', lounge: snap.lounge });
+      }
+    }
+
+    this.cleanupIfEmptyInstance(roomKey);
+  }
+
+  enterClubLounge(connectionId: string, clubId: string): boolean {
+    const currentRoomKey = this.playerRooms.get(connectionId);
+    if (!currentRoomKey) return false;
+    const currentRoom = this.getRoom(currentRoomKey);
+    const caller = currentRoom.getClient(connectionId);
+    if (!caller) return false;
+
+    const snap = this.options.getClubLoungeSnapshot?.(clubId, caller.user.id);
+    if (!snap || !snap.allowed || !snap.lounge) {
+      caller.send({ type: 'error', message: snap?.error ?? 'Club not found' });
+      return false;
+    }
+
+    const roomKey = `club:${clubId}`;
+    if (currentRoomKey === roomKey) {
+      caller.send({ type: 'club_lounge_state', lounge: snap.lounge });
+      return true;
+    }
+
+    if (!this.rooms.has(roomKey)) {
+      const instance = new PlazaRoom({
+        roomId: roomKey,
+        clubConfig: { clubId, initialName: snap.lounge.name },
+        enableNpcLoop: this.options.enableNpcLoop,
+        getInitialHeldItem: this.options.getInitialHeldItem,
+        getInitialClubBadge: this.options.getInitialClubBadge,
+        getClubLoungeSnapshot: this.options.getClubLoungeSnapshot,
+        onClubVibePulse: this.options.onClubVibePulse,
+        onClubVibeUpdated: (id) => this.syncClubLounge(id),
+        onPlayerAction: this.options.onPlayerAction,
+        onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+        getInitialCombatProgress: this.options.getInitialCombatProgress,
+        onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
+        onCombatSelectTitle: this.options.onCombatSelectTitle,
+      });
+      this.rooms.set(roomKey, instance);
+    } else {
+      this.rooms.get(roomKey)?.setClubRoomName(snap.lounge.name);
+    }
+
+    const switched = this.switchRoom(connectionId, roomKey);
+    if (!switched) {
+      this.cleanupIfEmptyInstance(roomKey);
+    }
+    return switched;
+  }
+
+  leaveClubLounge(connectionId: string): boolean {
+    return this.switchRoom(connectionId, 'sunbeam-plaza', { x: 600, y: 545 });
+  }
+
   removePlayer(connectionId: string): void {
     const roomKey = this.playerRooms.get(connectionId);
     if (!roomKey) return;
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'disconnected');
     this.playerRooms.delete(connectionId);
     this.getRoom(roomKey).removePlayer(connectionId);
-    this.cleanupIfEmptyDungeon(roomKey);
+    this.cleanupIfEmptyInstance(roomKey);
     this.broadcastRoomsUpdate();
   }
 
@@ -2087,6 +2295,35 @@ export class RoomManager {
       return;
     }
 
+    if (msg.type === 'club_enter_lounge') {
+      this.enterClubLounge(connectionId, msg.clubId);
+      return;
+    }
+
+    if (msg.type === 'club_leave_lounge') {
+      this.leaveClubLounge(connectionId);
+      return;
+    }
+
+    if (msg.type === 'club_set_decor') {
+      if (!roomKey.startsWith('club:')) {
+        client.send({ type: 'error', message: 'You must be inside a Club Lounge to decorate' });
+        return;
+      }
+      const clubId = roomKey.slice('club:'.length);
+      if (!this.options.onClubSetDecor) {
+        client.send({ type: 'error', message: 'Club decorating is unavailable' });
+        return;
+      }
+      const res = this.options.onClubSetDecor(client.user.id, clubId, msg.slotId, msg.itemId);
+      if (!res.ok) {
+        client.send({ type: 'error', message: res.error });
+        return;
+      }
+      this.syncClubLounge(clubId);
+      return;
+    }
+
     if (this.tradingHandler?.handleMessage(connectionId, msg)) {
       return;
     }
@@ -2122,7 +2359,8 @@ export class RoomManager {
   getUserRoomId(userId: string): RoomId | null {
     const found = this.findUserRoom(userId);
     if (!found) return null;
-    return isValidRoomId(found.room.roomId) ? found.room.roomId : 'lantern-grove';
+    if (isValidRoomId(found.room.roomId)) return found.room.roomId;
+    return found.room.roomId.startsWith('club:') ? 'sunbeam-plaza' : 'lantern-grove';
   }
 
   setUserHeldItem(userId: string, heldItemId: PocketItemId | null): void {

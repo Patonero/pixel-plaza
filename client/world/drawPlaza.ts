@@ -6,6 +6,13 @@ import {
   type BrewStationState,
   type JamNoteEvent,
 } from '@shared/activities';
+import {
+  CLUB_DECOR_SLOTS,
+  getClubEmblemDef,
+  type ClubDecorItemId,
+  type ClubEmblemId,
+  type ClubLoungeState,
+} from '@shared/clubs';
 import type { FishingRodId } from '@shared/codex';
 import type { CombatSnapshotState, CombatVfxEvent, DungeonRunState } from '@shared/combat';
 import {
@@ -25,6 +32,7 @@ import {
   type PortalDefinition,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
+import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
 
 export interface DrawPlazaOptions {
@@ -37,6 +45,8 @@ export interface DrawPlazaOptions {
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
   dungeon?: DungeonRunState | null;
+  clubLounge?: ClubLoungeState | null;
+  hoveredPropId?: string | null;
   weaponTrailColor?: string | null;
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
@@ -196,6 +206,28 @@ const ECLIPSE_STARLIGHT_DUST = Array.from({ length: 28 }, (_, i) => ({
 
 const ECLIPSE_RING_DASH = [10, 8];
 const RUNE_RING_DASH = [6, 5];
+const CLUB_DECOR_PIN_DASH = [4, 3];
+const CLUB_HEARTH_AURA_DASH = [8, 6];
+
+const CLUB_HEARTH_EMBERS = Array.from({ length: 10 }, (_, i) => ({
+  offsetX: ((i * 19) % 44) - 22,
+  swayAmp: 4 + (i % 4) * 2.2,
+  speed: 0.00055 + (i % 5) * 0.00014,
+  riseH: 34 + (i % 4) * 14,
+  phase: i * 0.67,
+  size: 1.7 + (i % 3) * 0.55,
+  violet: i % 3 === 0,
+}));
+
+const CLUB_LOUNGE_MOTES = Array.from({ length: 12 }, (_, i) => ({
+  x: 140 + ((i * 107) % 920),
+  y: 120 + ((i * 73) % 560),
+  phase: i * 1.45,
+}));
+
+const CLUB_VINYL_SPINE_COLORS = ['#fb7185', '#fbbf24', '#38bdf8', '#a78bfa', '#34d399', '#f97316'] as const;
+const CLUB_RUG_W = 320;
+const CLUB_RUG_H = 188;
 
 const CELEBRATION_CONFETTI_COLORS = [
   '#facc15',
@@ -241,6 +273,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'lantern-grove') drawLanternGroveStatic(octx);
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
+  else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else drawPlazaStatic(octx);
 
   drawZonePlaques(octx, tpl);
@@ -269,6 +302,14 @@ export function drawRoomGround(
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time, options?.dungeon ?? null);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
+  else if (tpl === 'club-lounge') {
+    drawClubLoungeAnimated(
+      ctx,
+      time,
+      options?.clubLounge ?? null,
+      options?.hoveredPropId ?? null
+    );
+  }
   else drawPlazaAnimated(ctx, time);
 
   const roomDef = getRoomDefinition(tpl);
@@ -374,6 +415,7 @@ export function drawRoomForegroundEffects(
   if (tpl === 'sunbeam-plaza') drawSakuraPetals(ctx, time);
   else if (tpl === 'rooftop-lounge') drawRooftopStringLights(ctx, time);
   else if (tpl === 'cozy-library') drawLibraryMotes(ctx, time);
+  else if (tpl === 'club-lounge') drawClubLoungeStringLights(ctx, time);
 
   if (getRoomDefinition(tpl).outdoor) {
     drawSeasonalOverlay(ctx, time);
@@ -4111,6 +4153,1478 @@ function drawDungeonSwitchProp(
       ctx.arc(x + Math.cos(a) * 23, y + Math.sin(a) * 23, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  ctx.restore();
+}
+
+// === P3.3 COZY CLUB LOUNGE (STATIC + ANIMATED + PIN-AND-SWAP DECOR) ===
+
+function drawClubLoungeStatic(ctx: CanvasRenderingContext2D): void {
+  // Base warm oak wood tone
+  ctx.fillStyle = '#3a2922';
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Herringbone oak wood parquet planks (#3a2922 / #463229 alternating chevrons)
+  const plankW = 48;
+  const plankH = 16;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(22, 13, 9, 0.36)';
+  ctx.lineWidth = 1;
+  for (let row = 0; row < Math.ceil(WORLD_HEIGHT / plankH) + 2; row++) {
+    const py = row * plankH;
+    for (let col = -1; col < Math.ceil(WORLD_WIDTH / plankW) + 2; col++) {
+      const px = col * plankW + (row % 2 === 0 ? 0 : plankW * 0.5);
+      const isAlt = (row + col) % 2 === 0;
+      ctx.fillStyle = isAlt ? '#463229' : '#3a2922';
+      ctx.fillRect(px, py, plankW, plankH);
+      ctx.strokeRect(px + 0.5, py + 0.5, plankW - 1, plankH - 1);
+
+      // Subtle herringbone diagonal chevron grain seam
+      ctx.fillStyle = isAlt ? 'rgba(255, 224, 188, 0.045)' : 'rgba(18, 10, 6, 0.09)';
+      ctx.beginPath();
+      if (col % 2 === 0) {
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + plankW * 0.5, py + plankH);
+        ctx.lineTo(px, py + plankH);
+      } else {
+        ctx.moveTo(px + plankW, py);
+        ctx.lineTo(px + plankW * 0.5, py + plankH);
+        ctx.lineTo(px + plankW, py + plankH);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Warm perimeter floor vignette for cozy depth
+  const vig = ctx.createRadialGradient(600, 390, 180, 600, 400, 680);
+  vig.addColorStop(0, 'rgba(251, 191, 36, 0.04)');
+  vig.addColorStop(0.7, 'rgba(20, 12, 8, 0.14)');
+  vig.addColorStop(1, 'rgba(15, 9, 6, 0.44)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Wainscot perimeter walls (#261a16 with #5c3f31 trim)
+  ctx.fillStyle = '#261a16';
+  ctx.fillRect(0, 0, WORLD_WIDTH, 58); // North upper wainscot wall
+  ctx.fillRect(0, 0, 28, WORLD_HEIGHT); // West wall
+  ctx.fillRect(WORLD_WIDTH - 28, 0, 28, WORLD_HEIGHT); // East wall
+  ctx.fillRect(0, WORLD_HEIGHT - 28, WORLD_WIDTH, 28); // South wall
+
+  // Carved walnut wainscot inset panels along north wall
+  ctx.fillStyle = '#32221b';
+  ctx.strokeStyle = '#5c3f31';
+  ctx.lineWidth = 1.6;
+  for (let wx = 42; wx < WORLD_WIDTH - 42; wx += 86) {
+    if (wx > 345 && wx < 455) continue; // West arched window bay
+    if (wx > 510 && wx < 685) continue; // Central stone chimney
+    if (wx > 745 && wx < 855) continue; // East arched window bay
+    roundRectPath(ctx, wx, 14, 70, 34, 4);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Warm oak wainscot trim molding around entire perimeter
+  ctx.strokeStyle = '#5c3f31';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(27, 56, WORLD_WIDTH - 54, WORLD_HEIGHT - 83);
+  ctx.strokeStyle = '#855842';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(30, 59, WORLD_WIDTH - 60, WORLD_HEIGHT - 89);
+
+  // Two cozy twilight arched windows on west & east north walls
+  for (const winX of [395, 805]) {
+    // Soft twilight moonlight wash cast onto floor below window
+    const moonWash = ctx.createLinearGradient(winX, 60, winX, 146);
+    moonWash.addColorStop(0, 'rgba(165, 180, 252, 0.16)');
+    moonWash.addColorStop(1, 'rgba(165, 180, 252, 0)');
+    ctx.fillStyle = moonWash;
+    ctx.beginPath();
+    ctx.moveTo(winX - 36, 60);
+    ctx.lineTo(winX + 36, 60);
+    ctx.lineTo(winX + 54, 146);
+    ctx.lineTo(winX - 54, 146);
+    ctx.closePath();
+    ctx.fill();
+
+    // Outer wooden arch casing
+    ctx.fillStyle = '#4a3125';
+    ctx.beginPath();
+    ctx.moveTo(winX - 41, 56);
+    ctx.lineTo(winX - 41, 30);
+    ctx.arc(winX, 30, 41, Math.PI, 0, false);
+    ctx.lineTo(winX + 41, 56);
+    ctx.closePath();
+    ctx.fill();
+
+    // Starry twilight glass pane
+    const skyGrad = ctx.createLinearGradient(winX, 4, winX, 54);
+    skyGrad.addColorStop(0, '#0f172a');
+    skyGrad.addColorStop(0.55, '#312e81');
+    skyGrad.addColorStop(1, '#581c87');
+    ctx.fillStyle = skyGrad;
+    ctx.beginPath();
+    ctx.moveTo(winX - 34, 52);
+    ctx.lineTo(winX - 34, 30);
+    ctx.arc(winX, 30, 34, Math.PI, 0, false);
+    ctx.lineTo(winX + 34, 52);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp stars & tiny crescent in glass
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(winX - 16, 22, 1.4, 0, Math.PI * 2);
+    ctx.arc(winX + 14, 16, 1.2, 0, Math.PI * 2);
+    ctx.arc(winX + 22, 34, 1.1, 0, Math.PI * 2);
+    ctx.arc(winX - 22, 38, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    if (winX === 395) {
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(winX + 10, 26, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#312e81';
+      ctx.beginPath();
+      ctx.arc(winX + 12.2, 24.5, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Warm wooden window mullions & sill
+    ctx.strokeStyle = '#7c523d';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(winX, 4);
+    ctx.lineTo(winX, 53);
+    ctx.moveTo(winX - 34, 32);
+    ctx.lineTo(winX + 34, 32);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#855842';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(winX - 35, 53);
+    ctx.lineTo(winX - 35, 30);
+    ctx.arc(winX, 30, 35, Math.PI, 0, false);
+    ctx.lineTo(winX + 35, 53);
+    ctx.stroke();
+
+    // Wooden window sill ledge
+    ctx.fillStyle = '#6b4432';
+    roundRectPath(ctx, winX - 45, 52, 90, 7, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#3b2419';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // Subtle brass wall mount plaques behind west & east wall decor slots
+  for (const wallX of [255, 945]) {
+    ctx.fillStyle = 'rgba(26, 17, 13, 0.45)';
+    roundRectPath(ctx, wallX - 26, 70, 52, 10, 4);
+    ctx.fill();
+    ctx.fillStyle = '#5c3f31';
+    roundRectPath(ctx, wallX - 24, 68, 48, 7, 3);
+    ctx.fill();
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath();
+    ctx.arc(wallX - 18, 71.5, 2, 0, Math.PI * 2);
+    ctx.arc(wallX + 18, 71.5, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Welcoming stone fireplace hearth centered at (600, 94) (obstacle rect 525, 60, 150, 68)
+  // Chimney column extending to north edge
+  ctx.fillStyle = '#44403c';
+  ctx.fillRect(544, 0, 112, 62);
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 1.6;
+  for (let row = 0; row < 4; row++) {
+    const sy = row * 15;
+    for (let c = 0; c < 4; c++) {
+      const sx = 544 + c * 28 + (row % 2 === 0 ? 0 : 12);
+      const sw = Math.min(28, 656 - sx);
+      if (sw <= 4) continue;
+      ctx.fillStyle = (row + c) % 2 === 0 ? '#57534e' : '#44403c';
+      ctx.fillRect(sx, sy, sw, 14);
+      ctx.strokeRect(sx, sy, sw, 14);
+    }
+  }
+
+  // Stone hearth floor apron shadow & hearthstone slab
+  ctx.fillStyle = 'rgba(15, 9, 6, 0.38)';
+  roundRectPath(ctx, 514, 126, 172, 22, 8);
+  ctx.fill();
+  ctx.fillStyle = '#57534e';
+  roundRectPath(ctx, 518, 122, 164, 18, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Main fireplace stone body (525..675, 60..128)
+  ctx.fillStyle = '#44403c';
+  roundRectPath(ctx, 525, 60, 150, 68, 7);
+  ctx.fill();
+  for (let row = 0; row < 4; row++) {
+    const sy = 64 + row * 15;
+    for (let c = 0; c < 5; c++) {
+      const sx = 528 + c * 29 + (row % 2 === 0 ? 0 : 10);
+      const sw = Math.min(27, 672 - sx);
+      if (sw <= 6) continue;
+      ctx.fillStyle = (row + c) % 3 === 0 ? '#68625c' : (row + c) % 2 === 0 ? '#57534e' : '#4a4540';
+      roundRectPath(ctx, sx, sy, sw, 13, 2);
+      ctx.fill();
+    }
+  }
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 2.2;
+  roundRectPath(ctx, 525, 60, 150, 68, 7);
+  ctx.stroke();
+
+  // Arched dark brick firebox opening centered at (600, 128)
+  ctx.fillStyle = '#1c1411';
+  ctx.beginPath();
+  ctx.moveTo(564, 130);
+  ctx.lineTo(564, 114);
+  ctx.arc(600, 114, 36, Math.PI, 0, false);
+  ctx.lineTo(636, 130);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Stacked firewood logs resting inside firebox
+  ctx.strokeStyle = '#5c2d16';
+  ctx.lineWidth = 5.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(580, 128);
+  ctx.lineTo(620, 120);
+  ctx.moveTo(620, 128);
+  ctx.lineTo(580, 120);
+  ctx.stroke();
+  ctx.strokeStyle = '#7c3f1d';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(586, 125);
+  ctx.lineTo(614, 125);
+  ctx.stroke();
+
+  // Rich carved oak mantel shelf across top of hearth
+  ctx.fillStyle = '#4a2f22';
+  roundRectPath(ctx, 514, 58, 172, 16, 5);
+  ctx.fill();
+  ctx.fillStyle = '#734b38';
+  roundRectPath(ctx, 516, 59, 168, 7, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#261a16';
+  ctx.lineWidth = 1.8;
+  roundRectPath(ctx, 514, 58, 172, 16, 5);
+  ctx.stroke();
+
+  // Cozy woven base rug outline at (600, 425)
+  const rugX = 600 - CLUB_RUG_W / 2;
+  const rugY = 425 - CLUB_RUG_H / 2;
+  ctx.fillStyle = 'rgba(28, 18, 13, 0.24)';
+  roundRectPath(ctx, rugX - 4, rugY - 4, CLUB_RUG_W + 8, CLUB_RUG_H + 8, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(133, 88, 66, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 6]);
+  roundRectPath(ctx, rugX + 4, rugY + 4, CLUB_RUG_W - 8, CLUB_RUG_H - 8, 12);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Warm circular oak side tables at (290, 390) and (910, 390) (radius 24 obstacles)
+  for (const tx of [290, 910]) {
+    ctx.fillStyle = 'rgba(15, 9, 6, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(tx, 395, 25, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#5c3824';
+    ctx.beginPath();
+    ctx.arc(tx, 390, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#382014';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#784b31';
+    ctx.beginPath();
+    ctx.arc(tx, 389, 19.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // 2 Plush Hearth Armchairs at (430, 270) and (770, 270) (facing down)
+  for (const ax of [430, 770]) {
+    const ay = 270;
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 9, 6, 0.32)';
+    roundRectPath(ctx, ax - 28, ay - 17, 56, 42, 14);
+    ctx.fill();
+
+    // Walnut wooden outer frame
+    ctx.fillStyle = '#4a2f22';
+    roundRectPath(ctx, ax - 26, ay - 22, 52, 42, 13);
+    ctx.fill();
+    ctx.strokeStyle = '#261a16';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Plush backrest cushion
+    ctx.fillStyle = '#9a3412';
+    roundRectPath(ctx, ax - 22, ay - 20, 44, 15, 7);
+    ctx.fill();
+    ctx.fillStyle = '#c2410c';
+    roundRectPath(ctx, ax - 18, ay - 18, 36, 9, 5);
+    ctx.fill();
+
+    // Plush seat cushion
+    ctx.fillStyle = '#b45309';
+    roundRectPath(ctx, ax - 18, ay - 6, 36, 22, 7);
+    ctx.fill();
+    ctx.fillStyle = '#d97706';
+    roundRectPath(ctx, ax - 14, ay - 3, 28, 14, 5);
+    ctx.fill();
+
+    // Rolled armrests
+    ctx.fillStyle = '#7c2d12';
+    roundRectPath(ctx, ax - 26, ay - 12, 9, 28, 4.5);
+    ctx.fill();
+    roundRectPath(ctx, ax + 17, ay - 12, 9, 28, 4.5);
+    ctx.fill();
+
+    // Subtle golden tuft buttons on backrest
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(ax - 7, ay - 13, 1.5, 0, Math.PI * 2);
+    ctx.arc(ax + 7, ay - 13, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2 Velvet Poufs at (430, 525) and (770, 525) (facing up)
+  for (const px of [430, 770]) {
+    const py = 525;
+    ctx.fillStyle = 'rgba(15, 9, 6, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, 23, 19, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#7c2d12';
+    ctx.beginPath();
+    ctx.arc(px, py, 21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#a13d1a';
+    ctx.beginPath();
+    ctx.arc(px, py - 1, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tufted radial stitching lines
+    ctx.strokeStyle = 'rgba(69, 26, 3, 0.35)';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(px + Math.cos(a) * 3, py - 1 + Math.sin(a) * 3);
+      ctx.lineTo(px + Math.cos(a) * 15, py - 1 + Math.sin(a) * 15);
+      ctx.stroke();
+    }
+
+    // Center velvet button
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(px, py - 1, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Vintage Lounge Jukebox at (1005, 268)
+  const jx = 1005;
+  const jy = 268;
+  ctx.fillStyle = 'rgba(15, 9, 6, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(jx, jy + 22, 26, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mahogany arched Wurlitzer body
+  ctx.fillStyle = '#5c2d16';
+  ctx.beginPath();
+  ctx.moveTo(jx - 22, jy + 20);
+  ctx.lineTo(jx - 22, jy - 8);
+  ctx.arc(jx, jy - 8, 22, Math.PI, 0, false);
+  ctx.lineTo(jx + 22, jy + 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#29150b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Glowing golden tube arch border
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(jx - 17, jy + 15);
+  ctx.lineTo(jx - 17, jy - 8);
+  ctx.arc(jx, jy - 8, 17, Math.PI, 0, false);
+  ctx.lineTo(jx + 17, jy + 15);
+  ctx.stroke();
+
+  // Vinyl window
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(jx, jy - 8, 11, Math.PI, 0, false);
+  ctx.lineTo(jx + 11, jy - 1);
+  ctx.lineTo(jx - 11, jy - 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.arc(jx, jy - 6, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Chrome speaker grille slats
+  ctx.fillStyle = '#d97706';
+  roundRectPath(ctx, jx - 13, jy + 2, 26, 14, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#fef3c7';
+  ctx.lineWidth = 1.4;
+  for (let gx = -8; gx <= 8; gx += 4) {
+    ctx.beginPath();
+    ctx.moveTo(jx + gx, jy + 4);
+    ctx.lineTo(jx + gx, jy + 14);
+    ctx.stroke();
+  }
+}
+
+function drawClubLoungeAnimated(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  clubLounge: ClubLoungeState | null,
+  hoveredPropId: string | null
+): void {
+  const decor = clubLounge?.decor;
+  const canDecorate = Boolean(clubLounge?.canDecorate);
+  const emblemId: ClubEmblemId = clubLounge?.emblemId ?? 'sun';
+
+  // 1. Center Rug drawn first UNDER hearth floor wash & players
+  const rugItem: ClubDecorItemId = decor?.['center-rug'] ?? 'none';
+  if (rugItem !== 'none') {
+    drawClubCenterRug(ctx, 600, 425, rugItem, time);
+  } else if (canDecorate) {
+    drawClubDecorPinSocket(ctx, 600, 425, time, hoveredPropId === 'center-rug');
+  }
+
+  // 2. Animated Hearth Fire & Weekly Vibe Glow at (600, 128)
+  drawClubHearthFire(ctx, 600, 128, clubLounge?.vibeTier.id ?? 'spark', time);
+
+  // 3. Vintage Jukebox soft pulsing neon arch aura at (1005, 268)
+  const jukePulse = 0.65 + 0.35 * Math.sin(time * 0.005);
+  ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * jukePulse})`;
+  ctx.beginPath();
+  ctx.arc(1005, 266, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Remaining 9 Safe Pin-and-Swap Decor Slots (wall, corner, table)
+  for (let i = 0; i < CLUB_DECOR_SLOTS.length; i++) {
+    const slot = CLUB_DECOR_SLOTS[i]!;
+    if (slot.id === 'center-rug') continue;
+    const itemId: ClubDecorItemId = decor?.[slot.id] ?? 'none';
+    if (itemId === 'none') {
+      if (canDecorate) {
+        drawClubDecorPinSocket(ctx, slot.x, slot.y, time, hoveredPropId === slot.id);
+      }
+    } else {
+      drawClubDecorItem(ctx, slot.id, slot.x, slot.y, itemId, emblemId, time);
+    }
+  }
+}
+
+function drawClubHearthFire(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tierId: 'spark' | 'warm' | 'glowing' | 'radiant',
+  time: number
+): void {
+  const flicker = 0.86 + 0.14 * Math.sin(time * 0.016) + 0.06 * Math.sin(time * 0.037);
+  const pulse = 0.72 + 0.28 * Math.sin(time * 0.0042);
+
+  let glowR = 88;
+  let flameScale = 0.84;
+  let emberCount = 2;
+  if (tierId === 'warm') {
+    glowR = 132;
+    flameScale = 1.02;
+    emberCount = 4;
+  } else if (tierId === 'glowing') {
+    glowR = 176;
+    flameScale = 1.18;
+    emberCount = 7;
+  } else if (tierId === 'radiant') {
+    glowR = 224;
+    flameScale = 1.34;
+    emberCount = 10;
+  }
+
+  ctx.save();
+
+  // Layered allocation-free hearth glow & floor wash
+  if (tierId === 'radiant') {
+    ctx.fillStyle = `rgba(167, 139, 250, ${0.09 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 32, glowR * 1.08, glowR * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * flicker})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 24, glowR * 0.78, glowR * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle pulsing radiant hearth aura ring on floor
+    ctx.strokeStyle = `rgba(253, 224, 71, ${0.32 * pulse})`;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash(CLUB_HEARTH_AURA_DASH);
+    ctx.beginPath();
+    ctx.ellipse(x, y + 36, 94 + pulse * 6, 42 + pulse * 3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (tierId === 'glowing') {
+    ctx.fillStyle = `rgba(244, 114, 182, ${0.08 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 26, glowR, glowR * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(251, 146, 60, ${0.14 * flicker})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 20, glowR * 0.7, glowR * 0.46, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = `rgba(251, 146, 60, ${(tierId === 'warm' ? 0.14 : 0.1) * flicker})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 16, glowR, glowR * 0.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Intense firebox inner glow
+  ctx.fillStyle = `rgba(251, 146, 60, ${0.34 * flicker})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y - 3, 28 * flameScale, 15 * flameScale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer flame tongues
+  const sway = Math.sin(time * 0.014) * 2.2;
+  ctx.fillStyle = tierId === 'glowing' ? '#fb7185' : '#f97316';
+  ctx.beginPath();
+  ctx.ellipse(x - 9 * flameScale, y - 5, 8.5 * flameScale, 10 * flameScale * flicker, -0.18, 0, Math.PI * 2);
+  ctx.ellipse(x + 9 * flameScale, y - 5, 8.5 * flameScale, 10 * flameScale * flicker, 0.18, 0, Math.PI * 2);
+  ctx.ellipse(x + sway * 0.5, y - 8, 12 * flameScale, 14 * flameScale * flicker, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Golden mid flame
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.ellipse(x + sway * 0.4, y - 6, 8.2 * flameScale, 9.6 * flameScale * flicker, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright warm core
+  ctx.fillStyle = tierId === 'radiant' ? '#fef9c3' : '#fffbeb';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 3, 4.5 * flameScale, 5.2 * flameScale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rising golden/violet hearth embers
+  for (let i = 0; i < emberCount; i++) {
+    const emb = CLUB_HEARTH_EMBERS[i]!;
+    const cycle = (time * emb.speed + emb.phase) % 1;
+    const ex = x + emb.offsetX * (0.7 + flameScale * 0.28) + Math.sin(cycle * Math.PI * 3 + emb.phase) * emb.swayAmp;
+    const ey = y - 8 - cycle * emb.riseH * flameScale;
+    const alpha = (cycle < 0.15 ? cycle / 0.15 : 1 - (cycle - 0.15) / 0.85) * 0.92;
+    const rad = emb.size * (1 - cycle * 0.38);
+
+    if (tierId === 'radiant' && emb.violet) {
+      ctx.fillStyle = `rgba(196, 181, 253, ${alpha})`;
+      ctx.save();
+      ctx.translate(ex, ey);
+      drawFourPointStarPath(ctx, rad * 1.9);
+      ctx.fill();
+      ctx.restore();
+    } else if (tierId === 'glowing' && i % 2 === 1) {
+      ctx.fillStyle = `rgba(251, 113, 133, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, rad, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = `rgba(254, 240, 138, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawClubDecorPinSocket(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  isHovered: boolean
+): void {
+  const pulse = 0.65 + 0.35 * Math.sin(time * 0.004 + x * 0.02);
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Subtle warm amber socket pad
+  ctx.fillStyle = isHovered
+    ? 'rgba(251, 191, 36, 0.28)'
+    : `rgba(251, 191, 36, ${0.09 + 0.05 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, isHovered ? 16 : 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Dashed amber pin ring
+  ctx.strokeStyle = isHovered
+    ? 'rgba(254, 240, 138, 0.92)'
+    : `rgba(251, 191, 36, ${0.42 + 0.2 * pulse})`;
+  ctx.lineWidth = isHovered ? 2 : 1.5;
+  ctx.setLineDash(CLUB_DECOR_PIN_DASH);
+  ctx.beginPath();
+  ctx.arc(0, 0, isHovered ? 16 : 14, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Crisp tiny '+' pin icon
+  ctx.strokeStyle = isHovered ? '#fef9c3' : `rgba(253, 224, 71, ${0.65 + 0.2 * pulse})`;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-4.5, 0);
+  ctx.lineTo(4.5, 0);
+  ctx.moveTo(0, -4.5);
+  ctx.lineTo(0, 4.5);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawClubCenterRug(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  itemId: ClubDecorItemId,
+  time: number
+): void {
+  const left = cx - CLUB_RUG_W / 2;
+  const top = cy - CLUB_RUG_H / 2;
+
+  ctx.save();
+
+  // Subtle drop shadow
+  ctx.fillStyle = 'rgba(15, 9, 6, 0.28)';
+  roundRectPath(ctx, left + 2, top + 4, CLUB_RUG_W, CLUB_RUG_H, 14);
+  ctx.fill();
+
+  // Side fringe tassels (left & right edges)
+  const fringeColor =
+    itemId === 'rug-starlit' ? '#cbd5e1' : itemId === 'rug-meadow' ? '#dcfce7' : '#fef3c7';
+  ctx.strokeStyle = fringeColor;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let fy = top + 14; fy <= top + CLUB_RUG_H - 14; fy += 12) {
+    ctx.moveTo(left - 7, fy);
+    ctx.lineTo(left + 1, fy);
+    ctx.moveTo(left + CLUB_RUG_W - 1, fy);
+    ctx.lineTo(left + CLUB_RUG_W + 7, fy);
+  }
+  ctx.stroke();
+
+  if (itemId === 'rug-sunbeam') {
+    // Warm terracotta & golden sunbeam woven rug
+    ctx.fillStyle = '#9a3412';
+    roundRectPath(ctx, left, top, CLUB_RUG_W, CLUB_RUG_H, 12);
+    ctx.fill();
+
+    ctx.fillStyle = '#c2410c';
+    roundRectPath(ctx, left + 10, top + 10, CLUB_RUG_W - 20, CLUB_RUG_H - 20, 8);
+    ctx.fill();
+
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, left + 14, top + 14, CLUB_RUG_W - 28, CLUB_RUG_H - 28, 7);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.5)';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, left + 22, top + 22, CLUB_RUG_W - 44, CLUB_RUG_H - 44, 5);
+    ctx.stroke();
+
+    // Corner golden diamonds
+    ctx.fillStyle = '#fde68a';
+    for (let sx = -1; sx <= 1; sx += 2) {
+      for (let sy = -1; sy <= 1; sy += 2) {
+        const dx = cx + sx * 118;
+        const dy = cy + sy * 54;
+        ctx.beginPath();
+        ctx.moveTo(dx, dy - 8);
+        ctx.lineTo(dx + 8, dy);
+        ctx.lineTo(dx, dy + 8);
+        ctx.lineTo(dx - 8, dy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Center radiant sun medallion
+    ctx.fillStyle = '#7c2d12';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 56, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (itemId === 'rug-starlit') {
+    // Deep midnight-indigo celestial rug
+    ctx.fillStyle = '#1e1b4b';
+    roundRectPath(ctx, left, top, CLUB_RUG_W, CLUB_RUG_H, 12);
+    ctx.fill();
+
+    ctx.fillStyle = '#312e81';
+    roundRectPath(ctx, left + 10, top + 10, CLUB_RUG_W - 20, CLUB_RUG_H - 20, 8);
+    ctx.fill();
+
+    ctx.strokeStyle = '#a5b4fc';
+    ctx.lineWidth = 2.6;
+    roundRectPath(ctx, left + 14, top + 14, CLUB_RUG_W - 28, CLUB_RUG_H - 28, 7);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, left + 22, top + 22, CLUB_RUG_W - 44, CLUB_RUG_H - 44, 5);
+    ctx.stroke();
+
+    // Twinkling constellation stars in the corners
+    const twinkle = 0.65 + 0.35 * Math.sin(time * 0.003);
+    ctx.fillStyle = `rgba(254, 240, 138, ${twinkle})`;
+    for (let sx = -1; sx <= 1; sx += 2) {
+      for (let sy = -1; sy <= 1; sy += 2) {
+        ctx.save();
+        ctx.translate(cx + sx * 114, cy + sy * 52);
+        drawFourPointStarPath(ctx, 8.5);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Center starlit compass emblem
+    ctx.strokeStyle = '#c4b5fd';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 52, 34, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#fde047';
+    drawFourPointStarPath(ctx, 20);
+    ctx.fill();
+    ctx.fillStyle = '#e0e7ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (itemId === 'rug-meadow') {
+    // Cozy botanical sage & moss woven rug
+    ctx.fillStyle = '#14532d';
+    roundRectPath(ctx, left, top, CLUB_RUG_W, CLUB_RUG_H, 12);
+    ctx.fill();
+
+    ctx.fillStyle = '#166534';
+    roundRectPath(ctx, left + 10, top + 10, CLUB_RUG_W - 20, CLUB_RUG_H - 20, 8);
+    ctx.fill();
+
+    ctx.strokeStyle = '#86efac';
+    ctx.lineWidth = 2.6;
+    roundRectPath(ctx, left + 14, top + 14, CLUB_RUG_W - 28, CLUB_RUG_H - 28, 7);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(254, 249, 195, 0.45)';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, left + 22, top + 22, CLUB_RUG_W - 44, CLUB_RUG_H - 44, 5);
+    ctx.stroke();
+
+    // Corner botanical blossoms
+    for (let sx = -1; sx <= 1; sx += 2) {
+      for (let sy = -1; sy <= 1; sy += 2) {
+        const bx = cx + sx * 116;
+        const by = cy + sy * 54;
+        ctx.fillStyle = '#4ade80';
+        ctx.beginPath();
+        ctx.ellipse(bx - 6, by, 5, 2.8, -0.3, 0, Math.PI * 2);
+        ctx.ellipse(bx + 6, by, 5, 2.8, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fbcfe8';
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(bx, by, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Center botanical medallion
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 52, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#bbf7d0';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef9c3';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.cos(a) * 11, cy + Math.sin(a) * 9, 6, 4, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawClubDecorItem(
+  ctx: CanvasRenderingContext2D,
+  slotId: string,
+  x: number,
+  y: number,
+  itemId: ClubDecorItemId,
+  clubEmblemId: ClubEmblemId,
+  time: number
+): void {
+  ctx.save();
+  // Lift wall slots slightly onto the wall/mantel face while keeping them centered in click range
+  const anchorY = slotId === 'hearth-mantel' ? y - 20 : slotId.startsWith('wall-') ? y - 16 : y;
+  ctx.translate(x, anchorY);
+
+  switch (itemId) {
+    // === WALL DECOR ===
+    case 'banner-crest': {
+      const def = getClubEmblemDef(clubEmblemId);
+      // Hanging wooden dowel with gold finials
+      ctx.fillStyle = '#5c3f31';
+      roundRectPath(ctx, -22, -24, 44, 4.5, 2);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(-22, -21.8, 3, 0, Math.PI * 2);
+      ctx.arc(22, -21.8, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pennant banner cloth shadow & body
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.3)';
+      ctx.beginPath();
+      ctx.moveTo(-16, -18);
+      ctx.lineTo(18, -18);
+      ctx.lineTo(18, 12);
+      ctx.lineTo(1, 24);
+      ctx.lineTo(-16, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = def.bg;
+      ctx.beginPath();
+      ctx.moveTo(-17, -20);
+      ctx.lineTo(17, -20);
+      ctx.lineTo(17, 10);
+      ctx.lineTo(0, 22);
+      ctx.lineTo(-17, 10);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = def.primary;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Club's own emblem rendered crisply in center of banner!
+      drawClubEmblem(ctx, clubEmblemId, 0, -3, 11.5);
+      break;
+    }
+    case 'hearth-wreath': {
+      // Soft shadow
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.3)';
+      ctx.beginPath();
+      ctx.arc(0, 2, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lush evergreen wreath ring
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 8.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 4.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crimson berries & twinkling gold fairy dots
+      const glow = 0.65 + 0.35 * Math.sin(time * 0.005);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.fillStyle = i % 2 === 0 ? '#f43f5e' : `rgba(254, 240, 138, ${glow})`;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 14, Math.sin(a) * 14, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Velvet red ribbon bow at bottom
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.ellipse(-6, 14, 5.5, 3.2, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(6, 14, 5.5, 3.2, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(0, 14, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'neon-vibe': {
+      const pulse = 0.72 + 0.28 * Math.sin(time * 0.006);
+      // Dark rounded backing plaque
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      roundRectPath(ctx, -26, -15, 52, 28, 9);
+      ctx.fill();
+
+      // Glowing neon pink outer halo + crisp tube
+      ctx.strokeStyle = `rgba(244, 114, 182, ${0.34 * pulse})`;
+      ctx.lineWidth = 6;
+      roundRectPath(ctx, -24, -13, 48, 24, 7.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 2;
+      roundRectPath(ctx, -24, -13, 48, 24, 7.5);
+      ctx.stroke();
+
+      // Cyan neon wave & golden star spark inside
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 * pulse})`;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-16, 1);
+      ctx.quadraticCurveTo(-8, -8, 0, 1);
+      ctx.quadraticCurveTo(8, 10, 16, -2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(15, -6);
+      ctx.fillStyle = `rgba(254, 240, 138, ${0.7 + 0.3 * pulse})`;
+      drawFourPointStarPath(ctx, 4.4);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'star-garland': {
+      // Draped golden cord swag
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-28, -14);
+      ctx.quadraticCurveTo(0, -2, 28, -14);
+      ctx.stroke();
+
+      // 5 gently swaying golden stars & crescent charms
+      for (let i = 0; i < 5; i++) {
+        const t = i / 4;
+        const gx = -24 + t * 48;
+        const gy = -12 + Math.sin(t * Math.PI) * 8;
+        const sway = Math.sin(time * 0.004 + i * 1.1) * 1.4;
+        const dropLen = i % 2 === 0 ? 11 : 16;
+
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.75)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + sway, gy + dropLen);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(gx + sway, gy + dropLen + 2);
+        const tw = 0.72 + 0.28 * Math.sin(time * 0.005 + i * 1.5);
+        ctx.fillStyle = `rgba(254, 240, 138, ${tw})`;
+        drawFourPointStarPath(ctx, i % 2 === 0 ? 4.4 : 5.4);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    // === CORNER DECOR ===
+    case 'potted-sakura': {
+      const sway = Math.sin(time * 0.0025 + x) * 1.8;
+      // Floor shadow
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(0, 14, 17, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Terracotta pot
+      ctx.fillStyle = '#c2410c';
+      ctx.beginPath();
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(12, 0);
+      ctx.lineTo(9, 15);
+      ctx.lineTo(-9, 15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      roundRectPath(ctx, -14, -3, 28, 5, 2);
+      ctx.fill();
+
+      // Gnarled wooden trunk
+      ctx.strokeStyle = '#5c3317';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-3, -10, sway * 0.4, -20);
+      ctx.stroke();
+
+      // Lush pink sakura blossom canopy
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.arc(sway, -24, 16, 0, Math.PI * 2);
+      ctx.arc(-11 + sway, -18, 11, 0, Math.PI * 2);
+      ctx.arc(11 + sway, -19, 11, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fbcfe8';
+      ctx.beginPath();
+      ctx.arc(-5 + sway, -28, 8, 0, Math.PI * 2);
+      ctx.arc(7 + sway, -23, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fff1f2';
+      ctx.beginPath();
+      ctx.arc(-6 + sway, -30, 2.2, 0, Math.PI * 2);
+      ctx.arc(8 + sway, -25, 1.8, 0, Math.PI * 2);
+      ctx.arc(1 + sway, -18, 2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'lantern-tree': {
+      const pulse = 0.78 + 0.22 * Math.sin(time * 0.005 + x);
+      // Base shadow & carved wooden stand
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(0, 16, 16, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#451a03';
+      roundRectPath(ctx, -11, 10, 22, 7, 3);
+      ctx.fill();
+
+      // Tall dark curved wood tree branches
+      ctx.strokeStyle = '#5c3317';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 11);
+      ctx.lineTo(0, -28);
+      ctx.moveTo(0, -16);
+      ctx.quadraticCurveTo(-11, -20, -16, -15);
+      ctx.moveTo(0, -22);
+      ctx.quadraticCurveTo(11, -26, 16, -20);
+      ctx.stroke();
+
+      // 3 warm glowing hanging paper lanterns
+      for (let i = 0; i < 3; i++) {
+        const lx = i === 0 ? -16 : i === 1 ? 16 : 0;
+        const ly = i === 0 ? -7 : i === 1 ? -12 : -22;
+        const sw = Math.sin(time * 0.0038 + i * 1.4) * 1.3;
+
+        ctx.fillStyle = `rgba(251, 146, 60, ${0.22 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(lx + sw, ly, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = i === 1 ? '#fb7185' : '#f97316';
+        ctx.beginPath();
+        ctx.ellipse(lx + sw, ly, 5.2, 6.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.ellipse(lx + sw, ly, 2.5, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(lx + sw - 3, ly - 6.8, 6, 1.8);
+        ctx.fillRect(lx + sw - 2.6, ly + 5.2, 5.2, 1.6);
+      }
+      break;
+    }
+    case 'cat-tower': {
+      // Floor shadow
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(0, 15, 20, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Plush beige base platform
+      ctx.fillStyle = '#d6c3a5';
+      roundRectPath(ctx, -18, 6, 36, 10, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#8c7355';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Sisal rope scratching post
+      ctx.fillStyle = '#b89468';
+      ctx.fillRect(-5, -20, 10, 27);
+      ctx.strokeStyle = '#785a38';
+      ctx.lineWidth = 1;
+      for (let sy = -17; sy <= 4; sy += 4) {
+        ctx.beginPath();
+        ctx.moveTo(-5, sy);
+        ctx.lineTo(5, sy);
+        ctx.stroke();
+      }
+
+      // Cozy middle cubby perch
+      ctx.fillStyle = '#e7d7be';
+      roundRectPath(ctx, -17, -8, 16, 11, 3.5);
+      ctx.fill();
+      ctx.fillStyle = '#4a3728';
+      ctx.beginPath();
+      ctx.arc(-9, -1, 4.2, Math.PI, 0, false);
+      ctx.lineTo(-4.8, 3);
+      ctx.lineTo(-13.2, 3);
+      ctx.closePath();
+      ctx.fill();
+
+      // Top plush perch bed
+      ctx.fillStyle = '#f3e8d2';
+      roundRectPath(ctx, -14, -26, 28, 9, 4.5);
+      ctx.fill();
+      ctx.strokeStyle = '#a68b67';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Dangling pom-pom toy
+      const pomSway = Math.sin(time * 0.0045) * 2.2;
+      ctx.strokeStyle = '#a68b67';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(11, -17);
+      ctx.lineTo(12 + pomSway, -9);
+      ctx.stroke();
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(12 + pomSway, -8, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curled-up sleeping ginger cat on top perch!
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(0, -25, 8, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny cat ears
+      ctx.beginPath();
+      ctx.moveTo(-6, -28);
+      ctx.lineTo(-8, -33);
+      ctx.lineTo(-3, -30);
+      ctx.moveTo(-2, -29);
+      ctx.lineTo(0, -33);
+      ctx.lineTo(2, -29);
+      ctx.fill();
+      break;
+    }
+    case 'vinyl-rack': {
+      // Floor shadow
+      ctx.fillStyle = 'rgba(15, 9, 6, 0.34)';
+      roundRectPath(ctx, -20, 9, 40, 10, 4);
+      ctx.fill();
+
+      // Mid-century walnut vinyl console legs & cabinet
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-14, 10);
+      ctx.lineTo(-16, 16);
+      ctx.moveTo(14, 10);
+      ctx.lineTo(16, 16);
+      ctx.stroke();
+
+      ctx.fillStyle = '#6b3e26';
+      roundRectPath(ctx, -19, -12, 38, 24, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#3b1e0e';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Shelved LP record spines
+      ctx.fillStyle = '#29150b';
+      ctx.fillRect(-15, -5, 30, 14);
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = CLUB_VINYL_SPINE_COLORS[i]!;
+        ctx.fillRect(-13 + i * 4.6, -4, 3.2, 12);
+      }
+
+      // Spinning turntable record on top
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 12, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 3.8, 1.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gleaming vinyl highlight rotating gently
+      const gleamA = time * 0.004;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.beginPath();
+      ctx.arc(Math.cos(gleamA) * 7, -14 + Math.sin(gleamA) * 2.5, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    // === TABLE DECOR ===
+    case 'tea-service': {
+      // Porcelain serving doily
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 14, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ceramic teapot with gold trim
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(-4, -1, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(-4, -5.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Two tiny teacups
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(7, -3, 3.4, 0, Math.PI * 2);
+      ctx.arc(6, 4.5, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(7, -3, 1.9, 0, Math.PI * 2);
+      ctx.arc(6, 4.5, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gentle rising steam curl
+      const drift = Math.sin(time * 0.005) * 1.8;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4, -8);
+      ctx.quadraticCurveTo(-6 + drift, -12, -3 + drift * 0.5, -16);
+      ctx.stroke();
+      break;
+    }
+    case 'mini-bonsai': {
+      // Glazed celadon ceramic dish
+      ctx.fillStyle = '#0f766e';
+      roundRectPath(ctx, -11, 2, 22, 8, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#5eead4';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Sculpted curving bonsai trunk
+      ctx.strokeStyle = '#5c3317';
+      ctx.lineWidth = 3.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 3);
+      ctx.quadraticCurveTo(-6, -4, 1, -11);
+      ctx.stroke();
+
+      // Layered emerald foliage pads
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.ellipse(-7, -7, 7, 4.2, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(5, -13, 8.5, 4.8, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.ellipse(-7, -8.2, 4.5, 2.3, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(5, -14.5, 5.5, 2.6, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'trophy-pedestal': {
+      // Crimson velvet mini pedestal
+      ctx.fillStyle = '#881337';
+      roundRectPath(ctx, -9, 3, 18, 8, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Golden trophy stem & chalice cup
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(-2, -3, 4, 7);
+      ctx.beginPath();
+      ctx.moveTo(-8, -14);
+      ctx.lineTo(8, -14);
+      ctx.quadraticCurveTo(7, -2, 0, -2);
+      ctx.quadraticCurveTo(-7, -2, -8, -14);
+      ctx.closePath();
+      ctx.fill();
+
+      // Trophy handles
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(-8, -10, 3, Math.PI * 0.5, Math.PI * 1.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(8, -10, 3, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+
+      // Shimmering glint star on trophy rim
+      const twinkle = 0.5 + 0.5 * Math.sin(time * 0.007);
+      ctx.save();
+      ctx.translate(4, -14);
+      ctx.fillStyle = `rgba(254, 249, 195, ${0.55 + 0.45 * twinkle})`;
+      drawFourPointStarPath(ctx, 3.8 + twinkle * 1.2);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'snack-platter': {
+      // Wooden tiered pastry tray
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 14, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Golden croissant
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(-5, 0, 5.5, 3.2, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.ellipse(-5.5, -0.8, 2.8, 1.3, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pink & matcha macarons
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(5.5, -2.5, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(4.5, 4.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-1, 5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    default:
+      break;
+  }
+
+  ctx.restore();
+}
+
+function drawClubLoungeStringLights(ctx: CanvasRenderingContext2D, time: number): void {
+  ctx.save();
+
+  // Warm draped string light cable across top beam (3 graceful swags)
+  ctx.strokeStyle = 'rgba(68, 44, 32, 0.72)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(40, 24);
+  ctx.quadraticCurveTo(220, 62, 400, 24);
+  ctx.quadraticCurveTo(600, 66, 800, 24);
+  ctx.quadraticCurveTo(980, 62, 1160, 24);
+  ctx.stroke();
+
+  // 15 warm glowing Edison/fairy bulbs along the swags
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const bx = 40 + t * 1120;
+    const segT = (t * 3) % 1;
+    const sag = Math.sin(segT * Math.PI) * 20;
+    const by = 25 + sag;
+    const glow = 0.72 + 0.28 * Math.sin(time * 0.0038 + i * 0.9);
+
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.22 * glow})`;
+    ctx.beginPath();
+    ctx.arc(bx, by, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(254, 243, 199, ${0.82 + 0.18 * glow})`;
+    ctx.beginPath();
+    ctx.arc(bx, by, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Soft warm floating lounge dust motes
+  for (let i = 0; i < CLUB_LOUNGE_MOTES.length; i++) {
+    const m = CLUB_LOUNGE_MOTES[i]!;
+    const mx = m.x + Math.sin(time * 0.0007 + m.phase) * 16;
+    const my = m.y + Math.cos(time * 0.0005 + m.phase) * 12;
+    const alpha = 0.2 + 0.3 * Math.abs(Math.sin(time * 0.0016 + m.phase));
+    ctx.fillStyle = `rgba(254, 243, 199, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();

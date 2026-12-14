@@ -7,6 +7,7 @@ import {
 } from '@shared/avatars';
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
 import { getPocketItemDef, type HeldVisualId, type PocketItemId } from '@shared/economy';
+import { getClubEmblemDef, type ClubBadge, type ClubEmblemId } from '@shared/clubs';
 import { roundRectPath } from './canvasUtils';
 
 const NPC_GROUND_RING_DASH = [4, 3];
@@ -36,6 +37,304 @@ export interface DrawAvatarOptions {
   cloakColor?: string | null;
   dodgeGlow?: boolean;
   weaponTrailColor?: string | null;
+  clubBadge?: ClubBadge | null;
+}
+
+/**
+ * Crisp, allocation-free procedural pixel/geometric club emblem renderer
+ * supporting all 12 preset ClubEmblemIds at any radius (from 5.5px nameplates
+ * to 18px lounge crest banners).
+ */
+export function drawClubEmblem(
+  ctx: CanvasRenderingContext2D,
+  emblemId: ClubEmblemId,
+  cx: number,
+  cy: number,
+  radius: number
+): void {
+  const def = getClubEmblemDef(emblemId);
+  const r = radius;
+  const s = r / 8; // unit scale normalized to radius 8
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Rounded mini shield/badge silhouette
+  ctx.fillStyle = def.bg;
+  roundRectPath(ctx, -r, -r, r * 2, r * 2, r * 0.56);
+  ctx.fill();
+
+  ctx.strokeStyle = def.primary;
+  ctx.lineWidth = Math.max(0.9, s * 0.95);
+  ctx.stroke();
+
+  switch (emblemId) {
+    case 'sun': {
+      ctx.strokeStyle = def.secondary;
+      ctx.lineWidth = Math.max(0.85, s * 0.95);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      // 4 cardinal rays
+      ctx.moveTo(0, -5.6 * s);
+      ctx.lineTo(0, -3.7 * s);
+      ctx.moveTo(0, 3.7 * s);
+      ctx.lineTo(0, 5.6 * s);
+      ctx.moveTo(-5.6 * s, 0);
+      ctx.lineTo(-3.7 * s, 0);
+      ctx.moveTo(3.7 * s, 0);
+      ctx.lineTo(5.6 * s, 0);
+      // 4 diagonal rays
+      ctx.moveTo(-4.0 * s, -4.0 * s);
+      ctx.lineTo(-2.7 * s, -2.7 * s);
+      ctx.moveTo(4.0 * s, -4.0 * s);
+      ctx.lineTo(2.7 * s, -2.7 * s);
+      ctx.moveTo(-4.0 * s, 4.0 * s);
+      ctx.lineTo(-2.7 * s, 2.7 * s);
+      ctx.moveTo(4.0 * s, 4.0 * s);
+      ctx.lineTo(2.7 * s, 2.7 * s);
+      ctx.stroke();
+
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.7 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.arc(-0.6 * s, -0.6 * s, 1.1 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'moon': {
+      // Crisp crescent moon
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.arc(-0.5 * s, 0, 4.6 * s, 0.45, Math.PI * 2 - 0.45, false);
+      ctx.quadraticCurveTo(-1.8 * s, 0, -0.5 * s + Math.cos(0.45) * 4.6 * s, Math.sin(0.45) * 4.6 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tiny companion star
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.moveTo(3.1 * s, -3.4 * s);
+      ctx.lineTo(3.6 * s, -2.2 * s);
+      ctx.lineTo(4.8 * s, -1.7 * s);
+      ctx.lineTo(3.6 * s, -1.2 * s);
+      ctx.lineTo(3.1 * s, 0);
+      ctx.lineTo(2.6 * s, -1.2 * s);
+      ctx.lineTo(1.4 * s, -1.7 * s);
+      ctx.lineTo(2.6 * s, -2.2 * s);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'leaf': {
+      // Cozy tilted sprout leaf
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.moveTo(-4.2 * s, 4.2 * s);
+      ctx.quadraticCurveTo(-4.8 * s, -3.4 * s, 4.4 * s, -4.4 * s);
+      ctx.quadraticCurveTo(3.4 * s, 4.8 * s, -4.2 * s, 4.2 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = def.secondary;
+      ctx.lineWidth = Math.max(0.85, s * 1.0);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4.6 * s, 4.6 * s);
+      ctx.lineTo(2.2 * s, -2.2 * s);
+      ctx.stroke();
+      break;
+    }
+    case 'paw': {
+      // Main center paw pad
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.ellipse(0, 2.0 * s, 3.2 * s, 2.3 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3 crisp toe beans
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.arc(-3.2 * s, -1.5 * s, 1.45 * s, 0, Math.PI * 2);
+      ctx.arc(0, -3.0 * s, 1.55 * s, 0, Math.PI * 2);
+      ctx.arc(3.2 * s, -1.5 * s, 1.45 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'cup': {
+      // Rising steam wisp
+      ctx.strokeStyle = def.secondary;
+      ctx.lineWidth = Math.max(0.8, s * 0.9);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-1.4 * s, -2.8 * s);
+      ctx.lineTo(-1.4 * s, -4.8 * s);
+      ctx.moveTo(1.2 * s, -2.8 * s);
+      ctx.lineTo(1.2 * s, -4.8 * s);
+      ctx.stroke();
+
+      // Cup handle
+      ctx.strokeStyle = def.primary;
+      ctx.lineWidth = Math.max(0.95, s * 1.15);
+      ctx.beginPath();
+      ctx.arc(2.6 * s, 1.2 * s, 1.9 * s, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+
+      // Ceramic mug body
+      ctx.fillStyle = def.primary;
+      roundRectPath(ctx, -4.0 * s, -1.4 * s, 6.8 * s, 5.4 * s, 1.6 * s);
+      ctx.fill();
+
+      // Saucer trim
+      ctx.fillStyle = def.secondary;
+      ctx.fillRect(-4.6 * s, 4.1 * s, 8.6 * s, 1.2 * s);
+      break;
+    }
+    case 'star': {
+      // Crisp 4-point starlight emblem
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.moveTo(0, -5.6 * s);
+      ctx.lineTo(1.7 * s, -1.7 * s);
+      ctx.lineTo(5.6 * s, 0);
+      ctx.lineTo(1.7 * s, 1.7 * s);
+      ctx.lineTo(0, 5.6 * s);
+      ctx.lineTo(-1.7 * s, 1.7 * s);
+      ctx.lineTo(-5.6 * s, 0);
+      ctx.lineTo(-1.7 * s, -1.7 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.7 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'lantern': {
+      // Top hanging ring & caps
+      ctx.fillStyle = def.secondary;
+      ctx.fillRect(-2.0 * s, -4.8 * s, 4.0 * s, 1.2 * s);
+      ctx.fillRect(-2.0 * s, 3.8 * s, 4.0 * s, 1.2 * s);
+
+      // Glowing paper lantern oval
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.1 * s, 3.8 * s, 4.0 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bright inner flame core
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.1 * s, 1.7 * s, 2.3 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'music': {
+      // Beamed eighth notes
+      ctx.strokeStyle = def.primary;
+      ctx.lineWidth = Math.max(0.95, s * 1.1);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-1.5 * s, 2.8 * s);
+      ctx.lineTo(-1.5 * s, -3.4 * s);
+      ctx.lineTo(3.4 * s, -4.5 * s);
+      ctx.lineTo(3.4 * s, 1.6 * s);
+      ctx.stroke();
+
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.ellipse(-2.9 * s, 3.2 * s, 1.9 * s, 1.45 * s, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(2.0 * s, 2.0 * s, 1.9 * s, 1.45 * s, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'fish': {
+      // Forked tail fin
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.moveTo(-1.8 * s, 0);
+      ctx.lineTo(-5.2 * s, -2.8 * s);
+      ctx.lineTo(-4.3 * s, 0);
+      ctx.lineTo(-5.2 * s, 2.8 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sleek body
+      ctx.beginPath();
+      ctx.ellipse(1.0 * s, 0, 3.8 * s, 2.6 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gleaming eye & dorsal highlight
+      ctx.fillStyle = def.secondary;
+      ctx.beginPath();
+      ctx.arc(2.8 * s, -0.6 * s, 0.9 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'book': {
+      // Open tome cover base
+      ctx.fillStyle = def.primary;
+      roundRectPath(ctx, -5.0 * s, -3.4 * s, 10.0 * s, 7.2 * s, 1.2 * s);
+      ctx.fill();
+
+      // Twin open pages
+      ctx.fillStyle = def.secondary;
+      ctx.fillRect(-4.0 * s, -2.4 * s, 3.4 * s, 5.2 * s);
+      ctx.fillRect(0.6 * s, -2.4 * s, 3.4 * s, 5.2 * s);
+      break;
+    }
+    case 'sword': {
+      // Crossed twin blades
+      ctx.strokeStyle = def.secondary;
+      ctx.lineWidth = Math.max(1.0, s * 1.25);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4.2 * s, -4.2 * s);
+      ctx.lineTo(2.8 * s, 2.8 * s);
+      ctx.moveTo(4.2 * s, -4.2 * s);
+      ctx.lineTo(-2.8 * s, 2.8 * s);
+      ctx.stroke();
+
+      // Crossguards & hilts
+      ctx.strokeStyle = def.primary;
+      ctx.lineWidth = Math.max(1.0, s * 1.2);
+      ctx.beginPath();
+      ctx.moveTo(-4.5 * s, 1.4 * s);
+      ctx.lineTo(-1.4 * s, 4.5 * s);
+      ctx.moveTo(4.5 * s, 1.4 * s);
+      ctx.lineTo(1.4 * s, 4.5 * s);
+      ctx.stroke();
+      break;
+    }
+    case 'crown': {
+      // 3-peak royal crown
+      ctx.fillStyle = def.primary;
+      ctx.beginPath();
+      ctx.moveTo(-4.6 * s, 3.4 * s);
+      ctx.lineTo(-5.0 * s, -2.4 * s);
+      ctx.lineTo(-2.2 * s, 0.4 * s);
+      ctx.lineTo(0, -3.6 * s);
+      ctx.lineTo(2.2 * s, 0.4 * s);
+      ctx.lineTo(5.0 * s, -2.4 * s);
+      ctx.lineTo(4.6 * s, 3.4 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crown band & center jewel
+      ctx.fillStyle = def.secondary;
+      ctx.fillRect(-4.4 * s, 2.0 * s, 8.8 * s, 1.4 * s);
+      ctx.beginPath();
+      ctx.arc(0, -3.8 * s, 1.0 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+  }
+
+  ctx.restore();
 }
 
 export function drawAvatarSprite(
@@ -278,14 +577,27 @@ export function drawAvatarSprite(
   // Nameplate
   if (opts.username) {
     ctx.save();
-    ctx.font = '600 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
+    const clubBadge = !isNpc ? opts.clubBadge ?? null : null;
     const badgePrefix =
       opts.provider === 'discord' ? '● ' : opts.provider === 'npc' ? '★ ' : '';
     const label = `${badgePrefix}${opts.username}`;
+    ctx.font = '600 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
     const textWidth = ctx.measureText(label).width;
-    const pillW = textWidth + 14;
     const pillH = 19;
     const pillY = 17;
+
+    let tagText = '';
+    let tagWidth = 0;
+    let clubContentW = 0;
+    const emblemR = 5.5;
+    if (clubBadge) {
+      tagText = `[${clubBadge.tag}]`;
+      ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+      tagWidth = ctx.measureText(tagText).width;
+      clubContentW = emblemR * 2 + 3.5 + tagWidth + 4 + textWidth;
+    }
+
+    const pillW = clubBadge ? clubContentW + 13.5 : textWidth + 14;
 
     ctx.fillStyle = isNpc
       ? 'rgba(69, 26, 3, 0.88)'
@@ -305,13 +617,34 @@ export function drawAvatarSprite(
       ctx.stroke();
     }
 
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isNpc ? '#fde68a' : getNameColorHex(opts.nameColor, opts.provider);
-    ctx.fillText(label, 0, pillY + pillH / 2 + 0.5);
+    const textCenterY = pillY + pillH / 2 + 0.5;
+
+    if (clubBadge) {
+      const emblemDef = getClubEmblemDef(clubBadge.emblemId);
+      let cursorX = -clubContentW / 2;
+      drawClubEmblem(ctx, clubBadge.emblemId, cursorX + emblemR, pillY + pillH / 2, emblemR);
+      cursorX += emblemR * 2 + 3.5;
+
+      ctx.textAlign = 'left';
+      ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = emblemDef.primary;
+      ctx.fillText(tagText, cursorX, textCenterY);
+      cursorX += tagWidth + 4;
+
+      ctx.font = '600 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = getNameColorHex(opts.nameColor, opts.provider);
+      ctx.fillText(label, cursorX, textCenterY);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.font = '600 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = isNpc ? '#fde68a' : getNameColorHex(opts.nameColor, opts.provider);
+      ctx.fillText(label, 0, textCenterY);
+    }
 
     // Optional short status subtitle under nameplate
     if (opts.statusText) {
+      ctx.textAlign = 'center';
       ctx.font = '500 10px "Plus Jakarta Sans", system-ui, sans-serif';
       const statusLabel = opts.statusText.slice(0, 40);
       const sw = ctx.measureText(statusLabel).width + 10;

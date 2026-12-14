@@ -49,9 +49,29 @@ import {
   type DungeonId,
   type StanceId,
 } from '../shared/combat.js';
+import {
+  CLUB_EMBLEM_IDS,
+  CLUB_MAX_MEMBERS,
+  CLUB_NAME_MAX,
+  CLUB_NAME_MIN,
+  CLUB_TAG_REGEX,
+  DEFAULT_CLUB_DECOR,
+  getCurrentVibeWeekKey,
+  getHearthVibeTier,
+  isValidDecorForSlot,
+  normalizeClubTag,
+  type ClubBadge,
+  type ClubDecorItemId,
+  type ClubDetail,
+  type ClubEmblemId,
+  type ClubLoungeState,
+  type ClubMemberEntry,
+  type ClubSummary,
+} from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
+import { sanitizeChatText } from './moderation.js';
 
 export interface StoredFriend {
   friendId: string;
@@ -103,6 +123,44 @@ interface CombatProgressRow {
   mastery_json: string;
   clears_json: string;
   updated_at: number;
+}
+
+interface ClubRow {
+  id: string;
+  name: string;
+  tag: string;
+  emblem_id: string;
+  host_user_id: string;
+  is_public_room: number;
+  members_can_decorate: number;
+  decor_json: string;
+  vibe_points: number;
+  vibe_week_key: string;
+  created_at: number;
+}
+
+function isValidClubEmblemId(id: string): id is ClubEmblemId {
+  return (CLUB_EMBLEM_IDS as readonly string[]).includes(id);
+}
+
+function sanitizeClubName(raw: string): string {
+  return sanitizeChatText(raw).slice(0, CLUB_NAME_MAX).trim();
+}
+
+function parseClubDecor(raw: string | null): Record<string, ClubDecorItemId> {
+  const parsed = parseJsonSafe(raw);
+  const decor: Record<string, ClubDecorItemId> = {};
+  if (!parsed || typeof parsed !== 'object') return decor;
+  for (const [slotId, itemId] of Object.entries(parsed as Record<string, unknown>)) {
+    if (
+      typeof itemId === 'string' &&
+      itemId !== 'none' &&
+      isValidDecorForSlot(slotId, itemId as ClubDecorItemId)
+    ) {
+      decor[slotId] = itemId as ClubDecorItemId;
+    }
+  }
+  return decor;
 }
 
 const STARTER_COMBAT_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
@@ -243,6 +301,22 @@ export class ProfileStore {
   private recentFeedbackStmt: StatementSync;
   private getCombatProgressStmt: StatementSync;
   private upsertCombatProgressStmt: StatementSync;
+  private getClubBadgeStmt: StatementSync;
+  private getClubByIdStmt: StatementSync;
+  private getClubIdForUserStmt: StatementSync;
+  private listClubMembersStmt: StatementSync;
+  private countClubMembersStmt: StatementSync;
+  private listPublicClubsStmt: StatementSync;
+  private insertClubStmt: StatementSync;
+  private insertClubMemberStmt: StatementSync;
+  private deleteClubMemberStmt: StatementSync;
+  private getEarliestClubMemberStmt: StatementSync;
+  private promoteClubMemberStmt: StatementSync;
+  private updateClubHostStmt: StatementSync;
+  private deleteClubStmt: StatementSync;
+  private updateClubSettingsStmt: StatementSync;
+  private updateClubVibeStmt: StatementSync;
+  private updateClubDecorAndVibeStmt: StatementSync;
 
   constructor(databasePath: string) {
     this.dbPath = databasePath;
@@ -339,6 +413,27 @@ export class ProfileStore {
         clears_json TEXT NOT NULL DEFAULT '{}',
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS clubs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        emblem_id TEXT NOT NULL,
+        host_user_id TEXT NOT NULL,
+        is_public_room INTEGER NOT NULL DEFAULT 1,
+        members_can_decorate INTEGER NOT NULL DEFAULT 1,
+        decor_json TEXT NOT NULL DEFAULT '{}',
+        vibe_points INTEGER NOT NULL DEFAULT 0,
+        vibe_week_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS club_members (
+        club_id TEXT NOT NULL,
+        user_id TEXT NOT NULL UNIQUE,
+        role TEXT NOT NULL,
+        joined_at INTEGER NOT NULL,
+        PRIMARY KEY (club_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_club_members_club ON club_members(club_id);
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
@@ -470,6 +565,71 @@ export class ProfileStore {
         clears_json = excluded.clears_json,
         updated_at = excluded.updated_at
     `);
+    this.getClubBadgeStmt = this.db.prepare(`
+      SELECT c.id AS club_id, c.tag, c.emblem_id
+      FROM club_members cm
+      JOIN clubs c ON c.id = cm.club_id
+      WHERE cm.user_id = ?
+    `);
+    this.getClubByIdStmt = this.db.prepare(`
+      SELECT id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, vibe_points, vibe_week_key, created_at
+      FROM clubs
+      WHERE id = ?
+    `);
+    this.getClubIdForUserStmt = this.db.prepare(
+      'SELECT club_id, role FROM club_members WHERE user_id = ?'
+    );
+    this.listClubMembersStmt = this.db.prepare(`
+      SELECT cm.user_id, cm.role, cm.joined_at, up.username, up.avatar_id
+      FROM club_members cm
+      LEFT JOIN user_profiles up ON up.user_id = cm.user_id
+      WHERE cm.club_id = ?
+      ORDER BY CASE WHEN cm.role = 'host' THEN 0 ELSE 1 END, cm.joined_at ASC
+    `);
+    this.countClubMembersStmt = this.db.prepare(
+      'SELECT COUNT(*) AS count FROM club_members WHERE club_id = ?'
+    );
+    this.listPublicClubsStmt = this.db.prepare(`
+      SELECT c.id, c.name, c.tag, c.emblem_id, c.is_public_room, c.members_can_decorate, c.vibe_points, c.vibe_week_key, c.created_at,
+             COUNT(cm.user_id) AS member_count
+      FROM clubs c
+      LEFT JOIN club_members cm ON cm.club_id = c.id
+      WHERE c.is_public_room = 1
+      GROUP BY c.id
+      ORDER BY member_count DESC, c.vibe_points DESC, c.created_at DESC
+      LIMIT ?
+    `);
+    this.insertClubStmt = this.db.prepare(`
+      INSERT INTO clubs (
+        id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, vibe_points, vibe_week_key, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.insertClubMemberStmt = this.db.prepare(
+      'INSERT INTO club_members (club_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)'
+    );
+    this.deleteClubMemberStmt = this.db.prepare(
+      'DELETE FROM club_members WHERE club_id = ? AND user_id = ?'
+    );
+    this.getEarliestClubMemberStmt = this.db.prepare(
+      'SELECT user_id FROM club_members WHERE club_id = ? ORDER BY joined_at ASC LIMIT 1'
+    );
+    this.promoteClubMemberStmt = this.db.prepare(
+      "UPDATE club_members SET role = 'host' WHERE club_id = ? AND user_id = ?"
+    );
+    this.updateClubHostStmt = this.db.prepare('UPDATE clubs SET host_user_id = ? WHERE id = ?');
+    this.deleteClubStmt = this.db.prepare('DELETE FROM clubs WHERE id = ?');
+    this.updateClubSettingsStmt = this.db.prepare(`
+      UPDATE clubs
+      SET name = ?, tag = ?, emblem_id = ?, is_public_room = ?, members_can_decorate = ?
+      WHERE id = ?
+    `);
+    this.updateClubVibeStmt = this.db.prepare(
+      'UPDATE clubs SET vibe_points = ?, vibe_week_key = ? WHERE id = ?'
+    );
+    this.updateClubDecorAndVibeStmt = this.db.prepare(
+      'UPDATE clubs SET decor_json = ?, vibe_points = ?, vibe_week_key = ? WHERE id = ?'
+    );
   }
 
   listFriends(userId: string): StoredFriend[] {
@@ -1498,6 +1658,438 @@ export class ProfileStore {
         economy: savedEconomy,
         granted,
       };
+    });
+  }
+
+  private resolveClubVibe(row: ClubRow): { vibePoints: number; vibeWeekKey: string } {
+    const currentWeekKey = getCurrentVibeWeekKey();
+    if (row.vibe_week_key !== currentWeekKey) {
+      this.updateClubVibeStmt.run(0, currentWeekKey, row.id);
+      return { vibePoints: 0, vibeWeekKey: currentWeekKey };
+    }
+    return {
+      vibePoints: Math.max(0, Number(row.vibe_points) || 0),
+      vibeWeekKey: row.vibe_week_key,
+    };
+  }
+
+  getClubBadge(userId: string): ClubBadge | null {
+    const row = this.getClubBadgeStmt.get(userId) as
+      | { club_id: string; tag: string; emblem_id: string }
+      | undefined;
+    if (!row) return null;
+    return {
+      clubId: row.club_id,
+      tag: row.tag,
+      emblemId: isValidClubEmblemId(row.emblem_id) ? row.emblem_id : 'sun',
+    };
+  }
+
+  getClubById(clubId: string, onlineLookup?: ReadonlyMap<string, unknown>): ClubDetail | null {
+    const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
+    if (!row) return null;
+
+    const { vibePoints, vibeWeekKey } = this.resolveClubVibe(row);
+    const memberRows = this.listClubMembersStmt.all(clubId) as Array<{
+      user_id: string;
+      role: string;
+      joined_at: number;
+      username: string | null;
+      avatar_id: string | null;
+    }>;
+
+    const members: ClubMemberEntry[] = memberRows.map((m) => ({
+      userId: m.user_id,
+      username: m.username || 'Player',
+      avatarId: m.avatar_id && isValidAvatarId(m.avatar_id) ? m.avatar_id : 'sprout',
+      role: m.role === 'host' ? 'host' : 'member',
+      joinedAt: Number(m.joined_at),
+      online: Boolean(onlineLookup?.has(m.user_id)),
+    }));
+
+    return {
+      id: row.id,
+      name: row.name,
+      tag: row.tag,
+      emblemId: isValidClubEmblemId(row.emblem_id) ? row.emblem_id : 'sun',
+      hostUserId: row.host_user_id,
+      isPublicRoom: Boolean(row.is_public_room),
+      membersCanDecorate: Boolean(row.members_can_decorate),
+      decor: parseClubDecor(row.decor_json),
+      vibePoints,
+      vibeWeekKey,
+      members,
+      createdAt: Number(row.created_at),
+    };
+  }
+
+  getClubForUser(userId: string, onlineLookup?: ReadonlyMap<string, unknown>): ClubDetail | null {
+    const membership = this.getClubIdForUserStmt.get(userId) as
+      | { club_id: string; role: string }
+      | undefined;
+    if (!membership) return null;
+    return this.getClubById(membership.club_id, onlineLookup);
+  }
+
+  listPublicClubs(limit = 30, getOnlineInLounge?: (clubId: string) => number): ClubSummary[] {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const currentWeekKey = getCurrentVibeWeekKey();
+    const rows = this.listPublicClubsStmt.all(safeLimit) as Array<{
+      id: string;
+      name: string;
+      tag: string;
+      emblem_id: string;
+      is_public_room: number;
+      members_can_decorate: number;
+      vibe_points: number;
+      vibe_week_key: string;
+      created_at: number;
+      member_count: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      tag: r.tag,
+      emblemId: isValidClubEmblemId(r.emblem_id) ? r.emblem_id : 'sun',
+      memberCount: Number(r.member_count) || 0,
+      isPublicRoom: Boolean(r.is_public_room),
+      membersCanDecorate: Boolean(r.members_can_decorate),
+      onlineInLounge: getOnlineInLounge ? getOnlineInLounge(r.id) : 0,
+      vibePoints:
+        r.vibe_week_key === currentWeekKey ? Math.max(0, Number(r.vibe_points) || 0) : 0,
+    }));
+  }
+
+  createClub(
+    userId: string,
+    input: {
+      name: string;
+      tag: string;
+      emblemId: ClubEmblemId;
+      isPublicRoom: boolean;
+      membersCanDecorate: boolean;
+    }
+  ): { ok: true; club: ClubDetail } | { ok: false; error: string } {
+    const name = sanitizeClubName(input.name);
+    if (name.length < CLUB_NAME_MIN || name.length > CLUB_NAME_MAX) {
+      return {
+        ok: false,
+        error: `Club name must be ${CLUB_NAME_MIN}–${CLUB_NAME_MAX} characters`,
+      };
+    }
+    const tag = normalizeClubTag(input.tag);
+    if (!CLUB_TAG_REGEX.test(tag)) {
+      return { ok: false, error: 'Club tag must be 2–4 letters or numbers' };
+    }
+    if (!isValidClubEmblemId(input.emblemId)) {
+      return { ok: false, error: 'Invalid club emblem' };
+    }
+
+    return this.runImmediateTransaction(() => {
+      const existing = this.getClubIdForUserStmt.get(userId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (existing) {
+        return { ok: false, error: 'Leave your current club first' };
+      }
+
+      const clubId = `club-${crypto.randomUUID().slice(0, 10)}`;
+      const now = Date.now();
+      const weekKey = getCurrentVibeWeekKey();
+      this.insertClubStmt.run(
+        clubId,
+        name,
+        tag,
+        input.emblemId,
+        userId,
+        input.isPublicRoom ? 1 : 0,
+        input.membersCanDecorate ? 1 : 0,
+        JSON.stringify(DEFAULT_CLUB_DECOR),
+        0,
+        weekKey,
+        now
+      );
+      this.insertClubMemberStmt.run(clubId, userId, 'host', now);
+
+      const club = this.getClubById(clubId);
+      if (!club) return { ok: false, error: 'Failed to create club' };
+      return { ok: true, club };
+    });
+  }
+
+  joinClub(
+    userId: string,
+    clubId: string
+  ): { ok: true; club: ClubDetail } | { ok: false; error: string } {
+    return this.runImmediateTransaction(() => {
+      const existing = this.getClubIdForUserStmt.get(userId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (existing) {
+        return { ok: false, error: 'Leave your current club first' };
+      }
+
+      const clubRow = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
+      if (!clubRow) {
+        return { ok: false, error: 'Club not found' };
+      }
+
+      const countRow = this.countClubMembersStmt.get(clubId) as { count: number } | undefined;
+      if ((Number(countRow?.count) || 0) >= CLUB_MAX_MEMBERS) {
+        return { ok: false, error: 'Club is full' };
+      }
+
+      this.insertClubMemberStmt.run(clubId, userId, 'member', Date.now());
+      const club = this.getClubById(clubId);
+      if (!club) return { ok: false, error: 'Club not found' };
+      return { ok: true, club };
+    });
+  }
+
+  leaveClub(
+    userId: string
+  ):
+    | { ok: true; formerClubId: string; deleted: boolean; newHostUserId?: string }
+    | { ok: false; error: string } {
+    return this.runImmediateTransaction(() => {
+      const membership = this.getClubIdForUserStmt.get(userId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (!membership) {
+        return { ok: false, error: 'You are not in a club' };
+      }
+
+      const clubId = membership.club_id;
+      this.deleteClubMemberStmt.run(clubId, userId);
+
+      const earliest = this.getEarliestClubMemberStmt.get(clubId) as
+        | { user_id: string }
+        | undefined;
+      if (!earliest) {
+        this.deleteClubStmt.run(clubId);
+        return { ok: true, formerClubId: clubId, deleted: true };
+      }
+
+      if (membership.role === 'host') {
+        this.promoteClubMemberStmt.run(clubId, earliest.user_id);
+        this.updateClubHostStmt.run(earliest.user_id, clubId);
+        return {
+          ok: true,
+          formerClubId: clubId,
+          deleted: false,
+          newHostUserId: earliest.user_id,
+        };
+      }
+
+      return { ok: true, formerClubId: clubId, deleted: false };
+    });
+  }
+
+  kickClubMember(
+    hostUserId: string,
+    clubId: string,
+    targetUserId: string
+  ): { ok: true; club: ClubDetail } | { ok: false; error: string } {
+    if (targetUserId === hostUserId) {
+      return { ok: false, error: 'You cannot kick yourself' };
+    }
+    return this.runImmediateTransaction(() => {
+      const caller = this.getClubIdForUserStmt.get(hostUserId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (!caller || caller.club_id !== clubId || caller.role !== 'host') {
+        return { ok: false, error: 'Only the club host can remove members' };
+      }
+
+      const target = this.getClubIdForUserStmt.get(targetUserId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (!target || target.club_id !== clubId) {
+        return { ok: false, error: 'Member not found in club' };
+      }
+
+      this.deleteClubMemberStmt.run(clubId, targetUserId);
+      const club = this.getClubById(clubId);
+      if (!club) return { ok: false, error: 'Club not found' };
+      return { ok: true, club };
+    });
+  }
+
+  updateClubSettings(
+    hostUserId: string,
+    clubId: string,
+    patch: {
+      name?: string;
+      tag?: string;
+      emblemId?: ClubEmblemId;
+      isPublicRoom?: boolean;
+      membersCanDecorate?: boolean;
+    }
+  ): { ok: true; club: ClubDetail; memberUserIds: string[] } | { ok: false; error: string } {
+    return this.runImmediateTransaction(() => {
+      const caller = this.getClubIdForUserStmt.get(hostUserId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (!caller || caller.club_id !== clubId || caller.role !== 'host') {
+        return { ok: false, error: 'Only the club host can edit settings' };
+      }
+
+      const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
+      if (!row) {
+        return { ok: false, error: 'Club not found' };
+      }
+
+      let nextName = row.name;
+      if (patch.name !== undefined) {
+        nextName = sanitizeClubName(patch.name);
+        if (nextName.length < CLUB_NAME_MIN || nextName.length > CLUB_NAME_MAX) {
+          return {
+            ok: false,
+            error: `Club name must be ${CLUB_NAME_MIN}–${CLUB_NAME_MAX} characters`,
+          };
+        }
+      }
+
+      let nextTag = row.tag;
+      if (patch.tag !== undefined) {
+        nextTag = normalizeClubTag(patch.tag);
+        if (!CLUB_TAG_REGEX.test(nextTag)) {
+          return { ok: false, error: 'Club tag must be 2–4 letters or numbers' };
+        }
+      }
+
+      let nextEmblemId = row.emblem_id;
+      if (patch.emblemId !== undefined) {
+        if (!isValidClubEmblemId(patch.emblemId)) {
+          return { ok: false, error: 'Invalid club emblem' };
+        }
+        nextEmblemId = patch.emblemId;
+      }
+
+      const nextIsPublic =
+        patch.isPublicRoom !== undefined ? patch.isPublicRoom : Boolean(row.is_public_room);
+      const nextCanDecorate =
+        patch.membersCanDecorate !== undefined
+          ? patch.membersCanDecorate
+          : Boolean(row.members_can_decorate);
+
+      this.updateClubSettingsStmt.run(
+        nextName,
+        nextTag,
+        nextEmblemId,
+        nextIsPublic ? 1 : 0,
+        nextCanDecorate ? 1 : 0,
+        clubId
+      );
+
+      const club = this.getClubById(clubId);
+      if (!club) return { ok: false, error: 'Club not found' };
+      return {
+        ok: true,
+        club,
+        memberUserIds: club.members.map((m) => m.userId),
+      };
+    });
+  }
+
+  getClubLoungeSnapshot(
+    clubId: string,
+    viewerUserId: string
+  ): { allowed: boolean; error?: string; lounge?: ClubLoungeState } {
+    const club = this.getClubById(clubId);
+    if (!club) {
+      return { allowed: false, error: 'Club not found' };
+    }
+
+    const member = club.members.find((m) => m.userId === viewerUserId);
+    const allowed = club.isPublicRoom || Boolean(member);
+    if (!allowed) {
+      return { allowed: false, error: 'This club lounge is members-only' };
+    }
+
+    const isHost = member?.role === 'host';
+    const canDecorate = isHost || (Boolean(member) && club.membersCanDecorate);
+    return {
+      allowed: true,
+      lounge: {
+        clubId: club.id,
+        name: club.name,
+        tag: club.tag,
+        emblemId: club.emblemId,
+        isPublicRoom: club.isPublicRoom,
+        membersCanDecorate: club.membersCanDecorate,
+        canDecorate,
+        isHost,
+        decor: club.decor,
+        vibePoints: club.vibePoints,
+        vibeTier: getHearthVibeTier(club.vibePoints),
+      },
+    };
+  }
+
+  setClubDecorSlot(
+    userId: string,
+    clubId: string,
+    slotId: string,
+    itemId: ClubDecorItemId
+  ):
+    | { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number }
+    | { ok: false; error: string } {
+    if (!isValidDecorForSlot(slotId, itemId)) {
+      return { ok: false, error: 'Invalid decor for this slot' };
+    }
+
+    return this.runImmediateTransaction(() => {
+      const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
+      if (!row) {
+        return { ok: false, error: 'Club not found' };
+      }
+
+      const member = this.getClubIdForUserStmt.get(userId) as
+        | { club_id: string; role: string }
+        | undefined;
+      if (!member || member.club_id !== clubId) {
+        return { ok: false, error: 'Only club members can decorate' };
+      }
+
+      const canDecorate = member.role === 'host' || Boolean(row.members_can_decorate);
+      if (!canDecorate) {
+        return { ok: false, error: 'Only the host can decorate this lounge' };
+      }
+
+      const decor = parseClubDecor(row.decor_json);
+      if (itemId === 'none') {
+        delete decor[slotId];
+      } else {
+        decor[slotId] = itemId;
+      }
+
+      const currentWeekKey = getCurrentVibeWeekKey();
+      const baseVibe =
+        row.vibe_week_key === currentWeekKey ? Math.max(0, Number(row.vibe_points) || 0) : 0;
+      const nextVibe = baseVibe + 2;
+
+      this.updateClubDecorAndVibeStmt.run(JSON.stringify(decor), nextVibe, currentWeekKey, clubId);
+      return { ok: true, decor, vibePoints: nextVibe };
+    });
+  }
+
+  addClubVibe(clubId: string, delta: number): { ok: boolean; vibePoints: number } {
+    const cleanDelta = Number.isFinite(delta) ? Math.floor(delta) : 0;
+    return this.runImmediateTransaction(() => {
+      const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
+      if (!row) {
+        return { ok: false, vibePoints: 0 };
+      }
+
+      const currentWeekKey = getCurrentVibeWeekKey();
+      const baseVibe =
+        row.vibe_week_key === currentWeekKey ? Math.max(0, Number(row.vibe_points) || 0) : 0;
+      const nextVibe = Math.max(0, baseVibe + cleanDelta);
+
+      this.updateClubVibeStmt.run(nextVibe, currentWeekKey, clubId);
+      return { ok: true, vibePoints: nextVibe };
     });
   }
 

@@ -16,6 +16,7 @@ import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
+import { createClubsRouter } from './clubs.js';
 import { createCodexRouter } from './codex.js';
 import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
@@ -214,6 +215,12 @@ export function createPlazaServer(
         roomManager.pushCombatProgress(userId, clear.progress);
       }
     },
+    getInitialClubBadge: (userId) => profiles.getClubBadge(userId),
+    getClubLoungeSnapshot: (clubId, viewerUserId) =>
+      profiles.getClubLoungeSnapshot(clubId, viewerUserId),
+    onClubSetDecor: (userId, clubId, slotId, itemId) =>
+      profiles.setClubDecorSlot(userId, clubId, slotId, itemId),
+    onClubVibePulse: (clubId, delta) => profiles.addClubVibe(clubId, delta),
   });
   const trading = new TradingManager(profiles, roomManager);
   roomManager.attachTradingHandler(trading);
@@ -356,6 +363,7 @@ export function createPlazaServer(
 
   app.route('/api/auth', createAuthRouter(config, profiles));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager));
+  app.route('/api/clubs', createClubsRouter(config, profiles, roomManager));
   app.route('/api/economy', createEconomyRouter(config, profiles, roomManager));
   app.route('/api/codex', createCodexRouter(config, profiles, roomManager));
 

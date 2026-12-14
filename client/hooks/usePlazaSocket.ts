@@ -7,6 +7,7 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
+import type { ClubDecorItemId, ClubLoungeState } from '@shared/clubs';
 import type {
   CombatProgressionState,
   CombatSnapshotState,
@@ -88,6 +89,7 @@ export interface PlazaSocketState {
   combatVfx: CombatVfxEvent[];
   dungeon: DungeonRunState | null;
   combatProgress: CombatProgressionState | null;
+  clubLounge: ClubLoungeState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -150,6 +152,9 @@ export interface PlazaSocketState {
   interactDungeonSwitch: (propId: string) => void;
   restAtDungeonCampfire: () => void;
   selectCombatTitle: (title: string | null) => void;
+  enterClubLounge: (clubId: string) => void;
+  leaveClubLounge: () => void;
+  setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
 }
 
 export function usePlazaSocket(
@@ -180,6 +185,7 @@ export function usePlazaSocket(
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
+  const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -226,6 +232,7 @@ export function usePlazaSocket(
       setDungeon(null);
       dungeonStageRef.current = null;
       setCombatProgress(null);
+      setClubLounge(null);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -310,6 +317,7 @@ export function usePlazaSocket(
             dungeonStageRef.current = msg.dungeon?.stage ?? null;
             setDungeon(msg.dungeon ?? null);
             setCombatProgress(msg.combatProgress ?? null);
+            setClubLounge(msg.clubLounge ?? null);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -500,6 +508,12 @@ export function usePlazaSocket(
           case 'combat_progress':
             setCombatProgress(msg.progress);
             break;
+          case 'club_lounge_state':
+            setClubLounge(msg.lounge);
+            break;
+          case 'player_club_badge':
+            patchPlayer(msg.id, { clubBadge: msg.clubBadge });
+            break;
           case 'trade_invite':
             soundEngine.playJoinChime();
             setPendingTradeInvite(msg.invite);
@@ -628,6 +642,11 @@ export function usePlazaSocket(
       restAtDungeonCampfire: () => send({ type: 'dungeon_campfire_rest' }),
       selectCombatTitle: (title: string | null) =>
         send({ type: 'combat_select_title', title }),
+      enterClubLounge: (clubId: string) =>
+        send({ type: 'club_enter_lounge', clubId }),
+      leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
+      setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
+        send({ type: 'club_set_decor', slotId, itemId }),
     };
   }, []);
 
@@ -654,6 +673,7 @@ export function usePlazaSocket(
     combatVfx,
     dungeon,
     combatProgress,
+    clubLounge,
     pendingTradeInvite,
     activeTrade,
     selfId,
