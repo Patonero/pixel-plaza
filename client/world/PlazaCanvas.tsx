@@ -60,11 +60,10 @@ import {
   PLAYER_RADIUS,
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
   findPath,
   findTriggeredPortal,
   getRoomDefinition,
+  getRoomSize,
   resolveCollisions,
   type InteractiveProp,
   type RoomId,
@@ -475,6 +474,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: string = propsRef.current.roomId;
+    // Snap (not pan) the camera onto the player after join or a room switch
+    let cameraSnapPending = true;
     let lastNearbyPropId: string | null = null;
     let lastNearbyNpcId: string | null = null;
     let lastHandledSitNonce = -1;
@@ -1887,6 +1888,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         pendingPropInteractId = null;
         pendingStallMatId = null;
         portalCooldownUntil = now + 1500;
+        cameraSnapPending = true;
         resetLocalCombat(false);
         juice.reset();
       }
@@ -2397,23 +2399,30 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       // Smooth camera tracking
+      const roomSize = getRoomSize(cur.roomId);
       let camX = previewMode
-        ? WORLD_WIDTH / 2 + Math.sin(now * 0.00025) * 90
-        : (selfEntity?.x ?? WORLD_WIDTH / 2);
+        ? roomSize.width / 2 + Math.sin(now * 0.00025) * 90
+        : (selfEntity?.x ?? roomSize.width / 2);
       let camY = previewMode
-        ? WORLD_HEIGHT / 2 + Math.cos(now * 0.0002) * 55
-        : (selfEntity?.y ?? WORLD_HEIGHT / 2);
+        ? roomSize.height / 2 + Math.cos(now * 0.0002) * 55
+        : (selfEntity?.y ?? roomSize.height / 2);
 
       if (zoom !== zoomTarget) {
         zoom += (zoomTarget - zoom) * (1 - Math.exp(-12 * dt));
         if (Math.abs(zoomTarget - zoom) < 0.002) zoom = zoomTarget;
       }
-      camX = clampCameraAxis(camX, viewW, WORLD_WIDTH, zoom);
-      camY = clampCameraAxis(camY, viewH, WORLD_HEIGHT, zoom);
+      camX = clampCameraAxis(camX, viewW, roomSize.width, zoom);
+      camY = clampCameraAxis(camY, viewH, roomSize.height, zoom);
 
-      const camSmooth = 1 - Math.exp(-7 * dt);
-      camera.x += (camX - camera.x) * camSmooth;
-      camera.y += (camY - camera.y) * camSmooth;
+      if (cameraSnapPending && (selfEntity || previewMode)) {
+        cameraSnapPending = false;
+        camera.x = camX;
+        camera.y = camY;
+      } else {
+        const camSmooth = 1 - Math.exp(-7 * dt);
+        camera.x += (camX - camera.x) * camSmooth;
+        camera.y += (camY - camera.y) * camSmooth;
+      }
 
       // Fix Cursor Aim Drift: recompute hoverWorld & aimRef every frame after camera updates!
       if (!previewMode && lastPointerClient) {
@@ -2635,9 +2644,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         !hoveredProp &&
         !hoveredStall &&
         hoverWorld.x > 20 &&
-        hoverWorld.x < WORLD_WIDTH - 20 &&
+        hoverWorld.x < roomSize.width - 20 &&
         hoverWorld.y > 20 &&
-        hoverWorld.y < WORLD_HEIGHT - 20
+        hoverWorld.y < roomSize.height - 20
       ) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
         ctx.lineWidth = 1.5;

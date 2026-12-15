@@ -1334,6 +1334,8 @@ export const ROOM_ENEMY_SPAWNS: Partial<Record<RoomId, readonly RoomEnemySpawnDe
     { spawnId: 'grove-wisp-west', enemyId: 'grove-wisp', x: 310, y: 310 },
     { spawnId: 'grove-bramble-east', enemyId: 'moss-bramble', x: 870, y: 320 },
     { spawnId: 'grove-stag-boss', enemyId: 'lantern-stag', x: 600, y: 530 },
+    { spawnId: 'grove-wisp-glowcap', enemyId: 'grove-wisp', x: 1510, y: 300 },
+    { spawnId: 'grove-bramble-thicket', enemyId: 'moss-bramble', x: 2030, y: 530 },
   ],
 };
 

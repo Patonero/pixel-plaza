@@ -27,6 +27,7 @@ import {
   WORLD_WIDTH,
   getActiveSeason,
   getRoomDefinition,
+  getRoomSize,
   resolveRoomTemplateId,
   type InteractiveProp,
   type PortalDefinition,
@@ -155,12 +156,10 @@ const LIBRARY_MOTES = Array.from({ length: 16 }, (_, i) => ({
   phase: i * 1.3,
 }));
 
-const LANTERN_GROVE_PILLARS = [
-  { x: 420, y: 265, r: 26 },
-  { x: 780, y: 265, r: 26 },
-  { x: 350, y: 580, r: 28 },
-  { x: 850, y: 580, r: 28 },
-] as const;
+const LANTERN_GROVE_PILLARS = getRoomDefinition('lantern-grove').obstacles.flatMap((o) =>
+  o.kind === 'circle' ? [{ x: o.x, y: o.y, r: o.radius }] : []
+);
+const GROVE_WAYSTONES = getRoomDefinition('lantern-grove').props.filter((p) => p.kind === 'landmark');
 
 const GROVE_FIREFLIES = Array.from({ length: 22 }, (_, i) => ({
   x: 90 + ((i * 113) % 1020),
@@ -262,8 +261,9 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   if (cached) return cached;
 
   const offscreen = document.createElement('canvas');
-  offscreen.width = WORLD_WIDTH;
-  offscreen.height = WORLD_HEIGHT;
+  const size = getRoomSize(tpl);
+  offscreen.width = size.width;
+  offscreen.height = size.height;
   const octx = offscreen.getContext('2d');
   if (!octx) return null;
 
@@ -426,7 +426,7 @@ export function drawRoomForegroundEffects(
   else if (tpl === 'club-lounge') drawClubLoungeStringLights(ctx, time);
 
   if (getRoomDefinition(tpl).outdoor) {
-    drawSeasonalOverlay(ctx, time);
+    drawSeasonalOverlay(ctx, time, getRoomSize(tpl).width);
   }
 
   if (celebrating) {
@@ -1842,31 +1842,44 @@ function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
 // === LANTERN GROVE (CO-OP ADVENTURE GLADE) ===
 
 function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
+  const { width: W, height: H } = getRoomSize('lantern-grove');
   // Deep mossy emerald glade backdrop
-  const gladeGrad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  const gladeGrad = ctx.createLinearGradient(0, 0, W, H);
   gladeGrad.addColorStop(0, '#133a2c');
   gladeGrad.addColorStop(0.55, '#0f2f24');
   gladeGrad.addColorStop(1, '#0a221a');
   ctx.fillStyle = gladeGrad;
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.fillRect(0, 0, W, H);
 
-  // Subtle dappled moss patches across the forest floor
+  // Subtle dappled moss patches across the forest floor (pattern repeats per 1200px)
   ctx.fillStyle = 'rgba(52, 211, 153, 0.06)';
-  for (let i = 0; i < 24; i++) {
-    const mx = 80 + ((i * 137) % 1040);
-    const my = 80 + ((i * 89) % 640);
-    ctx.beginPath();
-    ctx.ellipse(mx, my, 46 + (i % 4) * 14, 28 + (i % 3) * 10, (i % 5) * 0.4, 0, Math.PI * 2);
-    ctx.fill();
+  for (let ox = 0; ox < W; ox += WORLD_WIDTH) {
+    for (let i = 0; i < 24; i++) {
+      const mx = ox + 80 + ((i * 137) % 1040);
+      const my = 80 + ((i * 89) % 640);
+      ctx.beginPath();
+      ctx.ellipse(mx, my, 46 + (i % 4) * 14, 28 + (i % 3) * 10, (i % 5) * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Deep forest canopy border frame
   ctx.strokeStyle = '#061a14';
   ctx.lineWidth = 24;
-  ctx.strokeRect(12, 12, WORLD_WIDTH - 24, WORLD_HEIGHT - 24);
+  ctx.strokeRect(12, 12, W - 24, H - 24);
   ctx.strokeStyle = '#144935';
   ctx.lineWidth = 6;
-  ctx.strokeRect(24, 24, WORLD_WIDTH - 48, WORLD_HEIGHT - 48);
+  ctx.strokeRect(24, 24, W - 48, H - 48);
+
+  // East glades: Glowcap Hollow & Elder Thicket
+  ctx.fillStyle = 'rgba(167, 139, 250, 0.08)';
+  ctx.beginPath();
+  ctx.ellipse(1510, 300, 170, 108, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(244, 114, 182, 0.07)';
+  ctx.beginPath();
+  ctx.ellipse(2030, 530, 200, 120, 0, 0, Math.PI * 2);
+  ctx.fill();
 
   // Soft glade clearings (Wisp Hollow, Bramble Patch, Stag Clearing)
   ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
@@ -1920,6 +1933,20 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
     [746, 288, 16, 10],
     [798, 314, 17, 11],
     [848, 324, 16, 10],
+    // East trail: Bramble Patch -> Glowcap Hollow -> Elder Thicket -> Elder Waystone
+    [1150, 360, 16, 10],
+    [1200, 340, 17, 11],
+    [1252, 326, 16, 10],
+    [1304, 318, 18, 11],
+    [1700, 352, 16, 10],
+    [1750, 384, 17, 11],
+    [1798, 420, 16, 10],
+    [1846, 452, 18, 11],
+    [2140, 470, 16, 10],
+    [2176, 420, 17, 11],
+    [2204, 368, 16, 10],
+    [2226, 314, 18, 11],
+    [2238, 262, 16, 10],
   ];
   for (let i = 0; i < trails.length; i++) {
     const [sx, sy, rx, ry] = trails[i]!;
@@ -1936,21 +1963,24 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
     ctx.stroke();
   }
 
-  // Grove Waystone landmark at (500, 145)
-  ctx.fillStyle = 'rgba(6, 26, 20, 0.38)';
-  ctx.beginPath();
-  ctx.ellipse(500, 154, 18, 8, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#475569';
-  roundRectPath(ctx, 488, 126, 24, 28, 7);
-  ctx.fill();
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.fillStyle = '#34d399';
-  ctx.beginPath();
-  ctx.arc(500, 138, 4.5, 0, Math.PI * 2);
-  ctx.fill();
+  // Waystone landmarks (Grove Waystone, Elder Waystone)
+  for (let i = 0; i < GROVE_WAYSTONES.length; i++) {
+    const { x, y } = GROVE_WAYSTONES[i]!;
+    ctx.fillStyle = 'rgba(6, 26, 20, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 9, 18, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    roundRectPath(ctx, x - 12, y - 19, 24, 28, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath();
+    ctx.arc(x, y - 7, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Four carved mossy stone lantern pillars around obstacles
   for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
@@ -1993,14 +2023,16 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
   }
 
   // Scattered little forest ferns & glowing moss pebbles near perimeter
-  for (let i = 0; i < 28; i++) {
-    const fx = 65 + ((i * 107) % 1070);
-    const fy = 68 + ((i * 71) % 664);
-    if (fx > 220 && fx < 980 && fy > 160 && fy < 660) continue;
-    ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#166534';
-    ctx.beginPath();
-    ctx.ellipse(fx, fy, 9, 4.5, (i % 6) * 0.5, 0, Math.PI * 2);
-    ctx.fill();
+  for (let ox = 0; ox < W; ox += WORLD_WIDTH) {
+    for (let i = 0; i < 28; i++) {
+      const fx = 65 + ((i * 107) % 1070);
+      const fy = 68 + ((i * 71) % 664);
+      if (fx > 220 && fx < 980 && fy > 160 && fy < 660) continue;
+      ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#166534';
+      ctx.beginPath();
+      ctx.ellipse(ox + fx, fy, 9, 4.5, (i % 6) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }
 
@@ -2020,17 +2052,22 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
     ctx.fill();
   }
 
-  // Soft pulsing Waystone rune glow at (500, 138)
+  // Soft pulsing Waystone rune glow
   const runePulse = 0.65 + 0.35 * Math.sin(time * 0.005);
   ctx.fillStyle = `rgba(52, 211, 153, ${0.26 * runePulse})`;
-  ctx.beginPath();
-  ctx.arc(500, 138, 12, 0, Math.PI * 2);
-  ctx.fill();
+  for (let i = 0; i < GROVE_WAYSTONES.length; i++) {
+    const w = GROVE_WAYSTONES[i]!;
+    ctx.beginPath();
+    ctx.arc(w.x, w.y - 7, 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Drifting golden & emerald firefly glow motes
+  // Drifting golden & emerald firefly glow motes (field repeats per 1200px)
+  const roomW = getRoomSize('lantern-grove').width;
+  for (let ox = 0; ox < roomW; ox += WORLD_WIDTH)
   for (let i = 0; i < GROVE_FIREFLIES.length; i++) {
     const f = GROVE_FIREFLIES[i]!;
-    const fx = f.x + Math.sin(time * f.speed + f.phase) * f.driftX;
+    const fx = ox + f.x + Math.sin(time * f.speed + f.phase) * f.driftX;
     const fy = f.y + Math.cos(time * f.speed * 0.85 + f.phase) * f.driftY;
     const glow = 0.3 + 0.7 * Math.abs(Math.sin(time * 0.0032 + f.phase));
 
@@ -2846,11 +2883,13 @@ export function drawFishingLineAndBobber(
 
 // === DATA-DRIVEN SEASONAL OVERLAY (spring / summer / autumn / winter) ===
 
-function drawSeasonalOverlay(ctx: CanvasRenderingContext2D, time: number): void {
+function drawSeasonalOverlay(ctx: CanvasRenderingContext2D, time: number, roomWidth: number): void {
   const season = getActiveSeason();
   ctx.save();
+  // Particle field tiles every WORLD_WIDTH so wide rooms stay covered
+  for (let ox = 0; ox < roomWidth; ox += WORLD_WIDTH)
   for (const p of SEASONAL_PARTICLES) {
-    const px = (p.x + time * p.vx + Math.sin(time * 0.0015 + p.phase) * 18) % WORLD_WIDTH;
+    const px = ox + ((p.x + time * p.vx + Math.sin(time * 0.0015 + p.phase) * 18) % WORLD_WIDTH);
     const py = (p.y + time * p.vy) % WORLD_HEIGHT;
     if (season === 'winter') {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';

@@ -978,9 +978,10 @@ async function main() {
     );
 
     // 13. P3.2 Tiered Adventure Content: Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard)
-    // Click grove-dungeon-gate directly on east clearing (world 1055, 455 -> screen 1095, 455) -> walks up & opens Adventure Gate
+    // Click grove-dungeon-gate directly on east clearing -> walks up & opens Adventure Gate
+    // Grove is 2400px wide, so the camera follows: near spawn the view starts at world x=0 (world 1055, 455 -> screen 1055, 455)
     await saveShot(page, 'e2e-p32-before-gate.png');
-    await page.mouse.click(1095, 455);
+    await page.mouse.click(1055, 455);
     const gateDialog = page.getByRole('dialog', { name: 'Adventure Gate' });
     await gateDialog.waitFor({ timeout: 10000 });
     await gateDialog.getByRole('heading', { name: 'Sunken Lantern Crypt' }).waitFor({ timeout: 4000 });
@@ -1009,8 +1010,9 @@ async function main() {
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
 
     // Re-click grove-dungeon-gate directly and enter Tier 3 Eclipse Sanctum (Starlit Hard Mode)
-    await page.waitForTimeout(200);
-    await page.mouse.click(1095, 455);
+    // Camera snaps onto the spawn (985, 455): screen = world - (345, 0), so the gate sits at screen (710, 455)
+    await page.waitForTimeout(400);
+    await page.mouse.click(710, 455);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).nth(1).click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1028,6 +1030,16 @@ async function main() {
     console.log(
       '[e2e] 13. P3.2 Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard) OK'
     );
+
+    // 13b. #55 Per-room size: walk east past x=1200 in the 2400px Lantern Grove; camera scrolls with the player
+    await page.waitForTimeout(400);
+    await page.mouse.move(1200, 455);
+    await page.keyboard.down('d');
+    await page.waitForTimeout(3600);
+    await page.keyboard.up('d');
+    await page.waitForTimeout(900);
+    await saveShot(page, 'e2e-grove-scrolled.png');
+    console.log('[e2e] 13b. Walked east into the enlarged Lantern Grove (camera follow) OK');
 
     // 14. P3.3 Cozy Clubs, Instanced Club Lounge & Pin-and-Swap Decor
     // Return to peaceful Sunbeam Plaza via Atlas before opening Cozy Clubs

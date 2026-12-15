@@ -68,6 +68,7 @@ import {
   ROOM_IDS,
   clearLoftRoomDefinition,
   getRoomDefinition,
+  getRoomSize,
   getSpawnPoint,
   isValidRoomId,
   resolveCollisions,
@@ -1535,8 +1536,8 @@ export class PlazaRoom {
         if (!spot) break;
         const clamped = {
           spotId: spot.id,
-          bobberX: Math.max(0, Math.min(1200, Math.round(msg.fishing.bobberX))),
-          bobberY: Math.max(0, Math.min(800, Math.round(msg.fishing.bobberY))),
+          bobberX: Math.max(0, Math.min(getRoomSize(this.roomId).width, Math.round(msg.fishing.bobberX))),
+          bobberY: Math.max(0, Math.min(getRoomSize(this.roomId).height, Math.round(msg.fishing.bobberY))),
           biting: Boolean(msg.fishing.biting),
           ...(msg.fishing.rodId ? { rodId: msg.fishing.rodId } : {}),
         };
