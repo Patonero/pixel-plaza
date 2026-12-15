@@ -371,6 +371,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       comboStep: 0 as 0 | 1 | 2 | 3,
       comboExpiresAt: 0,
       actionLockUntil: 0,
+      rootUntil: 0,
       shieldLagUntil: 0,
       bufferedAttackUntil: 0,
       swingStartedAt: 0,
@@ -428,6 +429,23 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const getActiveCombatState = (cur: PlazaCanvasProps): CombatSnapshotState | null =>
       cur.combatStateRef ? cur.combatStateRef.current : (cur.combatState ?? null);
+
+    // Mirrors server bomb gate: tap needs a free slot; charged release only fails if a charged bomb is live.
+    const isBombBlocked = (
+      cur: PlazaCanvasProps,
+      combat: CombatSnapshotState | null,
+      charged: boolean
+    ): boolean => {
+      if (!combat || !cur.selfId) return false;
+      let own = 0;
+      for (let i = 0; i < combat.bombs.length; i++) {
+        const b = combat.bombs[i]!;
+        if (b.ownerId !== cur.selfId) continue;
+        if (charged && !b.charged) continue;
+        own += 1;
+      }
+      return own >= BOMB_CONFIG.maxActive;
+    };
 
     const getActiveCombatVfx = (cur: PlazaCanvasProps): readonly CombatVfxEvent[] =>
       cur.combatVfxRef ? cur.combatVfxRef.current : (cur.combatVfx ?? EMPTY_COMBAT_VFX);
@@ -771,9 +789,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else {
+        if (isBombBlocked(cur, combat, false)) return;
         localCombat.comboStep = 0;
         localCombat.comboExpiresAt = 0;
         localCombat.actionLockUntil = now + getBombPlaceCooldownMs(hasteFactor);
+        localCombat.rootUntil = now + COMBAT_TUNING.bomb.placeRootMs;
         localCombat.swingStartedAt = now;
         localCombat.swingDurationMs = 230;
         localCombat.swingAimAngle = aimAngle;
@@ -823,6 +843,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const stance = getSelfStance(selfCombat, now);
       const archetype = getWeaponArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
+      if (archetype === 'bomb' && isBombBlocked(cur, combat, true)) {
+        cur.onCombatChargeCancel?.();
+        pushLocalCombatHud(now, true);
+        return;
+      }
       const castNonce = `q${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
       const hasteFactor = getSelfHasteFactor(selfCombat, wallNow);
 
@@ -883,6 +908,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         });
       } else {
         localCombat.actionLockUntil = now + getChargeRecoveryMs('bomb', hasteFactor);
+        localCombat.rootUntil = now + COMBAT_TUNING.bomb.placeRootMs;
         localCombat.impulseVx = Math.cos(aimAngle) * 14 * IMPULSE_DECAY_RATE;
         localCombat.impulseVy = Math.sin(aimAngle) * 14 * IMPULSE_DECAY_RATE;
         localCombat.swingStartedAt = now;
@@ -1639,7 +1665,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         // Compute combat movement speed multiplier
         let speedMult = 1;
         if (inCombat) {
-          if (selfCombat?.fainted) {
+          if (selfCombat?.fainted || now < localCombat.rootUntil) {
             speedMult = 0;
           } else {
             if (localCombat.charging) {

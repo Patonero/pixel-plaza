@@ -760,6 +760,23 @@ function drawEnemy(
   roundRectPath(ctx, -barW / 2 - 1, barY - 1, barW + 2, barH + 2, 4);
   ctx.stroke();
 
+  // Poise (stagger) bar: hidden when empty; grey outline while stagger-immune
+  const poiseImmune = enemy.staggerImmuneUntil > wallNow;
+  const poisePct = clamp01(enemy.poise);
+  if (poiseImmune || poisePct > 0) {
+    const poiseY = barY + barH + 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(-barW / 2, poiseY, barW, 2.5);
+    if (poiseImmune) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-barW / 2, poiseY, barW, 2.5);
+    } else {
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-barW / 2, poiseY, barW * poisePct, 2.5);
+    }
+  }
+
   ctx.restore();
 }
 
@@ -2644,7 +2661,7 @@ function drawFloatingCombatText(
 
   const alpha = t < 0.65 ? 1 : (1 - t) / 0.35;
   const isMajorCallout =
-    ev.kind === 'parry' || ev.kind === 'shield_break' || ev.kind === 'revive';
+    ev.kind === 'parry' || ev.kind === 'shield_break' || ev.kind === 'revive' || ev.kind === 'stagger';
   const isCallout =
     isMajorCallout ||
     ev.kind === 'dodge' ||

@@ -1,4 +1,4 @@
-import type { CombatEnemyState, CombatVfxEvent } from '@shared/combat';
+import { BOMB_CONFIG, type CombatEnemyState, type CombatVfxEvent } from '@shared/combat';
 
 const MAX_PARTICLES = 192;
 const SEEN_RING_SIZE = 256;
@@ -504,7 +504,7 @@ export class CombatJuiceController {
             ev.visual === 'bomb-remedy' ||
             ev.visual === 'bomb-supernova';
           const palette = isEmerald ? EMERALD_COLORS : FIRE_COLORS;
-          const blastR = ev.radius ?? 120;
+          const blastR = ev.radius ?? BOMB_CONFIG.radius;
 
           // 14 fiery/emerald smoke + spark bursts + expanding shockwave ring
           for (let k = 0; k < 6; k++) {
@@ -604,6 +604,28 @@ export class CombatJuiceController {
           if (isParry) {
             this.triggerHitstop(42);
           }
+          break;
+        }
+
+        case 'stagger': {
+          this.recordEnemyHit(ev.targetId, ev.x, ev.y, undefined, undefined, wallNow);
+          const color = ev.color ?? '#f97316';
+          for (let k = 0; k < 6; k++) {
+            const a = (k / 6) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+            this.spawnParticle(
+              PK_STAR,
+              ev.x + Math.cos(a) * 16,
+              ev.y - 8 + Math.sin(a) * 16,
+              Math.cos(a) * 120,
+              Math.sin(a) * 120,
+              320,
+              5.5,
+              k % 2 === 0 ? color : '#fef08a'
+            );
+          }
+          this.spawnParticle(PK_RING, ev.x, ev.y - 4, 0, 0, 320, 52, color);
+          this.addShake(5);
+          this.triggerHitstop(40);
           break;
         }
 

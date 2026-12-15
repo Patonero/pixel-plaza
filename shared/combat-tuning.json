@@ -1,1 +1,8 @@
-{}
+{
+  "tuning.global.enemyDamageMult": 1.47,
+  "tuning.global.telegraphTimeMult": 0.72,
+  "tuning.global.heartHeal": 11,
+  "tuning.dodge.cooldownMs": 2260,
+  "tuning.dodge.iframeMs": 230,
+  "tuning.dodge.distance": 85
+}
