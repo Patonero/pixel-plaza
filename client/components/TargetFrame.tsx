@@ -7,6 +7,7 @@ import {
   EyeOff,
   Footprints,
   Hand,
+  House,
   MessageCircle,
   MoreHorizontal,
   UserCheck,
@@ -30,6 +31,7 @@ export interface TargetFrameProps {
   onWave: () => void;
   onGiftTreat?: (treat: TreatKind) => void;
   onTrade?: () => void;
+  onVisitLoft?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -51,6 +53,7 @@ export interface TargetContextMenuProps {
   onWave: () => void;
   onGiftTreat?: (treat: TreatKind) => void;
   onTrade?: () => void;
+  onVisitLoft?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -72,6 +75,7 @@ export function TargetContextMenu({
   onWave,
   onGiftTreat,
   onTrade,
+  onVisitLoft,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -210,6 +214,21 @@ export function TargetContextMenu({
             </button>
           )}
 
+          {onVisitLoft && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onVisitLoft();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <House className="h-3.5 w-3.5 shrink-0 text-amber-200" />
+              <span>Visit Loft</span>
+            </button>
+          )}
+
           {canAddFriend && (
             <button
               type="button"
@@ -295,6 +314,7 @@ export function TargetFrame({
   onWave,
   onGiftTreat,
   onTrade,
+  onVisitLoft,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -429,6 +449,7 @@ export function TargetFrame({
           onWave={onWave}
           onGiftTreat={onGiftTreat}
           onTrade={onTrade}
+          onVisitLoft={onVisitLoft}
           onToggleFriend={onToggleFriend}
           onToggleFollow={onToggleFollow}
           onToggleMute={onToggleMute}

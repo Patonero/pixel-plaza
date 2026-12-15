@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import type { OpenLoftEntry } from '@shared/lofts';
 import type { RoomSummary } from '@shared/protocol';
 import {
   ROOM_DEFINITIONS,
@@ -6,12 +7,14 @@ import {
   getActiveSeason,
   type RoomId,
 } from '@shared/world';
-import { Compass, MapPin, Users, X } from 'lucide-react';
+import { Armchair, Compass, House, MapPin, Users, X } from 'lucide-react';
 
 interface DistrictAtlasModalProps {
   currentRoomId: RoomId;
   rooms: RoomSummary[];
+  openLofts: OpenLoftEntry[];
   onSelectRoom: (roomId: RoomId) => void;
+  onSelectLoft: (ownerId: string) => void;
   onClose: () => void;
 }
 
@@ -25,10 +28,13 @@ const SEASON_LABELS = {
 export function DistrictAtlasModal({
   currentRoomId,
   rooms,
+  openLofts,
   onSelectRoom,
+  onSelectLoft,
   onClose,
 }: DistrictAtlasModalProps) {
   const season = getActiveSeason();
+  const [tab, setTab] = useState<'districts' | 'lofts'>('districts');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -63,6 +69,22 @@ export function DistrictAtlasModal({
               </span>
             </div>
           </div>
+          <div role="tablist" className="ml-auto mr-2 flex rounded-full bg-white/5 p-0.5">
+            {(['districts', 'lofts'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                  tab === t ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {t === 'districts' ? 'Districts' : 'Open Lofts'}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -73,7 +95,50 @@ export function DistrictAtlasModal({
           </button>
         </div>
 
-        {/* Illustrated 4x3 cardinal schematic grid */}
+        {tab === 'lofts' ? (
+          <div className="max-h-[60vh] overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/70 p-2">
+            {openLofts.length === 0 ? (
+              <p className="py-8 text-center text-xs font-semibold text-slate-500">No open lofts</p>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {openLofts.map((l) => (
+                  <li key={l.ownerId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onSelectLoft(l.ownerId);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left transition hover:bg-white/10"
+                    >
+                      <House className="h-4 w-4 shrink-0 text-amber-300" />
+                      <span className="min-w-0 flex-1 truncate text-xs font-extrabold text-white">
+                        {l.ownerName}
+                      </span>
+                      <span
+                        title="Online"
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          l.online > 0 ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/5 text-slate-400'
+                        }`}
+                      >
+                        <Users className="h-3 w-3" />
+                        {l.online}
+                      </span>
+                      <span
+                        title="Items"
+                        className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[11px] font-bold text-slate-300"
+                      >
+                        <Armchair className="h-3 w-3" />
+                        {l.items}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+        /* Illustrated 4x3 cardinal schematic grid */
         <div className="relative rounded-2xl border border-white/10 bg-slate-950/70 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:grid-rows-3">
             {ROOM_IDS.map((id) => {
@@ -147,6 +212,7 @@ export function DistrictAtlasModal({
             })}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

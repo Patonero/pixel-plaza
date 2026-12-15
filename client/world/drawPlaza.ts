@@ -34,6 +34,7 @@ import {
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
+import { drawLoftFurniture, drawLoftStatic, type LoftDrawView } from './drawLoft';
 
 export interface DrawPlazaOptions {
   brews?: readonly BrewStationState[];
@@ -46,6 +47,7 @@ export interface DrawPlazaOptions {
   combatVfx?: readonly CombatVfxEvent[];
   dungeon?: DungeonRunState | null;
   clubLounge?: ClubLoungeState | null;
+  loft?: LoftDrawView | null;
   hoveredPropId?: string | null;
   weaponTrailColor?: string | null;
   wallNow?: number;
@@ -274,6 +276,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
+  else if (tpl === 'home-loft') drawLoftStatic(octx);
   else drawPlazaStatic(octx);
 
   drawZonePlaques(octx, tpl);
@@ -309,6 +312,9 @@ export function drawRoomGround(
       options?.clubLounge ?? null,
       options?.hoveredPropId ?? null
     );
+  }
+  else if (tpl === 'home-loft') {
+    if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
   }
   else drawPlazaAnimated(ctx, time);
 

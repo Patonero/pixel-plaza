@@ -11,7 +11,7 @@ import {
   type NameColorId,
 } from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
-import { Check, LogOut, RotateCcw } from 'lucide-react';
+import { Check, House, LogOut, RotateCcw } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 
@@ -72,6 +72,7 @@ interface AvatarPickerPopoverProps {
     avatarCustom?: AvatarCustomization | null;
   }) => void;
   onLogout: () => void;
+  onOpenMyLoft?: () => void;
   onClose: () => void;
 }
 
@@ -80,6 +81,7 @@ export function AvatarPickerPopover({
   onSelectAvatar,
   onUpdateProfile,
   onLogout,
+  onOpenMyLoft,
   onClose,
 }: AvatarPickerPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -262,7 +264,20 @@ export function AvatarPickerPopover({
         />
       </form>
 
-      <div className="mt-3 border-t border-white/10 pt-2.5">
+      <div className="mt-3 flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+        {onOpenMyLoft && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenMyLoft();
+              onClose();
+            }}
+            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-bold text-amber-100 transition hover:bg-amber-400/25"
+          >
+            <House className="h-3.5 w-3.5" />
+            My Loft
+          </button>
+        )}
         <button
           type="button"
           onClick={onLogout}

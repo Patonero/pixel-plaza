@@ -112,6 +112,7 @@ interface ChatHudProps {
   }) => void;
   onSwitchRoom: (roomId: RoomId) => void;
   onLogout: () => void;
+  onOpenMyLoft?: () => void;
   economy?: PlayerEconomyState | null;
   celebration?: RoomCelebrationState | null;
   onUsePocketItem?: (itemId: PocketItemId) => void;
@@ -171,6 +172,7 @@ export function ChatHud({
   onUpdateProfile,
   onSwitchRoom,
   onLogout,
+  onOpenMyLoft,
   economy,
   celebration,
   onUsePocketItem,
@@ -728,6 +730,7 @@ export function ChatHud({
               }}
               onUpdateProfile={onUpdateProfile}
               onLogout={onLogout}
+              onOpenMyLoft={onOpenMyLoft}
               onClose={() => setPickerOpen(false)}
             />
           )}

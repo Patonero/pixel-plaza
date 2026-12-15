@@ -6,6 +6,7 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { ClubLoungeState } from '@shared/clubs';
+import { LOFT_TILE, validateLoftLayout, type LoftLayoutItem, type LoftState } from '@shared/lofts';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
   AXE_COMBO_STEPS,
@@ -88,6 +89,8 @@ import {
   drawRoomGround,
   type DrawPlazaOptions,
 } from './drawPlaza';
+import type { LoftDrawView } from './drawLoft';
+import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
 export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
@@ -129,6 +132,11 @@ interface PlazaCanvasProps {
   combatVfxRef?: MutableRefObject<CombatVfxEvent[]>;
   dungeon?: DungeonRunState | null;
   clubLounge?: ClubLoungeState | null;
+  loft?: LoftState | null;
+  loftEditing?: boolean;
+  loftPlacing?: LoftPlacing | null;
+  /** Edit-mode click; return true to consume it (no click-to-walk) */
+  onLoftClick?: (worldX: number, worldY: number) => boolean;
   aimRef?: RefObject<{ x: number; y: number }>;
   jamMode?: boolean;
   availableErrandNpcIds?: ReadonlySet<string>;
@@ -330,6 +338,21 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const entities = new Map<string, RenderEntity>();
     const getPlayerPos = (playerId: string) => entities.get(playerId);
     const drawOptions: DrawPlazaOptions = { getPlayerPos };
+    const loftView: LoftDrawView = {
+      layout: [],
+      editing: false,
+      hoveredIndex: -1,
+      liftedIndex: -1,
+      ghostItemId: null,
+      ghostGx: 0,
+      ghostGy: 0,
+      ghostRot: 0,
+      ghostValid: false,
+    };
+    // Ghost validity re-runs only when the pointer, held item or layout changes
+    let ghostKeyHover: WorldPoint | null = null;
+    let ghostKeyPlacing: LoftPlacing | null = null;
+    let ghostKeyLayout: readonly LoftLayoutItem[] | null = null;
     const pressedKeys = new Set<string>();
     const ripples: ClickRipple[] = [];
     const camera = { x: 600, y: 400 };
@@ -1640,6 +1663,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       // Social rooms: 100% untouched click-to-walk & inspect interaction model
       if (e.button !== 0) return;
 
+      if (cur.loftEditing && cur.onLoftClick?.(worldPt.x, worldPt.y)) return;
+
       const clickedStall = findStallAt(worldPt, stalls);
       if (clickedStall && isPointOnStallSign(worldPt, clickedStall)) {
         initiateStallInteract(clickedStall);
@@ -2433,9 +2458,57 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
       }
+      const loftLayout = cur.loft?.layout ?? null;
+      const loftEditing = Boolean(cur.loftEditing && loftLayout && !previewMode);
+      const loftPlacing = loftEditing ? cur.loftPlacing ?? null : null;
+      let loftHoverIndex = -1;
+      if (loftLayout) {
+        if (loftEditing && !loftPlacing && hoverWorld) {
+          loftHoverIndex = findLoftItemAt(
+            loftLayout,
+            Math.floor(hoverWorld.x / LOFT_TILE),
+            Math.floor(hoverWorld.y / LOFT_TILE)
+          );
+        }
+        loftView.layout = loftLayout;
+        loftView.editing = loftEditing;
+        loftView.hoveredIndex = loftHoverIndex;
+        loftView.liftedIndex = loftPlacing?.fromIndex ?? -1;
+        if (loftPlacing && hoverWorld) {
+          if (
+            hoverWorld !== ghostKeyHover ||
+            loftPlacing !== ghostKeyPlacing ||
+            loftLayout !== ghostKeyLayout
+          ) {
+            ghostKeyHover = hoverWorld;
+            ghostKeyPlacing = loftPlacing;
+            ghostKeyLayout = loftLayout;
+            const cell = snapLoftCell(hoverWorld.x, hoverWorld.y, loftPlacing.itemId, loftPlacing.rot);
+            loftView.ghostGx = cell.gx;
+            loftView.ghostGy = cell.gy;
+            loftView.ghostRot = loftPlacing.rot;
+            loftView.ghostValid = validateLoftLayout(
+              buildLoftCandidate(loftLayout, loftPlacing, cell.gx, cell.gy)
+            ).ok;
+          }
+          loftView.ghostItemId = loftPlacing.itemId;
+        } else {
+          loftView.ghostItemId = null;
+        }
+        drawOptions.loft = loftView;
+      } else {
+        drawOptions.loft = null;
+      }
+      // Edit mode: furniture picks up instead of sitting
+      if (loftEditing) hoveredProp = null;
+
       const nextCursor = previewMode
         ? 'default'
-        : inCombat
+        : loftPlacing
+          ? 'grabbing'
+          : loftHoverIndex >= 0
+            ? 'pointer'
+            : inCombat
           ? hoveredProp
             ? 'pointer'
             : 'crosshair'
