@@ -173,7 +173,6 @@ export interface PlazaSocketState {
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   clearSketch: (propId: string) => void;
   startTileFlip: (propId: string) => void;
-  castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number, castNonce?: string) => void;
   attackPrimary: (aimX: number, aimY: number, castNonce?: string) => void;
   startCharge: (aimX: number, aimY: number) => void;
   releaseCharge: (aimX: number, aimY: number, castNonce?: string) => void;
@@ -822,8 +821,6 @@ export function usePlazaSocket(
         send({ type: 'sketch_stroke', propId, ...stroke }),
       clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
       startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
-      castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number, castNonce?: string) =>
-        send({ type: 'combat_cast', slot, aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
       attackPrimary: (aimX: number, aimY: number, castNonce?: string) =>
         send({ type: 'combat_attack', aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
       startCharge: (aimX: number, aimY: number) =>

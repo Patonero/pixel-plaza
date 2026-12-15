@@ -434,13 +434,6 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     propId: z.string().trim().min(1).max(40),
   }),
   z.object({
-    type: z.literal('combat_cast'),
-    slot: z.number().int().min(0).max(3),
-    aimX: z.number().finite(),
-    aimY: z.number().finite(),
-    castNonce: z.string().trim().max(24).optional(),
-  }),
-  z.object({
     type: z.literal('combat_attack'),
     aimX: z.number().finite(),
     aimY: z.number().finite(),

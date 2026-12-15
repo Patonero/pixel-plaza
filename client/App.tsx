@@ -1146,7 +1146,6 @@ export function App() {
         onNearbyPropChange={handleNearbyPropChange}
         onNearbyNpcChange={setNearbyNpc}
         onPropInteract={handlePropInteract}
-        onCombatCast={socket.castAbility}
         onCombatAttack={socket.attackPrimary}
         onCombatChargeStart={socket.startCharge}
         onCombatChargeRelease={socket.releaseCharge}

@@ -90,6 +90,9 @@ import {
   resolveElementDuel,
 } from '../shared/minigames.js';
 import {
+  BLASTER_CONFIG,
+  BOMB_CONFIG,
+  CANCEL_LOCK_FLOOR_MS,
   CHEER_REVIVE_RANGE,
   COMBAT_ABILITIES,
   COMBAT_STANCES,
@@ -98,7 +101,10 @@ import {
   DUNGEON_DEFS,
   ENEMY_DEFS,
   PARRY_STUN_MS,
+  PERFECT_GUARD_REARM_MS,
+  SHIELD_CONFIG,
   STANCE_IDS,
+  WEAPON_SWAP_COOLDOWN_MS,
   computeCombatStats,
   isPointInAbilityShape,
   type CombatProgressionState,
@@ -3848,10 +3854,10 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     inboxA.length = 0;
     inboxB.length = 0;
 
-    // connA tags grove-wisp with slot 0 (blade-slash)
+    // connA tags grove-wisp with a sword slash
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'combat_cast', slot: 0, aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
     );
     const afterTag = latestCombatState(inboxA)!;
     const wispAfterTag = afterTag.enemies.find((e) => e.enemyId === 'grove-wisp')!;
@@ -3861,16 +3867,16 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const playerAState = afterTag.players.find((p) => p.connectionId === connA)!;
     expect(playerAState.cooldownEndsAt[0]).toBeGreaterThan(Date.now());
 
-    // Casting slot 0 immediately again is blocked by cooldown
+    // Attacking immediately again is blocked by swing recovery
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'combat_cast', slot: 0, aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
     );
     expect(
       latestCombatState(inboxA)!.enemies.find((e) => e.enemyId === 'grove-wisp')!.hp
     ).toBe(hpAfterFirstHit);
 
-    // connB switches to starbow and finishes grove-wisp with starlight-bolt + comet-beam
+    // connB switches to starbow (blaster) and finishes grove-wisp with bolts
     srv.roomManager.handleClientRawMessage(
       connB,
       JSON.stringify({ type: 'combat_stance', stance: 'starbow' })
@@ -3879,15 +3885,16 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       latestCombatState(inboxB)!.players.find((p) => p.connectionId === connB)!.stance
     ).toBe('starbow');
 
-    // Cast starlight-bolt (slot 0) and comet-beam (slot 1) until grove-wisp is defeated
-    for (let i = 0; i < 6; i += 1) {
+    const groveRoom = srv.roomManager.getRoom('lantern-grove');
+    for (let i = 0; i < 30; i += 1) {
       const wisp = latestCombatState(inboxB)!.enemies.find((e) => e.enemyId === 'grove-wisp')!;
       if (!wisp.alive) break;
       srv.roomManager.handleClientRawMessage(
         connB,
-        JSON.stringify({ type: 'combat_cast', slot: i === 0 ? 1 : 0, aimX: 310, aimY: 310 })
+        JSON.stringify({ type: 'combat_attack', aimX: wisp.x, aimY: wisp.y })
       );
-      vi.advanceTimersByTime(600);
+      vi.advanceTimersByTime(300);
+      groveRoom.tickCombat(100, Date.now());
     }
 
     const finalState = latestCombatState(inboxB)!;
@@ -3917,7 +3924,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(econB.toast).toContain('+6 ☀');
   });
 
-  it('telegraphs enemy attacks, counter-stuns on timed parry-ward, and negates damage via dodge-roll i-frames', () => {
+  it('telegraphs enemy attacks, counter-stuns on timed perfect guard, and negates damage via dodge-roll i-frames', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-11T02:10:00Z'));
 
@@ -3925,10 +3932,10 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const inbox: ServerMessage[] = [];
     const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
 
-    // Enter lantern-grove inside grove-wisp (310, 310) aggro range
+    // Enter lantern-grove inside grove-wisp (310, 310) aggro range, outside shield-bump range
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 205, spawnY: 310 })
     );
     const grove = srv.roomManager.getRoom('lantern-grove');
     const startMaxHp = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!.maxHp;
@@ -3940,13 +3947,13 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const wispTelegraph = afterTelegraph.telegraphs.find((t) => t.abilityId === 'wisp-bolt');
     expect(wispTelegraph).toBeDefined();
 
-    // Advance close to telegraph resolution, then cast parry-ward (slot 2 of lantern-blade)
+    // Advance close to telegraph resolution, then raise the shield (perfect guard window)
     const timeUntilResolve = wispTelegraph!.resolvesAt - Date.now();
     vi.advanceTimersByTime(Math.max(0, timeUntilResolve - 250));
     inbox.length = 0;
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'combat_cast', slot: 2, aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 })
     );
 
     // Advance past telegraph resolution -> parry negates damage & stuns grove-wisp
@@ -3996,7 +4003,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(collectVfx(inbox).some((v) => v.kind === 'dodge' && v.label === 'DODGE!')).toBe(true);
   });
 
-  it('handles Dizzy Faint + Cheer-Revive, Hearth Mender healing/shield/haste, and Revival Lantern', () => {
+  it('handles Dizzy Faint + Cheer-Revive, bomb ally heal, and charged-bomb revive', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-11T02:20:00Z'));
 
@@ -4054,40 +4061,23 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(revivedA.hp).toBeLessThan(revivedA.maxHp);
     expect(collectVfx(inboxA).some((v) => v.kind === 'revive')).toBe(true);
 
-    // connB switches to hearth-mender and casts warmth-pulse (slot 1) -> heals & shields connA
+    // connB swaps to hearth-mender (bomb) and plants a bomb on connA -> heals ally on detonation
     srv.roomManager.handleClientRawMessage(
       connB,
       JSON.stringify({ type: 'combat_stance', stance: 'hearth-mender' })
     );
-    const hpBeforeWarmth = revivedA.hp;
     inboxA.length = 0;
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'combat_cast', slot: 1, aimX: posA.x, aimY: posA.y })
+      JSON.stringify({ type: 'combat_attack', aimX: posA.x, aimY: posA.y })
     );
+    vi.advanceTimersByTime(BOMB_CONFIG.fuseMs + 50);
+    grove.tickCombat(50, Date.now());
+    expect(
+      collectVfx(inboxA).some((v) => v.kind === 'heal' && v.targetId === connA)
+    ).toBe(true);
 
-    const afterWarmthA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
-    expect(afterWarmthA.hp).toBeGreaterThan(hpBeforeWarmth);
-    expect(afterWarmthA.shield).toBeGreaterThan(0);
-    const warmthVfx = collectVfx(inboxA);
-    expect(warmthVfx.some((v) => v.kind === 'heal')).toBe(true);
-    expect(warmthVfx.some((v) => v.kind === 'shield')).toBe(true);
-
-    // connB casts breeze-haste (slot 2) -> grants haste to allies in range
-    const hasteNow = Date.now();
-    srv.roomManager.handleClientRawMessage(
-      connB,
-      JSON.stringify({ type: 'combat_cast', slot: 2, aimX: posA.x, aimY: posA.y })
-    );
-    const afterHaste = latestCombatState(inboxA)!;
-    expect(afterHaste.players.find((p) => p.connectionId === connA)!.hasteUntil).toBeGreaterThan(
-      hasteNow
-    );
-    expect(afterHaste.players.find((p) => p.connectionId === connB)!.hasteUntil).toBeGreaterThan(
-      hasteNow
-    );
-
-    // Move connB safely out while connA faints again, then revive connA with Revival Lantern (slot 3)
+    // Move connB safely out while connA faints again, then revive connA with a charged bomb
     srv.roomManager.handleClientRawMessage(
       connB,
       JSON.stringify({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 })
@@ -4114,21 +4104,98 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'combat_stance', stance: 'hearth-mender' })
+      JSON.stringify({ type: 'combat_charge_start', aimX: posA2.x, aimY: posA2.y })
     );
-    inboxA.length = 0;
+    vi.advanceTimersByTime(BOMB_CONFIG.chargeTimeMs + 50);
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'combat_cast', slot: 3, aimX: posA2.x, aimY: posA2.y })
+      JSON.stringify({ type: 'combat_charge_release', aimX: posA2.x, aimY: posA2.y })
     );
+    inboxA.length = 0;
+    vi.advanceTimersByTime(BOMB_CONFIG.chargeFuseMs + 50);
+    grove.tickCombat(50, Date.now());
 
-    const lanternRevivedA = latestCombatState(inboxA)!.players.find(
-      (p) => p.connectionId === connA
-    )!;
-    expect(lanternRevivedA.fainted).toBe(false);
-    expect(lanternRevivedA.hp).toBeGreaterThan(0);
-    expect(lanternRevivedA.shield).toBeGreaterThan(0);
+    const bombRevivedA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
+    expect(bombRevivedA.fainted).toBe(false);
+    expect(bombRevivedA.hp).toBeGreaterThan(0);
     expect(collectVfx(inboxA).some((v) => v.kind === 'revive')).toBe(true);
+  });
+  it('gates action-combat inputs: combo chain, cancel floors, perfect-guard rearm, swap cooldown, rate limit', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:30:00Z'));
+
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (msg: object) => srv.roomManager.handleClientRawMessage(conn, JSON.stringify(msg));
+    const self = () => latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    const waitForLock = () => vi.advanceTimersByTime(Math.max(0, self().actionLockUntil - Date.now()));
+    const aim = { aimX: 600, aimY: 200 };
+
+    // Spawn away from every enemy so nothing interferes
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
+
+    // Sword combo chains 1 -> 2 -> 3 inside the combo window
+    for (const step of [1, 2, 3]) {
+      waitForLock();
+      send({ type: 'combat_attack', ...aim });
+      expect(self().comboStep).toBe(step);
+    }
+
+    // Shield-cancel cuts finisher recovery down to the floor, never to zero
+    const finisherLock = self().actionLockUntil;
+    send({ type: 'combat_shield', active: true, ...aim });
+    const raisedAt = Date.now();
+    expect(self().actionLockUntil).toBe(Math.min(finisherLock, raisedAt + CANCEL_LOCK_FLOOR_MS));
+    expect(self().actionLockUntil).toBeGreaterThan(raisedAt);
+    send({ type: 'combat_shield', active: false });
+    send({ type: 'combat_attack', ...aim });
+    expect(self().comboStep).toBe(0);
+    vi.advanceTimersByTime(CANCEL_LOCK_FLOOR_MS);
+    send({ type: 'combat_attack', ...aim });
+    expect(self().comboStep).toBe(1);
+
+    // Perfect guard arms after a rest, but not on an instant re-raise
+    vi.advanceTimersByTime(PERFECT_GUARD_REARM_MS);
+    send({ type: 'combat_shield', active: true, ...aim });
+    expect(self().parryUntil).toBeGreaterThan(Date.now());
+    send({ type: 'combat_shield', active: false });
+    vi.advanceTimersByTime(SHIELD_CONFIG.perfectGuardWindowMs + 10);
+    send({ type: 'combat_shield', active: true, ...aim });
+    expect(self().shieldActive).toBe(true);
+    expect(self().parryUntil).toBeLessThanOrEqual(Date.now());
+    send({ type: 'combat_shield', active: false });
+
+    // Weapon swap has a cooldown and does not skip the blaster reload
+    vi.advanceTimersByTime(1000);
+    send({ type: 'combat_stance', stance: 'starbow' });
+    expect(self().stance).toBe('starbow');
+    send({ type: 'combat_stance', stance: 'lantern-blade' });
+    expect(self().stance).toBe('starbow');
+    for (let i = 0; i < BLASTER_CONFIG.clipSize; i += 1) {
+      waitForLock();
+      send({ type: 'combat_attack', ...aim });
+    }
+    expect(self().ammo).toBe(0);
+    const reloadEnds = self().reloadingUntil;
+    expect(reloadEnds).toBeGreaterThan(Date.now());
+    vi.advanceTimersByTime(WEAPON_SWAP_COOLDOWN_MS);
+    send({ type: 'combat_stance', stance: 'lantern-blade' });
+    expect(self().stance).toBe('lantern-blade');
+    vi.advanceTimersByTime(WEAPON_SWAP_COOLDOWN_MS);
+    send({ type: 'combat_stance', stance: 'starbow' });
+    expect(self().ammo).toBe(0);
+    expect(self().reloadingUntil).toBe(reloadEnds);
+
+    // Combat input spam is capped per client per second
+    vi.advanceTimersByTime(2000);
+    inbox.length = 0;
+    for (let i = 0; i < 80; i += 1) {
+      send({ type: 'combat_shield', active: i % 2 === 0, ...aim });
+    }
+    const forcedStates = inbox.filter((m) => m.type === 'combat_state').length;
+    expect(forcedStates).toBeGreaterThan(0);
+    expect(forcedStates).toBeLessThanOrEqual(30);
   });
 });
 
@@ -4361,21 +4428,16 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     // Defeat both crypt-shade mobs -> transitions to stage 'puzzle'
     for (const shadeSpawn of DUNGEON_DEFS['sunken-crypt'].encounterSpawns) {
       walkPlayerTo(srv, connA, shadeSpawn.x, shadeSpawn.y - 45);
-      for (let i = 0; i < 20; i += 1) {
+      for (let i = 0; i < 60; i += 1) {
         const currentShade = latestCombatState(inboxA)!.enemies.find(
           (e) => e.id === shadeSpawn.spawnId
         );
         if (!currentShade || !currentShade.alive) break;
         srv.roomManager.handleClientRawMessage(
           connA,
-          JSON.stringify({
-            type: 'combat_cast',
-            slot: i % 3 === 0 ? 1 : 0,
-            aimX: currentShade.x,
-            aimY: currentShade.y,
-          })
+          JSON.stringify({ type: 'combat_attack', aimX: currentShade.x, aimY: currentShade.y })
         );
-        vi.advanceTimersByTime(600);
+        vi.advanceTimersByTime(350);
       }
     }
 
@@ -4412,7 +4474,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     inboxA.length = 0;
     inboxB.length = 0;
 
-    for (let i = 0; i < 45; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const warden = latestCombatState(inboxA)?.enemies.find((e) => e.enemyId === 'crypt-warden');
       if (warden) {
         observedPhases.add(warden.phaseIndex);
@@ -4422,9 +4484,9 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       const aimY = warden?.y ?? wardenSpawned!.y;
       srv.roomManager.handleClientRawMessage(
         connA,
-        JSON.stringify({ type: 'combat_cast', slot: i % 4 === 0 ? 3 : i % 2, aimX, aimY })
+        JSON.stringify({ type: 'combat_attack', aimX, aimY })
       );
-      vi.advanceTimersByTime(600);
+      vi.advanceTimersByTime(350);
     }
 
     expect(observedPhases.has(0)).toBe(true);
@@ -4592,16 +4654,16 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     walkPlayerTo(srv, conn, archon.x, archon.y - 45);
     inbox.length = 0;
 
-    for (let i = 0; i < 65; i += 1) {
+    for (let i = 0; i < 300; i += 1) {
       const boss = latestCombatState(inbox)?.enemies.find((e) => e.enemyId === 'eclipse-archon');
       if (boss && !boss.alive) break;
       const aimX = boss?.x ?? archon.x;
       const aimY = boss?.y ?? archon.y;
       srv.roomManager.handleClientRawMessage(
         conn,
-        JSON.stringify({ type: 'combat_cast', slot: i % 4 === 0 ? 3 : i % 2, aimX, aimY })
+        JSON.stringify({ type: 'combat_attack', aimX, aimY })
       );
-      vi.advanceTimersByTime(600);
+      vi.advanceTimersByTime(350);
     }
 
     expect(latestDungeonState(inbox)!.stage).toBe('cleared');

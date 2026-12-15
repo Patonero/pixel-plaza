@@ -359,6 +359,12 @@ export const SHIELD_CONFIG = {
   moveSpeedMult: 0.55,
 } as const;
 
+// Shield- and swap-cancel cut recovery down to this floor, never to 0 (blocks attack/cancel spam loops)
+export const CANCEL_LOCK_FLOOR_MS = 180;
+// Perfect guard only arms if the shield was lowered at least this long ago (blocks toggle-spam parry)
+export const PERFECT_GUARD_REARM_MS = 400;
+export const WEAPON_SWAP_COOLDOWN_MS = 150; // blocks swap spam (DB writes); exploit itself is covered by CANCEL_LOCK_FLOOR_MS
+
 export const CHARGE_HOLD_THRESHOLD_MS = 220;
 export const CHARGE_MOVE_SPEED_MULT = 0.48;
 export const SWING_MOVE_SPEED_MULT = 0.28;

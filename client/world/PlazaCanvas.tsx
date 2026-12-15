@@ -9,6 +9,7 @@ import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
   BLASTER_CONFIG,
   BOMB_CONFIG,
+  CANCEL_LOCK_FLOOR_MS,
   CHARGE_HOLD_THRESHOLD_MS,
   CHARGE_MOVE_SPEED_MULT,
   COMBAT_STANCES,
@@ -21,6 +22,7 @@ import {
   SWORD_COMBO_STEPS,
   SWORD_COMBO_WINDOW_MS,
   SWING_MOVE_SPEED_MULT,
+  WEAPON_SWAP_COOLDOWN_MS,
   computeCombatStats,
   getCombatGearDef,
   getWeaponArchetype,
@@ -134,7 +136,6 @@ interface PlazaCanvasProps {
   onNearbyNpcChange?: (npc: PlayerState | null) => void;
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
-  onCombatCast?: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
   onCombatDodge?: (dirX: number, dirY: number) => void;
   onCombatAttack?: (aimX: number, aimY: number, castNonce?: string) => void;
   onCombatChargeStart?: (aimX: number, aimY: number) => void;
@@ -385,6 +386,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       impulseVy: 0,
       predictedStance: null as StanceId | null,
       predictedStanceUntil: 0,
+      lastSwapAt: Number.NEGATIVE_INFINITY,
       nonceSeq: 0,
       lastHudChargePct: -1,
       lastHudChargeReady: false,
@@ -634,7 +636,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       // Shield-Cancel: raising shield cancels active swing recovery & charge buildup immediately
       cancelLocalCharge(true);
-      localCombat.actionLockUntil = 0;
+      localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
       localCombat.bufferedAttackUntil = 0;
 
       if (selfCombat && (selfCombat.fainted || selfCombat.shieldBrokenUntil > wallNow)) {
@@ -788,11 +790,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, false);
       lastSendTime = now;
-      if (cur.onCombatAttack) {
-        cur.onCombatAttack(aimX, aimY, castNonce);
-      } else {
-        cur.onCombatCast?.(0, aimX, aimY);
-      }
+      cur.onCombatAttack?.(aimX, aimY, castNonce);
       pushLocalCombatHud(now, true);
     };
 
@@ -1136,8 +1134,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           if (targetStance && cur.onCombatSwitchStance) {
             e.preventDefault();
             const now = performance.now();
+            if (now - localCombat.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return;
+            localCombat.lastSwapAt = now;
             cancelLocalCharge(true);
-            localCombat.actionLockUntil = 0;
+            localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
             localCombat.bufferedAttackUntil = 0;
             localCombat.comboStep = 0;
             localCombat.comboExpiresAt = 0;
@@ -1145,24 +1145,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             localCombat.predictedStanceUntil = now + 650;
             cur.onCombatSwitchStance(targetStance);
             pushLocalCombatHud(now, true);
-            return;
-          }
-        }
-
-        // Legacy fallback for key 4 (or 1-4 when onCombatSwitchStance isn't wired)
-        if ((key === '1' || key === '2' || key === '3' || key === '4') && !e.repeat) {
-          if (cur.onCombatCast) {
-            e.preventDefault();
-            const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
-            const aim = resolveAimPoint(selfEnt);
-            if (selfEnt) {
-              const dx = aim.x - selfEnt.x;
-              const dy = aim.y - selfEnt.y;
-              if (dx * dx + dy * dy > 1) {
-                selfEnt.facing = vectorToDirection(dx, dy);
-              }
-            }
-            cur.onCombatCast((Number(key) - 1) as 0 | 1 | 2 | 3, aim.x, aim.y);
             return;
           }
         }

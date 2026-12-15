@@ -2,7 +2,7 @@
 
 > *Walk around. Say hi. Hang out in 2D.*
 
-A cozy, non-combat 2D multiplayer browser hangout built with modern TypeScript web tech (**React 19**, **Vite 6**, **Tailwind CSS v4**, **HTML5 2D Canvas**, **Hono**, **WebSockets**, and **Discord OAuth2**), designed around Steve Krug's *"Don't Make Me Think!"* usability principles.
+A cozy 2D multiplayer browser hangout with opt-in action-combat adventure zones, built with modern TypeScript web tech (**React 19**, **Vite 6**, **Tailwind CSS v4**, **HTML5 2D Canvas**, **Hono**, **WebSockets**, and **Discord OAuth2**), designed around Steve Krug's *"Don't Make Me Think!"* usability principles.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the full design document, UX rationale, and GitHub Issue roadmap.
 
@@ -45,6 +45,7 @@ Open **http://localhost:5173** in your browser!
 - Press **Enter** to focus chat, type, and press **Enter** to pop a floating speech bubble.
 - Press **1–5** (or click the bottom-right emote pills) for quick emotes (`👋 ❤️ 😂 ✨ 🎉`).
 - Click your **avatar chip (top-right)** to swap between the 6 seeded avatars in 1 click.
+- **Adventure zones:** **LMB** attack (hold to charge), **RMB / Shift** hold to shield, **1–3** swap weapon, **Space** dodge-roll.
 
 ---
 

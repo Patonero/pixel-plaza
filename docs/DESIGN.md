@@ -2,7 +2,7 @@
 
 > **Tagline:** *Walk around. Say hi. Hang out—and adventure together—in 2D.*
 > **Genre:** Cozy 2D browser MMORPG ("social hangout first, opt-in cozy MMO depth")
-> **Status:** v0.2 Social Hangout shipped (Issues `#1`–`#6`, A* pathfinding, offscreen canvas cache) · **v1.0 Cozy MMO Expansion Blueprint**
+> **Status:** Phases 1–3 shipped (P1.1–P3.3, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
 
 ---
 
@@ -114,17 +114,27 @@ Grounded in *Sky: Children of the Light*, *WEBFISHING*, *Palia*, *Gather.town*, 
 
 Adapted from *Fantasy Life* (tool-driven role switching), *FFXIV* (readable boss choreography + prestige clears), *Palia* (positive-sum credit), and *Stardew Valley* (escalating optional dungeon challenge). Peaceful hubs (*Sunbeam Plaza*, *Rooftop Lounge*, *Cozy Library*, *Harbor Boardwalk*, *Lantern Market*) stay **100% combat-free**; challenge-seekers opt in through adventure portals.
 
-### 6.1 Tool-Driven Combat Stances (Zero Class Lock-In)
-Players swap freely between **3 distinct Combat Stances** via a 1-click Pocket/Loadout toggle (no character rerolling). Inside Adventure Zones, a compact **4-slot contextual bar** (`1–4` + `Space` Dodge-Roll with brief i-frames) slides up cleanly; in social rooms it stays completely hidden.
+### 6.1 Spiral Knights-Style Action Combat (Zero Class Lock-In)
+Each Stance is one weapon archetype. Players hot-swap with `1`/`2`/`3` (no character rerolling). Depth comes from one weapon, a shield, swaps and positioning, not an ability bar. Inside Adventure Zones a compact combat bar slides up; in social rooms it stays hidden.
 
-| Stance            | Fantasy                   | `1` Primary             | `2` Signature                    | `3` Tactical / Defense                            | `4` Burst Ultimate                          |
-| :---------------- | :------------------------ | :---------------------- | :------------------------------- | :------------------------------------------------ | :------------------------------------------ |
-| **Lantern Blade** | Crisp melee & timed parry | 3-hit lantern slash arc | Whirlwind cleave                 | **Timed Parry Ward** (blocks hit + counter-stuns) | Solar Crescent Wave                         |
-| **Starbow**       | Kiting & area control     | Aimed starlight bolt    | Piercing comet beam              | Briar Snare circle                                | Starfall Barrage                            |
-| **Hearth Mender** | Support & battle-cleric   | Arcing ember wisps      | Warmth Pulse (AoE heal + shield) | Breeze Haste aura                                 | Revival Lantern (instant team Cheer-Revive) |
+**Controls:** `LMB` attack (tap = combo, hold = charge attack) · `RMB` / `Shift` hold = shield · `1`–`3` hot-swap · `Space` dodge-roll (i-frames) · `Alt+RMB` social context menu.
+
+| Stance            | Weapon  | Tap                                       | Hold (charge)                                   |
+| :---------------- | :------ | :---------------------------------------- | :---------------------------------------------- |
+| **Lantern Blade** | Sword   | 3-step combo (Quick → Cross → Solar Cleave) | Solar Vortex: 360° slash + forward shockwave    |
+| **Starbow**       | Blaster | Bolt, 3-shot clip, reload                 | Pulsar Orb: piercing, explodes, snares          |
+| **Hearth Mender** | Bomb    | Fused bomb (max 2): damages foes, heals allies | Supernova: bigger radius + pull, revives fainted allies |
+
+**Shield:** has its own HP, regenerates, breaks for 3s. Raising it shoves nearby foes (Bump) and opens a short **Perfect Guard** window that counter-stuns.
+
+**Anti-exploit rules (server-authoritative):**
+- Shield-cancel and swap-cancel cut recovery down to `CANCEL_LOCK_FLOOR_MS` (180ms), never to 0.
+- Perfect Guard only arms if the shield was down for `PERFECT_GUARD_REARM_MS` (400ms).
+- Weapon swap has a `WEAPON_SWAP_COOLDOWN_MS` (150ms) cooldown; blaster reload keeps running while holstered.
+- `combat_*` inputs are rate-limited to 30/s per client.
 
 ### 6.2 Scannable Gear & Stat Progression (Adventure-Scoped)
-- **3 Readable Stats:** **Power** (damage/heals), **Haste** (cooldowns/attack speed), **Spirit** (shield strength & ultimate charge).
+- **3 Readable Stats:** **Power** (damage/heals), **Haste** (recovery/charge/reload speed), **Spirit** (shield HP).
 - **3 Gear Slots:** **Weapon** (sets Stance + Power), **Charm** (passives/Haste, often crafted by artisans), **Cloak** (Spirit + visual canvas cape).
 - **Mastery Ranks:** Each Stance tracks independent mastery XP from adventure clears, unlocking cosmetic trails and titles—never locking friends out of playing together.
 
@@ -243,21 +253,21 @@ flowchart LR
 ## 10. Phased Implementation Roadmap (Ready for GitHub Issues)
 
 ### Phase 1 — Living World & Social Graph
-- [ ] **P1.1: Zero-React-Churn Movement Ref & 15Hz Authoritative Tick Loop** (foundation before adding more rooms/players)
-- [ ] **P1.2: Hub-and-Spoke Districts + Illustrated District Atlas** (*Harbor Boardwalk*, *Lantern Market*, *Whispering Meadow*, live crowd map, 1-line landmark lore, seasonal overlays)
-- [ ] **P1.3: Friends, Join-Friend Warp & Ephemeral Hangout Crews** (`friendships` SQLite table, `PlayerCard` actions, Follow tether, Discord mutual-server pill, room guestbooks)
+- [x] **P1.1: Zero-React-Churn Movement Ref & 15Hz Authoritative Tick Loop** (foundation before adding more rooms/players)
+- [x] **P1.2: Hub-and-Spoke Districts + Illustrated District Atlas** (*Harbor Boardwalk*, *Lantern Market*, *Whispering Meadow*, live crowd map, 1-line landmark lore, seasonal overlays)
+- [x] **P1.3: Friends, Join-Friend Warp & Ephemeral Hangout Crews** (`friendships` SQLite table, `PlayerCard` actions, Follow tether, Discord mutual-server pill, room guestbooks)
 
 ### Phase 2 — Cozy Activities, Minigames & Ragnarok-Style Economy
-- [ ] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily bonus, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
-- [ ] **P2.2: Bounded P2P Trading & Lantern Market Pop-Up Stalls** (safe 2-step Lock→Confirm face-to-face trade, RO-style floating-sign Vending stalls with 5% fee, Bind-on-Pickup item flag)
-- [ ] **P2.3: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
-- [ ] **P2.4: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" dungeon-buff lattes & held-cup sprites, room-synced pentatonic jamming)
-- [ ] **P2.5: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
+- [x] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily bonus, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
+- [x] **P2.2: Bounded P2P Trading & Lantern Market Pop-Up Stalls** (safe 2-step Lock→Confirm face-to-face trade, RO-style floating-sign Vending stalls with 5% fee, Bind-on-Pickup item flag)
+- [x] **P2.3: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
+- [x] **P2.4: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" dungeon-buff lattes & held-cup sprites, room-synced pentatonic jamming)
+- [x] **P2.5: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
 
 ### Phase 3 — Data-Driven Cozy Combat, Tiered Dungeons & Clubs (Guilds)
-- [ ] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 tool-driven Stances, 4-slot contextual bar + `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
-- [ ] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
-- [ ] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
+- [x] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 weapon Stances, reworked into Spiral Knights-style action combat: combo/charge, shield, hot-swap, `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
+- [x] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
+- [x] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)

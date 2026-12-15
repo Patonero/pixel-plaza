@@ -20,6 +20,9 @@ import {
   PICKUP_MAGNET_RADIUS,
   ROOM_ENEMY_SPAWNS,
   SHIELD_CONFIG,
+  CANCEL_LOCK_FLOOR_MS,
+  PERFECT_GUARD_REARM_MS,
+  WEAPON_SWAP_COOLDOWN_MS,
   SWORD_CHARGE_DAMAGE,
   SWORD_CHARGE_KNOCKBACK,
   SWORD_CHARGE_LUNGE,
@@ -128,6 +131,8 @@ interface CombatPlayerRuntime {
   shieldActive: boolean;
   shieldBrokenUntil: number;
   shieldRaisedAt: number;
+  shieldLoweredAt: number;
+  lastSwapAt: number;
   lastShieldDamageAt: number;
   lastBumpAt: number;
   lastCampfireAt: number;
@@ -504,6 +509,8 @@ export class CombatEngine {
       shieldActive: false,
       shieldBrokenUntil: 0,
       shieldRaisedAt: 0,
+      shieldLoweredAt: 0,
+      lastSwapAt: Number.NEGATIVE_INFINITY,
       lastShieldDamageAt: 0,
       lastBumpAt: 0,
       lastCampfireAt: 0,
@@ -1036,6 +1043,7 @@ export class CombatEngine {
     if (!active) {
       if (!player.shieldActive) return true;
       player.shieldActive = false;
+      player.shieldLoweredAt = now;
       this.flushBroadcasts(now, true);
       return true;
     }
@@ -1053,8 +1061,8 @@ export class CombatEngine {
       return true;
     }
 
-    // Classic Spiral Knights Shield-Cancel: immediately interrupts recovery/charge/combo
-    player.actionLockUntil = 0;
+    // Spiral Knights Shield-Cancel: cuts recovery/charge/combo, down to a floor
+    player.actionLockUntil = Math.min(player.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
@@ -1063,7 +1071,9 @@ export class CombatEngine {
 
     player.shieldActive = true;
     player.shieldRaisedAt = now;
-    player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
+    if (now - player.shieldLoweredAt >= PERFECT_GUARD_REARM_MS) {
+      player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
+    }
 
     // Shield Bump: shove nearby enemies back and interrupt non-boss telegraphs
     if (pos && now - player.lastBumpAt >= SHIELD_CONFIG.bumpCooldownMs) {
@@ -1111,52 +1121,6 @@ export class CombatEngine {
       }
     }
 
-    this.flushBroadcasts(now, true);
-    return true;
-  }
-
-  castPlayerAbility(
-    connId: string,
-    slot: number,
-    aimX: number,
-    aimY: number,
-    now: number = Date.now(),
-    castNonce?: string
-  ): boolean {
-    const player = this.players.get(connId);
-    if (!player || player.fainted) return false;
-    if (!Number.isInteger(slot) || slot < 0 || slot > 3) return false;
-    if ((player.cooldownEndsAt[slot] ?? 0) > now) return false;
-
-    const stance = getLoadoutStance(player.loadout);
-    const abilityId = COMBAT_STANCES[stance].abilityIds[slot];
-    if (!abilityId) return false;
-    const ability = COMBAT_ABILITIES[abilityId];
-    if (!ability) return false;
-
-    const humans = this.getHumanPositions();
-    const pos = humans.find((h) => h.connectionId === connId);
-    if (!pos) return false;
-
-    const aimAngleRad = this.resolveAimAngle(pos, aimX, aimY);
-    player.aimAngleRad = aimAngleRad;
-
-    const stats = computeCombatStats(player.loadout);
-    const hasteFactor = this.getPlayerHasteFactor(player, stats, now);
-    const effectiveCd = Math.max(250, Math.round(ability.cooldownMs / hasteFactor));
-    player.cooldownEndsAt[slot] = now + effectiveCd;
-
-    this.applyAbilityEffects(
-      ability,
-      connId,
-      false,
-      pos.x,
-      pos.y,
-      aimAngleRad,
-      now,
-      humans,
-      castNonce
-    );
     this.flushBroadcasts(now, true);
     return true;
   }
@@ -1258,22 +1222,26 @@ export class CombatEngine {
   switchStance(connId: string, stance: StanceId, now: number = Date.now()): boolean {
     const player = this.players.get(connId);
     if (!player) return false;
+    if (now - player.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return false;
     const weapon = getDefaultWeaponForStance(stance);
+    if (player.loadout.weaponId === weapon.id) return true;
     this.applyLoadoutUpdate(player, { ...player.loadout, weaponId: weapon.id });
-
-    // Switch-canceling: cancel charge, clear reload & refill ammo, cut recovery lock
-    player.chargingSince = null;
-    player.chargeReadyAt = null;
-    player.chargeReadyNotified = false;
-    player.reloadingUntil = 0;
-    player.ammo = player.maxAmmo;
-    player.actionLockUntil = 0;
-    player.comboStep = 0;
-    player.comboExpiresAt = 0;
+    this.applySwapCancel(player, now);
 
     this.onLoadoutChanged?.(player.userId, { ...player.loadout });
     this.flushBroadcasts(now, true);
     return true;
+  }
+
+  // Swap-Cancel: cancels charge and combo, cuts recovery to a floor. Reload keeps running while holstered.
+  private applySwapCancel(player: CombatPlayerRuntime, now: number): void {
+    player.lastSwapAt = now;
+    player.chargingSince = null;
+    player.chargeReadyAt = null;
+    player.chargeReadyNotified = false;
+    player.actionLockUntil = Math.min(player.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
+    player.comboStep = 0;
+    player.comboExpiresAt = 0;
   }
 
   equipGear(
@@ -1287,6 +1255,7 @@ export class CombatEngine {
     const gear = getCombatGearDef(gearId);
     if (!gear || gear.slot !== slot) return false;
     if (gear.bindOnPickup && !player.unlockedGearIds.has(gear.id)) return false;
+    if (slot === 'weapon' && now - player.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return false;
 
     const nextLoadout: CombatLoadout = { ...player.loadout };
     if (slot === 'weapon') nextLoadout.weaponId = gear.id;
@@ -1294,16 +1263,7 @@ export class CombatEngine {
     else nextLoadout.cloakId = gear.id;
 
     this.applyLoadoutUpdate(player, nextLoadout);
-    if (slot === 'weapon') {
-      player.chargingSince = null;
-      player.chargeReadyAt = null;
-      player.chargeReadyNotified = false;
-      player.reloadingUntil = 0;
-      player.ammo = player.maxAmmo;
-      player.actionLockUntil = 0;
-      player.comboStep = 0;
-      player.comboExpiresAt = 0;
-    }
+    if (slot === 'weapon') this.applySwapCancel(player, now);
     this.onLoadoutChanged?.(player.userId, { ...player.loadout });
     this.flushBroadcasts(now, true);
     return true;

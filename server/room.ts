@@ -88,6 +88,7 @@ interface ConnectedClient {
   send: SendFn;
   chatTimestamps: number[];
   jamTimestamps: number[];
+  combatTimestamps: number[];
   lastMoveAt: number;
 }
 
@@ -121,6 +122,8 @@ const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
 const JAM_RATE_WINDOW_MS = 1000;
 const JAM_RATE_MAX = 10;
+const COMBAT_RATE_WINDOW_MS = 1000;
+const COMBAT_RATE_MAX = 30; // ~5x legit input rate; each accepted input forces a room broadcast
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 const COMBAT_ROOM_TICK_MS = 33; // ~30Hz responsive combat & delta flush
 const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
@@ -984,6 +987,7 @@ export class PlazaRoom {
       send,
       chatTimestamps: [],
       jamTimestamps: [],
+      combatTimestamps: [],
       lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
@@ -1207,6 +1211,15 @@ export class PlazaRoom {
   handleParsedMessage(connectionId: string, msg: ClientMessage): void {
     const client = this.clients.get(connectionId);
     if (!client) return;
+
+    if (this.combat && msg.type.startsWith('combat_')) {
+      const now = Date.now();
+      client.combatTimestamps = client.combatTimestamps.filter(
+        (ts) => now - ts < COMBAT_RATE_WINDOW_MS
+      );
+      if (client.combatTimestamps.length >= COMBAT_RATE_MAX) return;
+      client.combatTimestamps.push(now);
+    }
 
     switch (msg.type) {
       case 'move': {
@@ -1656,17 +1669,6 @@ export class PlazaRoom {
       }
       case 'tile_flip_start': {
         this.minigames.startTileFlip(msg.propId);
-        break;
-      }
-      case 'combat_cast': {
-        this.combat?.castPlayerAbility(
-          connectionId,
-          msg.slot,
-          msg.aimX,
-          msg.aimY,
-          Date.now(),
-          msg.castNonce
-        );
         break;
       }
       case 'combat_attack': {
