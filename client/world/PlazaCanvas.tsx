@@ -371,6 +371,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       comboStep: 0 as 0 | 1 | 2 | 3,
       comboExpiresAt: 0,
       actionLockUntil: 0,
+      shieldLagUntil: 0,
       bufferedAttackUntil: 0,
       swingStartedAt: 0,
       swingDurationMs: 0,
@@ -668,6 +669,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const maybeLowerLocalShield = (now: number) => {
       if (!localCombat.rmbHeld && !localCombat.shiftHeld && localCombat.shieldActive) {
         localCombat.shieldActive = false;
+        localCombat.shieldLagUntil = now + COMBAT_TUNING.shield.lowerLagMs;
+        localCombat.actionLockUntil = Math.max(localCombat.actionLockUntil, localCombat.shieldLagUntil);
         propsRef.current.onCombatShield?.(false);
         pushLocalCombatHud(now, true);
       }
@@ -1176,6 +1179,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           cancelLocalCharge(true);
           if (localCombat.shieldActive) {
             localCombat.shieldActive = false;
+            localCombat.shieldLagUntil = now + COMBAT_TUNING.shield.lowerLagMs; // server still gates charge
             cur.onCombatShield?.(false);
           }
           localCombat.actionLockUntil = 0;
@@ -1642,7 +1646,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               speedMult *= COMBAT_TUNING.cancel.chargeMoveMult;
             } else if (localCombat.shieldActive) {
               speedMult *= SHIELD_CONFIG.moveSpeedMult;
-            } else if (now < localCombat.actionLockUntil) {
+            } else if (
+              now < localCombat.actionLockUntil &&
+              localCombat.actionLockUntil > localCombat.shieldLagUntil // shield lower lag blocks attacks, not movement
+            ) {
               speedMult *= COMBAT_TUNING.sword.swingMoveMult;
             }
             if (selfCombat && selfCombat.snareUntil > wallNow) {
@@ -1792,6 +1799,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             localCombat.lmbHeld &&
             !localCombat.charging &&
             !localCombat.shieldActive &&
+            now >= localCombat.shieldLagUntil &&
             !selfCombat?.fainted &&
             now - localCombat.lmbDownAt >= COMBAT_TUNING.cancel.chargeHoldMs
           ) {

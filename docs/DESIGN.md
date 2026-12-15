@@ -125,11 +125,15 @@ Each Stance is one weapon archetype. Players hot-swap with `1`/`2`/`3` (no chara
 | **Starbow**       | Blaster | Bolt, 3-shot clip, reload                 | Pulsar Orb: piercing, explodes, snares          |
 | **Hearth Mender** | Bomb    | Fused bomb (max 2): damages foes, heals allies | Supernova: bigger radius + pull, revives fainted allies |
 
-**Shield:** has its own HP, regenerates, breaks for 3s. Raising it shoves nearby foes (Bump) and opens a short **Perfect Guard** window that counter-stuns.
+**Shield:** has its own HP. Regen (12/s) starts 2s after the last hit and only while lowered. Breaks for 6s. Raising it Bumps nearby foes and opens a 200ms **Perfect Guard** window. A Perfect Guard stuns the attacker by kind: critter 1.5s, miniboss 1.2s, boss 0.9s.
+
+**Bump:** knockback on every foe in range. Only critters flinch (200ms) and lose their telegraph; minibosses and bosses keep casting. 2s cooldown. A bump that hits costs 15% shield max HP and can break the shield.
 
 **Anti-exploit rules (server-authoritative):**
-- Shield-cancel and swap-cancel cut recovery down to `COMBAT_TUNING.cancel.lockFloorMs` (180ms), never to 0.
-- Perfect Guard only arms if the shield was down for `COMBAT_TUNING.shield.perfectGuardRearmMs` (400ms).
+- Shield-cancel and swap-cancel cut recovery down to `COMBAT_TUNING.cancel.lockFloorMs` (250ms), never to 0.
+- Lowering the shield locks attack and charge for `COMBAT_TUNING.shield.lowerLagMs` (250ms).
+- Perfect Guard only arms if the shield was down for `COMBAT_TUNING.shield.perfectGuardRearmMs` (900ms).
+- Enemy telegraphs never resolve faster than `COMBAT_TUNING.enemy.minTelegraphMs` (500ms).
 - Weapon swap has a `COMBAT_TUNING.cancel.swapCooldownMs` (150ms) cooldown; blaster reload keeps running while holstered.
 - `combat_*` inputs are rate-limited to 30/s per client.
 

@@ -44,8 +44,10 @@ import {
 import {
   COMBAT_TUNING,
   getBombPlaceCooldownMs,
+  getBumpFlinchMs,
   getChargeRecoveryMs,
   getHasteFactor,
+  getParryStunMs,
   getReloadMs,
   getShotCooldownMs,
   getSwordStepRecoveryMs,
@@ -776,6 +778,7 @@ export class CombatEngine {
   ): boolean {
     const player = this.players.get(connectionId);
     if (!player || player.fainted || player.shieldActive) return false;
+    if (now - player.shieldLoweredAt < COMBAT_TUNING.shield.lowerLagMs) return false;
 
     const pos = this.getHumanPositions().find((h) => h.connectionId === connectionId);
     if (!pos) return false;
@@ -1042,6 +1045,7 @@ export class CombatEngine {
       if (!player.shieldActive) return true;
       player.shieldActive = false;
       player.shieldLoweredAt = now;
+      player.actionLockUntil = Math.max(player.actionLockUntil, now + COMBAT_TUNING.shield.lowerLagMs);
       this.flushBroadcasts(now, true);
       return true;
     }
@@ -1073,7 +1077,7 @@ export class CombatEngine {
       player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
     }
 
-    // Shield Bump: shove nearby enemies back and interrupt non-boss telegraphs
+    // Shield Bump: knockback; only critters flinch/lose their telegraph. Costs shield HP.
     if (pos && now - player.lastBumpAt >= SHIELD_CONFIG.bumpCooldownMs) {
       const bumped: CombatEnemyRuntime[] = [];
       for (const enemy of this.enemies.values()) {
@@ -1099,7 +1103,6 @@ export class CombatEngine {
         );
         const stance = getLoadoutStance(player.loadout);
         for (const enemy of bumped) {
-          const isNonBoss = enemy.def.kind !== 'boss';
           this.applyEnemyHit(
             enemy,
             player.userId,
@@ -1110,12 +1113,18 @@ export class CombatEngine {
             pos.y,
             player.aimAngleRad,
             SHIELD_CONFIG.bumpKnockback,
-            isNonBoss ? COMBAT_TUNING.shield.bumpFlinchMs : 0,
-            isNonBoss,
+            getBumpFlinchMs(enemy.def.kind),
+            enemy.def.kind === 'critter',
             false,
             now
           );
         }
+        player.shieldHp = Math.max(
+          0,
+          player.shieldHp - player.shieldMaxHp * COMBAT_TUNING.shield.bumpShieldCostPct
+        );
+        player.lastShieldDamageAt = now;
+        if (player.shieldHp <= 0) this.breakShield(player, pos, now);
       }
     }
 
@@ -1878,7 +1887,7 @@ export class CombatEngine {
               const telegraphMs =
                 ability.telegraphMs > 0
                   ? Math.max(
-                      250,
+                      COMBAT_TUNING.enemy.minTelegraphMs,
                       Math.round(
                         ability.telegraphMs *
                           COMBAT_TUNING.global.telegraphTimeMult *
@@ -2492,6 +2501,24 @@ export class CombatEngine {
     }
   }
 
+  private breakShield(target: CombatPlayerRuntime, pos: { x: number; y: number }, now: number): void {
+    target.shieldHp = 0;
+    target.shieldActive = false;
+    target.parryUntil = 0; // a broken shield cannot Perfect Guard
+    target.shieldBrokenUntil = now + SHIELD_CONFIG.brokenDurationMs;
+    this.pushVfx(
+      {
+        kind: 'shield_break',
+        x: pos.x,
+        y: pos.y,
+        label: 'SHIELD BREAK!',
+        color: '#fb7185',
+        targetId: target.connectionId,
+      },
+      now
+    );
+  }
+
   /** Returns true if the attack was fully evaded/blocked (so secondary snares don't apply) */
   private applyDamageToPlayer(
     target: CombatPlayerRuntime,
@@ -2530,7 +2557,7 @@ export class CombatEngine {
         now
       );
       if (casterEnemy && casterEnemy.alive) {
-        casterEnemy.stunUntil = Math.max(casterEnemy.stunUntil, now + COMBAT_TUNING.enemy.parryStunMs);
+        casterEnemy.stunUntil = Math.max(casterEnemy.stunUntil, now + getParryStunMs(casterEnemy.def.kind));
         this.telegraphs = this.telegraphs.filter(
           (t) => !(t.casterIsEnemy && t.casterId === casterEnemy.id)
         );
@@ -2562,20 +2589,7 @@ export class CombatEngine {
 
       // Shield Break! Cap overflow HP damage at 25% of incoming hit
       const overflow = remaining - target.shieldHp;
-      target.shieldHp = 0;
-      target.shieldActive = false;
-      target.shieldBrokenUntil = now + SHIELD_CONFIG.brokenDurationMs;
-      this.pushVfx(
-        {
-          kind: 'shield_break',
-          x: pos.x,
-          y: pos.y,
-          label: 'SHIELD BREAK!',
-          color: '#fb7185',
-          targetId: target.connectionId,
-        },
-        now
-      );
+      this.breakShield(target, pos, now);
       remaining = Math.min(Math.round(overflow), Math.round(dmg * 0.25));
       if (remaining <= 0) return false;
     }

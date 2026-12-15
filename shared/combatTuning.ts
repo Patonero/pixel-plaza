@@ -2,8 +2,11 @@ import {
   BLASTER_CONFIG,
   BOMB_CONFIG,
   COMBAT_ABILITIES,
+  DEFAULT_COMBAT_LOADOUT,
   DIFFICULTY_MODIFIERS,
   ENEMY_DEFS,
+  computeCombatStats,
+  type EnemyDef,
   SHIELD_CONFIG,
   SWORD_COMBO_STEPS,
   type StanceId,
@@ -44,38 +47,47 @@ export const COMBAT_TUNING = {
   },
   shield: {
     bumpDamage: 6,
-    bumpFlinchMs: 350,
+    // Bump flinch/interrupt hits critters only; elites (miniboss/boss) just get knocked back
+    bumpFlinchCritterMs: 200,
+    bumpFlinchEliteMs: 0,
+    // Fraction of shield max HP spent per bump that hits; can break the shield
+    bumpShieldCostPct: 0.15,
     breakRefill: 0.45,
     // Perfect guard only arms if the shield was lowered at least this long ago (blocks toggle-spam parry)
-    perfectGuardRearmMs: 400,
+    perfectGuardRearmMs: 900,
+    // Lowering the shield locks attacks/charge this long (blocks shield-toggle attack loops)
+    lowerLagMs: 250,
   },
   dodge: {
     cooldownMs: 1800,
-    iframeMs: 450,
+    iframeMs: 300,
     distance: 92,
   },
   cancel: {
     // Shield- and swap-cancel cut recovery down to this floor, never to 0 (blocks attack/cancel spam loops)
-    lockFloorMs: 180,
+    lockFloorMs: 250,
     // Blocks swap spam (DB writes); the cancel exploit itself is covered by lockFloorMs
     swapCooldownMs: 150,
     chargeHoldMs: 220,
     chargeMoveMult: 0.48,
   },
   scaling: {
-    powerDamage: 0.03,
+    powerDamage: 0.02,
     powerHeal: 0.025,
     hastePerPoint: 0.015,
     hasteBuff: 0.3,
     chargeHastePerPoint: 0.012,
-    partyHpDungeon: 0.35,
-    partyHpOverworld: 0.45,
+    partyHpDungeon: 0.6,
+    partyHpOverworld: 0.7,
     knockbackMiniboss: 0.45,
     knockbackBoss: 0.18,
   },
   enemy: {
-    parryStunMs: 2200,
+    parryStunCritterMs: 1500,
+    parryStunMinibossMs: 1200,
+    parryStunBossMs: 900,
     bossInterruptDelayMs: 600,
+    minTelegraphMs: 500,
   },
   global: {
     playerDamageMult: 1,
@@ -259,9 +271,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ]),
   ...knobs('shield', 'tuning.shield', [
     ['bumpDamage', 'Bump damage', 'hp'],
-    ['bumpFlinchMs', 'Bump flinch', 'ms'],
+    ['bumpFlinchCritterMs', 'Bump flinch', 'ms'],
+    ['bumpFlinchEliteMs', 'Bump flinch elite', 'ms', 1000],
+    ['bumpShieldCostPct', 'Bump cost', 'x', 1],
     ['breakRefill', 'Break refill', 'x', 1],
     ['perfectGuardRearmMs', 'Guard rearm', 'ms'],
+    ['lowerLagMs', 'Lower lag', 'ms'],
   ]),
   ...knobs('dodge', 'tuning.dodge', [
     ['cooldownMs', 'Cooldown', 'ms'],
@@ -286,8 +301,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['knockbackBoss', 'KB boss', 'x', 1],
   ]),
   ...knobs('enemy', 'tuning.enemy', [
-    ['parryStunMs', 'Parry stun', 'ms'],
+    ['parryStunCritterMs', 'Parry stun critter', 'ms'],
+    ['parryStunMinibossMs', 'Parry stun miniboss', 'ms'],
+    ['parryStunBossMs', 'Parry stun boss', 'ms'],
     ['bossInterruptDelayMs', 'Boss recast', 'ms'],
+    ['minTelegraphMs', 'Min telegraph', 'ms'],
   ]),
   ...Object.values(ENEMY_DEFS).flatMap((def) =>
     knobs('enemy', `enemy.${def.id}`, [
@@ -406,6 +424,51 @@ export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
 
 export function scalePlayerDamage(base: number, power: number): number {
   return Math.max(1, Math.round(base * (1 + power * COMBAT_TUNING.scaling.powerDamage)));
+}
+
+export function getParryStunMs(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.parryStunBossMs : kind === 'miniboss' ? e.parryStunMinibossMs : e.parryStunCritterMs;
+}
+
+export function getBumpFlinchMs(kind: EnemyDef['kind']): number {
+  const s = COMBAT_TUNING.shield;
+  return kind === 'critter' ? s.bumpFlinchCritterMs : s.bumpFlinchEliteMs;
+}
+
+export interface EnemyTtkRow {
+  id: string;
+  name: string;
+  hp: number;
+  /** Sword hits to kill, chaining C1-C2-C3 (solo, starter gear) */
+  hits: number;
+  /** Each ability's hit damage as % of starter max HP */
+  abilities: { name: string; pct: number }[];
+}
+
+/** Solo starter-gear time-to-kill readout from live knobs (normal difficulty). */
+export function computeEnemyTtk(): EnemyTtkRow[] {
+  const stats = computeCombatStats(DEFAULT_COMBAT_LOADOUT);
+  const g = COMBAT_TUNING.global;
+  const swing = SWORD_COMBO_STEPS.map((s) =>
+    Math.max(1, Math.round(scalePlayerDamage(s.damage, stats.power) * g.playerDamageMult))
+  );
+  return Object.values(ENEMY_DEFS).map((def) => {
+    const hp = Math.max(1, Math.round(def.maxHp * g.enemyHpMult));
+    let hits = 0;
+    for (let dealt = 0; dealt < hp; hits += 1) dealt += swing[hits % 3]!;
+    const ids = [...new Set(def.phases.flatMap((p) => p.pattern))];
+    const abilities = ids.flatMap((id) => {
+      const a = COMBAT_ABILITIES[id];
+      if (!a) return [];
+      const dmg = a.effects.reduce(
+        (sum, e) => (e.kind === 'damage' ? sum + Math.max(1, Math.round(e.amount * g.enemyDamageMult)) : sum),
+        0
+      );
+      return [{ name: a.name, pct: Math.round((dmg / stats.maxHp) * 100) }];
+    });
+    return { id: def.id, name: def.name, hp, hits, abilities };
+  });
 }
 
 export function scalePlayerHeal(base: number, power: number): number {

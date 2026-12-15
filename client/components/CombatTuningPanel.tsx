@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   TUNING_KNOBS,
   applyTuningOverrides,
+  computeEnemyTtk,
   getTuningDefault,
   getTuningOverrides,
   getTuningValue,
@@ -127,6 +128,18 @@ export function CombatTuningPanel({ rev, onChange, onSave }: CombatTuningPanelPr
         className="mx-3 my-2 rounded-md border border-white/10 bg-slate-950/60 px-2 py-1 text-xs text-white outline-none focus:border-amber-300/50"
       />
       <div className="flex-1 overflow-y-auto px-3 pb-3">
+        <div className="mb-2 rounded-md bg-slate-950/50 px-2 py-1.5 text-[10px]" title="Solo, starter gear, sword C1-C3">
+          <div className="mb-0.5 font-extrabold uppercase tracking-wider text-slate-400">TTK · hits · dmg % HP</div>
+          {computeEnemyTtk().map((r) => (
+            <div key={r.id} className="flex gap-1.5">
+              <span className="w-24 shrink-0 truncate">{r.name}</span>
+              <span className="w-6 shrink-0 text-right font-bold text-amber-200">{r.hits}</span>
+              <span className="truncate text-slate-400">
+                {r.abilities.map((a) => `${a.name} ${a.pct}%`).join(' · ')}
+              </span>
+            </div>
+          ))}
+        </div>
         {[...GROUPS].map(([group, knobs]) => {
           const rows = q
             ? knobs.filter((k) => k.label.toLowerCase().includes(q) || k.path.toLowerCase().includes(q))
