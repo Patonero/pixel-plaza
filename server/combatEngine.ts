@@ -1510,7 +1510,8 @@ export class CombatEngine {
             SHIELD_CONFIG.bumpKnockback,
             COMBAT_TUNING.shield.bumpStagger,
             false,
-            now
+            now,
+            false
           );
         }
         player.shieldHp = Math.max(
@@ -2747,7 +2748,8 @@ export class CombatEngine {
     knockback: number,
     stagger: number,
     isCrit: boolean,
-    now: number
+    now: number,
+    feedsBloodthirst = true // shield bump uses the active stance but is not an axe hit
   ): void {
     // Single choke point for every player-to-enemy hit
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
@@ -2786,7 +2788,7 @@ export class CombatEngine {
       if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
     }
 
-    if (stance === 'ember-axe') this.applyBloodthirst(attackerConnId, dmg, now);
+    if (stance === 'ember-axe' && feedsBloodthirst) this.applyBloodthirst(attackerConnId, dmg, now);
 
     this.pushVfx(
       {

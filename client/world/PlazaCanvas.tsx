@@ -7,9 +7,11 @@ import type {
 import type { ClubLoungeState } from '@shared/clubs';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
+  AXE_COMBO_STEPS,
   BOMB_CONFIG,
   COMBAT_STANCES,
   SHIELD_CONFIG,
+  STAFF_CONFIG,
   SWORD_COMBO_STEPS,
   WEAPON_ABILITIES,
   computeCombatStats,
@@ -28,10 +30,12 @@ import {
 } from '@shared/combat';
 import {
   COMBAT_TUNING,
+  getAxeStepRecoveryMs,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
   getShotCooldownMs,
+  getStaffShotCooldownMs,
   getSwordStepRecoveryMs,
   getWeaponAbilityTimings,
   getWeaponChargeTimeMs,
@@ -71,6 +75,7 @@ import { drawAvatarSprite, type AvatarCombatAnim } from './drawAvatar';
 import {
   drawCombatForeground,
   drawCombatGround,
+  getChargeAccent,
   type LocalChargeOverlayState,
   type LocalShieldOverlayState,
 } from './drawCombat';
@@ -86,11 +91,9 @@ import {
 export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
-// shortcut: staff/axe predict as blaster/sword (server lock wins via snapshot); replace in P3.4 phase 3b
-function getPredictArchetype(stance: StanceId): 'sword' | 'blaster' | 'bomb' {
-  const a = getWeaponArchetype(stance);
-  return a === 'staff' ? 'blaster' : a === 'axe' ? 'sword' : a;
-}
+const LEAP_SLAM_DIST = WEAPON_ABILITIES['leap-slam']?.dashDistance ?? 160;
+const LEAP_ANIM_MS = 250;
+const LEAP_HOP_PX = 26;
 
 export interface LocalCombatHudState {
   chargeProgress: number;
@@ -361,6 +364,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       aimAngleRad: 0,
       x: 0,
       y: 0,
+      color: '#fbbf24',
     };
     const localShieldOverlay: LocalShieldOverlayState = {
       active: false,
@@ -403,6 +407,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       predictedStanceUntil: 0,
       lastSwapAt: Number.NEGATIVE_INFINITY,
       abilityDashUntil: 0,
+      leapStartedAt: Number.NEGATIVE_INFINITY,
       nonceSeq: 0,
       lastHudChargePct: -1,
       lastHudChargeReady: false,
@@ -679,6 +684,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.swingLungePx = 0;
       localCombat.dodgeUntil = 0;
       localCombat.abilityDashUntil = 0;
+      localCombat.leapStartedAt = Number.NEGATIVE_INFINITY;
       localCombat.impulseVx = 0;
       localCombat.impulseVy = 0;
       localCombat.predictedStance = null;
@@ -754,7 +760,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       const stance = getSelfStance(selfCombat, now);
-      const archetype = getPredictArchetype(stance);
+      const archetype = getWeaponArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       const castNonce = `p${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
       const hasteFactor = getSelfHasteFactor(selfCombat, wallNow);
@@ -793,6 +799,64 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           radius: stepDef.radius,
           comboStep: nextStep,
           color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'axe') {
+        // Mirrors server: 2-step combo, Steadfast is server-side only
+        const nextStep: 1 | 2 =
+          localCombat.comboStep === 1 && now <= localCombat.comboExpiresAt ? 2 : 1;
+        const stepDef = AXE_COMBO_STEPS[nextStep - 1]!;
+        localCombat.comboStep = nextStep;
+        localCombat.comboExpiresAt = now + COMBAT_TUNING.axe.comboWindowMs;
+        localCombat.actionLockUntil = now + getAxeStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+
+        // Swing art reuses the sword step timing; the lock stays the axe's longer recovery
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = SWORD_COMBO_STEPS[nextStep - 1]!.recoveryMs + 75;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = nextStep;
+        localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
+
+        soundEngine.playAxeCleave(nextStep);
+        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep === 2 ? 3 : 2, trailColor);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: stepDef.visual,
+          aimAngleRad: aimAngle,
+          radius: stepDef.radius,
+          comboStep: nextStep,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'staff') {
+        // Frost Bolt: no clip, fixed shot cooldown
+        localCombat.comboStep = 0;
+        localCombat.comboExpiresAt = 0;
+        localCombat.actionLockUntil = now + getStaffShotCooldownMs(hasteFactor);
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 175;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 1;
+        localCombat.swingLungePx = -2;
+
+        soundEngine.playStaffCast(false);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'frost-bolt',
+          aimAngleRad: aimAngle,
+          color: '#67e8f9',
           casterId: cur.selfId ?? undefined,
           castNonce,
           timestamp: wallNow,
@@ -877,7 +941,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       const stance = getSelfStance(selfCombat, now);
-      const archetype = getPredictArchetype(stance);
+      const archetype = getWeaponArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       if (archetype === 'bomb' && isBombBlocked(cur, combat, true)) {
         cur.onCombatChargeCancel?.();
@@ -914,6 +978,54 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           radius: COMBAT_TUNING.sword.chargeRadius,
           comboStep: 3,
           color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'axe') {
+        // Earthsplitter: forward line shockwave, no lunge on the server
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('axe', hasteFactor);
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 360;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = 10;
+
+        soundEngine.playAxeCleave(3);
+        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, 3, trailColor);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'axe-charge',
+          aimAngleRad: aimAngle,
+          radius: COMBAT_TUNING.axe.chargeRange,
+          color: '#f97316',
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'staff') {
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('staff', hasteFactor);
+        localCombat.impulseVx = -Math.cos(aimAngle) * 6 * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = -Math.sin(aimAngle) * 6 * IMPULSE_DECAY_RATE;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 260;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = -4;
+
+        soundEngine.playStaffCast(true);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'staff-charge',
+          aimAngleRad: aimAngle,
+          radius: STAFF_CONFIG.orbBlastRadius,
+          color: '#a5f3fc',
           casterId: cur.selfId ?? undefined,
           castNonce,
           timestamp: wallNow,
@@ -1028,18 +1140,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.comboExpiresAt = 0;
       getAbilityCd(abilityCdLocal, stance)[slot] =
         wallNow + Math.min(timings.cooldownMs, LOCAL_ABILITY_CD_GRACE_MS);
+      const leap = ability.id === 'leap-slam';
+      const aimDist = Math.hypot(dx, dy);
+      // Mirrors server: Leap Slam lands at the aim point (capped); zones sit at the aim point (capped)
+      const reach = leap
+        ? Math.min(ability.dashDistance ?? 0, aimDist || (ability.dashDistance ?? 0))
+        : ability.durationMs && ability.range > 0
+          ? Math.min(ability.range, aimDist || ability.range)
+          : 0;
       if (ability.dashDistance) {
-        localCombat.impulseVx = Math.cos(aimAngle) * ability.dashDistance * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * ability.dashDistance * IMPULSE_DECAY_RATE;
-        localCombat.abilityDashUntil = now + 220;
+        const dist = leap ? reach : ability.dashDistance;
+        localCombat.impulseVx = Math.cos(aimAngle) * dist * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * dist * IMPULSE_DECAY_RATE;
+        // Leap keeps the smoothing window open long enough for the server's forced reconcile
+        localCombat.abilityDashUntil = now + (leap ? 600 : 220);
+        if (leap) localCombat.leapStartedAt = now;
       }
 
       const castNonce = `a${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
       localVfx.push({
         id: `local-${castNonce}`,
         kind: 'cast',
-        x: selfEnt.x,
-        y: selfEnt.y,
+        x: selfEnt.x + Math.cos(aimAngle) * reach,
+        y: selfEnt.y + Math.sin(aimAngle) * reach,
         visual: ability.visual,
         aimAngleRad: aimAngle,
         radius: ability.radius,
@@ -1047,7 +1170,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         color: COMBAT_STANCES[stance].accentColor,
         casterId: cur.selfId ?? undefined,
         castNonce,
-        timestamp: wallNow,
+        // Leap Slam impact plays on landing
+        timestamp: leap ? wallNow + LEAP_ANIM_MS : wallNow,
       });
       soundEngine.playWeaponAbility(ability.id);
 
@@ -1655,7 +1779,22 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerleave', handlePointerLeave);
 
+    // One throwing draw call must not kill the loop: schedule first, log at most every 5s
+    let lastFrameErrorAt = Number.NEGATIVE_INFINITY;
     const frame = (now: number) => {
+      animId = requestAnimationFrame(frame);
+      try {
+        renderFrame(now);
+      } catch (err) {
+        ctx.reset?.(); // drop the save() stack and state a throwing draw left behind
+        if (now - lastFrameErrorAt > 5000) {
+          lastFrameErrorAt = now;
+          console.error('[PlazaCanvas] frame error', err);
+        }
+      }
+    };
+
+    const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
       const wallNow = Date.now();
@@ -1740,7 +1879,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           lastReconcileNonce = live.reconcileNonce;
           const rdx = live.x - existing.x;
           const rdy = live.y - existing.y;
-          const maxSmoothDist = COMBAT_TUNING.dodge.distance + 36;
+          const maxSmoothDist =
+            (now - localCombat.leapStartedAt < 600 ? LEAP_SLAM_DIST : COMBAT_TUNING.dodge.distance) + 36;
           if (
             inCombat &&
             now < Math.max(localCombat.dodgeUntil, localCombat.abilityDashUntil) &&
@@ -2561,9 +2701,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
+        const leapT = isSelf ? (now - localCombat.leapStartedAt) / LEAP_ANIM_MS : 1;
         drawAvatarSprite(ctx, {
           x: ent.x,
-          y: ent.y,
+          y: leapT >= 0 && leapT < 1 ? ent.y - Math.sin(leapT * Math.PI) * LEAP_HOP_PX : ent.y,
           avatarId: p.avatarId,
           avatarCustom: p.avatarCustom,
           facing: ent.facing,
@@ -2754,6 +2895,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           localChargeOverlay.aimAngleRad = Math.atan2(aim.y - selfEntity.y, aim.x - selfEntity.x);
           localChargeOverlay.x = selfEntity.x;
           localChargeOverlay.y = selfEntity.y;
+          localChargeOverlay.color =
+            selfWeaponTrailColor ?? getChargeAccent(getSelfStance(selfCombat, now));
           activeLocalCharge = localChargeOverlay;
         }
 
@@ -2835,8 +2978,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.restore();
       }
       ctx.restore();
-
-      animId = requestAnimationFrame(frame);
     };
 
     animId = requestAnimationFrame(frame);

@@ -5109,6 +5109,13 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     freshWisp();
     expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
     expect(rt().bloodthirstHits).toBe(3);
+    // a shield bump while holding the axe does not spend a charge
+    vi.setSystemTime(Math.max(Date.now(), rt().actionLockUntil));
+    freshWisp();
+    engine.setShield(conn, true, 310, 310, Date.now());
+    expect(wisp.hp).toBeLessThan(wisp.def.maxHp);
+    expect(rt().bloodthirstHits).toBe(3);
+    engine.setShield(conn, false, undefined, undefined, Date.now());
     const heals: number[] = [];
     for (let i = 0; i < 4; i += 1) {
       vi.setSystemTime(Math.max(Date.now(), rt().actionLockUntil));

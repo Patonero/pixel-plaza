@@ -8,6 +8,7 @@ import type {
   CombatSnapshotState,
   CombatVfxEvent,
   CombatZoneState,
+  StanceId,
 } from '@shared/combat';
 import { WEAPON_ABILITIES } from '@shared/combat';
 import { roundRectPath } from './canvasUtils';
@@ -19,6 +20,23 @@ export interface LocalChargeOverlayState {
   aimAngleRad: number;
   x: number;
   y: number;
+  color: string;
+}
+
+/** Charge aura color per weapon (gold for the sword). */
+export function getChargeAccent(stance: StanceId): string {
+  switch (stance) {
+    case 'starbow':
+      return '#38bdf8';
+    case 'hearth-mender':
+      return '#34d399';
+    case 'frost-staff':
+      return '#67e8f9';
+    case 'ember-axe':
+      return '#f97316';
+    default:
+      return '#fbbf24';
+  }
 }
 
 export interface LocalShieldOverlayState {
@@ -38,6 +56,7 @@ const SAFE_RING_DASH = [5, 4];
 const BOSS_AURA_DASH = [7, 5];
 const BOMB_VORTEX_DASH = [8, 6];
 const SHIELD_BROKEN_DASH = [4, 4];
+const WAR_CRY_DASH = [6, 5];
 
 // Pre-defined static shield fracture polylines (x, y pairs relative to shield center, r=25)
 const SHIELD_CRACK_1: readonly number[] = [-16, -12, -9, -7, -4, -10, 1, -5];
@@ -134,6 +153,10 @@ function drawZone(
   if (fade <= 0) return;
   const r = zone.radius;
   const seed = hashId(zone.id) & 0xff;
+  if (zone.abilityId === 'glacial-path') {
+    drawIcePatch(ctx, zone.x, zone.y, r, seed, time, fade);
+    return;
+  }
   const mist = zone.abilityId === 'healing-mist';
   const main = mist ? '#34d399' : '#a855f7';
   const light = mist ? '#a7f3d0' : '#e9d5ff';
@@ -206,6 +229,63 @@ function drawZone(
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+/** Glacial Path: flattened icy ground patch with frost cracks and glints (drawn under avatars). */
+function drawIcePatch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  seed: number,
+  time: number,
+  fade: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, 0.62);
+  // Jagged ice edge: 14-point polygon with seeded radius jitter
+  ctx.beginPath();
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2;
+    const jr = r * (0.88 + 0.12 * Math.sin(seed + k * 2.3));
+    if (k === 0) ctx.moveTo(Math.cos(a) * jr, Math.sin(a) * jr);
+    else ctx.lineTo(Math.cos(a) * jr, Math.sin(a) * jr);
+  }
+  ctx.closePath();
+  ctx.globalAlpha = fade * 0.3;
+  ctx.fillStyle = '#a5f3fc';
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.75;
+  ctx.strokeStyle = '#e0f2fe';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.globalAlpha = fade * 0.18;
+  ctx.fillStyle = '#ecfeff';
+  ctx.beginPath();
+  ctx.arc(-r * 0.2, -r * 0.25, r * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  // Frost cracks from the center
+  ctx.globalAlpha = fade * 0.55;
+  ctx.strokeStyle = '#67e8f9';
+  ctx.lineWidth = 1.3;
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + seed;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r * 0.12, Math.sin(a) * r * 0.12);
+    ctx.lineTo(Math.cos(a + 0.2) * r * 0.45, Math.sin(a + 0.2) * r * 0.45);
+    ctx.lineTo(Math.cos(a - 0.1) * r * 0.8, Math.sin(a - 0.1) * r * 0.8);
+    ctx.stroke();
+  }
+  // Twinkling glints
+  ctx.fillStyle = '#ffffff';
+  for (let k = 0; k < 5; k++) {
+    const a = seed + k * 1.9;
+    const d = r * (0.25 + 0.5 * ((k * 0.618) % 1));
+    ctx.globalAlpha = fade * Math.max(0, Math.sin(time * 0.004 + k * 1.7));
+    ctx.fillRect(Math.cos(a) * d - 1.2, Math.sin(a) * d - 1.2, 2.4, 2.4);
+  }
   ctx.restore();
 }
 
@@ -300,7 +380,7 @@ export function drawCombatForeground(
       localCharge.ready || localCharge.progress >= 1,
       localCharge.aimAngleRad,
       time,
-      weaponTrailColor ?? '#fbbf24'
+      localCharge.color
     );
   }
 
@@ -321,12 +401,7 @@ export function drawCombatForeground(
         const total = Math.max(1, p.chargeReadyAt - p.chargingSince);
         const progress = clamp01((wallNow - p.chargingSince) / total);
         if (progress > 0.02) {
-          const accent =
-            p.stance === 'starbow'
-              ? '#38bdf8'
-              : p.stance === 'hearth-mender'
-                ? '#34d399'
-                : '#fbbf24';
+          const accent = getChargeAccent(p.stance);
           drawChargeAura(
             ctx,
             pos.x,
@@ -840,6 +915,17 @@ function drawEnemy(
   }
   drawEnemyBodyById(ctx, enemy, time);
 
+  // Chill: icy tint proportional to chill
+  const chill = clamp01(enemy.chill);
+  if (chill > 0.01) {
+    ctx.globalAlpha = chill * 0.42;
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.ellipse(0, -1, enemy.radius * 0.92, enemy.radius * 0.88, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
   if (flashAlpha > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -867,8 +953,28 @@ function drawEnemy(
   }
   ctx.restore();
 
+  // Frozen: translucent ice block over the body
+  const isFrozen = enemy.frozenUntil > wallNow;
+  if (isFrozen) {
+    const bw = enemy.radius * 2.2;
+    const bh = enemy.radius * 2.1;
+    ctx.globalAlpha = 0.38;
+    ctx.fillStyle = '#a5f3fc';
+    roundRectPath(ctx, -bw / 2, -bh / 2 - 2, bw, bh, 5);
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(-bw / 2 + 4, -bh / 2 + 2, bw * 0.3, 2.5);
+    ctx.fillRect(-bw / 2 + 4, -bh / 2 + 6, 2.5, bh * 0.3);
+    ctx.globalAlpha = 1;
+  }
+
   // Stun stars (💫 + orbiting golden stars) when parried/stunned
-  if (isStunned) {
+  if (isStunned && !isFrozen) {
     const stunY = -enemy.radius - (isBoss ? 14 : 9);
     ctx.font = '13px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
     ctx.textAlign = 'center';
@@ -932,6 +1038,25 @@ function drawEnemy(
   roundRectPath(ctx, -barW / 2 - 1, barY - 1, barW + 2, barH + 2, 4);
   ctx.stroke();
 
+  // War Cry taunt mark right of the HP bar
+  if (enemy.tauntUntil > wallNow) {
+    const mx = barW / 2 + 8;
+    const my = barY + barH / 2;
+    ctx.fillStyle = '#ea580c';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(mx, my - 6);
+    ctx.lineTo(mx + 5.5, my + 4);
+    ctx.lineTo(mx - 5.5, my + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff7ed';
+    ctx.fillRect(mx - 0.8, my - 3, 1.6, 4);
+    ctx.fillRect(mx - 0.8, my + 1.8, 1.6, 1.4);
+  }
+
   // Poise (stagger) bar: hidden when empty; grey outline while stagger-immune
   const poiseImmune = enemy.staggerImmuneUntil > wallNow;
   const poisePct = clamp01(enemy.poise);
@@ -947,6 +1072,15 @@ function drawEnemy(
       ctx.fillStyle = '#f97316';
       ctx.fillRect(-barW / 2, poiseY, barW * poisePct, 2.5);
     }
+  }
+
+  // Frost (chill) bar under the poise bar slot; hidden at 0
+  if (chill > 0.01 || isFrozen) {
+    const frostY = barY + barH + 5.5;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(-barW / 2, frostY, barW, 2.5);
+    ctx.fillStyle = isFrozen ? '#ecfeff' : '#67e8f9';
+    ctx.fillRect(-barW / 2, frostY, barW * (isFrozen ? 1 : chill), 2.5);
   }
 
   ctx.restore();
@@ -1764,7 +1898,79 @@ function drawProjectile(
   ctx.translate(bx, by);
   ctx.rotate(angle);
 
-  if (proj.charged) {
+  if (proj.visual === 'frost-bolt') {
+    // Ice shard: cyan tail, faceted diamond, white core
+    const r = Math.max(6, proj.radius);
+    ctx.globalAlpha = 0.4;
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.55);
+    ctx.lineTo(-r * 3.2, 0);
+    ctx.lineTo(0, r * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = '#a5f3fc';
+    ctx.strokeStyle = '#0e7490';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.5, 0);
+    ctx.lineTo(0, -r * 0.6);
+    ctx.lineTo(-r * 0.9, 0);
+    ctx.lineTo(0, r * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(r * 1.1, 0);
+    ctx.lineTo(0, -r * 0.22);
+    ctx.lineTo(-r * 0.4, 0);
+    ctx.lineTo(0, r * 0.22);
+    ctx.closePath();
+    ctx.fill();
+    // Trailing frost motes
+    for (let i = 1; i <= 3; i++) {
+      ctx.globalAlpha = 0.7 - i * 0.18;
+      ctx.fillRect(-r * (0.9 + i * 0.75), Math.sin(time * 0.03 + i * 2) * r * 0.35 - 1, 2, 2);
+    }
+  } else if (proj.visual === 'blizzard-orb') {
+    // Blizzard Orb: frosty halo, pale sphere, rotating snowflake spokes, orbiting flakes
+    const r = Math.max(12, proj.radius);
+    const pulse = 0.92 + 0.1 * Math.sin(time * 0.02);
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.45 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#cffafe';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(time * 0.006);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#0891b2';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI) / 3;
+      const c = Math.cos(a) * r * 0.7;
+      const sn = Math.sin(a) * r * 0.7;
+      ctx.moveTo(-c, -sn);
+      ctx.lineTo(c, sn);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    for (let k = 0; k < 4; k++) {
+      const a = -time * 0.012 + (k * Math.PI) / 2;
+      ctx.fillRect(Math.cos(a) * r * 1.25 - 1.5, Math.sin(a) * r * 1.25 - 1.5, 3, 3);
+    }
+  } else if (proj.charged) {
     // Charged Pulsar orb: wide plasma wake + glowing orb + orbiting crackling arcs
     const r = Math.max(12, proj.radius);
     const pulse = 0.9 + 0.14 * Math.sin(time * 0.032);
@@ -2254,6 +2460,54 @@ function drawPlayerCombatOverlay(
     ctx.stroke();
   }
 
+  // War Cry: dashed ember ring at the feet
+  if (player.warCryUntil > wallNow) {
+    const pulse = 0.75 + 0.25 * Math.sin(time * 0.014);
+    ctx.save();
+    ctx.translate(0, 8);
+    ctx.scale(1, 0.5);
+    ctx.rotate(time * 0.002);
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash(WAR_CRY_DASH);
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Steadfast: amber shimmer rim around the body during an axe swing's recovery
+  if (player.steadfastUntil > wallNow) {
+    const sweep = time * 0.012;
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 17, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 17, 22, 0, sweep, sweep + 1.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 17, 22, 0, sweep + Math.PI, sweep + Math.PI + 1.4);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Bloodthirst: crimson glow while charges remain
+  if (player.bloodthirstHits > 0) {
+    ctx.globalAlpha = 0.16 + 0.08 * Math.sin(time * 0.01);
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 19, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
   // Compact HP bar + cyan shield segment tucked cleanly below feet (above nameplate)
   const barW = 40;
   const barH = 5;
@@ -2288,6 +2542,17 @@ function drawPlayerCombatOverlay(
   ctx.lineWidth = 1;
   roundRectPath(ctx, barX - 1, barY - 1, barW + 2, barH + 2, 3.5);
   ctx.stroke();
+
+  // Bloodthirst pips right of the HP bar
+  for (let k = 0; k < player.bloodthirstHits && k < 5; k++) {
+    ctx.fillStyle = '#fb7185';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(barX + barW + 5 + k * 5, barY + barH / 2, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Fainted swirling dizzy stars (★) + Dizzy micro-tag
   if (player.fainted) {
@@ -2545,12 +2810,98 @@ function drawCastVfx(
         ctx.restore();
       }
     }
-  } else if (visual === 'blaster-shot' || visual === 'blaster-charge') {
-    const durFrac = visual === 'blaster-charge' ? 0.34 : 0.22;
+  } else if (visual === 'axe-c1' || visual === 'axe-c2') {
+    // Heavy ember cleave: wider, thicker crescent + trailing ember sparks
+    const durFrac = 0.5;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const isC2 = visual === 'axe-c2';
+      const halfArc = isC2 ? 1.92 : 1.48;
+      const startA = isC2 ? halfArc : -halfArc;
+      const endA = isC2 ? -halfArc : halfArc;
+      const r = radius * (0.84 + 0.18 * st);
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      drawSweepingCrescent(ctx, r, startA, endA, st, isC2 ? 40 : 34, '#ea580c', '#fdba74', prestigeTrail ?? '#7c2d12');
+      const head = startA + (endA - startA) * Math.min(1, 0.24 + (1 - (1 - st) ** 3) * 0.88);
+      ctx.fillStyle = '#fb923c';
+      for (let k = 1; k <= 5; k++) {
+        const a = head - (endA - startA) * k * 0.07;
+        ctx.globalAlpha = (1 - st) * (1 - k * 0.15);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * (r + 6 + k), Math.sin(a) * (r + 6 + k), 3 - k * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (visual === 'axe-charge') {
+    // Earthsplitter: glowing fissure racing forward + jagged cracks + ember band
+    const durFrac = 0.7;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const head = radius * Math.min(1, st * 2.2);
+      const alpha = st < 0.55 ? 1 : (1 - st) / 0.45;
+      const seed = hashId(ev.id) & 0xff;
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.fillStyle = '#f97316';
+      roundRectPath(ctx, 0, -15, head, 30, 12);
+      ctx.fill();
+      // Main zigzag fissure
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      const segs = 12;
+      for (let k = 1; k <= segs; k++) {
+        const fx = (radius * k) / segs;
+        if (fx > head) break;
+        ctx.lineTo(fx, (((seed + k * 37) % 9) - 4) * 1.5);
+      }
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#431407';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Branch cracks
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.6;
+      for (let k = 1; k < segs; k += 2) {
+        const fx = (radius * k) / segs;
+        if (fx > head) break;
+        const side = (seed + k) % 2 === 0 ? 1 : -1;
+        ctx.beginPath();
+        ctx.moveTo(fx, 0);
+        ctx.lineTo(fx + 8, side * 9);
+        ctx.lineTo(fx + 12, side * 15);
+        ctx.stroke();
+      }
+      // Shock bulge at the head
+      if (st < 0.5) {
+        ctx.globalAlpha = (1 - st * 2) * 0.85;
+        ctx.strokeStyle = '#fdba74';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(head - 10, 0, 18, -1.1, 1.1);
+        ctx.stroke();
+      }
+    }
+  } else if (
+    visual === 'blaster-shot' ||
+    visual === 'blaster-charge' ||
+    visual === 'frost-bolt' ||
+    visual === 'staff-charge'
+  ) {
+    const isCharged = visual === 'blaster-charge' || visual === 'staff-charge';
+    const durFrac = isCharged ? 0.34 : 0.22;
     if (t < durFrac) {
       const st = t / durFrac;
       const alpha = 1 - st;
-      const isCharged = visual === 'blaster-charge';
       const mx = ev.x + Math.cos(angle) * 16;
       const my = ev.y + Math.sin(angle) * 16;
       const sr = (isCharged ? 18 : 11) * (1 - st * 0.55);
@@ -3031,6 +3382,155 @@ function drawAbilityCastVfx(
       }
       break;
     }
+    case 'frost-nova': {
+      // Icy ring burst + 8 ice spikes radiating out
+      if (t < 0.55) {
+        const st = t / 0.55;
+        const ease = 1 - (1 - st) * (1 - st);
+        const r = radius * (0.3 + 0.7 * ease);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.25;
+        ctx.fillStyle = '#a5f3fc';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#cffafe';
+        ctx.strokeStyle = '#0891b2';
+        ctx.lineWidth = 1;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + 0.2;
+          const c = Math.cos(a);
+          const sn = Math.sin(a);
+          ctx.beginPath();
+          ctx.moveTo(c * r * 0.55 - sn * 4, sn * r * 0.55 + c * 4);
+          ctx.lineTo(c * r, sn * r);
+          ctx.lineTo(c * r * 0.55 + sn * 4, sn * r * 0.55 - c * 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'glacial-path': {
+      // Frost spreading out to the zone edge
+      if (t < 0.4) {
+        const st = t / 0.4;
+        ctx.translate(ev.x, ev.y);
+        ctx.scale(1, 0.62);
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * (0.2 + 0.8 * st), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'shatter': {
+      // Crystalline burst: white flash ring + spinning shard triangles
+      if (t < 0.5) {
+        const st = t / 0.5;
+        const ease = 1 - (1 - st) * (1 - st);
+        const r = radius * (0.2 + 0.8 * ease);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.9;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5 * (1 - st * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#a5f3fc';
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 + st * 1.5;
+          const d = r * (0.6 + 0.3 * (k % 2));
+          const sx = Math.cos(a) * d;
+          const sy = Math.sin(a) * d;
+          ctx.beginPath();
+          ctx.moveTo(sx + Math.cos(a) * 7, sy + Math.sin(a) * 7);
+          ctx.lineTo(sx - Math.sin(a) * 3, sy + Math.cos(a) * 3);
+          ctx.lineTo(sx + Math.sin(a) * 3, sy - Math.cos(a) * 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'leap-slam': {
+      // Landing impact: dust ring + ground cracks
+      if (t < 0.55) {
+        const st = t / 0.55;
+        const ease = 1 - (1 - st) * (1 - st);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.3;
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius * ease, radius * 0.6 * ease, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#fdba74';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.strokeStyle = '#7c2d12';
+        ctx.lineWidth = 2;
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.4;
+          const len = radius * 0.55 * Math.min(1, st * 3);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a + 0.15) * len * 0.5, Math.sin(a + 0.15) * len * 0.3);
+          ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len * 0.6);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'war-cry': {
+      // Two expanding ember shout rings
+      if (t < 0.6) {
+        const at = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+        ctx.translate(at ? at.x : ev.x, at ? at.y : ev.y);
+        for (let k = 0; k < 2; k++) {
+          const st = (t - k * 0.12) / 0.48;
+          if (st <= 0 || st >= 1) continue;
+          ctx.globalAlpha = (1 - st) * 0.9;
+          ctx.strokeStyle = k === 0 ? '#f97316' : '#fde68a';
+          ctx.lineWidth = 4 * (1 - st * 0.6);
+          ctx.beginPath();
+          ctx.arc(0, -6, radius * (0.15 + 0.85 * (1 - (1 - st) * (1 - st))), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'bloodthirst': {
+      // Crimson motes spiral into the caster
+      if (t < 0.6) {
+        const st = t / 0.6;
+        const at = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+        ctx.translate(at ? at.x : ev.x, (at ? at.y : ev.y) - 6);
+        ctx.fillStyle = '#e11d48';
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + st * 3;
+          const d = 34 * (1 - st);
+          ctx.globalAlpha = 0.4 + 0.6 * st;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * d, Math.sin(a) * d, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = (1 - st) * 0.8;
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14 + st * 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
     case 'gravity-well': {
       // Implosion: shrinking ring + spiral arms swirling inward
       if (t < 0.55) {
@@ -3120,7 +3620,11 @@ function drawFloatingCombatText(
 
   const alpha = t < 0.65 ? 1 : (1 - t) / 0.35;
   const isMajorCallout =
-    ev.kind === 'parry' || ev.kind === 'shield_break' || ev.kind === 'revive' || ev.kind === 'stagger';
+    ev.kind === 'parry' ||
+    ev.kind === 'shield_break' ||
+    ev.kind === 'revive' ||
+    ev.kind === 'stagger' ||
+    ev.kind === 'freeze';
   const isCallout =
     isMajorCallout ||
     ev.kind === 'dodge' ||

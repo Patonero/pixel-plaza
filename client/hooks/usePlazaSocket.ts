@@ -586,6 +586,7 @@ export function usePlazaSocket(
             let hasShieldBlock = false;
             let hasExplosion = false;
             let explosionCharged = false;
+            let hasFreeze = false;
             let hasDodge = false;
             let hasHeal = false;
             let hasHeartPickup = false;
@@ -605,6 +606,8 @@ export function usePlazaSocket(
                 hasShieldBump = true;
               } else if (ev.kind === 'shield_block') {
                 hasShieldBlock = true;
+              } else if (ev.kind === 'freeze' || ev.visual === 'blizzard-orb-blast') {
+                hasFreeze = true;
               } else if (ev.kind === 'explosion') {
                 hasExplosion = true;
                 if (ev.isCrit || (ev.radius ?? 0) >= 140 || ev.visual?.includes('charge')) {
@@ -645,6 +648,7 @@ export function usePlazaSocket(
             if (hasShieldBump) soundEngine.playShieldBump();
             if (hasShieldBlock) soundEngine.playShieldClang();
             if (hasExplosion) soundEngine.playBombBoom(explosionCharged);
+            if (hasFreeze) soundEngine.playFreezeShatter();
             if (hasDodge) soundEngine.playDodgeWhoosh();
             if (hasHeal) soundEngine.playCombatHeal();
             if (hasHeartPickup) soundEngine.playHeartPickup();
@@ -654,6 +658,10 @@ export function usePlazaSocket(
               const vis = castEvent.visual ?? '';
               if (WEAPON_ABILITIES[vis]) {
                 // weapon ability chimes are played by combatJuice
+              } else if (vis.startsWith('axe-')) {
+                soundEngine.playAxeCleave(vis === 'axe-charge' ? 3 : castEvent.comboStep === 2 ? 2 : 1);
+              } else if (vis === 'frost-bolt' || vis === 'staff-charge') {
+                soundEngine.playStaffCast(vis === 'staff-charge');
               } else if (vis.includes('charge')) {
                 soundEngine.playChargeRelease();
               } else if (vis.includes('bomb')) {

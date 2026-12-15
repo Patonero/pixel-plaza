@@ -40,6 +40,8 @@ const FIRE_COLORS = ['#fb923c', '#fbbf24', '#fde047', '#fff7ed'] as const;
 const EMERALD_COLORS = ['#34d399', '#6ee7b7', '#fde047', '#ecfdf5'] as const;
 const HEART_COLORS = ['#fb7185', '#fda4af', '#fff1f2', '#f43f5e'] as const;
 const CRYSTAL_COLORS = ['#fde047', '#fbbf24', '#fef9c3', '#ffffff'] as const;
+const ICE_COLORS = ['#67e8f9', '#a5f3fc', '#e0f2fe', '#ffffff'] as const;
+const EMBER_COLORS = ['#f97316', '#fb923c', '#fdba74', '#fef3c7'] as const;
 
 export interface CombatJuiceStepResult {
   shakeX: number;
@@ -372,8 +374,14 @@ export class CombatJuiceController {
           const visual = ev.visual ?? '';
           const aim = ev.aimAngleRad ?? 0;
 
-          if (visual === 'blaster-shot' || visual === 'star-bolt' || visual === 'blaster-charge') {
-            const charged = visual === 'blaster-charge';
+          if (
+            visual === 'blaster-shot' ||
+            visual === 'star-bolt' ||
+            visual === 'blaster-charge' ||
+            visual === 'frost-bolt' ||
+            visual === 'staff-charge'
+          ) {
+            const charged = visual === 'blaster-charge' || visual === 'staff-charge';
             const mx = ev.x + Math.cos(aim) * 16;
             const my = ev.y + Math.sin(aim) * 16;
             const starCount = charged ? 4 : 2;
@@ -485,6 +493,30 @@ export class CombatJuiceController {
               );
             }
             this.addShake(isC2 ? 1.8 : 1.2);
+          } else if (visual === 'axe-c1' || visual === 'axe-c2') {
+            const isC2 = visual === 'axe-c2';
+            const r = ev.radius ?? 104;
+            for (let s = 0; s < (isC2 ? 9 : 7); s++) {
+              const a = aim + this.randRange(-1.5, 1.5);
+              const spd = this.randRange(90, 190);
+              this.spawnParticle(PK_SPARK, ev.x + Math.cos(a) * r * 0.5, ev.y + Math.sin(a) * r * 0.5, Math.cos(a) * spd, Math.sin(a) * spd - 30, this.randRange(220, 360), 3.4, EMBER_COLORS[s % EMBER_COLORS.length]!);
+            }
+            for (let d = 0; d < 3; d++) {
+              this.spawnParticle(PK_SMOKE, ev.x + Math.cos(aim) * 20, ev.y + 8 + Math.sin(aim) * 12, this.randRange(-30, 30), this.randRange(-20, 0), this.randRange(300, 440), this.randRange(6, 9), '#78716c');
+            }
+            this.addShake(isC2 ? 3.6 : 2.6);
+          } else if (visual === 'axe-charge') {
+            // Earthsplitter: dust and embers along the line
+            const len = ev.radius ?? 280;
+            const c = Math.cos(aim);
+            const sn = Math.sin(aim);
+            for (let k = 0; k < 8; k++) {
+              const f = (k + 0.5) / 8;
+              this.spawnParticle(PK_DUST, ev.x + c * len * f, ev.y + 6 + sn * len * f, this.randRange(-40, 40), this.randRange(-50, -10), this.randRange(300, 460), this.randRange(5, 8), '#d6d3d1');
+              this.spawnParticle(PK_SPARK, ev.x + c * len * f, ev.y + sn * len * f, this.randRange(-60, 60), this.randRange(-140, -60), this.randRange(220, 360), 3, EMBER_COLORS[k % EMBER_COLORS.length]!);
+            }
+            this.addShake(6);
+            this.triggerHitstop(30);
           } else if (WEAPON_ABILITIES[visual] !== undefined) {
             this.spawnAbilityCastJuice(ev, visual, aim, isRiposteCast(ev, events));
             // Local caster already heard it on input; the server echo carries its castNonce
@@ -529,7 +561,8 @@ export class CombatJuiceController {
             ev.color === '#4ade80' ||
             ev.visual === 'bomb-remedy' ||
             ev.visual === 'bomb-supernova';
-          const palette = isEmerald ? EMERALD_COLORS : FIRE_COLORS;
+          const isIce = ev.visual === 'blizzard-orb-blast';
+          const palette = isIce ? ICE_COLORS : isEmerald ? EMERALD_COLORS : FIRE_COLORS;
           const blastR = ev.radius ?? BOMB_CONFIG.radius;
 
           // 14 fiery/emerald smoke + spark bursts + expanding shockwave ring
@@ -544,7 +577,7 @@ export class CombatJuiceController {
               Math.sin(a) * spd,
               this.randRange(380, 560),
               this.randRange(9, 14),
-              isEmerald ? '#6ee7b7' : '#fb923c'
+              isIce ? '#cffafe' : isEmerald ? '#6ee7b7' : '#fb923c'
             );
           }
           for (let k = 0; k < 8; k++) {
@@ -735,6 +768,20 @@ export class CombatJuiceController {
           this.spawnChargeReadyFlash(ev.x, ev.y);
           break;
         }
+
+        case 'freeze': {
+          this.recordEnemyHit(ev.targetId, ev.x, ev.y, undefined, undefined, wallNow);
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+            const spd = this.randRange(90, 200);
+            this.spawnParticle(PK_SHARD, ev.x + Math.cos(a) * 12, ev.y - 4 + Math.sin(a) * 12, Math.cos(a) * spd, Math.sin(a) * spd - 50, this.randRange(320, 480), this.randRange(4, 6.5), ICE_COLORS[k % ICE_COLORS.length]!);
+          }
+          this.spawnParticle(PK_RING, ev.x, ev.y - 4, 0, 0, 320, 48, ev.color ?? '#67e8f9');
+          this.spawnParticle(PK_STAR, ev.x, ev.y - 6, 0, -12, 280, 9, '#ecfeff');
+          this.addShake(4);
+          this.triggerHitstop(35);
+          break;
+        }
       }
     }
   }
@@ -850,6 +897,54 @@ export class CombatJuiceController {
           this.spawnParticle(PK_SPARK, x, y - 8, Math.cos(a) * spd, Math.sin(a) * spd, 220, 2.6, s % 2 === 0 ? '#fde047' : '#f97316');
         }
         this.spawnParticle(PK_RING, x, y, 0, 0, 220, 24, '#f97316');
+        break;
+      }
+      case 'frost-nova':
+      case 'shatter': {
+        const r = ev.radius ?? 110;
+        const shatter = visual === 'shatter';
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+          const spd = this.randRange(140, shatter ? 280 : 220);
+          this.spawnParticle(shatter ? PK_SHARD : PK_SPARK, x + Math.cos(a) * r * 0.3, y + Math.sin(a) * r * 0.3, Math.cos(a) * spd, Math.sin(a) * spd, this.randRange(260, 400), shatter ? 5 : 3.2, ICE_COLORS[k % ICE_COLORS.length]!);
+        }
+        this.spawnParticle(PK_RING, x, y, 0, 0, 320, r, '#a5f3fc');
+        this.addShake(shatter ? 4.5 : 3);
+        break;
+      }
+      case 'glacial-path': {
+        const r = ev.radius ?? 90;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          this.spawnParticle(PK_STAR, x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.4, 0, -20, this.randRange(320, 460), 4.5, ICE_COLORS[k % ICE_COLORS.length]!);
+        }
+        break;
+      }
+      case 'leap-slam': {
+        const r = ev.radius ?? 90;
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+          const spd = this.randRange(70, 150);
+          this.spawnParticle(PK_DUST, x + Math.cos(a) * 14, y + 6 + Math.sin(a) * 8, Math.cos(a) * spd, Math.sin(a) * spd * 0.6, this.randRange(300, 460), this.randRange(6, 9), '#d6d3d1');
+          this.spawnParticle(PK_SPARK, x, y, Math.cos(a) * spd * 1.6, Math.sin(a) * spd * 1.2 - 40, this.randRange(220, 340), 3.2, EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        this.spawnParticle(PK_RING, x, y, 0, 0, 340, r, color);
+        this.addShake(6);
+        this.triggerHitstop(38);
+        break;
+      }
+      case 'war-cry': {
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          this.spawnParticle(PK_SPARK, x + Math.cos(a) * 16, y - 6 + Math.sin(a) * 16, Math.cos(a) * 200, Math.sin(a) * 200, 260, 3, k % 2 === 0 ? '#f97316' : '#fde68a');
+        }
+        this.addShake(3.5);
+        break;
+      }
+      case 'bloodthirst': {
+        for (let k = 0; k < 6; k++) {
+          this.spawnParticle(PK_STAR, x + this.randRange(-14, 14), y - 4 + this.randRange(-10, 6), 0, -40, this.randRange(300, 420), 4.2, k % 2 === 0 ? '#e11d48' : '#fb7185');
+        }
         break;
       }
       case 'gravity-well': {

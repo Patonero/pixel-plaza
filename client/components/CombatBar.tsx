@@ -537,6 +537,25 @@ export function CombatBar({
                       );
                     })}
 
+                  {id === 'ember-axe' && (
+                    <>
+                      {[1, 2].map((pip) => (
+                        <span
+                          key={pip}
+                          className={`h-1 flex-1 rounded-full transition-all ${
+                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
+                          }`}
+                        />
+                      ))}
+                      {Array.from({ length: combatPlayer.bloodthirstHits }, (_, idx) => (
+                        <span
+                          key={`bt${idx}`}
+                          className="h-1 w-1 shrink-0 rounded-full bg-rose-400 shadow-[0_0_4px_rgba(251,113,133,0.9)]"
+                        />
+                      ))}
+                    </>
+                  )}
+
                   {id === 'hearth-mender' &&
                     Array.from({ length: BOMB_CONFIG.maxActive }, (_, idx) => {
                       const isReady = idx < readyBombs;
