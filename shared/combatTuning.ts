@@ -1,4 +1,5 @@
 import {
+  AXE_COMBO_STEPS,
   BLASTER_CONFIG,
   BOMB_CONFIG,
   COMBAT_ABILITIES,
@@ -8,9 +9,13 @@ import {
   computeCombatStats,
   type EnemyDef,
   SHIELD_CONFIG,
+  STAFF_CONFIG,
   SWORD_COMBO_STEPS,
+  getWeaponArchetype,
   type StanceId,
+  type WeaponAbilityDef,
   type WeaponArchetype,
+  WEAPON_ABILITIES,
 } from './combat.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
@@ -48,6 +53,29 @@ export const COMBAT_TUNING = {
     chargeStagger: 55,
     // shortcut: root is client-predicted only, server movement tolerance not tightened
     placeRootMs: 250,
+  },
+  staff: {
+    shotFloorMs: 160,
+    chargeRecoveryMs: 360,
+    chargeRecoveryFloorMs: 220,
+    boltChill: 15,
+    boltStagger: 4,
+    orbChill: 45,
+    orbStagger: 25,
+  },
+  axe: {
+    comboWindowMs: 900,
+    recoveryFloorMs: 220,
+    chargeTimeMs: 1000,
+    chargeDamage: 72,
+    chargeRange: 280,
+    chargeWidth: 30,
+    chargeKnockback: 80,
+    chargeStagger: 80,
+    chargeRecoveryMs: 560,
+    chargeRecoveryFloorMs: 300,
+    // Steadfast: damage taken is cut by this fraction during an axe swing's recovery
+    steadfastReduction: 0.4,
   },
   shield: {
     bumpDamage: 6,
@@ -100,6 +128,17 @@ export const COMBAT_TUNING = {
     staggerImmuneMs: 2500,
     bossInterruptDelayMs: 600,
     minTelegraphMs: 500,
+    // Chill (0..100): at 100 critters/minibosses freeze (stun), bosses are slowed; then freeze-immune
+    chillDecayPerSec: 20,
+    chillDecayDelayMs: 1500,
+    chillMaxSlow: 0.35,
+    freezeMs: 1200,
+    freezeImmuneMs: 5000,
+    bossChillSlow: 0.5,
+  },
+  abilities: {
+    // Q/E lock and cooldown never drop below this, whatever the haste
+    lockFloorMs: 150,
   },
   global: {
     playerDamageMult: 1,
@@ -128,9 +167,10 @@ export interface TuningKnob {
 
 const ROOTS: Record<string, unknown> = {
   tuning: COMBAT_TUNING,
-  config: { SWORD_COMBO_STEPS, BLASTER_CONFIG, BOMB_CONFIG, SHIELD_CONFIG },
+  config: { SWORD_COMBO_STEPS, AXE_COMBO_STEPS, BLASTER_CONFIG, BOMB_CONFIG, STAFF_CONFIG, SHIELD_CONFIG },
   enemy: ENEMY_DEFS,
   ability: COMBAT_ABILITIES,
+  weaponAbility: WEAPON_ABILITIES,
 };
 
 function resolvePath(path: string): { obj: Record<string, number>; key: string } | null {
@@ -174,17 +214,43 @@ function knobs(group: string, prefix: string, rows: KnobRow[]): TuningKnob[] {
   });
 }
 
-const swordStepKnobs = SWORD_COMBO_STEPS.flatMap((s, i) =>
-  knobs('sword', `config.SWORD_COMBO_STEPS.${i}`, [
-    ['damage', `C${s.step} damage`, 'hp'],
-    ['radius', `C${s.step} radius`, 'px'],
-    ['halfAngleDeg', `C${s.step} arc°`, undefined, 180],
-    ['lungeDistance', `C${s.step} lunge`, 'px'],
-    ['recoveryMs', `C${s.step} recovery`, 'ms'],
-    ['knockback', `C${s.step} knockback`, 'px'],
-    ['stagger', `C${s.step} stagger`, undefined, 200],
-  ])
-);
+const stepKnobs = (group: string, name: string, steps: readonly { step: number }[]) =>
+  steps.flatMap((s, i) =>
+    knobs(group, `config.${name}.${i}`, [
+      ['damage', `C${s.step} damage`, 'hp'],
+      ['radius', `C${s.step} radius`, 'px'],
+      ['halfAngleDeg', `C${s.step} arc°`, undefined, 180],
+      ['lungeDistance', `C${s.step} lunge`, 'px'],
+      ['recoveryMs', `C${s.step} recovery`, 'ms'],
+      ['knockback', `C${s.step} knockback`, 'px'],
+      ['stagger', `C${s.step} stagger`, undefined, 200],
+    ])
+  );
+
+const WEAPON_ABILITY_KNOB_ROWS: [keyof WeaponAbilityDef, string, TuningUnit | undefined, number?][] = [
+  ['cooldownMs', 'cd', 'ms'],
+  ['lockMs', 'lock', 'ms'],
+  ['stagger', 'stagger', undefined, 300],
+  ['knockback', 'knockback', 'px', 300],
+  ['range', 'range', 'px', 600],
+  ['radius', 'radius', 'px'],
+  ['width', 'width', undefined, 180],
+  ['dashDistance', 'dash', 'px'],
+  ['durationMs', 'duration', 'ms'],
+  ['tickMs', 'tick', 'ms'],
+  ['fuseMs', 'fuse', 'ms'],
+  ['blastRadius', 'blast', 'px'],
+  ['pullSpeed', 'pull', '/s'],
+  ['markBonus', 'bonus', 'x', 2],
+  ['riposteWindowMs', 'window', 'ms'],
+  ['riposteMult', 'mult', 'x', 5],
+  ['chill', 'chill', undefined, 100],
+  ['slowAmount', 'slow', 'x', 0.9],
+  ['shatterMult', 'mult', 'x', 5],
+  ['damageReduction', 'dmg taken -', 'x', 0.9],
+  ['charges', 'hits', undefined, 10],
+  ['healPct', 'heal %', 'x', 1],
+];
 
 const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
@@ -206,7 +272,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['reviveHp', 'Revive HP', 'x', 1],
     ['reviveShield', 'Revive shield', 'x', 1],
   ]),
-  ...swordStepKnobs,
+  ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [
     ['comboWindowMs', 'Combo window', 'ms'],
     ['recoveryFloorMs', 'Recovery floor', 'ms'],
@@ -273,6 +339,44 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['chargeStagger', 'Charge stagger', undefined, 300],
     ['placeRootMs', 'Place root', 'ms'],
   ]),
+  ...knobs('staff', 'config.STAFF_CONFIG', [
+    ['shotCooldownMs', 'Shot cooldown', 'ms'],
+    ['boltSpeed', 'Bolt speed', '/s'],
+    ['boltRadius', 'Bolt radius', 'px'],
+    ['boltDamage', 'Bolt damage', 'hp'],
+    ['boltKnockback', 'Bolt knockback', 'px'],
+    ['boltLifetimeMs', 'Bolt lifetime', 'ms'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['orbSpeed', 'Orb speed', '/s'],
+    ['orbRadius', 'Orb radius', 'px'],
+    ['orbDamage', 'Orb damage', 'hp'],
+    ['orbBlastRadius', 'Orb blast', 'px'],
+    ['orbKnockback', 'Orb knockback', 'px'],
+    ['orbLifetimeMs', 'Orb lifetime', 'ms'],
+  ]),
+  ...knobs('staff', 'tuning.staff', [
+    ['shotFloorMs', 'Shot floor', 'ms'],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['boltChill', 'Bolt chill', undefined, 100],
+    ['boltStagger', 'Bolt stagger', undefined, 100],
+    ['orbChill', 'Orb chill', undefined, 100],
+    ['orbStagger', 'Orb stagger', undefined, 300],
+  ]),
+  ...stepKnobs('axe', 'AXE_COMBO_STEPS', AXE_COMBO_STEPS),
+  ...knobs('axe', 'tuning.axe', [
+    ['comboWindowMs', 'Combo window', 'ms'],
+    ['recoveryFloorMs', 'Recovery floor', 'ms'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeDamage', 'Charge damage', 'hp'],
+    ['chargeRange', 'Charge range', 'px'],
+    ['chargeWidth', 'Charge width', 'px'],
+    ['chargeKnockback', 'Charge knockback', 'px'],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['steadfastReduction', 'Steadfast dmg -', 'x', 0.9],
+  ]),
   ...knobs('shield', 'config.SHIELD_CONFIG', [
     ['baseMaxHp', 'Base HP', 'hp'],
     ['spiritScale', 'HP / spirit', 'hp'],
@@ -330,6 +434,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['staggerImmuneMs', 'Stagger immune', 'ms'],
     ['bossInterruptDelayMs', 'Boss recast', 'ms'],
     ['minTelegraphMs', 'Min telegraph', 'ms'],
+    ['chillDecayPerSec', 'Chill decay', '/s'],
+    ['chillDecayDelayMs', 'Chill decay delay', 'ms'],
+    ['chillMaxSlow', 'Chill max slow', 'x', 0.9],
+    ['freezeMs', 'Freeze time', 'ms'],
+    ['freezeImmuneMs', 'Freeze immune', 'ms'],
+    ['bossChillSlow', 'Boss chill slow', 'x', 0.9],
   ]),
   ...Object.values(ENEMY_DEFS).flatMap((def) =>
     knobs('enemy', `enemy.${def.id}`, [
@@ -348,6 +458,19 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
       if (e.kind === 'damage') rows.push([`effects.${i}.amount`, `${ability.name} dmg`, 'hp']);
     });
     return knobs('abilities', `ability.${id}`, rows);
+  }),
+  ...knobs('weapon abilities', 'tuning.abilities', [['lockFloorMs', 'Lock floor', 'ms']]),
+  ...Object.values(WEAPON_ABILITIES).flatMap((a) => {
+    const rows: KnobRow[] = [];
+    for (const [key, label, unit, max] of WEAPON_ABILITY_KNOB_ROWS) {
+      if (typeof a[key] === 'number') rows.push([key, `${a.name} ${label}`, unit, max]);
+    }
+    a.effects.forEach((e, i) => {
+      if (e.kind === 'damage' || e.kind === 'heal') {
+        rows.push([`effects.${i}.amount`, `${a.name} ${e.kind === 'heal' ? 'heal' : 'dmg'}`, 'hp']);
+      }
+    });
+    return knobs('weapon abilities', `weaponAbility.${a.id}`, rows);
   }),
 ];
 
@@ -402,12 +525,33 @@ function scaleMs(baseMs: number, floorMs: number, hasteFactor: number): number {
   return Math.max(floorMs, Math.round(baseMs / hasteFactor));
 }
 
+/** Haste-scaled Q/E action lock and cooldown */
+export function getWeaponAbilityTimings(
+  ability: Pick<WeaponAbilityDef, 'lockMs' | 'cooldownMs'>,
+  hasteFactor: number
+): { lockMs: number; cooldownMs: number } {
+  const floor = COMBAT_TUNING.abilities.lockFloorMs;
+  return {
+    lockMs: scaleMs(ability.lockMs, floor, hasteFactor),
+    cooldownMs: scaleMs(ability.cooldownMs, floor, hasteFactor),
+  };
+}
+
 export function getSwordStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): number {
   return scaleMs(
     SWORD_COMBO_STEPS[step - 1]!.recoveryMs,
     COMBAT_TUNING.sword.recoveryFloorMs,
     hasteFactor
   );
+}
+
+export function getAxeStepRecoveryMs(step: 1 | 2, hasteFactor: number): number {
+  return scaleMs(AXE_COMBO_STEPS[step - 1]!.recoveryMs, COMBAT_TUNING.axe.recoveryFloorMs, hasteFactor);
+}
+
+/** Frost Bolt lock (no clip, no reload) */
+export function getStaffShotCooldownMs(hasteFactor: number): number {
+  return scaleMs(STAFF_CONFIG.shotCooldownMs, COMBAT_TUNING.staff.shotFloorMs, hasteFactor);
 }
 
 export function getShotCooldownMs(hasteFactor: number): number {
@@ -430,16 +574,25 @@ export function getChargeRecoveryMs(archetype: WeaponArchetype, hasteFactor: num
   if (archetype === 'bomb') {
     return scaleMs(BOMB_CONFIG.placeCooldownMs, t.bomb.chargeRecoveryFloorMs, hasteFactor);
   }
+  if (archetype === 'staff') {
+    return scaleMs(t.staff.chargeRecoveryMs, t.staff.chargeRecoveryFloorMs, hasteFactor);
+  }
+  if (archetype === 'axe') {
+    return scaleMs(t.axe.chargeRecoveryMs, t.axe.chargeRecoveryFloorMs, hasteFactor);
+  }
   return scaleMs(t.sword.chargeRecoveryMs, t.sword.chargeRecoveryFloorMs, hasteFactor);
 }
 
+const CHARGE_TIME_MS: Record<WeaponArchetype, () => number> = {
+  sword: () => COMBAT_TUNING.sword.chargeTimeMs,
+  blaster: () => BLASTER_CONFIG.chargeTimeMs,
+  bomb: () => BOMB_CONFIG.chargeTimeMs,
+  staff: () => STAFF_CONFIG.chargeTimeMs,
+  axe: () => COMBAT_TUNING.axe.chargeTimeMs,
+};
+
 export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
-  const base =
-    stance === 'starbow'
-      ? BLASTER_CONFIG.chargeTimeMs
-      : stance === 'hearth-mender'
-        ? BOMB_CONFIG.chargeTimeMs
-        : COMBAT_TUNING.sword.chargeTimeMs;
+  const base = CHARGE_TIME_MS[getWeaponArchetype(stance)]();
   return Math.max(
     420,
     Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint))

@@ -461,6 +461,40 @@ class SoundEngine {
     }
   }
 
+  /** Frost Staff: glassy crystal ping (bolt) or a wider icy chord (Blizzard Orb). */
+  playStaffCast(charged = false): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.sweepTone(ctx, charged ? 1760 : 2093, charged ? 1175 : 1568, now, charged ? 0.18 : 0.1, 0.045, 'sine');
+    this.tone(ctx, charged ? 2637 : 3136, now + 0.012, charged ? 0.22 : 0.12, 0.03, 'triangle');
+    this.filteredNoise(ctx, now, charged ? 0.12 : 0.06, 'highpass', 4200, 2600, 1.2, charged ? 0.06 : 0.04);
+    if (charged) this.tone(ctx, 1318.5, now + 0.04, 0.26, 0.035, 'sine');
+  }
+
+  /** Ember Axe: heavy low thud + gritty whoosh; step 3 = Earthsplitter. */
+  playAxeCleave(step: 1 | 2 | 3): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const heavy = step >= 2;
+    this.filteredNoise(ctx, now, heavy ? 0.2 : 0.15, 'bandpass', 520, 1500, 1.6, heavy ? 0.1 : 0.085);
+    this.sweepTone(ctx, step === 3 ? 140 : 120, step === 3 ? 30 : 40, now + 0.02, step === 3 ? 0.3 : 0.18, step === 3 ? 0.14 : 0.12, 'sine');
+    this.sweepTone(ctx, 420, 260, now, 0.08, 0.04, 'triangle');
+    if (step === 3) this.filteredNoise(ctx, now + 0.03, 0.3, 'lowpass', 900, 120, 1.1, 0.1);
+  }
+
+  /** Freeze / Blizzard Orb burst: ice shatter (bright glass noise + falling crystal pings). */
+  playFreezeShatter(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.filteredNoise(ctx, now, 0.18, 'highpass', 5200, 2400, 1.3, 0.085);
+    this.tone(ctx, 3136, now, 0.1, 0.04, 'sine');
+    this.tone(ctx, 2637, now + 0.035, 0.11, 0.038, 'triangle');
+    this.tone(ctx, 1976, now + 0.07, 0.14, 0.034, 'sine');
+  }
+
   playBombPlant(): void {
     const ctx = this.readyContext();
     if (!ctx) return;
@@ -508,6 +542,67 @@ class SoundEngine {
     );
     if (charged) {
       this.sweepTone(ctx, 230, 48, now + 0.018, 0.22, 0.068, 'triangle');
+    }
+  }
+
+  /** Q/E weapon ability cast (§6.6): one chime per weapon family, pitch-shifted per ability. */
+  playWeaponAbility(abilityId: string): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    switch (abilityId) {
+      case 'lunge-strike':
+      case 'guard-breaker':
+      case 'riposte-spin': {
+        // Sword: low steel ring + rising blade whoosh
+        const k = abilityId === 'lunge-strike' ? 1 : abilityId === 'guard-breaker' ? 0.84 : 1.26;
+        this.filteredNoise(ctx, now, 0.14, 'bandpass', 700 * k, 2600 * k, 2, 0.08);
+        this.tone(ctx, 392 * k, now, 0.2, 0.05, 'triangle');
+        this.tone(ctx, 784 * k, now + 0.03, 0.22, 0.04, 'sine');
+        if (abilityId === 'guard-breaker') this.sweepTone(ctx, 150, 50, now, 0.12, 0.1, 'sine');
+        break;
+      }
+      case 'roll-reload':
+      case 'scatter-shot':
+      case 'hunters-mark': {
+        // Blaster: bright two-note chirp
+        const k = abilityId === 'roll-reload' ? 1 : abilityId === 'scatter-shot' ? 0.8 : 1.33;
+        this.sweepTone(ctx, 1200 * k, 1800 * k, now, 0.07, 0.04, 'square');
+        this.tone(ctx, 1568 * k, now + 0.06, 0.12, 0.04, 'triangle');
+        this.filteredNoise(ctx, now, 0.05, 'highpass', 2600, 1400, 1.2, 0.05);
+        break;
+      }
+      case 'healing-mist':
+      case 'sticky-bomb':
+      case 'gravity-well': {
+        // Bomb: soft glass bubble pop + low hum
+        const k = abilityId === 'healing-mist' ? 1.2 : abilityId === 'sticky-bomb' ? 1 : 0.7;
+        this.sweepTone(ctx, 330 * k, 660 * k, now, 0.12, 0.05, 'sine');
+        this.tone(ctx, 990 * k, now + 0.05, 0.18, 0.035, 'triangle');
+        this.sweepTone(ctx, 140 * k, 70 * k, now, 0.16, 0.07, 'sine');
+        break;
+      }
+      case 'frost-nova':
+      case 'glacial-path':
+      case 'shatter': {
+        // Staff: glassy shimmer, shatter adds the ice burst
+        const k = abilityId === 'frost-nova' ? 1 : abilityId === 'glacial-path' ? 0.84 : 1.19;
+        this.tone(ctx, 1568 * k, now, 0.2, 0.04, 'sine');
+        this.tone(ctx, 2349 * k, now + 0.03, 0.2, 0.03, 'triangle');
+        this.filteredNoise(ctx, now, 0.14, 'highpass', 4000, 2000, 1.2, 0.05);
+        if (abilityId === 'shatter') this.playFreezeShatter();
+        break;
+      }
+      case 'leap-slam':
+      case 'war-cry':
+      case 'bloodthirst': {
+        // Axe: low thud; war cry adds a rough horn, bloodthirst a dark pulse
+        this.sweepTone(ctx, 130, 38, now, 0.22, 0.12, 'sine');
+        if (abilityId === 'war-cry') this.sweepTone(ctx, 196, 247, now, 0.35, 0.05, 'sawtooth');
+        else if (abilityId === 'bloodthirst') this.sweepTone(ctx, 220, 110, now, 0.25, 0.05, 'triangle');
+        else this.filteredNoise(ctx, now, 0.22, 'lowpass', 1100, 140, 1.1, 0.1);
+        break;
+      }
     }
   }
 

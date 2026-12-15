@@ -26,11 +26,15 @@ export interface AbilityDef {
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
+  /** Player casters only: knockback px, poise damage and Chill (0..100) per enemy hit (default 0) */
+  knockback?: number;
+  stagger?: number;
+  chill?: number;
 }
 
-export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender';
+export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender' | 'frost-staff' | 'ember-axe';
 
-export const STANCE_IDS = ['lantern-blade', 'starbow', 'hearth-mender'] as const;
+export const STANCE_IDS = ['lantern-blade', 'starbow', 'hearth-mender', 'frost-staff', 'ember-axe'] as const;
 
 export interface StanceDef {
   id: StanceId;
@@ -38,7 +42,8 @@ export interface StanceDef {
   shortName: string;
   emoji: string;
   accentColor: string;
-  abilityIds: readonly [string, string, string, string];
+  /** Legacy pre-P3.4 kit (COMBAT_ABILITIES); empty for weapons added later */
+  abilityIds: readonly string[];
 }
 
 export type GearSlot = 'weapon' | 'charm' | 'cloak';
@@ -59,11 +64,25 @@ export interface CombatGearDef {
   unlockRequirement?: string; // short badge e.g. 'Crypt Clear' / 'Eclipse Clear'
 }
 
+/** Q = slot 0, E = slot 1 */
+export type AbilitySlot = 0 | 1;
+export type BuildAbilitySlots = [string | null, string | null];
+
+/** Two-weapon build (§6.6). Abilities are kept for all 3 weapons so swapping a weapon in keeps its picks. */
+export interface CombatBuild {
+  weapons: [StanceId, StanceId];
+  abilities: Record<StanceId, BuildAbilitySlots>;
+}
+
 export interface CombatLoadout {
+  /** Active weapon gear id; its stance is always one of build.weapons */
   weaponId: string;
   charmId: string;
   cloakId: string;
+  build: CombatBuild;
 }
+
+export type CombatGearIds = Pick<CombatLoadout, 'weaponId' | 'charmId' | 'cloakId'>;
 
 export interface CombatStats {
   power: number; // scales damage & heal
@@ -183,6 +202,27 @@ export const COMBAT_GEAR: readonly CombatGearDef[] = [
     bindOnPickup: true,
     unlockRequirement: 'Eclipse Sanctum',
   },
+  // P3.4 weapons (appended: computeCombatStats falls back by index)
+  {
+    id: 'frost-staff-starter',
+    name: 'Frost Staff',
+    emoji: '🪄',
+    slot: 'weapon',
+    stance: 'frost-staff',
+    power: 9,
+    haste: 4,
+    spirit: 8,
+  },
+  {
+    id: 'ember-axe-starter',
+    name: 'Ember Axe',
+    emoji: '🪓',
+    slot: 'weapon',
+    stance: 'ember-axe',
+    power: 15,
+    haste: 1,
+    spirit: 4,
+  },
 ] as const;
 
 const GEAR_MAP = new Map<string, CombatGearDef>(COMBAT_GEAR.map((g) => [g.id, g]));
@@ -197,13 +237,38 @@ export function getDefaultWeaponForStance(stance: StanceId): CombatGearDef {
   );
 }
 
+export function createDefaultCombatBuild(): CombatBuild {
+  return {
+    weapons: ['lantern-blade', 'starbow'],
+    abilities: {
+      'lantern-blade': ['lunge-strike', null],
+      starbow: ['roll-reload', null],
+      'hearth-mender': ['healing-mist', null],
+      'frost-staff': ['frost-nova', null],
+      'ember-axe': ['leap-slam', null],
+    },
+  };
+}
+
 export const DEFAULT_COMBAT_LOADOUT: CombatLoadout = {
   weaponId: 'lantern-blade-starter',
   charmId: 'sunbeam-charm-gear',
   cloakId: 'traveler-cloak',
+  build: createDefaultCombatBuild(),
 };
 
-export function computeCombatStats(loadout: CombatLoadout): CombatStats {
+/** Sets the build and keeps the active weapon inside it (falls back to the first build weapon). */
+export function applyCombatBuild(loadout: CombatGearIds, build: CombatBuild): CombatLoadout {
+  const inBuild = build.weapons.includes(getLoadoutStance(loadout));
+  return {
+    weaponId: inBuild ? loadout.weaponId : getDefaultWeaponForStance(build.weapons[0]).id,
+    charmId: loadout.charmId,
+    cloakId: loadout.cloakId,
+    build,
+  };
+}
+
+export function computeCombatStats(loadout: CombatGearIds): CombatStats {
   const w = getCombatGearDef(loadout.weaponId) ?? COMBAT_GEAR[0]!;
   const c = getCombatGearDef(loadout.charmId) ?? COMBAT_GEAR[3]!;
   const k = getCombatGearDef(loadout.cloakId) ?? COMBAT_GEAR[5]!;
@@ -218,7 +283,7 @@ export function computeCombatStats(loadout: CombatLoadout): CombatStats {
   };
 }
 
-export function getLoadoutStance(loadout: CombatLoadout): StanceId {
+export function getLoadoutStance(loadout: Pick<CombatLoadout, 'weaponId'>): StanceId {
   const w = getCombatGearDef(loadout.weaponId);
   return w?.stance ?? 'lantern-blade';
 }
@@ -227,14 +292,17 @@ export function getLoadoutStance(loadout: CombatLoadout): StanceId {
 export const CHEER_REVIVE_RANGE = 96;
 
 /** Spiral Knights Action Combat Archetypes & Feel Constants */
-export type WeaponArchetype = 'sword' | 'blaster' | 'bomb';
+export type WeaponArchetype = 'sword' | 'blaster' | 'bomb' | 'staff' | 'axe';
 
 export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
   if (stance === 'starbow') return 'blaster';
   if (stance === 'hearth-mender') return 'bomb';
+  if (stance === 'frost-staff') return 'staff';
+  if (stance === 'ember-axe') return 'axe';
   return 'sword';
 }
 
+/** One melee combo step (sword 3 steps, axe 2 steps) */
 export interface SwordComboStepDef {
   step: 1 | 2 | 3;
   name: string;
@@ -246,7 +314,7 @@ export interface SwordComboStepDef {
   knockback: number;
   /** Poise damage dealt per hit (see enemy poise in combatTuning) */
   stagger: number;
-  visual: 'sword-c1' | 'sword-c2' | 'sword-c3';
+  visual: 'sword-c1' | 'sword-c2' | 'sword-c3' | 'axe-c1' | 'axe-c2';
   hitstopMs: number;
   shake: number;
 }
@@ -299,6 +367,55 @@ export const SWORD_COMBO_STEPS: readonly [
     shake: 5.2,
   },
 ] as const;
+
+/** Ember Axe 2-step heavy cleave. Steadfast is active during each swing's recovery (see COMBAT_TUNING.axe). */
+export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = [
+  {
+    step: 1,
+    name: 'Ember Cleave',
+    damage: 36,
+    radius: 104,
+    halfAngleDeg: 85,
+    lungeDistance: 16,
+    recoveryMs: 700, // sustained DPS ~ sword; axe wins on per-hit, stagger, Steadfast
+    knockback: 48,
+    stagger: 18,
+    visual: 'axe-c1',
+    hitstopMs: 30,
+    shake: 4.0,
+  },
+  {
+    step: 2,
+    name: 'Cinder Rend',
+    damage: 54,
+    radius: 112,
+    halfAngleDeg: 110,
+    lungeDistance: 26,
+    recoveryMs: 900,
+    knockback: 96,
+    stagger: 30,
+    visual: 'axe-c2',
+    hitstopMs: 48,
+    shake: 6.0,
+  },
+] as const;
+
+/** Frost Staff: Frost Bolt (no clip) and Blizzard Orb (slow piercing orb, chills on contact and burst) */
+export const STAFF_CONFIG = {
+  shotCooldownMs: 380,
+  boltSpeed: 560,
+  boltRadius: 9,
+  boltDamage: 12,
+  boltKnockback: 10,
+  boltLifetimeMs: 640,
+  chargeTimeMs: 900,
+  orbSpeed: 260,
+  orbRadius: 18,
+  orbDamage: 30,
+  orbBlastRadius: 110,
+  orbKnockback: 40,
+  orbLifetimeMs: 1100,
+} as const;
 
 export const BLASTER_CONFIG = {
   clipSize: 3,
@@ -667,7 +784,385 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     accentColor: '#34d399',
     abilityIds: ['ember-wisps', 'warmth-pulse', 'breeze-haste', 'revival-lantern'],
   },
+  'frost-staff': {
+    id: 'frost-staff',
+    name: 'Frost Staff',
+    shortName: 'Staff',
+    emoji: '🪄',
+    accentColor: '#67e8f9',
+    abilityIds: [],
+  },
+  'ember-axe': {
+    id: 'ember-axe',
+    name: 'Ember Axe',
+    shortName: 'Axe',
+    emoji: '🪓',
+    accentColor: '#f97316',
+    abilityIds: [],
+  },
 };
+
+/** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
+export interface WeaponAbilityDef extends AbilityDef {
+  weapon: StanceId;
+  /** Weapon mastery rank needed to equip (0 = always) */
+  unlockRank: 0 | 2 | 4;
+  /** Action lock after the cast (haste-scaled) */
+  lockMs: number;
+  knockback: number;
+  stagger: number;
+  /** Lunge Strike / Roll Reload move distance (px) */
+  dashDistance?: number;
+  /** Healing Mist / Gravity Well zone time, Hunter's Mark debuff time (ms) */
+  durationMs?: number;
+  /** Healing Mist heal interval (ms) */
+  tickMs?: number;
+  /** Sticky Bomb fuse (ms) and blast radius (px) */
+  fuseMs?: number;
+  blastRadius?: number;
+  /** Gravity Well pull speed (px/s, scaled down for minibosses/bosses) */
+  pullSpeed?: number;
+  /** Hunter's Mark: extra damage taken by the marked enemy (0.25 = +25%) */
+  markBonus?: number;
+  /** Riposte Spin: damage multiplier within riposteWindowMs after a Perfect Guard */
+  riposteWindowMs?: number;
+  riposteMult?: number;
+  /** Glacial Path: enemy move slow inside the zone (0.5 = -50%) */
+  slowAmount?: number;
+  /** Shatter: damage multiplier vs Frozen enemies */
+  shatterMult?: number;
+  /** War Cry: caster damage-taken reduction while active (0.2 = -20%) */
+  damageReduction?: number;
+  /** Bloodthirst: next `charges` axe hits heal healPct of damage dealt */
+  charges?: number;
+  healPct?: number;
+}
+
+export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
+  // --- Sword ---
+  'lunge-strike': {
+    id: 'lunge-strike',
+    name: 'Lunge Strike',
+    emoji: '💨',
+    weapon: 'lantern-blade',
+    unlockRank: 0,
+    shape: 'line', // hits along the dash path from the start point
+    range: 0,
+    radius: 140,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 4000,
+    lockMs: 350,
+    knockback: 40,
+    stagger: 15,
+    dashDistance: 110,
+    effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
+    visual: 'lunge-strike',
+  },
+  'guard-breaker': {
+    id: 'guard-breaker',
+    name: 'Guard Breaker',
+    emoji: '🔨',
+    weapon: 'lantern-blade',
+    unlockRank: 2,
+    shape: 'line',
+    range: 0,
+    radius: 120,
+    width: 24,
+    telegraphMs: 0,
+    cooldownMs: 5000,
+    lockMs: 400,
+    knockback: 30,
+    stagger: 45,
+    effects: [{ kind: 'damage', amount: 14, target: 'enemy' }],
+    visual: 'guard-breaker',
+  },
+  'riposte-spin': {
+    id: 'riposte-spin',
+    name: 'Riposte Spin',
+    emoji: '🌪️',
+    weapon: 'lantern-blade',
+    unlockRank: 4,
+    shape: 'circle',
+    range: 0,
+    radius: 100,
+    telegraphMs: 0,
+    cooldownMs: 6000,
+    lockMs: 450,
+    knockback: 50,
+    stagger: 20,
+    riposteWindowMs: 600,
+    riposteMult: 2,
+    effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
+    visual: 'riposte-spin',
+  },
+  // --- Blaster ---
+  'roll-reload': {
+    id: 'roll-reload',
+    name: 'Roll Reload',
+    emoji: '🔄',
+    weapon: 'starbow',
+    unlockRank: 0,
+    shape: 'self',
+    range: 0,
+    radius: 24,
+    telegraphMs: 0,
+    cooldownMs: 6000,
+    lockMs: 200,
+    knockback: 0,
+    stagger: 0,
+    dashDistance: 70,
+    effects: [],
+    visual: 'roll-reload',
+  },
+  'scatter-shot': {
+    id: 'scatter-shot',
+    name: 'Scatter Shot',
+    emoji: '🎆',
+    weapon: 'starbow',
+    unlockRank: 2,
+    shape: 'cone', // 5 bolts drawn by the client; one cone hit per enemy
+    range: 0,
+    radius: 190,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 5000,
+    lockMs: 350,
+    knockback: 70,
+    stagger: 20,
+    effects: [{ kind: 'damage', amount: 40, target: 'enemy' }],
+    visual: 'scatter-shot',
+  },
+  'hunters-mark': {
+    id: 'hunters-mark',
+    name: "Hunter's Mark",
+    emoji: '🎯',
+    weapon: 'starbow',
+    unlockRank: 4,
+    shape: 'line', // marks the nearest enemy on the line
+    range: 0,
+    radius: 320,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 10000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 6000,
+    markBonus: 0.25,
+    effects: [],
+    visual: 'hunters-mark',
+  },
+  // --- Bomb ---
+  'healing-mist': {
+    id: 'healing-mist',
+    name: 'Healing Mist',
+    emoji: '🌫️',
+    weapon: 'hearth-mender',
+    unlockRank: 0,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 140,
+    radius: 90,
+    telegraphMs: 0,
+    cooldownMs: 9000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 4000,
+    tickMs: 500,
+    effects: [{ kind: 'heal', amount: 6, target: 'ally' }], // per tick, allies only
+    visual: 'healing-mist',
+  },
+  'sticky-bomb': {
+    id: 'sticky-bomb',
+    name: 'Sticky Bomb',
+    emoji: '🧲',
+    weapon: 'hearth-mender',
+    unlockRank: 2,
+    shape: 'line', // sticks to the nearest enemy on the line
+    range: 0,
+    radius: 240,
+    width: 36,
+    telegraphMs: 0,
+    cooldownMs: 7000,
+    lockMs: 300,
+    knockback: 30,
+    stagger: 60,
+    fuseMs: 700,
+    blastRadius: 60,
+    effects: [{ kind: 'damage', amount: 26, target: 'enemy' }],
+    visual: 'sticky-bomb',
+  },
+  'gravity-well': {
+    id: 'gravity-well',
+    name: 'Gravity Well',
+    emoji: '🌀',
+    weapon: 'hearth-mender',
+    unlockRank: 4,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 200,
+    radius: 120,
+    telegraphMs: 0,
+    cooldownMs: 9000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 1500,
+    pullSpeed: 160,
+    effects: [],
+    visual: 'gravity-well',
+  },
+  // --- Frost Staff ---
+  'frost-nova': {
+    id: 'frost-nova',
+    name: 'Frost Nova',
+    emoji: '❄️',
+    weapon: 'frost-staff',
+    unlockRank: 0,
+    shape: 'circle',
+    range: 0,
+    radius: 110,
+    telegraphMs: 0,
+    cooldownMs: 8000,
+    lockMs: 350,
+    knockback: 40,
+    stagger: 15,
+    chill: 40,
+    effects: [{ kind: 'damage', amount: 14, target: 'enemy' }],
+    visual: 'frost-nova',
+  },
+  'glacial-path': {
+    id: 'glacial-path',
+    name: 'Glacial Path',
+    emoji: '🧊',
+    weapon: 'frost-staff',
+    unlockRank: 2,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 160,
+    radius: 90,
+    telegraphMs: 0,
+    cooldownMs: 10000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 5000,
+    slowAmount: 0.5,
+    effects: [],
+    visual: 'glacial-path',
+  },
+  shatter: {
+    id: 'shatter',
+    name: 'Shatter',
+    emoji: '💎',
+    weapon: 'frost-staff',
+    unlockRank: 4,
+    shape: 'circle',
+    range: 0,
+    radius: 130,
+    telegraphMs: 0,
+    cooldownMs: 9000,
+    lockMs: 400,
+    knockback: 30,
+    stagger: 20,
+    shatterMult: 2.5,
+    effects: [{ kind: 'damage', amount: 24, target: 'enemy' }],
+    visual: 'shatter',
+  },
+  // --- Ember Axe ---
+  'leap-slam': {
+    id: 'leap-slam',
+    name: 'Leap Slam',
+    emoji: '💥',
+    weapon: 'ember-axe',
+    unlockRank: 0,
+    shape: 'circle', // AoE at the landing point
+    range: 0,
+    radius: 90,
+    telegraphMs: 0,
+    cooldownMs: 8000,
+    lockMs: 450,
+    knockback: 60,
+    stagger: 40,
+    dashDistance: 160,
+    effects: [{ kind: 'damage', amount: 40, target: 'enemy' }],
+    visual: 'leap-slam',
+  },
+  'war-cry': {
+    id: 'war-cry',
+    name: 'War Cry',
+    emoji: '📯',
+    weapon: 'ember-axe',
+    unlockRank: 2,
+    shape: 'self',
+    range: 0,
+    radius: 200,
+    telegraphMs: 0,
+    cooldownMs: 12000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 4000,
+    damageReduction: 0.2,
+    effects: [],
+    visual: 'war-cry',
+  },
+  bloodthirst: {
+    id: 'bloodthirst',
+    name: 'Bloodthirst',
+    emoji: '🩸',
+    weapon: 'ember-axe',
+    unlockRank: 4,
+    shape: 'self',
+    range: 0,
+    radius: 30,
+    telegraphMs: 0,
+    cooldownMs: 12000,
+    lockMs: 200,
+    knockback: 0,
+    stagger: 0,
+    charges: 3,
+    healPct: 0.25,
+    effects: [],
+    visual: 'bloodthirst',
+  },
+};
+
+/** The 3 ability options of a weapon, in unlock-rank order. */
+export function getWeaponAbilityOptions(stance: StanceId): WeaponAbilityDef[] {
+  return Object.values(WEAPON_ABILITIES)
+    .filter((a) => a.weapon === stance)
+    .sort((a, b) => a.unlockRank - b.unlockRank);
+}
+
+export function isAbilityUnlocked(
+  ability: WeaponAbilityDef,
+  masteryXp: Partial<Record<StanceId, number>>
+): boolean {
+  return getMasteryRank(masteryXp[ability.weapon] ?? 0) >= ability.unlockRank;
+}
+
+/** Returns an error message, or null when the build is valid. Server and client share this. */
+export function validateCombatBuild(
+  build: CombatBuild,
+  masteryXp: Partial<Record<StanceId, number>>
+): string | null {
+  const [a, b] = build.weapons;
+  if (!STANCE_IDS.includes(a) || !STANCE_IDS.includes(b)) return 'Unknown weapon';
+  if (a === b) return 'Pick 2 different weapons';
+  for (const stance of STANCE_IDS) {
+    const slots = build.abilities[stance];
+    if (!slots) return 'Unknown ability';
+    if (slots[0] !== null && slots[0] === slots[1]) return 'Ability already equipped';
+    for (const id of slots) {
+      if (id === null) continue;
+      const def = WEAPON_ABILITIES[id];
+      if (!def) return 'Unknown ability';
+      if (def.weapon !== stance) return 'Ability belongs to another weapon';
+      if (!isAbilityUnlocked(def, masteryXp)) return 'Ability locked';
+    }
+  }
+  return null;
+}
 
 /** Phase-Driven Enemy & Boss Data Definitions (Zero Per-Boss Engine Code!) */
 export interface BossPhaseDef {
@@ -844,7 +1339,7 @@ export const ROOM_ENEMY_SPAWNS: Partial<Record<RoomId, readonly RoomEnemySpawnDe
 
 /** Pure Geometry Hit Check shared across all 6 AbilityShapes (server + unit tests) */
 export function isPointInAbilityShape(
-  ability: AbilityDef,
+  ability: Pick<AbilityDef, 'shape' | 'range' | 'radius' | 'innerRadius' | 'width'>,
   originX: number,
   originY: number,
   aimAngleRad: number,
@@ -913,7 +1408,7 @@ export interface CombatPlayerState {
   maxAmmo: number;
   reloadingUntil: number;
   stance: StanceId;
-  loadout: CombatLoadout;
+  loadout: CombatGearIds; // own build comes via combat_progress, not the 20Hz snapshot
   fainted: boolean;
   faintRecoverAt: number;
   parryUntil: number;
@@ -921,7 +1416,14 @@ export interface CombatPlayerState {
   snareUntil: number;
   dodgeIframeUntil: number;
   dodgeReadyAt: number;
-  cooldownEndsAt: [number, number, number, number];
+  /** Q/E cooldown end times for the ACTIVE weapon's slots (each weapon keeps its own) */
+  abilityCooldownEndsAt: [number, number];
+  /** Ember Axe Steadfast (less damage taken) until this time; ends early if the swing is cancelled */
+  steadfastUntil: number;
+  /** War Cry: taunting and taking less damage until this time */
+  warCryUntil: number;
+  /** Bloodthirst: healing axe hits left */
+  bloodthirstHits: number;
 }
 
 export interface CombatEnemyState {
@@ -942,6 +1444,17 @@ export interface CombatEnemyState {
   poise: number;
   staggerImmuneUntil: number;
   snareUntil: number;
+  /** Hunter's Mark: takes extra damage from everyone until this time */
+  markedUntil: number;
+  /** Frost Staff Chill as a 0..1 fill fraction (decayed) */
+  chill: number;
+  /** Frozen (stunned) until this time; bosses are slowed via snareUntil instead */
+  frozenUntil: number;
+  /** Chill does not build until this time */
+  freezeImmuneUntil: number;
+  /** War Cry: forced to target this player connection until tauntUntil */
+  tauntedBy: string | null;
+  tauntUntil: number;
   lastHitAt: number;
   knockbackAngle: number;
   alive: boolean;
@@ -961,6 +1474,8 @@ export interface CombatProjectileState {
   color: string;
   charged: boolean;
   piercing: boolean;
+  /** 'frost-bolt' | 'blizzard-orb' for Frost Staff shots; absent for blaster/enemy shots */
+  visual?: string;
   spawnedAt: number;
   expiresAt: number;
 }
@@ -975,6 +1490,20 @@ export interface CombatBombState {
   color: string;
   plantedAt: number;
   detonatesAt: number;
+  /** Sticky Bomb: enemy id the bomb follows */
+  attachedTo?: string;
+}
+
+/** Ground zone from a weapon ability (Healing Mist, Gravity Well, Glacial Path) */
+export interface CombatZoneState {
+  id: string;
+  ownerId: string;
+  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path';
+  x: number;
+  y: number;
+  radius: number;
+  startedAt: number;
+  endsAt: number;
 }
 
 export interface CombatPickupState {
@@ -1022,6 +1551,7 @@ export interface CombatVfxEvent {
     | 'dodge'
     | 'revive'
     | 'stagger'
+    | 'freeze'
     | 'cast';
   x: number;
   y: number;
@@ -1049,6 +1579,7 @@ export interface CombatSnapshotState {
   telegraphs: ActiveTelegraphState[];
   projectiles: CombatProjectileState[];
   bombs: CombatBombState[];
+  zones: CombatZoneState[];
   pickups: CombatPickupState[];
 }
 

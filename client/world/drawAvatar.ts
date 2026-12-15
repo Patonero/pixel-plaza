@@ -860,10 +860,16 @@ function drawCombatWeapon(
 ): void {
   switch (anim.weapon) {
     case 'sword':
-      drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time);
+      drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time, false);
+      break;
+    case 'axe':
+      drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#f97316', time, true);
       break;
     case 'blaster':
-      drawCombatBlaster(ctx, anim, time);
+      drawCombatBlaster(ctx, anim, time, false);
+      break;
+    case 'staff':
+      drawCombatBlaster(ctx, anim, time, true);
       break;
     case 'bomb':
       drawCombatBomb(ctx, anim, time);
@@ -875,12 +881,14 @@ function drawCombatSword(
   ctx: CanvasRenderingContext2D,
   anim: AvatarCombatAnim,
   trailColor: string,
-  time: number
+  time: number,
+  axe: boolean
 ): void {
   const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
   const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
   const isSwinging = phase > 0;
-  const isHeavy = anim.comboStep === 3 || anim.comboStep === 4;
+  // Axe swings always use the heavy (wider, thicker) arc
+  const isHeavy = axe || anim.comboStep === 3 || anim.comboStep === 4;
   const aim = anim.aimAngleRad;
 
   let bladeAngle: number;
@@ -890,6 +898,8 @@ function drawCombatSword(
     const ease = 1 - inv * inv * inv;
     if (anim.comboStep === 2) {
       bladeAngle = aim + (1.35 - 2.5 * ease);
+    } else if (axe && anim.comboStep === 1) {
+      bladeAngle = aim + (-1.6 + 3.0 * ease);
     } else if (isHeavy) {
       bladeAngle = aim - 1.35 + Math.PI * 2 * ease;
     } else {
@@ -936,6 +946,12 @@ function drawCombatSword(
 
   ctx.translate(gripX, gripY);
   ctx.rotate(bladeAngle);
+
+  if (axe) {
+    drawAxeHead(ctx, trailColor, isSwinging, charge, time);
+    ctx.restore();
+    return;
+  }
 
   const bladeLen = isHeavy ? 28.5 : 24.5;
   const glowBoost = isSwinging ? 0.42 : charge > 0.05 ? 0.18 + charge * 0.36 : 0.16;
@@ -1055,10 +1071,82 @@ function drawCombatSword(
   ctx.restore();
 }
 
+/** Ember Axe in the grip frame (+x along the haft): wooden haft, iron head, ember edge glow. */
+function drawAxeHead(
+  ctx: CanvasRenderingContext2D,
+  trailColor: string,
+  isSwinging: boolean,
+  charge: number,
+  time: number
+): void {
+  // Haft
+  ctx.fillStyle = '#78350f';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+  ctx.lineWidth = 1;
+  roundRectPath(ctx, -6, -1.6, 28, 3.2, 1.2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#a16207';
+  ctx.fillRect(-4, -1.1, 24, 0.9);
+  // Grip wrap + pommel
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(-5, -1.8, 5, 3.6);
+  ctx.fillStyle = '#f97316';
+  ctx.beginPath();
+  ctx.arc(-6.2, 0, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ember glow around the bit (pulses with charge)
+  const glow = isSwinging ? 0.5 : 0.2 + charge * 0.4 + 0.06 * Math.sin(time * 0.012);
+  ctx.fillStyle = trailColor;
+  ctx.globalAlpha = glow;
+  ctx.beginPath();
+  ctx.ellipse(18, 7, 6 + charge * 2.5, 10 + charge * 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Iron head: socket + crescent bit on the +y side
+  ctx.fillStyle = '#475569';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(14, -3.2);
+  ctx.lineTo(21, -3.2);
+  ctx.lineTo(21, 2);
+  ctx.quadraticCurveTo(25.5, 8, 23.5, 15);
+  ctx.quadraticCurveTo(18, 12, 12.5, 15);
+  ctx.quadraticCurveTo(12, 8, 14, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Back spike
+  ctx.beginPath();
+  ctx.moveTo(15, -3.2);
+  ctx.lineTo(17.5, -8);
+  ctx.lineTo(20, -3.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Hot ember cutting edge
+  ctx.strokeStyle = '#fdba74';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(23.2, 14.4);
+  ctx.quadraticCurveTo(18, 11.6, 13, 14.4);
+  ctx.stroke();
+  ctx.strokeStyle = '#fff7ed';
+  ctx.globalAlpha = isSwinging || charge > 0.3 ? 0.95 : 0.6;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 function drawCombatBlaster(
   ctx: CanvasRenderingContext2D,
   anim: AvatarCombatAnim,
-  time: number
+  time: number,
+  staff: boolean
 ): void {
   const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
   const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
@@ -1080,6 +1168,12 @@ function drawCombatBlaster(
   ctx.rotate(aim);
   if (flipY < 0) {
     ctx.scale(1, -1);
+  }
+
+  if (staff) {
+    drawStaffBody(ctx, phase, charge, anim.comboStep === 4, time);
+    ctx.restore();
+    return;
   }
 
   // Angled blaster grip
@@ -1177,6 +1271,77 @@ function drawCombatBlaster(
   }
 
   ctx.restore();
+}
+
+/** Frost Staff in the aim frame (+x toward aim): long haft, prong cradle, ice crystal tip. */
+function drawStaffBody(
+  ctx: CanvasRenderingContext2D,
+  phase: number,
+  charge: number,
+  chargedShot: boolean,
+  time: number
+): void {
+  // Haft (held mid-shaft, extends behind the hand)
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 1;
+  roundRectPath(ctx, -10, -1.4, 26, 2.8, 1.2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(-8, -1, 22, 0.8);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(-1.5, -1.8, 2.2, 3.6);
+
+  // Silver prong cradle
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(15, -1);
+  ctx.quadraticCurveTo(18, -5, 21.5, -3.6);
+  ctx.moveTo(15, 1);
+  ctx.quadraticCurveTo(18, 5, 21.5, 3.6);
+  ctx.stroke();
+
+  // Ice crystal glow (brightens on cast and charge)
+  const flash = phase > 0 && phase < 0.4 ? 1 - phase / 0.4 : 0;
+  const pulse = 0.86 + 0.14 * Math.sin(time * (charge >= 0.95 ? 0.036 : 0.012));
+  const glowR = (5 + charge * 4.5 + flash * (chargedShot ? 6 : 3.5)) * pulse;
+  ctx.fillStyle = '#22d3ee';
+  ctx.globalAlpha = 0.22 + charge * 0.3 + flash * 0.35;
+  ctx.beginPath();
+  ctx.arc(20.5, 0, glowR * 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Crystal: elongated diamond
+  ctx.fillStyle = '#a5f3fc';
+  ctx.strokeStyle = '#0e7490';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(16.5, 0);
+  ctx.lineTo(20.5, -3.4);
+  ctx.lineTo(26, 0);
+  ctx.lineTo(20.5, 3.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ecfeff';
+  ctx.beginPath();
+  ctx.moveTo(18.5, -0.4);
+  ctx.lineTo(20.5, -2.2);
+  ctx.lineTo(23, -0.4);
+  ctx.closePath();
+  ctx.fill();
+
+  if (charge > 0.05 || flash > 0) {
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = Math.min(1, 0.5 + charge * 0.5 + flash);
+    ctx.beginPath();
+    ctx.arc(21, 0, 1.4 + charge * 1.6 + flash * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 }
 
 function drawCombatBomb(

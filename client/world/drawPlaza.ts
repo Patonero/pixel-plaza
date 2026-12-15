@@ -362,6 +362,8 @@ export function drawRoomGround(
       drawTileFlipGateProp(ctx, prop, tileFlip, time);
     } else if (prop.kind === 'dungeon_gate') {
       drawDungeonGateProp(ctx, prop, time);
+    } else if (prop.kind === 'armory') {
+      drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
       drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum');
     } else if (prop.kind === 'dungeon_switch') {
@@ -3812,6 +3814,70 @@ function drawTileFlipArena(
       ctx.restore();
     }
   }
+
+  ctx.restore();
+}
+
+// === P3.4 ARMORY: WOODEN WEAPON RACK (SWORD, BLASTER, BOMB) ===
+
+function drawArmoryProp(
+  ctx: CanvasRenderingContext2D,
+  prop: InteractiveProp,
+  time: number
+): void {
+  const x = prop.x;
+  const y = prop.y;
+  const glint = 0.5 + 0.5 * Math.sin(time * 0.003);
+
+  ctx.save();
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 12, 40, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rack posts & rails
+  ctx.fillStyle = '#7c4a2a';
+  ctx.fillRect(x - 36, y - 30, 7, 44);
+  ctx.fillRect(x + 29, y - 30, 7, 44);
+  ctx.fillStyle = '#a0643a';
+  ctx.fillRect(x - 38, y - 26, 76, 6);
+  ctx.fillRect(x - 38, y + 2, 76, 6);
+  ctx.fillStyle = '#5b3520';
+  ctx.fillRect(x - 38, y - 21, 76, 1);
+  ctx.fillRect(x - 38, y + 7, 76, 1);
+
+  // Sword: blade, guard, grip
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(x - 22, y - 40, 5, 34);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(x - 27, y - 8, 15, 4);
+  ctx.fillStyle = '#7c2d12';
+  ctx.fillRect(x - 21, y - 4, 3, 10);
+
+  // Blaster: body, barrel, grip
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(x - 8, y - 24, 18, 9);
+  ctx.fillStyle = '#0c4a6e';
+  ctx.fillRect(x + 10, y - 22, 8, 4);
+  ctx.fillRect(x - 6, y - 15, 5, 10);
+
+  // Bomb: body, fuse, spark
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(x + 25, y - 4, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#34d399';
+  ctx.fillRect(x + 24, y - 14, 2, 4);
+  ctx.fillStyle = '#fef08a';
+  ctx.globalAlpha = 0.4 + 0.6 * glint;
+  ctx.fillRect(x + 23, y - 17, 4, 3);
+
+  // Blade glint
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = 0.25 + 0.55 * glint;
+  ctx.fillRect(x - 21, y - 38, 2, 10);
 
   ctx.restore();
 }

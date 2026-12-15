@@ -2,7 +2,7 @@
 
 > **Tagline:** *Walk around. Say hi. Hang out—and adventure together—in 2D.*
 > **Genre:** Cozy 2D browser MMORPG ("social hangout first, opt-in cozy MMO depth")
-> **Status:** Phases 1–3 shipped (P1.1–P3.3, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
+> **Status:** Phases 1–3 shipped (P1.1–P3.4, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
 
 ---
 
@@ -180,6 +180,45 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - The server accepts tuning messages only when `NODE_ENV` is not `production`.
 - Some values apply on the next spawn, join, or cast: enemy max HP (next respawn or idle rescale), projectile and bomb stats (next shot or bomb), and shield max HP (next join or gear change).
 
+### 6.6 Two-Weapon Builds & Weapon Abilities (P3.4)
+A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the player's pseudo-class (New World model). Shield and dodge stay universal (Spiral Knights model).
+
+**Build rules**
+- Pick 2 different weapons at the **Armory** prop in Sunbeam Plaza (walk-to-interact). For each weapon, pick 2 of its 3 abilities.
+- Ability options unlock by that weapon's mastery rank: option 1 at rank 0, option 2 at rank 2, option 3 at rank 4. A slot can be empty.
+- The server rejects build edits inside combat rooms. In a combat room the build is fixed.
+- Default build: Sword + Blaster, rank-0 ability in slot `Q`, slot `R` empty.
+
+**Controls in combat rooms:** `1`/`2` swap between the 2 build weapons · `Q`/`R` cast the active weapon's abilities · `E` interact · `LMB` tap/hold · `RMB`/`Shift` shield · `Space` dodge.
+
+**Ability rules (anti-exploit, same pipeline as weapons)**
+- An ability needs `now >= actionLockUntil`. Casting sets its own per-slot cooldown and an action lock (`lockMs`). No ability skips weapon recovery.
+- Abilities cannot be cast with the shield raised. Casting cancels a charge.
+- Every enemy hit goes through `applyEnemyHit` with a stagger value (poise meter). No ability interrupts directly.
+- Each ability is a data entry (reuses `AbilityDef`/`EffectDef` and `applyAbilityEffects`). Every number is a tuning knob.
+
+**Weapons and abilities** (numbers are starting points for the tuning panel)
+
+| Weapon | Role | Tap / Hold | Q/R options (rank 0 / 2 / 4) |
+|---|---|---|---|
+| Sword | Melee damage | 3-step combo / Solar Vortex | **Lunge Strike**: 110px dash-slash · **Guard Breaker**: low-damage thrust, high stagger · **Riposte Spin**: 360° spin, double damage within 600ms of a Perfect Guard |
+| Blaster | Ranged damage | Bolts / Pulsar Orb | **Roll Reload**: short roll that refills the clip · **Scatter Shot**: 5-bolt cone with knockback · **Hunter's Mark**: marked enemy takes +25% damage from everyone for 6s |
+| Bomb | Support, control | Fused bomb / Supernova | **Healing Mist**: 4s zone that heals allies (not self) · **Sticky Bomb**: sticks to an enemy, short fuse, high stagger · **Gravity Well**: pulls enemies to a point for 1.5s, no damage |
+| Frost Staff | Control | Frost Bolt (no clip, +15 Chill) / Blizzard Orb (slow piercing orb, +45 Chill on contact and on burst) | **Frost Nova**: circle around self, +40 Chill · **Glacial Path**: 5s zone at the aim point (≤160px), enemies inside slowed 50% · **Shatter**: frozen enemies take 2.5×, others a small hit |
+| Ember Axe | Heavy hitter | 2-step heavy cleave with Steadfast (−40% damage taken during the swing recovery) / Earthsplitter 280px line shockwave | **Leap Slam**: leap to the aim point (≤160px), AoE on landing · **War Cry**: taunt enemies within 200px for 4s, −20% damage taken · **Bloodthirst**: next 3 enemy hits heal 25% of damage dealt |
+
+**Data and protocol**
+- `CombatLoadout.build: { weapons: [StanceId, StanceId]; abilities: Record<StanceId, [id | null, id | null]> }`. `weaponId` is the active weapon and is always a build weapon. Saves without `build` load the default.
+- Abilities: `WEAPON_ABILITIES` in `shared/combat.ts`. Knobs: `weaponAbility.<id>.*` and `tuning.abilities.lockFloorMs`.
+- Messages: `combat_ability { slot: 0|1, aimX, aimY, castNonce? }`, `combat_set_build { weapons, abilities }` (covered by the `combat_*` rate limit in all rooms).
+- Scatter Shot is one cone hit per enemy (the client draws 5 bolts). Hunter's Mark and Sticky Bomb need an enemy on their aim line; a miss costs no cooldown.
+
+**Chill** (Frost Staff): enemy status 0–100. It drains 20/s after 1.5s without new Chill and slows movement up to 35%. At 100 the enemy is Frozen (stunned 1.2s, telegraphs cleared; bosses are slowed 50% instead), then freeze-immune for 5s. Knobs: `tuning.enemy.chill*`, `freeze*`, `bossChillSlow`, `tuning.staff.*`, `tuning.axe.*`.
+
+**Steadfast** has no knockback part: enemy hits do not knock players back.
+
+**Phases:** (1) build model, protocol, ability pipeline, 9 abilities for existing weapons · (2) combat HUD, Armory, ability VFX · (3) Frost Staff and Ember Axe · (4) balance pass, e2e, PR.
+
 ---
 
 ## 7. Cozy Life-Skills, Minigames & Player Housing
@@ -284,6 +323,7 @@ flowchart LR
 - [x] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 weapon Stances, reworked into Spiral Knights-style action combat: combo/charge, shield, hot-swap, `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
 - [x] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
 - [x] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
+- [x] **P3.4: Two-Weapon Builds & Weapon Abilities** (Armory, 2 weapons × Q/R abilities by mastery rank, Frost Staff with Chill/Freeze, Ember Axe with Steadfast; §6.6)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)

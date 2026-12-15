@@ -42,7 +42,11 @@ import {
   DIFFICULTY_MODIFIERS,
   DUNGEON_DEFS,
   STANCE_IDS,
+  applyCombatBuild,
+  createDefaultCombatBuild,
   getCombatGearDef,
+  validateCombatBuild,
+  type CombatBuild,
   type CombatLoadout,
   type CombatProgressionState,
   type DifficultyId,
@@ -69,7 +73,7 @@ import {
   type ClubSummary,
 } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
-import type { ArcadeScoreEntry, GuestbookEntry } from '../shared/protocol.js';
+import { CombatBuildSchema, type ArcadeScoreEntry, type GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 import { sanitizeChatText } from './moderation.js';
 
@@ -168,14 +172,21 @@ const STARTER_COMBAT_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.
 );
 
 function createDefaultMasteryXp(): Record<StanceId, number> {
-  return {
-    'lantern-blade': 0,
-    starbow: 0,
-    'hearth-mender': 0,
-  };
+  return Object.fromEntries(STANCE_IDS.map((s) => [s, 0])) as Record<StanceId, number>;
 }
 
-function sanitizeCombatLoadout(raw: unknown, unlockedSet: Set<string>): CombatLoadout {
+/** Old rows have no build: they get the default. Invalid builds fall back to the default too. */
+function parseCombatBuild(raw: unknown, masteryXp: Record<StanceId, number>): CombatBuild {
+  const parsed = CombatBuildSchema.safeParse(raw);
+  if (!parsed.success || validateCombatBuild(parsed.data, masteryXp)) return createDefaultCombatBuild();
+  return parsed.data;
+}
+
+function sanitizeCombatLoadout(
+  raw: unknown,
+  unlockedSet: Set<string>,
+  masteryXp: Record<StanceId, number>
+): CombatLoadout {
   const candidate = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const pickSlot = (value: unknown, slot: 'weapon' | 'charm' | 'cloak', fallback: string): string => {
     if (typeof value !== 'string') return fallback;
@@ -184,11 +195,14 @@ function sanitizeCombatLoadout(raw: unknown, unlockedSet: Set<string>): CombatLo
     if (def.bindOnPickup && !unlockedSet.has(def.id)) return fallback;
     return def.id;
   };
-  return {
-    weaponId: pickSlot(candidate.weaponId, 'weapon', DEFAULT_COMBAT_LOADOUT.weaponId),
-    charmId: pickSlot(candidate.charmId, 'charm', DEFAULT_COMBAT_LOADOUT.charmId),
-    cloakId: pickSlot(candidate.cloakId, 'cloak', DEFAULT_COMBAT_LOADOUT.cloakId),
-  };
+  return applyCombatBuild(
+    {
+      weaponId: pickSlot(candidate.weaponId, 'weapon', DEFAULT_COMBAT_LOADOUT.weaponId),
+      charmId: pickSlot(candidate.charmId, 'charm', DEFAULT_COMBAT_LOADOUT.charmId),
+      cloakId: pickSlot(candidate.cloakId, 'cloak', DEFAULT_COMBAT_LOADOUT.cloakId),
+    },
+    parseCombatBuild(candidate.build, masteryXp)
+  );
 }
 
 export type ErrandAdvanceEvent =
@@ -1495,7 +1509,7 @@ export class ProfileStore {
     const row = this.getCombatProgressStmt.get(userId) as CombatProgressRow | undefined;
     if (!row) {
       return {
-        loadout: { ...DEFAULT_COMBAT_LOADOUT },
+        loadout: { ...DEFAULT_COMBAT_LOADOUT, build: createDefaultCombatBuild() },
         unlockedGearIds: [...STARTER_COMBAT_GEAR_IDS],
         titles: [],
         activeTitle: null,
@@ -1513,8 +1527,6 @@ export class ProfileStore {
         }
       }
     }
-
-    const loadout = sanitizeCombatLoadout(parseJsonSafe(row.loadout_json), unlockedSet);
 
     const rawTitles = parseJsonSafe(row.titles_json);
     const titles: string[] = [];
@@ -1539,6 +1551,8 @@ export class ProfileStore {
         }
       }
     }
+
+    const loadout = sanitizeCombatLoadout(parseJsonSafe(row.loadout_json), unlockedSet, masteryXp);
 
     const clears: Record<string, number> = {};
     const rawClears = parseJsonSafe(row.clears_json);
@@ -1569,11 +1583,17 @@ export class ProfileStore {
       if (def.bindOnPickup && !unlockedSet.has(def.id)) return prevId;
       return def.id;
     };
-    current.loadout = {
-      weaponId: pick(loadout.weaponId, 'weapon', current.loadout.weaponId),
-      charmId: pick(loadout.charmId, 'charm', current.loadout.charmId),
-      cloakId: pick(loadout.cloakId, 'cloak', current.loadout.cloakId),
-    };
+    const build = validateCombatBuild(loadout.build, current.masteryXp)
+      ? current.loadout.build
+      : loadout.build;
+    current.loadout = applyCombatBuild(
+      {
+        weaponId: pick(loadout.weaponId, 'weapon', current.loadout.weaponId),
+        charmId: pick(loadout.charmId, 'charm', current.loadout.charmId),
+        cloakId: pick(loadout.cloakId, 'cloak', current.loadout.cloakId),
+      },
+      build
+    );
     return this.saveCombatProgress(userId, current);
   }
 
