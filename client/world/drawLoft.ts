@@ -80,12 +80,12 @@ export function drawLoftStatic(ctx: CanvasRenderingContext2D): void {
     ctx.fillRect(wx, 21, 48, 2);
   }
 
-  // Side and front walls; the front wall opens at the door
+  // Side and front walls; the left wall opens at the door
   ctx.fillStyle = '#3f2219';
-  ctx.fillRect(0, 0, SIDE_WALL_W, WORLD_HEIGHT);
+  ctx.fillRect(0, 0, SIDE_WALL_W, DOOR_Y);
+  ctx.fillRect(0, DOOR_Y + LOFT_TILE, SIDE_WALL_W, WORLD_HEIGHT);
   ctx.fillRect(WORLD_WIDTH - SIDE_WALL_W, 0, SIDE_WALL_W, WORLD_HEIGHT);
-  ctx.fillRect(0, BOTTOM_WALL_Y, DOOR_X - LOFT_TILE / 2, WORLD_HEIGHT - BOTTOM_WALL_Y);
-  ctx.fillRect(DOOR_X + LOFT_TILE * 1.5, BOTTOM_WALL_Y, WORLD_WIDTH, WORLD_HEIGHT - BOTTOM_WALL_Y);
+  ctx.fillRect(0, BOTTOM_WALL_Y, WORLD_WIDTH, WORLD_HEIGHT - BOTTOM_WALL_Y);
   ctx.fillStyle = '#a16b45';
   ctx.fillRect(SIDE_WALL_W - 2, WALL_H, 2, BOTTOM_WALL_Y - WALL_H);
   ctx.fillRect(WORLD_WIDTH - SIDE_WALL_W, WALL_H, 2, BOTTOM_WALL_Y - WALL_H);
@@ -119,7 +119,7 @@ function drawGrid(ctx: CanvasRenderingContext2D): void {
   ctx.stroke();
   // Door approach tile must stay clear
   ctx.fillStyle = 'rgba(251, 113, 133, 0.16)';
-  ctx.fillRect(DOOR_X, DOOR_Y - LOFT_TILE, LOFT_TILE, LOFT_TILE);
+  ctx.fillRect(DOOR_X + LOFT_TILE, DOOR_Y, LOFT_TILE, LOFT_TILE);
   ctx.restore();
 }
 

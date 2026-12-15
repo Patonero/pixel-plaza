@@ -1117,6 +1117,7 @@ async function main() {
     // Sit on the sofa (walks up via A*, then sits)
     await page.mouse.click(328, 216);
     await page.waitForTimeout(2500);
+    await saveShot(page, 'e2e-p41-loft-sit.png');
 
     // Share code to clipboard (clipboard may be unavailable headless)
     try {
@@ -1139,8 +1140,8 @@ async function main() {
     await page.getByText('Invalid code').waitFor({ timeout: 3000 });
     await importBtn.click();
 
-    // Exit through the door portal (world 600, 750)
-    await page.mouse.click(640, 752);
+    // Exit through the left-wall door portal (world 24, 360)
+    await page.mouse.click(64, 360);
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 10000 });
 
     // Open Lofts directory lists the loft

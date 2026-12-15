@@ -241,8 +241,8 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 - **Grid-Snapped Personal Lofts (`home:<userId>`):** A coarse `48px` tile grid inside the existing `1200×800` room engine, stored as compact `{ itemId, gx, gy, rot }` JSON in SQLite (`player_rooms`, capped at 40 items) and compiled directly into standard `RectObstacle` + `InteractiveProp` entries so collisions, seating, and A* pathing work unchanged!
 - **Starter Furniture Catalog & Open-House Directory:** 12–16 procedural Canvas 2D items across 3 tabs (*Seating*, *Decor*, *Vibes*), 3-state door toggle (`open | unlisted | locked`), an **Open Lofts** tab in the room switcher, and **1-Click Base64 Room Layout Share Codes** to trade designs in Discord.
 #### P4.1 Personal Lofts — Implementation Spec
-- **Room:** `home:<userId>` uses template `home-loft` (1200×800, empty floor, walls, 1 door portal back to Sunbeam Plaza). Instanced like `club:<id>`: lazy create, evict when empty.
-- **Grid:** 48px tiles, 25×16. Edge ring and the door tile stay clear. Max 40 items. Layout row: `{ itemId, gx, gy, rot }`, `rot` 0–3 (90° steps; swaps w/h).
+- **Room:** `home:<userId>` uses template `home-loft` (1200×800, empty floor, walls, 1 door portal back to Sunbeam Plaza, on the left wall so the bottom HUD never hides it). Instanced like `club:<id>`: lazy create, evict when empty.
+- **Grid:** 48px tiles, 25×16. Edge ring and the door approach tile stay clear. Max 40 items. Layout row: `{ itemId, gx, gy, rot }`, `rot` 0–3 (90° steps; swaps w/h).
 - **Catalog:** 14 starter items, free, in 3 tabs:
   - **Seating:** sofa, armchair, stool, bench. These have sit props.
   - **Decor:** bookshelf, plant, table, lamp, rug, bed. A rug does not block movement.
@@ -348,6 +348,6 @@ flowchart LR
 - [x] **P3.4: Two-Weapon Builds & Weapon Abilities** (Armory, 2 weapons × Q/R abilities by mastery rank, Frost Staff with Chill/Freeze, Ember Axe with Steadfast; §6.6)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
-- [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)
+- [x] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)
 - [ ] **P4.2: Layered Paper-Doll Cosmetics** (`topStyle`, `backItem`, split `head`/`face` slots + "Surprise Me" randomizer)
 - [ ] **P4.3: Horizontal Scaling Seam** (Auto-sharding busy city hubs, Postgres + pub/sub adapter swap when exceeding single-node limits)

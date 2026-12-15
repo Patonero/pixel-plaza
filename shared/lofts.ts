@@ -6,7 +6,8 @@ export const LOFT_GRID_COLS = 25;
 export const LOFT_GRID_ROWS = 16;
 export const LOFT_MAX_ITEMS = 40;
 /** Door sits in the bottom edge ring; the tile above it must stay clear */
-export const LOFT_DOOR_TILE = { gx: 12, gy: LOFT_GRID_ROWS - 1 } as const;
+// Left wall, mid-height: the bottom-centre HUD (chat bar) would hide a front door
+export const LOFT_DOOR_TILE = { gx: 0, gy: 7 } as const;
 export const LOFT_SHARE_PREFIX = 'PPL1.';
 export const LOFT_SHARE_MAX_LENGTH = 4096;
 export const LOFT_ROOM_PREFIX = 'home:';
@@ -129,7 +130,7 @@ export function validateLoftLayout(
       }
     }
   }
-  if (occupied[(LOFT_DOOR_TILE.gy - 1) * LOFT_GRID_COLS + LOFT_DOOR_TILE.gx]) {
+  if (occupied[LOFT_DOOR_TILE.gy * LOFT_GRID_COLS + LOFT_DOOR_TILE.gx + 1]) {
     return { ok: false, error: 'Door blocked' };
   }
   return { ok: true };
@@ -151,7 +152,7 @@ export const HOME_LOFT_ROOM_DEFINITION: RoomDefinition = {
   mapPos: { col: 1, row: 1 },
   instancedOnly: true,
   // Door approach tile; world clamp (WORLD_PADDING) acts as the walls
-  defaultSpawn: { x: LOFT_DOOR_TILE.gx * LOFT_TILE + LOFT_TILE / 2, y: 680 },
+  defaultSpawn: { x: (LOFT_DOOR_TILE.gx + 2) * LOFT_TILE, y: LOFT_DOOR_TILE.gy * LOFT_TILE + LOFT_TILE / 2 },
   zones: [],
   obstacles: [],
   portals: [
@@ -161,12 +162,12 @@ export const HOME_LOFT_ROOM_DEFINITION: RoomDefinition = {
       targetRoomId: 'sunbeam-plaza',
       x: LOFT_DOOR_TILE.gx * LOFT_TILE + LOFT_TILE / 2,
       y: LOFT_DOOR_TILE.gy * LOFT_TILE + LOFT_TILE / 2,
-      width: LOFT_TILE * 2,
-      height: LOFT_TILE,
+      width: LOFT_TILE,
+      height: LOFT_TILE * 2,
       spawnX: 600,
       spawnY: 545,
       accent: '#fbbf24',
-      edge: 'bottom',
+      edge: 'left',
     },
   ],
   props: [],

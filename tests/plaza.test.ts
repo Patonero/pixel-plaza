@@ -6302,7 +6302,7 @@ describe('P4.1 Personal Lofts', () => {
     // Non-blocking rug may sit under blocking items
     expect(validateLoftLayout([{ itemId: 'rug', gx: 5, gy: 5, rot: 0 }, sofa(5, 5)]).ok).toBe(true);
     // Door approach tile (12, 14)
-    expect(validateLoftLayout([sofa(11, 14)])).toEqual({ ok: false, error: 'Door blocked' });
+    expect(validateLoftLayout([sofa(1, 7)])).toEqual({ ok: false, error: 'Door blocked' });
     expect(validateLoftLayout([{ itemId: 'rug', gx: 11, gy: 13, rot: 0 }]).ok).toBe(true);
     const tooMany = Array.from({ length: LOFT_MAX_ITEMS + 1 }, () => ({ itemId: 'rug', gx: 2, gy: 2, rot: 0 }) as LoftLayoutItem);
     expect(validateLoftLayout(tooMany).ok).toBe(false);
@@ -6423,7 +6423,7 @@ describe('P4.1 Personal Lofts', () => {
     guest.send({ type: 'loft_set_layout', layout: [sofa(2, 2)] });
     expect(last(guest.inbox, 'error')?.message).toBe('Only the owner can edit');
 
-    owner.send({ type: 'loft_set_layout', layout: [sofa(11, 14)] });
+    owner.send({ type: 'loft_set_layout', layout: [sofa(1, 7)] });
     expect(last(owner.inbox, 'error')?.message).toBe('Door blocked');
     // Client footprints never reach the server: unknown fields are rejected by the schema
     owner.send({ type: 'loft_set_layout', layout: [{ ...sofa(2, 2), w: 1 }] });
