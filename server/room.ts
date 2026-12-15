@@ -4,6 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
+import { SlidingWindowLimiter } from './rateLimit.js';
+import type { StoredLoft } from './db.js';
+import {
+  compileLoftRoom,
+  loftOwnerFromRoomId,
+  loftRoomId,
+  validateLoftLayout,
+  type LoftDoor,
+  type LoftLayoutItem,
+  type LoftState,
+  type OpenLoftEntry,
+} from '../shared/lofts.js';
 import {
   DUNGEON_DEFS,
   applyCombatBuild,
@@ -54,15 +66,35 @@ import {
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
+  clearLoftRoomDefinition,
   getRoomDefinition,
   getSpawnPoint,
   isValidRoomId,
   resolveCollisions,
   resolveRoomTemplateId,
+  setLoftRoomDefinition,
   type RoomId,
 } from '../shared/world.js';
 
 export type SendFn = (payload: ServerMessage) => void;
+
+/** Static room shown for instanced rooms (presence, minigame scope) */
+function displayRoomId(roomKey: string): RoomId {
+  if (isValidRoomId(roomKey)) return roomKey;
+  return roomKey.startsWith('dungeon:') ? 'lantern-grove' : 'sunbeam-plaza';
+}
+
+const LOFT_EXIT_SPAWN = { x: 600, y: 545 };
+const OPEN_LOFTS_MAX = 30;
+
+/** Loft persistence (ProfileStore implements it) */
+export interface LoftStore {
+  getLoft(ownerId: string): StoredLoft | null;
+  saveLoftLayout(ownerId: string, layout: LoftLayoutItem[]): void;
+  saveLoftDoor(ownerId: string, door: LoftDoor): void;
+  listOpenLofts(limit: number): Array<{ ownerId: string; ownerName: string; items: number }>;
+  isFriend(userId: string, friendId: string): boolean;
+}
 
 export type PlayerActionEvent =
   | { kind: 'visit_room'; roomId: RoomId }
@@ -167,7 +199,12 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
 
 function createSeededNpcs(roomId: string): SeededNpc[] {
   const tpl = resolveRoomTemplateId(roomId);
-  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum' || tpl === 'club-lounge') {
+  if (
+    tpl === 'sunken-crypt' ||
+    tpl === 'eclipse-sanctum' ||
+    tpl === 'club-lounge' ||
+    tpl === 'home-loft'
+  ) {
     return [];
   }
   if (tpl === 'rooftop-lounge') {
@@ -499,7 +536,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
 
 function createInitialSeedChat(roomId: string): ChatMessage | null {
   const tpl = resolveRoomTemplateId(roomId);
-  if (tpl === 'club-lounge') {
+  if (tpl === 'club-lounge' || tpl === 'home-loft') {
     return null;
   }
   if (tpl === 'sunken-crypt') {
@@ -603,6 +640,8 @@ function createInitialSeedChat(roomId: string): ChatMessage | null {
 
 export interface PlazaRoomOptions {
   roomId?: string;
+  roomName?: string;
+  getLoftState?: (viewerUserId: string) => LoftState | null;
   dungeonConfig?: DungeonEngineConfig;
   clubConfig?: { clubId: string; initialName: string };
   enableNpcLoop?: boolean;
@@ -648,6 +687,7 @@ export class PlazaRoom {
   roomName: string;
   readonly tagline: string;
   private clubConfig?: { clubId: string; initialName: string };
+  private getLoftState?: (viewerUserId: string) => LoftState | null;
   private clients = new Map<string, ConnectedClient>();
   private npcs: SeededNpc[];
   private chatHistory: ChatMessage[] = [];
@@ -689,9 +729,10 @@ export class PlazaRoom {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     this.clubConfig = options?.clubConfig;
     const def = getRoomDefinition(this.roomId);
-    this.roomName = options?.clubConfig
-      ? formatClubRoomName(options.clubConfig.initialName)
-      : def.name;
+    this.getLoftState = options?.getLoftState;
+    this.roomName =
+      options?.roomName ??
+      (options?.clubConfig ? formatClubRoomName(options.clubConfig.initialName) : def.name);
     this.tagline = def.tagline;
     this.npcs = createSeededNpcs(this.roomId);
     const starCatchScores =
@@ -716,11 +757,7 @@ export class PlazaRoom {
     this.onCombatSelectTitle = options?.onCombatSelectTitle;
     this.onCombatLoadoutChanged = options?.onCombatLoadoutChanged;
     this.minigames = new RoomMinigameController({
-      roomId: isValidRoomId(this.roomId)
-        ? this.roomId
-        : this.roomId.startsWith('club:')
-          ? 'sunbeam-plaza'
-          : 'lantern-grove',
+      roomId: displayRoomId(this.roomId),
       getProp: (propId) => getRoomDefinition(this.roomId).props.find((p) => p.id === propId),
       sendToClient: (connId, payload) => {
         this.clients.get(connId)?.send(payload);
@@ -1026,6 +1063,7 @@ export class PlazaRoom {
       dungeon: this.combat?.getDungeonState() ?? null,
       combatProgress: this.getInitialCombatProgress?.(user.id) ?? null,
       clubLounge,
+      loft: this.getLoftState?.(user.id) ?? null,
     });
 
     this.broadcastExcept(connectionId, {
@@ -1069,8 +1107,27 @@ export class PlazaRoom {
     }
   }
 
-  broadcastRoomsUpdate(rooms: RoomSummary[]): void {
-    this.broadcast({ type: 'rooms_update', rooms });
+  broadcastRoomsUpdate(rooms: RoomSummary[], openLofts?: OpenLoftEntry[]): void {
+    this.broadcast(openLofts ? { type: 'rooms_update', rooms, openLofts } : { type: 'rooms_update', rooms });
+  }
+
+  /** After an obstacle change: push anyone standing inside one to the nearest free spot */
+  nudgeBlockedPlayers(): void {
+    const props = getRoomDefinition(this.roomId).props;
+    for (const c of this.clients.values()) {
+      const { x, y } = c.player;
+      if (c.player.seated && props.some((p) => p.seatX === x && p.seatY === y)) continue;
+      const free = resolveCollisions(x, y, PLAYER_RADIUS, this.roomId);
+      if (free.x === x && free.y === y && !c.player.seated) continue;
+      c.player.x = free.x;
+      c.player.y = free.y;
+      c.player.seated = false;
+      this.dirtyMoves.set(c.connectionId, {
+        delta: { id: c.connectionId, x: free.x, y: free.y, facing: c.player.facing, seated: false },
+        forceSelf: true,
+      });
+    }
+    this.flushDirtyMoves();
   }
 
   hasNearbyHumanForUser(userId: string, radius: number): boolean {
@@ -1955,10 +2012,12 @@ export interface RoomManagerOptions {
     itemId: ClubDecorItemId
   ) => { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number } | { ok: false; error: string };
   onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
+  lofts?: LoftStore;
 }
 
 export class RoomManager {
   private rooms = new Map<string, PlazaRoom>();
+  private loftEditLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
   private playerRooms = new Map<string, string>();
   private options: RoomManagerOptions;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
@@ -2066,17 +2125,13 @@ export class RoomManager {
       { username: string; avatarId: AuthUser['avatarId']; roomId: RoomId; roomName: string; x: number; y: number }
     >();
     for (const [roomKey, room] of this.rooms.entries()) {
-      const displayRoomId: RoomId = isValidRoomId(roomKey)
-        ? roomKey
-        : roomKey.startsWith('club:')
-          ? 'sunbeam-plaza'
-          : 'lantern-grove';
+      const shownRoomId = displayRoomId(roomKey);
       for (const p of room.getHumanClients()) {
         const baseId = p.id.split('#')[0] ?? p.id;
         map.set(baseId, {
           username: p.username,
           avatarId: p.avatarId,
-          roomId: displayRoomId,
+          roomId: shownRoomId,
           roomName: room.roomName,
           x: p.x,
           y: p.y,
@@ -2107,11 +2162,13 @@ export class RoomManager {
   }
 
   private cleanupIfEmptyInstance(roomKey: string): void {
-    if (!roomKey.startsWith('dungeon:') && !roomKey.startsWith('club:')) return;
+    const isLoft = roomKey.startsWith('home:');
+    if (!roomKey.startsWith('dungeon:') && !roomKey.startsWith('club:') && !isLoft) return;
     const instance = this.rooms.get(roomKey);
     if (instance && instance.getHumanCount() === 0) {
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
+      if (isLoft) clearLoftRoomDefinition(roomKey);
     }
   }
 
@@ -2323,6 +2380,143 @@ export class RoomManager {
     return this.switchRoom(connectionId, 'sunbeam-plaza', { x: 600, y: 545 });
   }
 
+  private canVisitLoft(loft: StoredLoft, userId: string): boolean {
+    return (
+      loft.door !== 'locked' ||
+      userId === loft.ownerId ||
+      Boolean(this.options.lofts?.isFriend(loft.ownerId, userId))
+    );
+  }
+
+  private toLoftState(loft: StoredLoft, viewerUserId: string): LoftState {
+    return {
+      ownerId: loft.ownerId,
+      ownerName: loft.ownerName,
+      door: loft.door,
+      layout: loft.layout,
+      canEdit: viewerUserId === loft.ownerId,
+    };
+  }
+
+  enterLoft(connectionId: string, ownerId: string): boolean {
+    const currentRoomKey = this.playerRooms.get(connectionId);
+    if (!currentRoomKey) return false;
+    const caller = this.getRoom(currentRoomKey).getClient(connectionId);
+    if (!caller) return false;
+
+    const loft = this.options.lofts?.getLoft(ownerId);
+    if (!loft) {
+      caller.send({ type: 'error', message: 'Loft not found' });
+      return false;
+    }
+    if (!this.canVisitLoft(loft, caller.user.id)) {
+      caller.send({ type: 'error', message: 'This loft is locked' });
+      return false;
+    }
+
+    const roomKey = loftRoomId(ownerId);
+    if (currentRoomKey === roomKey) {
+      caller.send({ type: 'loft_state', loft: this.toLoftState(loft, caller.user.id) });
+      return true;
+    }
+
+    if (!this.rooms.has(roomKey)) {
+      setLoftRoomDefinition(roomKey, compileLoftRoom(loft.layout));
+      this.rooms.set(
+        roomKey,
+        new PlazaRoom({
+          roomId: roomKey,
+          roomName: `${loft.ownerName}'s Loft`,
+          getLoftState: (viewerUserId) => {
+            const current = this.options.lofts?.getLoft(ownerId);
+            return current ? this.toLoftState(current, viewerUserId) : null;
+          },
+          enableNpcLoop: this.options.enableNpcLoop,
+          getInitialHeldItem: this.options.getInitialHeldItem,
+          getInitialClubBadge: this.options.getInitialClubBadge,
+          onPlayerAction: this.options.onPlayerAction,
+          onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+          getInitialCombatProgress: this.options.getInitialCombatProgress,
+          onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
+          onCombatSelectTitle: this.options.onCombatSelectTitle,
+        })
+      );
+    }
+
+    const switched = this.switchRoom(connectionId, roomKey);
+    if (!switched) {
+      this.cleanupIfEmptyInstance(roomKey);
+    }
+    return switched;
+  }
+
+  /** Re-check access for everyone inside and push fresh loft_state */
+  syncLoft(ownerId: string): void {
+    const roomKey = loftRoomId(ownerId);
+    const room = this.rooms.get(roomKey);
+    const loft = this.options.lofts?.getLoft(ownerId);
+    if (room) {
+      for (const c of room.getConnectedClientSnapshots()) {
+        if (!loft || !this.canVisitLoft(loft, c.userId)) {
+          this.switchRoom(c.connectionId, 'sunbeam-plaza', LOFT_EXIT_SPAWN);
+          c.send({ type: 'error', message: 'This loft is locked' });
+        } else {
+          c.send({ type: 'loft_state', loft: this.toLoftState(loft, c.userId) });
+        }
+      }
+      this.cleanupIfEmptyInstance(roomKey);
+    }
+    // Directory may change (door, item count)
+    this.broadcastRoomsUpdate();
+  }
+
+  private handleLoftEdit(
+    client: { user: AuthUser; send: SendFn },
+    roomKey: string,
+    msg: Extract<ClientMessage, { type: 'loft_set_layout' | 'loft_set_door' }>
+  ): void {
+    const store = this.options.lofts;
+    const ownerId = client.user.id;
+    if (!store) {
+      client.send({ type: 'error', message: 'Lofts are unavailable' });
+      return;
+    }
+    if (msg.type === 'loft_set_layout' && loftOwnerFromRoomId(roomKey) !== ownerId) {
+      client.send({ type: 'error', message: 'Only the owner can edit' });
+      return;
+    }
+    if (!this.loftEditLimiter.allow(ownerId).ok) {
+      client.send({ type: 'error', message: 'Slow down' });
+      return;
+    }
+    if (!store.getLoft(ownerId)) {
+      client.send({ type: 'error', message: 'Loft not found' });
+      return;
+    }
+    if (msg.type === 'loft_set_door') {
+      store.saveLoftDoor(ownerId, msg.door);
+    } else {
+      const check = validateLoftLayout(msg.layout);
+      if (!check.ok) {
+        client.send({ type: 'error', message: check.error });
+        return;
+      }
+      store.saveLoftLayout(ownerId, msg.layout);
+      setLoftRoomDefinition(roomKey, compileLoftRoom(msg.layout));
+      this.rooms.get(roomKey)?.nudgeBlockedPlayers();
+    }
+    this.syncLoft(ownerId);
+  }
+
+  getOpenLofts(): OpenLoftEntry[] {
+    const rows = this.options.lofts?.listOpenLofts(100) ?? [];
+    // Stable sort keeps the store's most-recent-first order within equal online counts
+    return rows
+      .map((r) => ({ ...r, online: this.rooms.get(loftRoomId(r.ownerId))?.getHumanCount() ?? 0 }))
+      .sort((a, b) => b.online - a.online)
+      .slice(0, OPEN_LOFTS_MAX);
+  }
+
   removePlayer(connectionId: string): void {
     const roomKey = this.playerRooms.get(connectionId);
     if (!roomKey) return;
@@ -2394,6 +2588,16 @@ export class RoomManager {
       return;
     }
 
+    if (msg.type === 'loft_enter') {
+      this.enterLoft(connectionId, msg.ownerId);
+      return;
+    }
+
+    if (msg.type === 'loft_set_layout' || msg.type === 'loft_set_door') {
+      this.handleLoftEdit(client, roomKey, msg);
+      return;
+    }
+
     if (msg.type === 'club_set_decor') {
       if (!roomKey.startsWith('club:')) {
         client.send({ type: 'error', message: 'You must be inside a Club Lounge to decorate' });
@@ -2448,8 +2652,7 @@ export class RoomManager {
   getUserRoomId(userId: string): RoomId | null {
     const found = this.findUserRoom(userId);
     if (!found) return null;
-    if (isValidRoomId(found.room.roomId)) return found.room.roomId;
-    return found.room.roomId.startsWith('club:') ? 'sunbeam-plaza' : 'lantern-grove';
+    return displayRoomId(found.room.roomId);
   }
 
   setUserHeldItem(userId: string, heldItemId: PocketItemId | null): void {
@@ -2527,8 +2730,9 @@ export class RoomManager {
 
   private broadcastRoomsUpdate(): void {
     const summaries = this.getRoomSummaries();
+    const openLofts = this.options.lofts ? this.getOpenLofts() : undefined;
     for (const room of this.rooms.values()) {
-      room.broadcastRoomsUpdate(summaries);
+      room.broadcastRoomsUpdate(summaries, openLofts);
     }
   }
 }

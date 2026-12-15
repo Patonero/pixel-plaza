@@ -222,6 +222,7 @@ export function createPlazaServer(
     onClubSetDecor: (userId, clubId, slotId, itemId) =>
       profiles.setClubDecorSlot(userId, clubId, slotId, itemId),
     onClubVibePulse: (clubId, delta) => profiles.addClubVibe(clubId, delta),
+    lofts: profiles,
   });
   const trading = new TradingManager(profiles, roomManager);
   roomManager.attachTradingHandler(trading);

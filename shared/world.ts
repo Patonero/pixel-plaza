@@ -1,4 +1,5 @@
 import { CLUB_DECOR_SLOTS } from './clubs.js';
+import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
 export const WORLD_HEIGHT = 800;
@@ -18,6 +19,7 @@ export const ROOM_IDS = [
 ] as const;
 
 export type RoomId = (typeof ROOM_IDS)[number];
+export type RoomTemplateId = RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge' | 'home-loft';
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
@@ -112,7 +114,7 @@ export interface InteractiveProp {
 }
 
 export interface RoomDefinition {
-  id: RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge';
+  id: RoomTemplateId;
   name: string;
   tagline: string;
   backdropColor: string;
@@ -1220,9 +1222,10 @@ export const CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = {
   ],
 };
 
-export function resolveRoomTemplateId(
-  roomKey: string
-): RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge' {
+export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
+  if (roomKey.startsWith('home:') || roomKey === 'home-loft') {
+    return 'home-loft';
+  }
   if (roomKey.startsWith('club:') || roomKey === 'club-lounge') {
     return 'club-lounge';
   }
@@ -1239,8 +1242,24 @@ export function isValidRoomId(value: string): value is RoomId {
   return (ROOM_IDS as readonly string[]).includes(value);
 }
 
+// Compiled per-instance loft definitions (home:<userId>); server and client both fill this
+const loftRooms = new Map<string, RoomDefinition>();
+
+export function setLoftRoomDefinition(roomId: string, def: RoomDefinition): void {
+  loftRooms.set(roomId, def);
+  walkGridCache.delete(roomId);
+}
+
+export function clearLoftRoomDefinition(roomId: string): void {
+  loftRooms.delete(roomId);
+  walkGridCache.delete(roomId);
+}
+
 export function getRoomDefinition(roomId: string): RoomDefinition {
   const tpl = resolveRoomTemplateId(roomId);
+  if (tpl === 'home-loft') {
+    return loftRooms.get(roomId) ?? HOME_LOFT_ROOM_DEFINITION;
+  }
   if (tpl === 'club-lounge') {
     return CLUB_LOUNGE_ROOM_DEFINITION;
   }
@@ -1457,7 +1476,8 @@ export function hasLineOfSight(
 }
 
 function getWalkGrid(roomId: string): Uint8Array {
-  const key = resolveRoomTemplateId(roomId);
+  // Lofts differ per instance, so they cache per room id
+  const key = roomId.startsWith('home:') ? roomId : resolveRoomTemplateId(roomId);
   const cached = walkGridCache.get(key);
   if (cached) return cached;
   const grid = new Uint8Array(NAV_COLS * NAV_ROWS);

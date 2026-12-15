@@ -148,6 +148,18 @@ import {
 import { CombatBuildSchema, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  LOFT_ITEMS,
+  LOFT_MAX_ITEMS,
+  LOFT_SHARE_MAX_LENGTH,
+  compileLoftRoom,
+  decodeLoftShareCode,
+  encodeLoftShareCode,
+  validateLoftLayout,
+  type LoftLayoutItem,
+} from '../shared/lofts.js';
+import { clearLoftRoomDefinition, getRoomDefinition, setLoftRoomDefinition } from '../shared/world.js';
 
 const TEST_SECRET = 'test-secret-for-pixel-plaza-unit-tests';
 
@@ -6258,5 +6270,245 @@ describe('Combat tuning', () => {
 
     dev.send({ type: 'dev_combat_tuning', overrides: {}, reset: true });
     expect(COMBAT_TUNING.dodge.distance).toBe(92);
+  });
+});
+
+describe('P4.1 Personal Lofts', () => {
+  const sofa = (gx: number, gy: number, rot = 0): LoftLayoutItem => ({ itemId: 'sofa', gx, gy, rot });
+  // Bookshelf wall across row 7 with a 2-tile gap on one side
+  const wallWithGap = (gap: 'left' | 'right'): LoftLayoutItem[] => {
+    const start = gap === 'left' ? 3 : 1;
+    const items: LoftLayoutItem[] = [];
+    for (let gx = start; gx + 2 <= start + 20; gx += 2) {
+      items.push({ itemId: 'bookshelf', gx, gy: 7, rot: 0 });
+    }
+    items.push({ itemId: 'plant', gx: 23, gy: 7, rot: 0 });
+    return items;
+  };
+
+  it('validates bounds, overlap, rotation, door, cap, and catalog ids', () => {
+    expect(LOFT_ITEMS).toHaveLength(14);
+    expect(validateLoftLayout([])).toEqual({ ok: true });
+    expect(validateLoftLayout([sofa(1, 1)]).ok).toBe(true);
+    // Edge ring stays clear
+    expect(validateLoftLayout([sofa(0, 1)]).ok).toBe(false);
+    expect(validateLoftLayout([sofa(23, 1)]).ok).toBe(false);
+    expect(validateLoftLayout([sofa(22, 1)]).ok).toBe(true);
+    // rot 1 swaps 2x1 -> 1x2: fits at gx 23, but not at gy 14
+    expect(validateLoftLayout([sofa(23, 1, 1)]).ok).toBe(true);
+    expect(validateLoftLayout([sofa(5, 14, 1)]).ok).toBe(false);
+    expect(validateLoftLayout([sofa(5, 13, 1)]).ok).toBe(true);
+    expect(validateLoftLayout([sofa(5, 5), sofa(6, 5)])).toEqual({ ok: false, error: 'Items overlap' });
+    // Non-blocking rug may sit under blocking items
+    expect(validateLoftLayout([{ itemId: 'rug', gx: 5, gy: 5, rot: 0 }, sofa(5, 5)]).ok).toBe(true);
+    // Door approach tile (12, 14)
+    expect(validateLoftLayout([sofa(11, 14)])).toEqual({ ok: false, error: 'Door blocked' });
+    expect(validateLoftLayout([{ itemId: 'rug', gx: 11, gy: 13, rot: 0 }]).ok).toBe(true);
+    const tooMany = Array.from({ length: LOFT_MAX_ITEMS + 1 }, () => ({ itemId: 'rug', gx: 2, gy: 2, rot: 0 }) as LoftLayoutItem);
+    expect(validateLoftLayout(tooMany).ok).toBe(false);
+    expect(validateLoftLayout([{ itemId: 'throne', gx: 2, gy: 2, rot: 0 } as unknown as LoftLayoutItem]).ok).toBe(false);
+    expect(validateLoftLayout([{ ...sofa(2, 2), rot: 4 }]).ok).toBe(false);
+  });
+
+  it('compiles blocking items to rects and seats to seat props', () => {
+    const def = compileLoftRoom([sofa(2, 3, 1), { itemId: 'rug', gx: 8, gy: 8, rot: 0 }, { itemId: 'stool', gx: 10, gy: 2, rot: 2 }]);
+    expect(def.id).toBe('home-loft');
+    expect(def.obstacles).toEqual([{ kind: 'rect', id: 'loft-item-0', x: 96, y: 144, width: 48, height: 96 }]);
+    expect(def.props).toHaveLength(2);
+    expect(def.props[0]).toMatchObject({ kind: 'seat', seatX: 120, seatY: 192, seatFacing: 'left' });
+    expect(def.props[1]).toMatchObject({ kind: 'seat', seatX: 504, seatY: 120, seatFacing: 'up' });
+    expect(def.portals[0]?.targetRoomId).toBe('sunbeam-plaza');
+  });
+
+  it('round-trips share codes and rejects garbage', () => {
+    const layout = [sofa(2, 2), { itemId: 'aquarium', gx: 10, gy: 4, rot: 3 } as LoftLayoutItem];
+    const code = encodeLoftShareCode(layout);
+    expect(code.startsWith('PPL1.')).toBe(true);
+    expect(decodeLoftShareCode(code)).toEqual(layout);
+    expect(decodeLoftShareCode(`  ${code}\n`)).toEqual(layout);
+    expect(decodeLoftShareCode('PPL1.')).toBeNull();
+    expect(decodeLoftShareCode('PPL1.!!!')).toBeNull();
+    expect(decodeLoftShareCode('PPL1.e30')).toBeNull(); // {}
+    expect(decodeLoftShareCode('XYZ9.' + code.slice(5))).toBeNull();
+    expect(decodeLoftShareCode(`PPL1.${'A'.repeat(LOFT_SHARE_MAX_LENGTH)}`)).toBeNull();
+    expect(decodeLoftShareCode(42)).toBeNull();
+    // Valid shape, invalid rules (overlap)
+    expect(decodeLoftShareCode(encodeLoftShareCode([sofa(5, 5), sofa(5, 5)]))).toBeNull();
+  });
+
+  it('keeps a walk grid per loft and rebuilds it on layout change', () => {
+    const roomA = 'home:grid-a';
+    const roomB = 'home:grid-b';
+    const crossesAt = (roomId: string) =>
+      findPath(roomId, { x: 600, y: 200 }, { x: 600, y: 560 }).some((p) => p.x < 200)
+        ? 'left'
+        : 'right';
+    try {
+      setLoftRoomDefinition(roomA, compileLoftRoom(wallWithGap('right')));
+      setLoftRoomDefinition(roomB, compileLoftRoom(wallWithGap('left')));
+      expect(crossesAt(roomA)).toBe('right');
+      expect(crossesAt(roomB)).toBe('left');
+      setLoftRoomDefinition(roomA, compileLoftRoom(wallWithGap('left')));
+      expect(crossesAt(roomA)).toBe('left');
+    } finally {
+      clearLoftRoomDefinition(roomA);
+      clearLoftRoomDefinition(roomB);
+    }
+    expect(getRoomDefinition(roomA).obstacles).toHaveLength(0);
+  });
+
+  function bootLofts() {
+    const store = new ProfileStore(':memory:');
+    const manager = new RoomManager({ enableNpcLoop: false, lofts: store });
+    const join = (id: string, username: string) => {
+      store.upsertProfile({
+        userId: id,
+        provider: 'discord',
+        username,
+        avatarId: 'cosmo',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      });
+      const inbox: ServerMessage[] = [];
+      const user: AuthUser = { ...TEST_USER, id, username };
+      const conn = manager.addPlayer(user, (m) => inbox.push(m));
+      const send = (msg: unknown) => manager.handleClientRawMessage(conn, JSON.stringify(msg));
+      return { id, conn, inbox, send };
+    };
+    const roomOf = (conn: string) => manager.getClientInfo(conn)?.roomId as string | undefined;
+    const last = <T extends ServerMessage['type']>(inbox: ServerMessage[], type: T) =>
+      [...inbox].reverse().find((m) => m.type === type) as Extract<ServerMessage, { type: T }> | undefined;
+    return { store, manager, join, roomOf, last };
+  }
+
+  it('enforces door access per state, including friends', () => {
+    const { store, manager, join, roomOf, last } = bootLofts();
+    const owner = join('discord-owner', 'Ollie');
+    const friend = join('discord-friend', 'Fern');
+    const stranger = join('discord-stranger', 'Sam');
+    store.addFriend(owner.id, friend.id, 'Fern', 'cosmo');
+
+    stranger.send({ type: 'loft_enter', ownerId: 'discord-nobody' });
+    expect(last(stranger.inbox, 'error')?.message).toBe('Loft not found');
+
+    // Default door is unlisted: anyone with the id may enter
+    stranger.send({ type: 'loft_enter', ownerId: owner.id });
+    expect(roomOf(stranger.conn)).toBe('home:discord-owner');
+    const welcome = last(stranger.inbox, 'welcome');
+    expect(welcome?.loft).toMatchObject({ ownerId: owner.id, ownerName: 'Ollie', door: 'unlisted', canEdit: false });
+    expect(welcome?.roomName).toBe("Ollie's Loft");
+    stranger.send({ type: 'switch_room', roomId: 'sunbeam-plaza' });
+    expect(manager.hasRoom('home:discord-owner')).toBe(false);
+
+    owner.send({ type: 'loft_set_door', door: 'locked' });
+    stranger.send({ type: 'loft_enter', ownerId: owner.id });
+    expect(roomOf(stranger.conn)).toBe('sunbeam-plaza');
+    expect(last(stranger.inbox, 'error')?.message).toBe('This loft is locked');
+    friend.send({ type: 'loft_enter', ownerId: owner.id });
+    expect(roomOf(friend.conn)).toBe('home:discord-owner');
+    owner.send({ type: 'loft_enter', ownerId: owner.id });
+    expect(last(owner.inbox, 'welcome')?.loft?.canEdit).toBe(true);
+  });
+
+  it('lets only the owner edit, persists, nudges, and broadcasts loft_state', () => {
+    const { store, join, last } = bootLofts();
+    const owner = join('discord-owner', 'Ollie');
+    const guest = join('discord-guest', 'Gus');
+    owner.send({ type: 'loft_enter', ownerId: owner.id });
+    guest.send({ type: 'loft_enter', ownerId: owner.id });
+
+    // Guest stands where a table will go
+    guest.send({ type: 'move', x: 620, y: 660, facing: 'up' });
+    guest.send({ type: 'loft_set_layout', layout: [sofa(2, 2)] });
+    expect(last(guest.inbox, 'error')?.message).toBe('Only the owner can edit');
+
+    owner.send({ type: 'loft_set_layout', layout: [sofa(11, 14)] });
+    expect(last(owner.inbox, 'error')?.message).toBe('Door blocked');
+    // Client footprints never reach the server: unknown fields are rejected by the schema
+    owner.send({ type: 'loft_set_layout', layout: [{ ...sofa(2, 2), w: 1 }] });
+    expect(last(owner.inbox, 'error')?.message).toBe('Invalid action payload');
+
+    const layout: LoftLayoutItem[] = [{ itemId: 'table', gx: 12, gy: 12, rot: 0 }, sofa(2, 2)];
+    guest.inbox.length = 0;
+    owner.send({ type: 'loft_set_layout', layout });
+    expect(store.getLoft(owner.id)?.layout).toEqual(layout);
+    expect(last(guest.inbox, 'loft_state')?.loft).toMatchObject({ layout, canEdit: false });
+    expect(last(owner.inbox, 'loft_state')?.loft.canEdit).toBe(true);
+    // Guest was nudged out of the table rect (x 576-672, y 576-672)
+    const moved = guest.inbox
+      .flatMap((m) => (m.type === 'player_moves' ? m.moves : []))
+      .filter((d) => d.id === guest.conn)
+      .at(-1);
+    expect(moved).toBeDefined();
+    const inside = moved!.x > 576 - 16 && moved!.x < 672 + 16 && moved!.y > 576 - 16 && moved!.y < 672 + 16;
+    expect(inside).toBe(false);
+    expect(getRoomDefinition('home:discord-owner').obstacles).toHaveLength(2);
+
+    // Outside the loft the owner cannot edit layout
+    owner.send({ type: 'switch_room', roomId: 'sunbeam-plaza' });
+    owner.send({ type: 'loft_set_layout', layout: [] });
+    expect(last(owner.inbox, 'error')?.message).toBe('Only the owner can edit');
+  });
+
+  it('kicks disallowed visitors when the door locks', () => {
+    const { join, roomOf, last } = bootLofts();
+    const owner = join('discord-owner', 'Ollie');
+    const visitor = join('discord-visitor', 'Vi');
+    owner.send({ type: 'loft_enter', ownerId: owner.id });
+    visitor.send({ type: 'loft_enter', ownerId: owner.id });
+    expect(roomOf(visitor.conn)).toBe('home:discord-owner');
+    owner.send({ type: 'loft_set_door', door: 'locked' });
+    expect(roomOf(visitor.conn)).toBe('sunbeam-plaza');
+    expect(roomOf(owner.conn)).toBe('home:discord-owner');
+    expect(last(owner.inbox, 'loft_state')?.loft.door).toBe('locked');
+  });
+
+  it('lists only open lofts in rooms_update, online first', () => {
+    const { join, last } = bootLofts();
+    const a = join('discord-a', 'Ada');
+    const b = join('discord-b', 'Bo');
+    const c = join('discord-c', 'Cy');
+    a.send({ type: 'loft_set_door', door: 'open' });
+    b.send({ type: 'loft_set_door', door: 'open' });
+    c.send({ type: 'loft_set_door', door: 'locked' });
+    a.send({ type: 'loft_enter', ownerId: a.id });
+    a.send({ type: 'loft_set_layout', layout: [sofa(2, 2)] });
+    const lofts = last(c.inbox, 'rooms_update')?.openLofts;
+    expect(lofts).toEqual([
+      { ownerId: 'discord-a', ownerName: 'Ada', online: 1, items: 1 },
+      { ownerId: 'discord-b', ownerName: 'Bo', online: 0, items: 0 },
+    ]);
+  });
+
+  it('reads bad stored layout JSON as an empty layout', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-lofts-'));
+    const dbFile = path.join(tmpDir, 'lofts.sqlite');
+    try {
+      const store = new ProfileStore(dbFile);
+      store.upsertProfile({
+        userId: 'discord-x',
+        provider: 'discord',
+        username: 'Xan',
+        avatarId: 'cosmo',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      });
+      expect(store.getLoft('discord-x')).toEqual({ ownerId: 'discord-x', ownerName: 'Xan', door: 'unlisted', layout: [] });
+      store.saveLoftLayout('discord-x', [sofa(2, 2)]);
+      store.close();
+
+      const raw = new DatabaseSync(dbFile);
+      raw.prepare("UPDATE player_rooms SET layout_json = '{not json', door = 'ajar'").run();
+      raw.close();
+
+      const reopened = new ProfileStore(dbFile);
+      expect(reopened.getLoft('discord-x')).toMatchObject({ layout: [], door: 'unlisted' });
+      expect(reopened.getLoft('discord-missing')).toBeNull();
+      reopened.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -29,6 +29,12 @@ import {
   type PocketSlot,
 } from '../shared/economy.js';
 import {
+  LOFT_DOORS,
+  parseLoftLayout,
+  type LoftDoor,
+  type LoftLayoutItem,
+} from '../shared/lofts.js';
+import {
   MUSEUM_DONATION_REWARD,
   isValidSpeciesId,
   type CodexOverviewState,
@@ -76,6 +82,13 @@ import type { ArcadeGameId } from '../shared/minigames.js';
 import { CombatBuildSchema, type ArcadeScoreEntry, type GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 import { sanitizeChatText } from './moderation.js';
+
+export interface StoredLoft {
+  ownerId: string;
+  ownerName: string;
+  door: LoftDoor;
+  layout: LoftLayoutItem[];
+}
 
 export interface StoredFriend {
   friendId: string;
@@ -331,6 +344,11 @@ export class ProfileStore {
   private updateClubSettingsStmt: StatementSync;
   private updateClubVibeStmt: StatementSync;
   private updateClubDecorAndVibeStmt: StatementSync;
+  private getLoftStmt: StatementSync;
+  private saveLoftLayoutStmt: StatementSync;
+  private saveLoftDoorStmt: StatementSync;
+  private listOpenLoftsStmt: StatementSync;
+  private isFriendStmt: StatementSync;
 
   constructor(databasePath: string) {
     this.dbPath = databasePath;
@@ -448,6 +466,12 @@ export class ProfileStore {
         PRIMARY KEY (club_id, user_id)
       );
       CREATE INDEX IF NOT EXISTS idx_club_members_club ON club_members(club_id);
+      CREATE TABLE IF NOT EXISTS player_rooms (
+        user_id TEXT PRIMARY KEY,
+        layout_json TEXT NOT NULL DEFAULT '[]',
+        door TEXT NOT NULL DEFAULT 'unlisted',
+        updated_at INTEGER NOT NULL
+      );
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
@@ -644,6 +668,84 @@ export class ProfileStore {
     this.updateClubDecorAndVibeStmt = this.db.prepare(
       'UPDATE clubs SET decor_json = ?, vibe_points = ?, vibe_week_key = ? WHERE id = ?'
     );
+    this.getLoftStmt = this.db.prepare(`
+      SELECT up.username, pr.layout_json, pr.door
+      FROM user_profiles up
+      LEFT JOIN player_rooms pr ON pr.user_id = up.user_id
+      WHERE up.user_id = ?
+    `);
+    this.saveLoftLayoutStmt = this.db.prepare(`
+      INSERT INTO player_rooms (user_id, layout_json, door, updated_at)
+      VALUES (?, ?, 'unlisted', ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        layout_json = excluded.layout_json,
+        updated_at = excluded.updated_at
+    `);
+    this.saveLoftDoorStmt = this.db.prepare(`
+      INSERT INTO player_rooms (user_id, layout_json, door, updated_at)
+      VALUES (?, '[]', ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        door = excluded.door,
+        updated_at = excluded.updated_at
+    `);
+    this.listOpenLoftsStmt = this.db.prepare(`
+      SELECT pr.user_id, up.username,
+             CASE WHEN json_valid(pr.layout_json) THEN json_array_length(pr.layout_json) ELSE 0 END AS items
+      FROM player_rooms pr
+      JOIN user_profiles up ON up.user_id = pr.user_id
+      WHERE pr.door = 'open'
+      ORDER BY pr.updated_at DESC
+      LIMIT ?
+    `);
+    this.isFriendStmt = this.db.prepare(
+      'SELECT 1 FROM friendships WHERE user_id = ? AND friend_id = ?'
+    );
+  }
+
+  /** null when the owner has no profile. Bad stored JSON reads as an empty layout. */
+  getLoft(ownerId: string): StoredLoft | null {
+    const row = this.getLoftStmt.get(ownerId) as
+      | { username: string; layout_json: string | null; door: string | null }
+      | undefined;
+    if (!row) return null;
+    let layout: LoftLayoutItem[] = [];
+    try {
+      layout = parseLoftLayout(JSON.parse(row.layout_json ?? '[]')) ?? [];
+    } catch {
+      layout = [];
+    }
+    const door = (LOFT_DOORS as readonly string[]).includes(row.door ?? '')
+      ? (row.door as LoftDoor)
+      : 'unlisted';
+    return { ownerId, ownerName: row.username, door, layout };
+  }
+
+  /** Caller validates the layout */
+  saveLoftLayout(ownerId: string, layout: LoftLayoutItem[]): void {
+    this.saveLoftLayoutStmt.run(ownerId, JSON.stringify(layout), Date.now());
+  }
+
+  saveLoftDoor(ownerId: string, door: LoftDoor): void {
+    this.saveLoftDoorStmt.run(ownerId, door, Date.now());
+  }
+
+  /** Most recently updated first */
+  listOpenLofts(limit: number): Array<{ ownerId: string; ownerName: string; items: number }> {
+    const rows = this.listOpenLoftsStmt.all(limit) as Array<{
+      user_id: string;
+      username: string;
+      items: number;
+    }>;
+    return rows.map((r) => ({
+      ownerId: r.user_id,
+      ownerName: r.username,
+      items: Number(r.items) || 0,
+    }));
+  }
+
+  /** True when userId has friendId on their friends list */
+  isFriend(userId: string, friendId: string): boolean {
+    return this.isFriendStmt.get(userId, friendId) !== undefined;
   }
 
   listFriends(userId: string): StoredFriend[] {
