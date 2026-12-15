@@ -101,6 +101,7 @@ import {
   ENEMY_DEFS,
   SHIELD_CONFIG,
   STANCE_IDS,
+  SWORD_COMBO_STEPS,
   computeCombatStats,
   getShieldMaxHp,
   isPointInAbilityShape,
@@ -116,7 +117,8 @@ import {
   computeEnemyTtk,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
-  getBumpFlinchMs,
+  getPoiseMax,
+  getStaggerMs,
   getHasteFactor,
   getParryStunMs,
   getReloadMs,
@@ -4213,7 +4215,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(forcedStates).toBeLessThanOrEqual(30);
   });
 
-  it('shield rules: lower lag, bump cost/break, critter-only bump interrupt, raised shield pauses regen', () => {
+  it('shield rules: lower lag, bump cost/break, bump stagger, raised shield pauses regen', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-11T02:40:00Z'));
 
@@ -4226,6 +4228,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const runtime = () =>
       (grove.combat as unknown as { players: Map<string, { shieldHp: number }> }).players.get(conn)!;
     const shieldMax = getShieldMaxHp(computeCombatStats(DEFAULT_COMBAT_LOADOUT).spirit);
+    const enemyRt = (id: string) =>
+      (grove.combat as unknown as { enemies: Map<string, { poise: number; lastHitAt: number }> }).enemies.get(id)!;
 
     // Lower lag: away from enemies, lowering the shield blocks attack and charge for lowerLagMs
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
@@ -4252,7 +4256,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     grove.tickCombat(500, Date.now());
     expect(runtime().shieldHp).toBeGreaterThan(shieldMax / 2);
 
-    // Critter bump: costs shield HP and clears the wisp telegraph
+    // Critter bump that fills poise: costs shield HP, staggers, clears the wisp telegraph
     send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
     vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
@@ -4261,13 +4265,18 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       latestCombatState(inbox)!.telegraphs.find((t) => t.casterId === 'grove-wisp-west');
     expect(wispTell()).toBeDefined();
     const hpBefore = self().shieldHp;
+    Object.assign(enemyRt('grove-wisp-west'), {
+      poise: COMBAT_TUNING.enemy.poiseCritter - COMBAT_TUNING.shield.bumpStagger,
+      lastHitAt: Date.now(),
+    });
     send({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 });
     expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
+    expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(true);
     expect(wispTell()).toBeUndefined();
     expect(self().shieldHp).toBeCloseTo(hpBefore - shieldMax * COMBAT_TUNING.shield.bumpShieldCostPct, 0); // snapshot rounds
     send({ type: 'combat_shield', active: false });
 
-    // Miniboss bump: knockback only, telegraph survives; full-cost bump breaks the shield
+    // Miniboss bump: adds stagger below max, telegraph survives; full-cost bump breaks the shield
     applyTuningOverrides({ 'tuning.shield.bumpShieldCostPct': 1 });
     try {
       send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
@@ -4281,6 +4290,9 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       send({ type: 'combat_shield', active: true, aimX: 600, aimY: 530 });
       expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
       expect(stagTell()).toBeDefined();
+      const stag = latestCombatState(inbox)!.enemies.find((e) => e.id === 'grove-stag-boss')!;
+      expect(stag.poise).toBeCloseTo(COMBAT_TUNING.shield.bumpStagger / COMBAT_TUNING.enemy.poiseMiniboss, 2);
+      expect(collectVfx(inbox).some((v) => v.kind === 'stagger')).toBe(false);
       expect(collectVfx(inbox).some((v) => v.kind === 'shield_break')).toBe(true);
       expect(self().shieldActive).toBe(false);
       expect(self().shieldBrokenUntil).toBe(Date.now() + SHIELD_CONFIG.brokenDurationMs);
@@ -4290,13 +4302,113 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     }
   });
 
-  it('parry stun and bump flinch scale by enemy kind', () => {
+  it('parry stun, poise and stagger time scale by enemy kind', () => {
     expect(getParryStunMs('critter')).toBeGreaterThan(getParryStunMs('miniboss'));
     expect(getParryStunMs('miniboss')).toBeGreaterThan(getParryStunMs('boss'));
     expect(getParryStunMs('boss')).toBe(COMBAT_TUNING.enemy.parryStunBossMs);
-    expect(getBumpFlinchMs('critter')).toBe(COMBAT_TUNING.shield.bumpFlinchCritterMs);
-    expect(getBumpFlinchMs('miniboss')).toBe(0);
-    expect(getBumpFlinchMs('boss')).toBe(0);
+    expect(getPoiseMax('critter')).toBeLessThan(getPoiseMax('miniboss'));
+    expect(getPoiseMax('miniboss')).toBeLessThan(getPoiseMax('boss'));
+    expect(getStaggerMs('critter')).toBeGreaterThan(getStaggerMs('miniboss'));
+    expect(getStaggerMs('miniboss')).toBeGreaterThan(getStaggerMs('boss'));
+  });
+
+  it('poise: accumulates, breaks at per-kind max, stuns and clears telegraphs, immunity, decay', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:50:00Z'));
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    type Engine = {
+      enemies: Map<string, { id: string; x: number; y: number; def: { kind: 'critter' | 'miniboss' | 'boss' } }>;
+      telegraphs: { casterId: string; casterIsEnemy: boolean }[];
+      applyEnemyHit: (...args: unknown[]) => void;
+      getSnapshot: (now: number) => CombatSnapshotState;
+    };
+    const engine = grove.combat as unknown as Engine;
+    const stag = engine.enemies.get('grove-stag-boss')!;
+    expect(stag.def.kind).toBe('miniboss');
+    const max = COMBAT_TUNING.enemy.poiseMiniboss;
+    const hit = (stagger: number) =>
+      engine.applyEnemyHit(stag, TEST_USER.id, conn, 'lantern-blade', 1, stag.x - 10, stag.y, 0, 0, stagger, false, Date.now());
+    const snap = () => engine.getSnapshot(Date.now()).enemies.find((e) => e.id === stag.id)!;
+    const fakeTell = () =>
+      engine.telegraphs.push({ casterId: stag.id, casterIsEnemy: true } as Engine['telegraphs'][number]);
+
+    // Accumulates below max: no stun, telegraph survives
+    fakeTell();
+    hit(max - 1);
+    expect(snap().poise).toBeCloseTo((max - 1) / max, 2);
+    expect(snap().stunUntil).toBeLessThanOrEqual(Date.now());
+    expect(engine.telegraphs.some((t) => t.casterId === stag.id)).toBe(true);
+
+    // Reaching max breaks: stun, telegraph cleared, poise reset, immunity set
+    inbox.length = 0;
+    hit(1);
+    const now = Date.now();
+    const staggerMs = COMBAT_TUNING.enemy.staggerMsMiniboss;
+    expect(snap().stunUntil).toBe(now + staggerMs);
+    expect(snap().staggerImmuneUntil).toBe(now + staggerMs + COMBAT_TUNING.enemy.staggerImmuneMs);
+    expect(snap().poise).toBe(0);
+    expect(engine.telegraphs.some((t) => t.casterId === stag.id)).toBe(false);
+    grove.tickCombat(0, Date.now());
+    expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === stag.id)).toBe(true);
+
+    // Immunity window: hits add no stagger
+    hit(max * 5);
+    expect(snap().poise).toBe(0);
+    expect(snap().stunUntil).toBe(now + staggerMs);
+
+    // After immunity, poise accumulates again, then decays only after the regen delay
+    vi.setSystemTime(snap().staggerImmuneUntil);
+    hit(50);
+    expect(snap().poise).toBeCloseTo(50 / max, 2);
+    vi.advanceTimersByTime(COMBAT_TUNING.enemy.poiseRegenDelayMs);
+    expect(snap().poise).toBeCloseTo(50 / max, 2);
+    vi.advanceTimersByTime(1000);
+    expect(snap().poise).toBeCloseTo((50 - COMBAT_TUNING.enemy.poiseRegenPerSec) / max, 2);
+    vi.advanceTimersByTime(10_000);
+    expect(snap().poise).toBe(0);
+  });
+
+  it('bomb heals allies but not its owner; one active bomb', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T03:00:00Z'));
+    const srv = bootCombatServer();
+    const userA: AuthUser = { ...TEST_USER, id: 'bomb-owner-a', username: 'OwnerA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'bomb-ally-b', username: 'AllyB' };
+    const inboxA: ServerMessage[] = [];
+    const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = srv.roomManager.addPlayer(userB, () => {});
+    const sendA = (msg: object) => srv.roomManager.handleClientRawMessage(connA, JSON.stringify(msg));
+    sendA({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 640, spawnY: 155 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const rt = (id: string) =>
+      (grove.combat as unknown as { players: Map<string, { hp: number; maxHp: number }> }).players.get(id)!;
+    rt(connA).hp = 50;
+    rt(connB).hp = 50; // below max so a heal shows its full value
+    sendA({ type: 'combat_stance', stance: 'hearth-mender' });
+    sendA({ type: 'combat_attack', aimX: 640, aimY: 155 });
+    expect(latestCombatState(inboxA)!.bombs.filter((b) => b.ownerId === connA)).toHaveLength(1);
+    vi.advanceTimersByTime(BOMB_CONFIG.placeCooldownMs + 10);
+    sendA({ type: 'combat_attack', aimX: 640, aimY: 155 });
+    expect(latestCombatState(inboxA)!.bombs.filter((b) => b.ownerId === connA)).toHaveLength(1);
+
+    inboxA.length = 0;
+    vi.advanceTimersByTime(BOMB_CONFIG.fuseMs);
+    grove.tickCombat(50, Date.now());
+    const heals = collectVfx(inboxA).filter((v) => v.kind === 'heal');
+    expect(heals.some((v) => v.targetId === connB)).toBe(true);
+    expect(heals.some((v) => v.targetId === connA)).toBe(false);
+    expect(heals.find((v) => v.targetId === connB)!.value).toBeGreaterThanOrEqual(BOMB_CONFIG.allyHeal);
   });
 
   it('hits-to-kill readout lands on the difficulty targets at defaults', () => {
@@ -4307,7 +4419,17 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       expect(hits, id).toBeGreaterThanOrEqual(lo);
       expect(hits, id).toBeLessThanOrEqual(hi);
     }
+    for (const [id, def] of Object.entries(ENEMY_DEFS)) {
+      const row = rows.get(id)!;
+      const poise = getPoiseMax(def.kind);
+      let acc = 0;
+      for (let i = 0; i < row.swordHitsToStagger; i += 1) acc += SWORD_COMBO_STEPS[i % 3]!.stagger;
+      expect(acc, id).toBeGreaterThanOrEqual(poise);
+      expect(acc - SWORD_COMBO_STEPS[(row.swordHitsToStagger - 1) % 3]!.stagger, id).toBeLessThan(poise);
+      expect(row.bombsToStagger, id).toBe(Math.ceil(poise / COMBAT_TUNING.bomb.stagger));
+    }
     const wisp = rows.get('grove-wisp')!;
+    expect([wisp.swordHitsToStagger, wisp.bombsToStagger]).toEqual([3, 3]);
     const starterHp = computeCombatStats(DEFAULT_COMBAT_LOADOUT).maxHp;
     expect(wisp.abilities).toEqual([
       { name: 'Wisp Bolt', pct: Math.round((16 / starterHp) * 100) },
@@ -5334,10 +5456,10 @@ describe('Combat tuning', () => {
         expect(getSwordStepRecoveryMs(3, h)).toBe(Math.max(100, Math.round(480 / h)));
         expect(getShotCooldownMs(h)).toBe(Math.max(130, Math.round(260 / h)));
         expect(getReloadMs(h)).toBe(Math.max(320, Math.round(900 / h)));
-        expect(getBombPlaceCooldownMs(h)).toBe(Math.max(200, Math.round(600 / h)));
+        expect(getBombPlaceCooldownMs(h)).toBe(Math.max(200, Math.round(900 / h)));
         expect(getChargeRecoveryMs('sword', h)).toBe(Math.max(220, Math.round(380 / h)));
         expect(getChargeRecoveryMs('blaster', h)).toBe(Math.max(200, Math.round(320 / h)));
-        expect(getChargeRecoveryMs('bomb', h)).toBe(Math.max(220, Math.round(600 / h)));
+        expect(getChargeRecoveryMs('bomb', h)).toBe(Math.max(220, Math.round(900 / h)));
       }
     }
   });

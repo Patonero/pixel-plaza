@@ -123,11 +123,14 @@ Each Stance is one weapon archetype. Players hot-swap with `1`/`2`/`3` (no chara
 | :---------------- | :------ | :---------------------------------------- | :---------------------------------------------- |
 | **Lantern Blade** | Sword   | 3-step combo (Quick → Cross → Solar Cleave) | Solar Vortex: 360° slash + forward shockwave    |
 | **Starbow**       | Blaster | Bolt, 3-shot clip, reload                 | Pulsar Orb: piercing, explodes, snares          |
-| **Hearth Mender** | Bomb    | Fused bomb (max 2): damages foes, heals allies | Supernova: bigger radius + pull, revives fainted allies |
+| **Hearth Mender** | Bomb    | Fused bomb (max 1, 250ms root): damages foes, heals allies, never the owner | Supernova: bigger radius + pull, revives fainted allies (not the owner) |
 
 **Shield:** has its own HP. Regen (12/s) starts 2s after the last hit and only while lowered. Breaks for 6s. Raising it Bumps nearby foes and opens a 200ms **Perfect Guard** window. A Perfect Guard stuns the attacker by kind: critter 1.5s, miniboss 1.2s, boss 0.9s.
 
-**Bump:** knockback on every foe in range. Only critters flinch (200ms) and lose their telegraph; minibosses and bosses keep casting. 2s cooldown. A bump that hits costs 15% shield max HP and can break the shield.
+**Bump:** knockback and stagger on every foe in range. 2s cooldown. A bump that hits costs 15% shield max HP and can break the shield.
+
+**Poise:** every player hit adds stagger (sword 8/10/20, charge 55, bolt 5, orb 35, bomb 10, Supernova 55, bump 12). Max poise: critter 30, miniboss 110, boss 260; it drains 25/s after 1.5s without a hit.
+At max the foe breaks: its telegraphs clear, it is stunned (900/700/500ms by kind), then takes no stagger for 2.5s. Knockback is separate.
 
 **Anti-exploit rules (server-authoritative):**
 - Shield-cancel and swap-cancel cut recovery down to `COMBAT_TUNING.cancel.lockFloorMs` (250ms), never to 0.

@@ -244,7 +244,8 @@ export interface SwordComboStepDef {
   lungeDistance: number;
   recoveryMs: number;
   knockback: number;
-  flinch: boolean;
+  /** Poise damage dealt per hit (see enemy poise in combatTuning) */
+  stagger: number;
   visual: 'sword-c1' | 'sword-c2' | 'sword-c3';
   hitstopMs: number;
   shake: number;
@@ -264,7 +265,7 @@ export const SWORD_COMBO_STEPS: readonly [
     lungeDistance: 18,
     recoveryMs: 220,
     knockback: 24,
-    flinch: false,
+    stagger: 8,
     visual: 'sword-c1',
     hitstopMs: 0,
     shake: 2.0,
@@ -278,7 +279,7 @@ export const SWORD_COMBO_STEPS: readonly [
     lungeDistance: 22,
     recoveryMs: 260,
     knockback: 34,
-    flinch: false,
+    stagger: 10,
     visual: 'sword-c2',
     hitstopMs: 16,
     shake: 2.6,
@@ -292,7 +293,7 @@ export const SWORD_COMBO_STEPS: readonly [
     lungeDistance: 32,
     recoveryMs: 480,
     knockback: 92,
-    flinch: true,
+    stagger: 20,
     visual: 'sword-c3',
     hitstopMs: 38,
     shake: 5.2,
@@ -318,19 +319,19 @@ export const BLASTER_CONFIG = {
 } as const;
 
 export const BOMB_CONFIG = {
-  maxActive: 2,
-  placeCooldownMs: 600,
+  maxActive: 1,
+  placeCooldownMs: 900,
   placeOffset: 26,
   fuseMs: 1050,
-  radius: 118,
-  damage: 44,
-  allyHeal: 18,
+  radius: 85,
+  damage: 32,
+  allyHeal: 12,
   knockback: 96,
   chargeTimeMs: 850,
   chargeFuseMs: 1150,
   chargeRadius: 165,
   chargeDamage: 74,
-  chargeAllyHeal: 42,
+  chargeAllyHeal: 30,
   chargeKnockback: 118,
   chargePullRadius: 195,
 } as const;
@@ -937,6 +938,9 @@ export interface CombatEnemyState {
   color: string;
   phaseIndex: number;
   stunUntil: number;
+  /** Accumulated stagger as a 0..1 fill fraction */
+  poise: number;
+  staggerImmuneUntil: number;
   snareUntil: number;
   lastHitAt: number;
   knockbackAngle: number;
@@ -1017,6 +1021,7 @@ export interface CombatVfxEvent {
     | 'parry'
     | 'dodge'
     | 'revive'
+    | 'stagger'
     | 'cast';
   x: number;
   y: number;

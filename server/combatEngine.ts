@@ -44,7 +44,8 @@ import {
 import {
   COMBAT_TUNING,
   getBombPlaceCooldownMs,
-  getBumpFlinchMs,
+  getPoiseMax,
+  getStaggerMs,
   getChargeRecoveryMs,
   getHasteFactor,
   getParryStunMs,
@@ -170,6 +171,9 @@ interface CombatEnemyRuntime {
   patternIndex: number;
   nextCastAt: number;
   stunUntil: number;
+  /** Accumulated stagger as of lastHitAt; decays lazily (see currentPoise) */
+  poise: number;
+  staggerImmuneUntil: number;
   snareUntil: number;
   snareAmount: number;
   lastHitAt: number;
@@ -391,6 +395,8 @@ export class CombatEngine {
       patternIndex: 0,
       nextCastAt: now > 0 ? now + 800 : 0,
       stunUntil: 0,
+      poise: 0,
+      staggerImmuneUntil: 0,
       snareUntil: 0,
       snareAmount: 0,
       lastHitAt: 0,
@@ -615,7 +621,6 @@ export class CombatEngine {
             enemy.def.radius
           )
         ) {
-          const canFlinch = stepDef.flinch && enemy.def.kind !== 'boss';
           this.applyEnemyHit(
             enemy,
             player.userId,
@@ -626,8 +631,7 @@ export class CombatEngine {
             originY,
             aimAngleRad,
             stepDef.knockback,
-            canFlinch ? COMBAT_TUNING.sword.combo3FlinchMs : 0,
-            canFlinch,
+            stepDef.stagger,
             nextStep === 3,
             now
           );
@@ -872,12 +876,6 @@ export class CombatEngine {
           Math.hypot(enemy.x - waveX, enemy.y - waveY) <= waveRadius + enemy.def.radius;
         if (!inVortex && !inWave) continue;
 
-        const staggerMs =
-          enemy.def.kind === 'critter'
-            ? sw.chargeStaggerCritterMs
-            : enemy.def.kind === 'miniboss'
-              ? sw.chargeStaggerMinibossMs
-              : 0;
         this.applyEnemyHit(
           enemy,
           player.userId,
@@ -888,8 +886,7 @@ export class CombatEngine {
           lungeY,
           aimAngleRad,
           sw.chargeKnockback,
-          staggerMs,
-          true, // interrupts even boss non-immune windups!
+          sw.chargeStagger,
           true,
           now
         );
@@ -1077,7 +1074,7 @@ export class CombatEngine {
       player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
     }
 
-    // Shield Bump: knockback; only critters flinch/lose their telegraph. Costs shield HP.
+    // Shield Bump: knockback + stagger. Costs shield HP.
     if (pos && now - player.lastBumpAt >= SHIELD_CONFIG.bumpCooldownMs) {
       const bumped: CombatEnemyRuntime[] = [];
       for (const enemy of this.enemies.values()) {
@@ -1113,8 +1110,7 @@ export class CombatEngine {
             pos.y,
             player.aimAngleRad,
             SHIELD_CONFIG.bumpKnockback,
-            getBumpFlinchMs(enemy.def.kind),
-            enemy.def.kind === 'critter',
+            COMBAT_TUNING.shield.bumpStagger,
             false,
             now
           );
@@ -1472,6 +1468,8 @@ export class CombatEngine {
           enemy.phaseIndex = 0;
           enemy.patternIndex = 0;
           enemy.stunUntil = 0;
+          enemy.poise = 0;
+          enemy.staggerImmuneUntil = 0;
           enemy.snareUntil = 0;
           enemy.snareAmount = 0;
           enemy.lastHitAt = 0;
@@ -1639,8 +1637,7 @@ export class CombatEngine {
                   proj.y,
                   aimAngle,
                   24,
-                  0,
-                  false,
+                  COMBAT_TUNING.blaster.boltStagger,
                   false,
                   now
                 );
@@ -1659,8 +1656,7 @@ export class CombatEngine {
                   proj.y,
                   aimAngle,
                   proj.knockback,
-                  0,
-                  false,
+                  COMBAT_TUNING.blaster.boltStagger,
                   false,
                   now
                 );
@@ -1796,6 +1792,8 @@ export class CombatEngine {
           enemy.phaseIndex = 0;
           enemy.patternIndex = 0;
           enemy.stunUntil = 0;
+          enemy.poise = 0;
+          enemy.staggerImmuneUntil = 0;
           enemy.snareUntil = 0;
           enemy.snareAmount = 0;
           enemy.lastHitAt = 0;
@@ -2200,6 +2198,8 @@ export class CombatEngine {
         color: e.def.color,
         phaseIndex: e.phaseIndex,
         stunUntil: e.stunUntil,
+        poise: Math.round((this.currentPoise(e, now) / Math.max(1, getPoiseMax(e.def.kind))) * 100) / 100,
+        staggerImmuneUntil: e.staggerImmuneUntil,
         snareUntil: e.snareUntil,
         lastHitAt: e.lastHitAt,
         knockbackAngle: Math.round(e.knockbackAngle * 1000) / 1000,
@@ -2289,8 +2289,7 @@ export class CombatEngine {
     originY: number,
     fallbackAngleRad: number,
     knockback: number,
-    flinchMs: number,
-    interruptTelegraph: boolean,
+    stagger: number,
     isCrit: boolean,
     now: number
   ): void {
@@ -2298,6 +2297,7 @@ export class CombatEngine {
     dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult));
     enemy.taggedUsers.set(attackerUserId, stance);
     enemy.hp = Math.max(0, enemy.hp - dmg);
+    enemy.poise = this.currentPoise(enemy, now);
     enemy.lastHitAt = now;
     enemy.aggroUntil = Math.max(enemy.aggroUntil, now + DAMAGE_AGGRO_DURATION_MS);
 
@@ -2324,20 +2324,9 @@ export class CombatEngine {
       }
     }
 
-    if (interruptTelegraph && enemy.hp > 0) {
-      const prevLen = this.telegraphs.length;
-      this.telegraphs = this.telegraphs.filter(
-        (t) => !(t.casterIsEnemy && t.casterId === enemy.id)
-      );
-      if (this.telegraphs.length < prevLen && enemy.def.kind === 'boss') {
-        enemy.nextCastAt = Math.max(
-          enemy.nextCastAt,
-          now + COMBAT_TUNING.enemy.bossInterruptDelayMs
-        );
-      }
-    }
-    if (flinchMs > 0 && enemy.hp > 0) {
-      enemy.stunUntil = Math.max(enemy.stunUntil, now + flinchMs);
+    if (stagger > 0 && enemy.hp > 0 && now >= enemy.staggerImmuneUntil) {
+      enemy.poise += stagger;
+      if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
     }
 
     this.pushVfx(
@@ -2363,6 +2352,29 @@ export class CombatEngine {
     }
   }
 
+  /** Stagger after decay: drains at poiseRegenPerSec once poiseRegenDelayMs passes without a hit */
+  private currentPoise(enemy: CombatEnemyRuntime, now: number): number {
+    const e = COMBAT_TUNING.enemy;
+    const idleMs = now - enemy.lastHitAt - e.poiseRegenDelayMs;
+    return idleMs > 0 ? Math.max(0, enemy.poise - (idleMs / 1000) * e.poiseRegenPerSec) : enemy.poise;
+  }
+
+  private breakEnemyPoise(enemy: CombatEnemyRuntime, now: number): void {
+    const staggerMs = getStaggerMs(enemy.def.kind);
+    enemy.poise = 0;
+    enemy.stunUntil = Math.max(enemy.stunUntil, now + staggerMs);
+    enemy.staggerImmuneUntil = now + staggerMs + COMBAT_TUNING.enemy.staggerImmuneMs;
+    const prevLen = this.telegraphs.length;
+    this.telegraphs = this.telegraphs.filter((t) => !(t.casterIsEnemy && t.casterId === enemy.id));
+    if (this.telegraphs.length < prevLen && enemy.def.kind === 'boss') {
+      enemy.nextCastAt = Math.max(enemy.nextCastAt, now + COMBAT_TUNING.enemy.bossInterruptDelayMs);
+    }
+    this.pushVfx(
+      { kind: 'stagger', x: enemy.x, y: enemy.y, label: 'STAGGER!', color: '#f97316', targetId: enemy.id },
+      now
+    );
+  }
+
   private detonateChargedOrb(
     proj: InternalProjectile,
     aimAngle: number,
@@ -2385,7 +2397,6 @@ export class CombatEngine {
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - proj.x, enemy.y - proj.y) <= proj.blastRadius + enemy.def.radius) {
-        const isNonBoss = enemy.def.kind !== 'boss';
         this.applyEnemyHit(
           enemy,
           proj.ownerUserId,
@@ -2396,8 +2407,7 @@ export class CombatEngine {
           proj.y,
           aimAngle,
           proj.knockback,
-          isNonBoss ? 450 : 0,
-          isNonBoss,
+          COMBAT_TUNING.blaster.orbStagger,
           true,
           now
         );
@@ -2431,9 +2441,6 @@ export class CombatEngine {
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - bomb.x, enemy.y - bomb.y) <= bomb.radius + enemy.def.radius) {
-        const isNonBoss = enemy.def.kind !== 'boss';
-        const flinchMs = isNonBoss ? (bomb.charged ? 600 : 450) : 0;
-        const interrupt = isNonBoss || bomb.charged;
         this.applyEnemyHit(
           enemy,
           bomb.ownerUserId,
@@ -2444,16 +2451,16 @@ export class CombatEngine {
           bomb.y,
           Math.atan2(enemy.y - bomb.y, enemy.x - bomb.x),
           bomb.knockback,
-          flinchMs,
-          interrupt,
+          bomb.charged ? COMBAT_TUNING.bomb.chargeStagger : COMBAT_TUNING.bomb.stagger,
           bomb.charged,
           now
         );
       }
     }
 
-    // Heal allies in radius (and revive fainted allies at 60% HP if charged)
+    // Heal allies in radius (and revive fainted allies if charged); never the owner
     for (const h of humans) {
+      if (h.connectionId === bomb.ownerId) continue;
       const target = this.players.get(h.connectionId);
       if (!target) continue;
       if (Math.hypot(h.x - bomb.x, h.y - bomb.y) > bomb.radius + PLAYER_RADIUS) continue;
@@ -2779,7 +2786,6 @@ export class CombatEngine {
                 0, // preserve zero-knockback behavior on legacy slot abilities for test compat
                 0,
                 false,
-                false,
                 now
               );
             }
@@ -2979,6 +2985,8 @@ export class CombatEngine {
     enemy.aggroUntil = 0;
     enemy.respawnAt = enemy.def.respawnMs > 0 ? now + enemy.def.respawnMs : 0;
     enemy.stunUntil = 0;
+    enemy.poise = 0;
+    enemy.staggerImmuneUntil = 0;
     enemy.snareUntil = 0;
     enemy.snareAmount = 0;
     this.telegraphs = this.telegraphs.filter(

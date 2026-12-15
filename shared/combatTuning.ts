@@ -19,7 +19,6 @@ export const COMBAT_TUNING = {
   sword: {
     comboWindowMs: 780,
     recoveryFloorMs: 100,
-    combo3FlinchMs: 420,
     chargeTimeMs: 850,
     chargeDamage: 68,
     chargeRadius: 114,
@@ -29,8 +28,7 @@ export const COMBAT_TUNING = {
     chargeWaveRadius: 76,
     chargeRecoveryMs: 380,
     chargeRecoveryFloorMs: 220,
-    chargeStaggerCritterMs: 650,
-    chargeStaggerMinibossMs: 360,
+    chargeStagger: 55,
     swingMoveMult: 0.28,
   },
   blaster: {
@@ -40,16 +38,20 @@ export const COMBAT_TUNING = {
     chargeRecoveryFloorMs: 200,
     orbSnare: 0.45,
     orbSnareMs: 3200,
+    boltStagger: 5,
+    orbStagger: 35,
   },
   bomb: {
     placeFloorMs: 200,
     chargeRecoveryFloorMs: 220,
+    stagger: 10,
+    chargeStagger: 55,
+    // shortcut: root is client-predicted only, server movement tolerance not tightened
+    placeRootMs: 250,
   },
   shield: {
     bumpDamage: 6,
-    // Bump flinch/interrupt hits critters only; elites (miniboss/boss) just get knocked back
-    bumpFlinchCritterMs: 200,
-    bumpFlinchEliteMs: 0,
+    bumpStagger: 12,
     // Fraction of shield max HP spent per bump that hits; can break the shield
     bumpShieldCostPct: 0.15,
     breakRefill: 0.45,
@@ -86,6 +88,16 @@ export const COMBAT_TUNING = {
     parryStunCritterMs: 1500,
     parryStunMinibossMs: 1200,
     parryStunBossMs: 900,
+    // Poise: hits add stagger; at max the enemy breaks (telegraphs cleared, stunned, then immune)
+    poiseCritter: 30,
+    poiseMiniboss: 110,
+    poiseBoss: 260,
+    poiseRegenPerSec: 25,
+    poiseRegenDelayMs: 1500,
+    staggerMsCritter: 900,
+    staggerMsMiniboss: 700,
+    staggerMsBoss: 500,
+    staggerImmuneMs: 2500,
     bossInterruptDelayMs: 600,
     minTelegraphMs: 500,
   },
@@ -170,6 +182,7 @@ const swordStepKnobs = SWORD_COMBO_STEPS.flatMap((s, i) =>
     ['lungeDistance', `C${s.step} lunge`, 'px'],
     ['recoveryMs', `C${s.step} recovery`, 'ms'],
     ['knockback', `C${s.step} knockback`, 'px'],
+    ['stagger', `C${s.step} stagger`, undefined, 200],
   ])
 );
 
@@ -197,7 +210,6 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('sword', 'tuning.sword', [
     ['comboWindowMs', 'Combo window', 'ms'],
     ['recoveryFloorMs', 'Recovery floor', 'ms'],
-    ['combo3FlinchMs', 'C3 flinch', 'ms'],
     ['chargeTimeMs', 'Charge time', 'ms'],
     ['chargeDamage', 'Charge damage', 'hp'],
     ['chargeRadius', 'Charge radius', 'px'],
@@ -207,8 +219,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['chargeWaveRadius', 'Wave radius', 'px'],
     ['chargeRecoveryMs', 'Charge recovery', 'ms'],
     ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
-    ['chargeStaggerCritterMs', 'Stagger critter', 'ms'],
-    ['chargeStaggerMinibossMs', 'Stagger miniboss', 'ms'],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
     ['swingMoveMult', 'Swing move', 'x', 1],
   ]),
   ...knobs('blaster', 'config.BLASTER_CONFIG', [
@@ -235,6 +246,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
     ['orbSnare', 'Orb snare', 'x', 0.85],
     ['orbSnareMs', 'Orb snare time', 'ms'],
+    ['boltStagger', 'Bolt stagger', undefined, 100],
+    ['orbStagger', 'Orb stagger', undefined, 300],
   ]),
   ...knobs('bomb', 'config.BOMB_CONFIG', [
     ['maxActive', 'Max active', undefined, 6],
@@ -256,6 +269,9 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('bomb', 'tuning.bomb', [
     ['placeFloorMs', 'Place floor', 'ms'],
     ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['stagger', 'Bomb stagger', undefined, 100],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['placeRootMs', 'Place root', 'ms'],
   ]),
   ...knobs('shield', 'config.SHIELD_CONFIG', [
     ['baseMaxHp', 'Base HP', 'hp'],
@@ -271,8 +287,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ]),
   ...knobs('shield', 'tuning.shield', [
     ['bumpDamage', 'Bump damage', 'hp'],
-    ['bumpFlinchCritterMs', 'Bump flinch', 'ms'],
-    ['bumpFlinchEliteMs', 'Bump flinch elite', 'ms', 1000],
+    ['bumpStagger', 'Bump stagger', undefined, 100],
     ['bumpShieldCostPct', 'Bump cost', 'x', 1],
     ['breakRefill', 'Break refill', 'x', 1],
     ['perfectGuardRearmMs', 'Guard rearm', 'ms'],
@@ -304,6 +319,15 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['parryStunCritterMs', 'Parry stun critter', 'ms'],
     ['parryStunMinibossMs', 'Parry stun miniboss', 'ms'],
     ['parryStunBossMs', 'Parry stun boss', 'ms'],
+    ['poiseCritter', 'Poise critter', undefined, 300],
+    ['poiseMiniboss', 'Poise miniboss', undefined, 600],
+    ['poiseBoss', 'Poise boss', undefined, 1000],
+    ['poiseRegenPerSec', 'Poise regen', '/s'],
+    ['poiseRegenDelayMs', 'Poise regen delay', 'ms'],
+    ['staggerMsCritter', 'Stagger critter', 'ms'],
+    ['staggerMsMiniboss', 'Stagger miniboss', 'ms'],
+    ['staggerMsBoss', 'Stagger boss', 'ms'],
+    ['staggerImmuneMs', 'Stagger immune', 'ms'],
     ['bossInterruptDelayMs', 'Boss recast', 'ms'],
     ['minTelegraphMs', 'Min telegraph', 'ms'],
   ]),
@@ -431,9 +455,14 @@ export function getParryStunMs(kind: EnemyDef['kind']): number {
   return kind === 'boss' ? e.parryStunBossMs : kind === 'miniboss' ? e.parryStunMinibossMs : e.parryStunCritterMs;
 }
 
-export function getBumpFlinchMs(kind: EnemyDef['kind']): number {
-  const s = COMBAT_TUNING.shield;
-  return kind === 'critter' ? s.bumpFlinchCritterMs : s.bumpFlinchEliteMs;
+export function getPoiseMax(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.poiseBoss : kind === 'miniboss' ? e.poiseMiniboss : e.poiseCritter;
+}
+
+export function getStaggerMs(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.staggerMsBoss : kind === 'miniboss' ? e.staggerMsMiniboss : e.staggerMsCritter;
 }
 
 export interface EnemyTtkRow {
@@ -442,6 +471,10 @@ export interface EnemyTtkRow {
   hp: number;
   /** Sword hits to kill, chaining C1-C2-C3 (solo, starter gear) */
   hits: number;
+  /** Sword hits to stagger from 0 poise, chaining C1-C2-C3 */
+  swordHitsToStagger: number;
+  /** Normal bombs to stagger from 0 poise */
+  bombsToStagger: number;
   /** Each ability's hit damage as % of starter max HP */
   abilities: { name: string; pct: number }[];
 }
@@ -467,7 +500,14 @@ export function computeEnemyTtk(): EnemyTtkRow[] {
       );
       return [{ name: a.name, pct: Math.round((dmg / stats.maxHp) * 100) }];
     });
-    return { id: def.id, name: def.name, hp, hits, abilities };
+    const poise = getPoiseMax(def.kind);
+    let swordHitsToStagger = 0;
+    for (let acc = 0; acc < poise && swordHitsToStagger < 999; swordHitsToStagger += 1) {
+      acc += SWORD_COMBO_STEPS[swordHitsToStagger % 3]!.stagger;
+    }
+    const bombStagger = COMBAT_TUNING.bomb.stagger;
+    const bombsToStagger = bombStagger > 0 ? Math.ceil(poise / bombStagger) : 999;
+    return { id: def.id, name: def.name, hp, hits, swordHitsToStagger, bombsToStagger, abilities };
   });
 }
 

@@ -129,11 +129,14 @@ export function CombatTuningPanel({ rev, onChange, onSave }: CombatTuningPanelPr
       />
       <div className="flex-1 overflow-y-auto px-3 pb-3">
         <div className="mb-2 rounded-md bg-slate-950/50 px-2 py-1.5 text-[10px]" title="Solo, starter gear, sword C1-C3">
-          <div className="mb-0.5 font-extrabold uppercase tracking-wider text-slate-400">TTK · hits · dmg % HP</div>
+          <div className="mb-0.5 font-extrabold uppercase tracking-wider text-slate-400">TTK · hits · stagger sword/bomb · dmg % HP</div>
           {computeEnemyTtk().map((r) => (
             <div key={r.id} className="flex gap-1.5">
               <span className="w-24 shrink-0 truncate">{r.name}</span>
               <span className="w-6 shrink-0 text-right font-bold text-amber-200">{r.hits}</span>
+              <span className="w-10 shrink-0 text-right font-bold text-orange-300" title="Sword hits / bombs to stagger">
+                {r.swordHitsToStagger}/{r.bombsToStagger}
+              </span>
               <span className="truncate text-slate-400">
                 {r.abilities.map((a) => `${a.name} ${a.pct}%`).join(' · ')}
               </span>
