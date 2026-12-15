@@ -1,4 +1,5 @@
 import {
+  AXE_COMBO_STEPS,
   BLASTER_CONFIG,
   BOMB_CONFIG,
   CHEER_REVIVE_RANGE,
@@ -14,6 +15,7 @@ import {
   PICKUP_MAGNET_RADIUS,
   ROOM_ENEMY_SPAWNS,
   SHIELD_CONFIG,
+  STAFF_CONFIG,
   SWORD_COMBO_STEPS,
   WEAPON_ABILITIES,
   applyCombatBuild,
@@ -48,6 +50,7 @@ import {
 } from '../shared/combat.js';
 import {
   COMBAT_TUNING,
+  getAxeStepRecoveryMs,
   getBombPlaceCooldownMs,
   getPoiseMax,
   getStaggerMs,
@@ -56,6 +59,7 @@ import {
   getParryStunMs,
   getReloadMs,
   getShotCooldownMs,
+  getStaffShotCooldownMs,
   getSwordStepRecoveryMs,
   getWeaponAbilityTimings,
   getWeaponChargeTimeMs,
@@ -161,6 +165,10 @@ interface CombatPlayerRuntime {
   /** Q/E cooldown ends per weapon, so swapping never resets them */
   abilityCooldownEndsAt: Record<StanceId, [number, number]>;
   lastPerfectGuardAt: number;
+  /** Ember Axe Steadfast: set to the swing's lock end; only counts while still action-locked */
+  steadfastUntil: number;
+  warCryUntil: number;
+  bloodthirstHits: number;
 }
 
 interface CombatEnemyRuntime {
@@ -185,6 +193,13 @@ interface CombatEnemyRuntime {
   snareUntil: number;
   snareAmount: number;
   markedUntil: number;
+  /** Chill as of lastChillAt; decays lazily (see currentChill) */
+  chill: number;
+  lastChillAt: number;
+  frozenUntil: number;
+  freezeImmuneUntil: number;
+  tauntedBy: string | null;
+  tauntUntil: number;
   lastHitAt: number;
   knockbackAngle: number;
   aggroUntil: number;
@@ -213,10 +228,20 @@ interface InternalProjectile {
   blastRadius: number;
   snareAmount: number;
   snareDurationMs: number;
+  /** Poise damage on contact and on charged-orb burst */
+  stagger: number;
+  blastStagger: number;
+  chill: number;
+  visual?: string;
   spawnedAt: number;
   expiresAt: number;
   hitIds: Set<string>;
 }
+
+type ProjectileSpec = Omit<
+  InternalProjectile,
+  'id' | 'ownerId' | 'ownerUserId' | 'ownerStance' | 'ownerIsEnemy' | 'spawnedAt' | 'hitIds'
+>;
 
 interface InternalBomb {
   id: string;
@@ -418,6 +443,12 @@ export class CombatEngine {
       snareUntil: 0,
       snareAmount: 0,
       markedUntil: 0,
+      chill: 0,
+      lastChillAt: 0,
+      frozenUntil: 0,
+      freezeImmuneUntil: 0,
+      tauntedBy: null,
+      tauntUntil: 0,
       lastHitAt: 0,
       knockbackAngle: 0,
       aggroUntil: 0,
@@ -561,8 +592,13 @@ export class CombatEngine {
         'lantern-blade': [0, 0],
         starbow: [0, 0],
         'hearth-mender': [0, 0],
+        'frost-staff': [0, 0],
+        'ember-axe': [0, 0],
       },
       lastPerfectGuardAt: Number.NEGATIVE_INFINITY,
+      steadfastUntil: 0,
+      warCryUntil: 0,
+      bloodthirstHits: 0,
     });
     this.rescaleIdleEnemies();
   }
@@ -598,18 +634,23 @@ export class CombatEngine {
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
 
-    if (archetype === 'sword') {
+    if (archetype === 'sword' || archetype === 'axe') {
+      const axe = archetype === 'axe';
+      const steps = axe ? AXE_COMBO_STEPS : SWORD_COMBO_STEPS;
       const nextStep: 1 | 2 | 3 =
-        now <= player.comboExpiresAt && player.comboStep > 0 && player.comboStep < 3
+        now <= player.comboExpiresAt && player.comboStep > 0 && player.comboStep < steps.length
           ? ((player.comboStep + 1) as 2 | 3)
           : 1;
-      const stepDef = SWORD_COMBO_STEPS[nextStep - 1]!;
-      const scaledRecovery = getSwordStepRecoveryMs(nextStep, hasteFactor);
+      const stepDef = steps[nextStep - 1]!;
+      const scaledRecovery = axe
+        ? getAxeStepRecoveryMs(nextStep as 1 | 2, hasteFactor)
+        : getSwordStepRecoveryMs(nextStep, hasteFactor);
 
       player.aimAngleRad = aimAngleRad;
       player.comboStep = nextStep;
-      player.comboExpiresAt = now + COMBAT_TUNING.sword.comboWindowMs;
+      player.comboExpiresAt = now + (axe ? COMBAT_TUNING.axe.comboWindowMs : COMBAT_TUNING.sword.comboWindowMs);
       player.actionLockUntil = now + scaledRecovery;
+      if (axe) player.steadfastUntil = player.actionLockUntil;
 
       // Evaluate hit arc from forward lunge offset without snapping client position
       const originX = pos.x + Math.cos(aimAngleRad) * stepDef.lungeDistance * 0.65;
@@ -658,7 +699,7 @@ export class CombatEngine {
             aimAngleRad,
             stepDef.knockback,
             stepDef.stagger,
-            nextStep === 3,
+            nextStep === steps.length,
             now
           );
         }
@@ -685,12 +726,7 @@ export class CombatEngine {
       const spawnY = pos.y + sin * 18;
       const dmg = scalePlayerDamage(BLASTER_CONFIG.boltDamage, stats.power);
 
-      this.projectiles.push({
-        id: `proj-${++this.projectileSeq}`,
-        ownerId: connectionId,
-        ownerUserId: player.userId,
-        ownerStance: stance,
-        ownerIsEnemy: false,
+      this.spawnProjectile(player, stance, now, {
         x: spawnX,
         y: spawnY,
         vx: cos * BLASTER_CONFIG.boltSpeed,
@@ -704,9 +740,10 @@ export class CombatEngine {
         blastRadius: 0,
         snareAmount: 0,
         snareDurationMs: 0,
-        spawnedAt: now,
+        stagger: COMBAT_TUNING.blaster.boltStagger,
+        blastStagger: 0,
+        chill: 0,
         expiresAt: now + BLASTER_CONFIG.boltLifetimeMs,
-        hitIds: new Set(),
       });
 
       player.ammo = Math.max(0, player.ammo - 1);
@@ -733,6 +770,53 @@ export class CombatEngine {
         now
       );
 
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
+    if (archetype === 'staff') {
+      // Frost Bolt: no clip, adds Chill
+      player.aimAngleRad = aimAngleRad;
+      player.comboStep = 0;
+      player.comboExpiresAt = 0;
+      const cos = Math.cos(aimAngleRad);
+      const sin = Math.sin(aimAngleRad);
+      const spawnX = pos.x + cos * 18;
+      const spawnY = pos.y + sin * 18;
+      this.spawnProjectile(player, stance, now, {
+        x: spawnX,
+        y: spawnY,
+        vx: cos * STAFF_CONFIG.boltSpeed,
+        vy: sin * STAFF_CONFIG.boltSpeed,
+        radius: STAFF_CONFIG.boltRadius,
+        color: '#67e8f9',
+        charged: false,
+        piercing: false,
+        damage: scalePlayerDamage(STAFF_CONFIG.boltDamage, stats.power),
+        knockback: STAFF_CONFIG.boltKnockback,
+        blastRadius: 0,
+        snareAmount: 0,
+        snareDurationMs: 0,
+        stagger: COMBAT_TUNING.staff.boltStagger,
+        blastStagger: 0,
+        chill: COMBAT_TUNING.staff.boltChill,
+        visual: 'frost-bolt',
+        expiresAt: now + STAFF_CONFIG.boltLifetimeMs,
+      });
+      player.actionLockUntil = now + getStaffShotCooldownMs(hasteFactor);
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: spawnX,
+          y: spawnY,
+          visual: 'frost-bolt',
+          aimAngleRad,
+          color: '#67e8f9',
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
       this.flushBroadcasts(now, true);
       return true;
     }
@@ -924,12 +1008,7 @@ export class CombatEngine {
       const spawnY = pos.y + sin * 20;
       const dmg = scalePlayerDamage(BLASTER_CONFIG.chargeDamage, stats.power);
 
-      this.projectiles.push({
-        id: `proj-${++this.projectileSeq}`,
-        ownerId: connectionId,
-        ownerUserId: player.userId,
-        ownerStance: stance,
-        ownerIsEnemy: false,
+      this.spawnProjectile(player, stance, now, {
         x: spawnX,
         y: spawnY,
         vx: cos * BLASTER_CONFIG.chargeSpeed,
@@ -943,9 +1022,10 @@ export class CombatEngine {
         blastRadius: BLASTER_CONFIG.chargeBlastRadius,
         snareAmount: COMBAT_TUNING.blaster.orbSnare,
         snareDurationMs: COMBAT_TUNING.blaster.orbSnareMs,
-        spawnedAt: now,
+        stagger: COMBAT_TUNING.blaster.boltStagger,
+        blastStagger: COMBAT_TUNING.blaster.orbStagger,
+        chill: 0,
         expiresAt: now + BLASTER_CONFIG.chargeLifetimeMs,
-        hitIds: new Set(),
       });
 
       player.actionLockUntil = now + getChargeRecoveryMs('blaster', hasteFactor);
@@ -967,6 +1047,96 @@ export class CombatEngine {
         now
       );
 
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
+    if (archetype === 'staff') {
+      // Blizzard Orb: slow piercing orb, chills on contact and on burst
+      const spawnX = pos.x + cos * 20;
+      const spawnY = pos.y + sin * 20;
+      this.spawnProjectile(player, stance, now, {
+        x: spawnX,
+        y: spawnY,
+        vx: cos * STAFF_CONFIG.orbSpeed,
+        vy: sin * STAFF_CONFIG.orbSpeed,
+        radius: STAFF_CONFIG.orbRadius,
+        color: '#a5f3fc',
+        charged: true,
+        piercing: true,
+        damage: scalePlayerDamage(STAFF_CONFIG.orbDamage, stats.power),
+        knockback: STAFF_CONFIG.orbKnockback,
+        blastRadius: STAFF_CONFIG.orbBlastRadius,
+        snareAmount: 0,
+        snareDurationMs: 0,
+        stagger: COMBAT_TUNING.staff.boltStagger,
+        blastStagger: COMBAT_TUNING.staff.orbStagger,
+        chill: COMBAT_TUNING.staff.orbChill,
+        visual: 'blizzard-orb',
+        expiresAt: now + STAFF_CONFIG.orbLifetimeMs,
+      });
+      player.actionLockUntil = now + getChargeRecoveryMs('staff', hasteFactor);
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: spawnX,
+          y: spawnY,
+          visual: 'staff-charge',
+          aimAngleRad,
+          radius: STAFF_CONFIG.orbBlastRadius,
+          label: 'Blizzard Orb',
+          color: '#a5f3fc',
+          isCrit: true,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
+    if (archetype === 'axe') {
+      // Earthsplitter: forward line shockwave
+      const t = COMBAT_TUNING.axe;
+      player.actionLockUntil = now + getChargeRecoveryMs('axe', hasteFactor);
+      player.steadfastUntil = player.actionLockUntil;
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: pos.x,
+          y: pos.y,
+          visual: 'axe-charge',
+          aimAngleRad,
+          radius: t.chargeRange,
+          label: 'Earthsplitter',
+          color: '#f97316',
+          isCrit: true,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const line = { shape: 'line', range: 0, radius: t.chargeRange, width: t.chargeWidth } as const;
+      const dmg = scalePlayerDamage(t.chargeDamage, stats.power);
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (!isPointInAbilityShape(line, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+        this.applyEnemyHit(
+          enemy,
+          player.userId,
+          connectionId,
+          stance,
+          dmg,
+          pos.x,
+          pos.y,
+          aimAngleRad,
+          t.chargeKnockback,
+          t.chargeStagger,
+          true,
+          now
+        );
+      }
       this.flushBroadcasts(now, true);
       return true;
     }
@@ -1120,6 +1290,31 @@ export class CombatEngine {
         this.applyAbilityEffects(ability, connectionId, false, pos.x, pos.y, aimAngleRad, now, humans, castNonce);
         break;
       }
+      case 'leap-slam': {
+        // Instant server move (moveHuman reconciles the client); AoE at the landing point
+        const max = ability.dashDistance ?? 0;
+        const end = dash(Math.min(max, Math.hypot(aimX - pos.x, aimY - pos.y) || max));
+        this.applyAbilityEffects(ability, connectionId, false, end.x, end.y, aimAngleRad, now, humans, castNonce);
+        break;
+      }
+      case 'war-cry': {
+        const until = now + (ability.durationMs ?? 0);
+        player.warCryUntil = until;
+        for (const enemy of this.enemies.values()) {
+          if (!enemy.alive) continue;
+          if (!isPointInAbilityShape(ability, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+          enemy.tauntedBy = connectionId;
+          enemy.tauntUntil = until;
+          enemy.aggroUntil = Math.max(enemy.aggroUntil, until);
+        }
+        castVfx(pos.x, pos.y, ability.radius);
+        break;
+      }
+      case 'bloodthirst': {
+        player.bloodthirstHits = ability.charges ?? 0;
+        castVfx(pos.x, pos.y, ability.radius);
+        break;
+      }
       case 'riposte-spin': {
         const riposte = now - player.lastPerfectGuardAt <= (ability.riposteWindowMs ?? 0);
         const mult = riposte ? (ability.riposteMult ?? 1) : 1;
@@ -1164,7 +1359,8 @@ export class CombatEngine {
         break;
       }
       case 'healing-mist':
-      case 'gravity-well': {
+      case 'gravity-well':
+      case 'glacial-path': {
         const reach = Math.min(ability.range, Math.hypot(aimX - pos.x, aimY - pos.y) || ability.range);
         const center = resolveCollisions(pos.x + cos * reach, pos.y + sin * reach, 8, this.roomId);
         this.zones.push({
@@ -1183,7 +1379,7 @@ export class CombatEngine {
         break;
       }
       default:
-        // guard-breaker, scatter-shot: pure data through the shared pipeline
+        // guard-breaker, scatter-shot, frost-nova, shatter: pure data through the shared pipeline
         this.applyAbilityEffects(ability, connectionId, false, pos.x, pos.y, aimAngleRad, now, humans, castNonce);
     }
 
@@ -1445,6 +1641,7 @@ export class CombatEngine {
   // Swap-Cancel: cancels charge and combo, cuts recovery to a floor. Reload keeps running while holstered.
   private applySwapCancel(player: CombatPlayerRuntime, now: number): void {
     player.lastSwapAt = now;
+    player.steadfastUntil = 0;
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
@@ -1678,6 +1875,7 @@ export class CombatEngine {
           enemy.snareUntil = 0;
           enemy.snareAmount = 0;
           enemy.markedUntil = 0;
+          this.clearFrostAndTaunt(enemy);
           enemy.lastHitAt = 0;
           enemy.aggroUntil = 0;
           enemy.nextCastAt = now + 1000;
@@ -1843,10 +2041,11 @@ export class CombatEngine {
                   proj.y,
                   aimAngle,
                   24,
-                  COMBAT_TUNING.blaster.boltStagger,
+                  proj.stagger,
                   false,
                   now
                 );
+                this.addChill(enemy, proj.chill, now);
                 if (enemy.alive && proj.snareAmount > 0) {
                   enemy.snareUntil = Math.max(enemy.snareUntil, now + proj.snareDurationMs);
                   enemy.snareAmount = Math.max(enemy.snareAmount, proj.snareAmount);
@@ -1862,10 +2061,11 @@ export class CombatEngine {
                   proj.y,
                   aimAngle,
                   proj.knockback,
-                  COMBAT_TUNING.blaster.boltStagger,
+                  proj.stagger,
                   false,
                   now
                 );
+                this.addChill(enemy, proj.chill, now);
                 consumed = true;
                 break;
               }
@@ -1937,6 +2137,17 @@ export class CombatEngine {
       for (const zone of this.zones) {
         if (zone.abilityId === 'gravity-well') {
           this.pullEnemies(zone.x, zone.y, zone.radius, well?.pullSpeed ?? 0, dtSec);
+          continue;
+        }
+        if (zone.abilityId === 'glacial-path') {
+          // Short rolling snare: ends soon after the enemy leaves the zone
+          const slow = WEAPON_ABILITIES['glacial-path']?.slowAmount ?? 0;
+          for (const enemy of this.enemies.values()) {
+            if (!enemy.alive) continue;
+            if (Math.hypot(enemy.x - zone.x, enemy.y - zone.y) > zone.radius + enemy.def.radius) continue;
+            enemy.snareAmount = enemy.snareUntil > now ? Math.max(enemy.snareAmount, slow) : slow;
+            enemy.snareUntil = Math.max(enemy.snareUntil, now + 200);
+          }
           continue;
         }
         for (; zone.nextTickAt < zone.endsAt && now >= zone.nextTickAt; zone.nextTickAt += Math.max(50, mist?.tickMs ?? 500)) {
@@ -2018,6 +2229,7 @@ export class CombatEngine {
           enemy.staggerImmuneUntil = 0;
           enemy.snareUntil = 0;
           enemy.snareAmount = 0;
+          this.clearFrostAndTaunt(enemy);
           enemy.lastHitAt = 0;
           enemy.knockbackAngle = 0;
           enemy.aggroUntil = 0;
@@ -2077,7 +2289,10 @@ export class CombatEngine {
 
       let target: { x: number; y: number; dist: number } | null = null;
       const enemyDistHome = Math.hypot(enemy.x - enemy.homeX, enemy.y - enemy.homeY);
-      if (enemyDistHome <= effectiveLeashRange) {
+      const taunter = enemy.tauntUntil > now && enemy.tauntedBy ? posByConn.get(enemy.tauntedBy) : undefined;
+      if (taunter && enemyDistHome <= effectiveLeashRange && !this.players.get(taunter.connectionId)?.fainted) {
+        target = { x: taunter.x, y: taunter.y, dist: Math.hypot(taunter.x - enemy.x, taunter.y - enemy.y) };
+      } else if (enemyDistHome <= effectiveLeashRange) {
         for (const h of humans) {
           const p = this.players.get(h.connectionId);
           if (!p || p.fainted) continue;
@@ -2161,9 +2376,10 @@ export class CombatEngine {
           const phaseSpeedMult = activePhase.aggroSpeedMult ?? 1;
           const snareMult =
             enemy.snareUntil > now ? Math.max(0.15, 1 - enemy.snareAmount) : 1;
+          const chillMult = 1 - (COMBAT_TUNING.enemy.chillMaxSlow * this.currentChill(enemy, now)) / 100;
           const maxStep = Math.min(
             target.dist - desiredStopDist,
-            enemy.def.moveSpeed * phaseSpeedMult * snareMult * dtSec
+            enemy.def.moveSpeed * phaseSpeedMult * snareMult * chillMult * dtSec
           );
           if (maxStep > 0.1) {
             const prevX = enemy.x;
@@ -2396,6 +2612,9 @@ export class CombatEngine {
         dodgeIframeUntil: p.dodgeIframeUntil,
         dodgeReadyAt: p.dodgeReadyAt,
         abilityCooldownEndsAt: [...p.abilityCooldownEndsAt[getLoadoutStance(p.loadout)]],
+        steadfastUntil: Math.min(p.steadfastUntil, p.actionLockUntil),
+        warCryUntil: p.warCryUntil,
+        bloodthirstHits: p.bloodthirstHits,
       });
     }
 
@@ -2419,6 +2638,11 @@ export class CombatEngine {
         staggerImmuneUntil: e.staggerImmuneUntil,
         snareUntil: e.snareUntil,
         markedUntil: e.markedUntil,
+        chill: Math.round(this.currentChill(e, now)) / 100,
+        frozenUntil: e.frozenUntil,
+        freezeImmuneUntil: e.freezeImmuneUntil,
+        tauntedBy: e.tauntUntil > now ? e.tauntedBy : null,
+        tauntUntil: e.tauntUntil,
         lastHitAt: e.lastHitAt,
         knockbackAngle: Math.round(e.knockbackAngle * 1000) / 1000,
         alive: e.alive,
@@ -2439,6 +2663,7 @@ export class CombatEngine {
       color: p.color,
       charged: p.charged,
       piercing: p.piercing,
+      ...(p.visual ? { visual: p.visual } : {}),
       spawnedAt: p.spawnedAt,
       expiresAt: p.expiresAt,
     }));
@@ -2561,6 +2786,8 @@ export class CombatEngine {
       if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
     }
 
+    if (stance === 'ember-axe') this.applyBloodthirst(attackerConnId, dmg, now);
+
     this.pushVfx(
       {
         kind: 'damage',
@@ -2596,15 +2823,94 @@ export class CombatEngine {
     enemy.poise = 0;
     enemy.stunUntil = Math.max(enemy.stunUntil, now + staggerMs);
     enemy.staggerImmuneUntil = now + staggerMs + COMBAT_TUNING.enemy.staggerImmuneMs;
+    this.interruptEnemy(enemy, now);
+    this.pushVfx(
+      { kind: 'stagger', x: enemy.x, y: enemy.y, label: 'STAGGER!', color: '#f97316', targetId: enemy.id },
+      now
+    );
+  }
+
+  /** Clears the enemy's pending telegraphs (stagger break, freeze) */
+  private interruptEnemy(enemy: CombatEnemyRuntime, now: number): void {
     const prevLen = this.telegraphs.length;
     this.telegraphs = this.telegraphs.filter((t) => !(t.casterIsEnemy && t.casterId === enemy.id));
     if (this.telegraphs.length < prevLen && enemy.def.kind === 'boss') {
       enemy.nextCastAt = Math.max(enemy.nextCastAt, now + COMBAT_TUNING.enemy.bossInterruptDelayMs);
     }
+  }
+
+  /** Chill after decay: drains at chillDecayPerSec once chillDecayDelayMs passes without new Chill */
+  private currentChill(enemy: CombatEnemyRuntime, now: number): number {
+    if (enemy.chill <= 0) return 0;
+    const e = COMBAT_TUNING.enemy;
+    const idleMs = now - enemy.lastChillAt - e.chillDecayDelayMs;
+    return idleMs > 0 ? Math.max(0, enemy.chill - (idleMs / 1000) * e.chillDecayPerSec) : enemy.chill;
+  }
+
+  /** At 100 Chill: critters/minibosses freeze (stun + interrupt), bosses are slowed; then freeze-immune */
+  private addChill(enemy: CombatEnemyRuntime, amount: number, now: number): void {
+    if (amount <= 0 || !enemy.alive || now < enemy.freezeImmuneUntil) return;
+    enemy.chill = this.currentChill(enemy, now) + amount;
+    enemy.lastChillAt = now;
+    if (enemy.chill < 100) return;
+    const e = COMBAT_TUNING.enemy;
+    enemy.chill = 0;
+    enemy.freezeImmuneUntil = now + e.freezeMs + e.freezeImmuneMs;
+    const boss = enemy.def.kind === 'boss';
+    if (boss) {
+      enemy.snareAmount = enemy.snareUntil > now ? Math.max(enemy.snareAmount, e.bossChillSlow) : e.bossChillSlow;
+      enemy.snareUntil = Math.max(enemy.snareUntil, now + e.freezeMs);
+    } else {
+      enemy.frozenUntil = now + e.freezeMs;
+      enemy.stunUntil = Math.max(enemy.stunUntil, enemy.frozenUntil);
+      this.interruptEnemy(enemy, now);
+    }
     this.pushVfx(
-      { kind: 'stagger', x: enemy.x, y: enemy.y, label: 'STAGGER!', color: '#f97316', targetId: enemy.id },
+      {
+        kind: 'freeze',
+        x: enemy.x,
+        y: enemy.y,
+        label: boss ? 'CHILLED!' : 'FROZEN!',
+        color: '#67e8f9',
+        targetId: enemy.id,
+      },
       now
     );
+  }
+
+  private clearFrostAndTaunt(enemy: CombatEnemyRuntime): void {
+    enemy.chill = 0;
+    enemy.lastChillAt = 0;
+    enemy.frozenUntil = 0;
+    enemy.freezeImmuneUntil = 0;
+    enemy.tauntedBy = null;
+    enemy.tauntUntil = 0;
+  }
+
+  /** Bloodthirst: each axe hit heals healPct of its damage while charges remain */
+  private applyBloodthirst(connId: string, dmg: number, now: number): void {
+    const player = this.players.get(connId);
+    if (!player || player.bloodthirstHits <= 0 || player.fainted) return;
+    player.bloodthirstHits -= 1;
+    const heal = Math.max(1, Math.round(dmg * (WEAPON_ABILITIES.bloodthirst?.healPct ?? 0)));
+    player.hp = Math.min(player.maxHp, player.hp + heal);
+    const pos = this.getHumanPositions().find((h) => h.connectionId === connId);
+    if (pos) {
+      this.pushVfx({ kind: 'heal', x: pos.x, y: pos.y, value: heal, color: '#f97316', targetId: connId }, now);
+    }
+  }
+
+  private spawnProjectile(player: CombatPlayerRuntime, stance: StanceId, now: number, spec: ProjectileSpec): void {
+    this.projectiles.push({
+      ...spec,
+      id: `proj-${++this.projectileSeq}`,
+      ownerId: player.connectionId,
+      ownerUserId: player.userId,
+      ownerStance: stance,
+      ownerIsEnemy: false,
+      spawnedAt: now,
+      hitIds: new Set(),
+    });
   }
 
   private detonateChargedOrb(
@@ -2617,7 +2923,7 @@ export class CombatEngine {
         kind: 'explosion',
         x: proj.x,
         y: proj.y,
-        visual: 'blaster-charge-blast',
+        visual: proj.visual ? `${proj.visual}-blast` : 'blaster-charge-blast',
         radius: proj.blastRadius,
         color: proj.color,
         isCrit: true,
@@ -2639,10 +2945,11 @@ export class CombatEngine {
           proj.y,
           aimAngle,
           proj.knockback,
-          COMBAT_TUNING.blaster.orbStagger,
+          proj.blastStagger,
           true,
           now
         );
+        this.addChill(enemy, proj.chill, now);
         if (enemy.alive && proj.snareAmount > 0) {
           enemy.snareUntil = Math.max(enemy.snareUntil, now + proj.snareDurationMs);
           enemy.snareAmount = Math.max(enemy.snareAmount, proj.snareAmount);
@@ -2768,7 +3075,10 @@ export class CombatEngine {
     now: number
   ): boolean {
     // Single choke point for every enemy-to-player hit
-    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.enemyDamageMult));
+    let taken = COMBAT_TUNING.global.enemyDamageMult;
+    if (now < target.steadfastUntil && now < target.actionLockUntil) taken *= 1 - COMBAT_TUNING.axe.steadfastReduction;
+    if (now < target.warCryUntil) taken *= 1 - (WEAPON_ABILITIES['war-cry']?.damageReduction ?? 0);
+    dmg = Math.max(1, Math.round(dmg * taken));
     if (target.dodgeIframeUntil > now) {
       this.pushVfx(
         {
@@ -3008,21 +3318,24 @@ export class CombatEngine {
         case 'damage': {
           if (!casterIsEnemy && casterPlayer && casterStats) {
             const dmg = scalePlayerDamage(effect.amount, casterStats.power) * damageMult;
+            const shatterMult = WEAPON_ABILITIES[ability.id]?.shatterMult ?? 1;
             for (const enemy of getTargetedEnemies(effect.target)) {
+              const mult = enemy.frozenUntil > now ? shatterMult : 1;
               this.applyEnemyHit(
                 enemy,
                 casterPlayer.userId,
                 casterPlayer.connectionId,
                 casterStance,
-                dmg,
+                dmg * mult,
                 originX,
                 originY,
                 aimAngleRad,
                 ability.knockback ?? 0,
                 ability.stagger ?? 0,
-                damageMult > 1,
+                damageMult * mult > 1,
                 now
               );
+              this.addChill(enemy, ability.chill ?? 0, now);
             }
           } else {
             const dmgScale = this.dungeonConfig
@@ -3225,6 +3538,7 @@ export class CombatEngine {
     enemy.snareUntil = 0;
     enemy.snareAmount = 0;
     enemy.markedUntil = 0;
+    this.clearFrostAndTaunt(enemy);
     this.telegraphs = this.telegraphs.filter(
       (t) => !(t.casterIsEnemy && t.casterId === enemy.id)
     );

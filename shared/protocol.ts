@@ -268,6 +268,9 @@ export const CombatBuildSchema = z
         'lantern-blade': abilitySlotsSchema,
         starbow: abilitySlotsSchema,
         'hearth-mender': abilitySlotsSchema,
+        // Saves from before these weapons existed have no entry
+        'frost-staff': abilitySlotsSchema.default([null, null]),
+        'ember-axe': abilitySlotsSchema.default([null, null]),
       })
       .strict(),
   })

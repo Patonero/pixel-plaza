@@ -172,11 +172,7 @@ const STARTER_COMBAT_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.
 );
 
 function createDefaultMasteryXp(): Record<StanceId, number> {
-  return {
-    'lantern-blade': 0,
-    starbow: 0,
-    'hearth-mender': 0,
-  };
+  return Object.fromEntries(STANCE_IDS.map((s) => [s, 0])) as Record<StanceId, number>;
 }
 
 /** Old rows have no build: they get the default. Invalid builds fall back to the default too. */

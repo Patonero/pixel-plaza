@@ -204,8 +204,8 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 | Sword | Melee damage | 3-step combo / Solar Vortex | **Lunge Strike**: 110px dash-slash · **Guard Breaker**: low-damage thrust, high stagger · **Riposte Spin**: 360° spin, double damage within 600ms of a Perfect Guard |
 | Blaster | Ranged damage | Bolts / Pulsar Orb | **Roll Reload**: short roll that refills the clip · **Scatter Shot**: 5-bolt cone with knockback · **Hunter's Mark**: marked enemy takes +25% damage from everyone for 6s |
 | Bomb | Support, control | Fused bomb / Supernova | **Healing Mist**: 4s zone that heals allies (not self) · **Sticky Bomb**: sticks to an enemy, short fuse, high stagger · **Gravity Well**: pulls enemies to a point for 1.5s, no damage |
-| Frost Staff (new) | Control | Frost Bolt (adds Chill) / Blizzard Orb (slow orb, chills an area) | **Frost Nova**: ring around self, +40 Chill · **Glacial Path**: 5s ground zone, enemies slowed 50% · **Shatter**: frozen enemies take a 2.5× burst |
-| Ember Axe (new) | Heavy hitter | 2-step heavy cleave with Steadfast (−40% damage taken, no knockback during the swing) / Earthsplitter line shockwave | **Leap Slam**: leap up to 160px, AoE on landing · **War Cry**: taunt nearby enemies 4s, −20% damage taken · **Bloodthirst**: next 3 hits heal 25% of damage dealt |
+| Frost Staff | Control | Frost Bolt (no clip, +15 Chill) / Blizzard Orb (slow piercing orb, +45 Chill on contact and on burst) | **Frost Nova**: circle around self, +40 Chill · **Glacial Path**: 5s zone at the aim point (≤160px), enemies inside slowed 50% · **Shatter**: frozen enemies take 2.5×, others a small hit |
+| Ember Axe | Heavy hitter | 2-step heavy cleave with Steadfast (−40% damage taken during the swing recovery) / Earthsplitter 280px line shockwave | **Leap Slam**: leap to the aim point (≤160px), AoE on landing · **War Cry**: taunt enemies within 200px for 4s, −20% damage taken · **Bloodthirst**: next 3 enemy hits heal 25% of damage dealt |
 
 **Data and protocol**
 - `CombatLoadout.build: { weapons: [StanceId, StanceId]; abilities: Record<StanceId, [id | null, id | null]> }`. `weaponId` is the active weapon and is always a build weapon. Saves without `build` load the default.
@@ -213,7 +213,9 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 - Messages: `combat_ability { slot: 0|1, aimX, aimY, castNonce? }`, `combat_set_build { weapons, abilities }` (covered by the `combat_*` rate limit in all rooms).
 - Scatter Shot is one cone hit per enemy (the client draws 5 bolts). Hunter's Mark and Sticky Bomb need an enemy on their aim line; a miss costs no cooldown.
 
-**Chill** (Frost Staff): enemy status 0–100, decays over time. At 100 the enemy is Frozen (stunned 1.2s; bosses are slowed instead), then freeze-immune for 5s.
+**Chill** (Frost Staff): enemy status 0–100. It drains 20/s after 1.5s without new Chill and slows movement up to 35%. At 100 the enemy is Frozen (stunned 1.2s, telegraphs cleared; bosses are slowed 50% instead), then freeze-immune for 5s. Knobs: `tuning.enemy.chill*`, `freeze*`, `bossChillSlow`, `tuning.staff.*`, `tuning.axe.*`.
+
+**Steadfast** has no knockback part: enemy hits do not knock players back.
 
 **Phases:** (1) build model, protocol, ability pipeline, 9 abilities for existing weapons · (2) combat HUD, Armory, ability VFX · (3) Frost Staff and Ember Axe · (4) balance pass, e2e, PR.
 

@@ -88,6 +88,24 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
     rankClasses: 'text-emerald-200/90',
     pipActive: 'bg-emerald-300 shadow-[0_0_5px_rgba(52,211,153,0.85)]',
   },
+  'frost-staff': {
+    emoji: '🪄',
+    label: 'Staff',
+    actionLabel: 'Bolt',
+    activeClasses:
+      'border-cyan-300/65 bg-cyan-400/20 text-white ring-1 ring-cyan-300/45 shadow-[0_0_12px_rgba(103,232,249,0.25)]',
+    rankClasses: 'text-cyan-200/90',
+    pipActive: 'bg-cyan-300 shadow-[0_0_5px_rgba(103,232,249,0.85)]',
+  },
+  'ember-axe': {
+    emoji: '🪓',
+    label: 'Axe',
+    actionLabel: 'Cleave',
+    activeClasses:
+      'border-orange-400/65 bg-orange-500/20 text-white ring-1 ring-orange-400/45 shadow-[0_0_12px_rgba(249,115,22,0.25)]',
+    rankClasses: 'text-orange-200/90',
+    pipActive: 'bg-orange-300 shadow-[0_0_5px_rgba(249,115,22,0.85)]',
+  },
 };
 
 export function CombatBar({

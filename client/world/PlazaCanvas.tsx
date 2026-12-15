@@ -86,6 +86,12 @@ import {
 export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
+// shortcut: staff/axe predict as blaster/sword (server lock wins via snapshot); replace in P3.4 phase 3b
+function getPredictArchetype(stance: StanceId): 'sword' | 'blaster' | 'bomb' {
+  const a = getWeaponArchetype(stance);
+  return a === 'staff' ? 'blaster' : a === 'axe' ? 'sword' : a;
+}
+
 export interface LocalCombatHudState {
   chargeProgress: number;
   chargeReady: boolean;
@@ -748,7 +754,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       const stance = getSelfStance(selfCombat, now);
-      const archetype = getWeaponArchetype(stance);
+      const archetype = getPredictArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       const castNonce = `p${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
       const hasteFactor = getSelfHasteFactor(selfCombat, wallNow);
@@ -871,7 +877,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       const stance = getSelfStance(selfCombat, now);
-      const archetype = getWeaponArchetype(stance);
+      const archetype = getPredictArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       if (archetype === 'bomb' && isBombBlocked(cur, combat, true)) {
         cur.onCombatChargeCancel?.();

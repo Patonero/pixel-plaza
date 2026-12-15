@@ -91,6 +91,7 @@ import {
   resolveElementDuel,
 } from '../shared/minigames.js';
 import {
+  AXE_COMBO_STEPS,
   BLASTER_CONFIG,
   BOMB_CONFIG,
   CHEER_REVIVE_RANGE,
@@ -101,6 +102,7 @@ import {
   DUNGEON_DEFS,
   ENEMY_DEFS,
   SHIELD_CONFIG,
+  STAFF_CONFIG,
   STANCE_IDS,
   SWORD_COMBO_STEPS,
   WEAPON_ABILITIES,
@@ -137,10 +139,13 @@ import {
   getTuningOverrides,
   getTuningValue,
   getWeaponAbilityTimings,
+  getWeaponChargeTimeMs,
+  getAxeStepRecoveryMs,
+  getStaffShotCooldownMs,
   resetTuning,
   scalePlayerDamage,
 } from '../shared/combatTuning.js';
-import type { AuthUser, ServerMessage } from '../shared/protocol.js';
+import { CombatBuildSchema, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
 
@@ -3766,8 +3771,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
   });
 
   it('resolves all 3 stances to 4 valid abilities each and updates computeCombatStats across gear slots', () => {
-    expect(STANCE_IDS).toEqual(['lantern-blade', 'starbow', 'hearth-mender']);
-    for (const stanceId of STANCE_IDS) {
+    expect(STANCE_IDS).toEqual(['lantern-blade', 'starbow', 'hearth-mender', 'frost-staff', 'ember-axe']);
+    for (const stanceId of ['lantern-blade', 'starbow', 'hearth-mender'] as const) {
       const stance = COMBAT_STANCES[stanceId];
       expect(stance.abilityIds).toHaveLength(4);
       for (const abilityId of stance.abilityIds) {
@@ -4520,7 +4525,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         expect(TUNING_KNOBS.some((k) => k.path === `weaponAbility.${o.id}.cooldownMs`)).toBe(true);
       }
     }
-    expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(9);
+    expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(15);
     expect(TUNING_KNOBS.some((k) => k.path === 'weaponAbility.hunters-mark.markBonus')).toBe(true);
 
     const noXp = { 'lantern-blade': 0, starbow: 0, 'hearth-mender': 0 };
@@ -4828,6 +4833,352 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     }
     expect(engine.players.get(ally)!.hp).toBeGreaterThan(50);
     expect(rt().hp).toBe(50);
+  });
+
+  // --- P3.4 phase 3: Frost Staff, Ember Axe, Chill ---
+
+  type FrostEnemyRt = AbilityEnemyRt & {
+    def: (typeof ENEMY_DEFS)[string];
+    chill: number;
+    frozenUntil: number;
+    freezeImmuneUntil: number;
+    snareUntil: number;
+    snareAmount: number;
+    tauntedBy: string | null;
+    tauntUntil: number;
+    nextCastAt: number;
+  };
+  type FrostPlayerRt = AbilityPlayerRt & { comboStep: number; bloodthirstHits: number; warCryUntil: number };
+  type FrostEngine = Omit<AbilityEngine, 'players' | 'enemies'> & {
+    players: Map<string, FrostPlayerRt>;
+    enemies: Map<string, FrostEnemyRt>;
+    telegraphs: { casterIsEnemy: boolean; casterId: string }[];
+    pendingVfx: CombatVfxEvent[];
+    addChill: (enemy: FrostEnemyRt, amount: number, now: number) => void;
+    attackPrimary: (conn: string, aimX: number, aimY: number, now?: number) => boolean;
+    startCharge: (conn: string, aimX: number, aimY: number, now?: number) => boolean;
+    releaseCharge: (conn: string, aimX: number, aimY: number, now?: number) => boolean;
+  };
+
+  function bootFrostGrove() {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T02:00:00Z'));
+    const srv = bootCombatServer();
+    const conn = srv.roomManager.addPlayer(TEST_USER, () => {});
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const engine = grove.combat as unknown as FrostEngine;
+    const rt = () => engine.players.get(conn)!;
+    const pos = () => grove.getClient(conn)!.player;
+    const wisp = engine.enemies.get('grove-wisp-west')!;
+    const place = (x: number, y: number) => Object.assign(pos(), { x, y });
+    const freshWisp = (x = 310, y = 310) =>
+      Object.assign(wisp, {
+        x, y, vx: 0, vy: 0, hp: wisp.maxHp, poise: 0, lastHitAt: 0, stunUntil: 0, staggerImmuneUntil: 0,
+        markedUntil: 0, alive: true, chill: 0, frozenUntil: 0, freezeImmuneUntil: 0, snareUntil: 0,
+        snareAmount: 0, tauntedBy: null, tauntUntil: 0, nextCastAt: Date.now() + 60_000,
+      });
+    const equip = (stance: 'frost-staff' | 'ember-axe', ability: string | null = null) => {
+      const base = createDefaultCombatBuild();
+      rt().loadout = applyCombatBuild(
+        { ...rt().loadout, weaponId: getDefaultWeaponForStance(stance).id },
+        { weapons: [stance, 'lantern-blade'], abilities: { ...base.abilities, [stance]: [ability, null] } }
+      );
+    };
+    const ready = () => vi.advanceTimersByTime(20_000);
+    const hf = () => getHasteFactor(computeCombatStats(rt().loadout).haste, false);
+    return { srv, conn, grove, engine, rt, pos, wisp, place, freshWisp, equip, ready, hf };
+  }
+
+  it('Chill: builds, decays after the delay, freezes critters, slows bosses, then freeze immunity', () => {
+    const { engine, wisp, freshWisp } = bootFrostGrove();
+    const e = COMBAT_TUNING.enemy;
+    const snapChill = () => engine.getSnapshot(Date.now()).enemies.find((x) => x.id === wisp.id)!.chill;
+
+    freshWisp();
+    engine.addChill(wisp, 40, Date.now());
+    expect(snapChill()).toBe(0.4);
+    vi.advanceTimersByTime(e.chillDecayDelayMs);
+    expect(snapChill()).toBe(0.4);
+    vi.advanceTimersByTime(1000);
+    expect(snapChill()).toBeCloseTo(0.4 - e.chillDecayPerSec / 100, 5);
+
+    // 100 Chill freezes a critter: stun, telegraphs cleared, freeze VFX
+    freshWisp();
+    engine.telegraphs.push({ casterIsEnemy: true, casterId: wisp.id });
+    engine.pendingVfx.length = 0;
+    const t0 = Date.now();
+    engine.addChill(wisp, 60, t0);
+    engine.addChill(wisp, 40, t0);
+    expect(wisp.frozenUntil).toBe(t0 + e.freezeMs);
+    expect(wisp.stunUntil).toBe(t0 + e.freezeMs);
+    expect(wisp.chill).toBe(0);
+    expect(engine.telegraphs.some((t) => t.casterId === wisp.id)).toBe(false);
+    expect(engine.pendingVfx.some((v) => v.kind === 'freeze' && v.label === 'FROZEN!' && v.targetId === wisp.id)).toBe(true);
+    expect(engine.getSnapshot(t0).enemies.find((x) => x.id === wisp.id)!.freezeImmuneUntil).toBe(
+      t0 + e.freezeMs + e.freezeImmuneMs
+    );
+
+    // Immune: Chill does not build until the immunity ends
+    engine.addChill(wisp, 50, t0 + e.freezeMs + 100);
+    expect(wisp.chill).toBe(0);
+    vi.setSystemTime(t0 + e.freezeMs + e.freezeImmuneMs);
+    engine.addChill(wisp, 50, Date.now());
+    expect(wisp.chill).toBe(50);
+
+    // Boss: slowed, never frozen
+    const critterDef = wisp.def;
+    try {
+      freshWisp();
+      wisp.def = { ...critterDef, kind: 'boss' };
+      const t1 = Date.now();
+      engine.addChill(wisp, 100, t1);
+      expect(wisp.frozenUntil).toBe(0);
+      expect(wisp.stunUntil).toBe(0);
+      expect(wisp.snareUntil).toBe(t1 + e.freezeMs);
+      expect(wisp.snareAmount).toBe(e.bossChillSlow);
+      expect(wisp.freezeImmuneUntil).toBe(t1 + e.freezeMs + e.freezeImmuneMs);
+    } finally {
+      wisp.def = critterDef;
+    }
+  });
+
+  it('Frost Staff: bolt chills without a clip, orb chills, Nova chills, Glacial Path slows, Shatter hits frozen harder', () => {
+    const { engine, grove, conn, rt, wisp, place, freshWisp, equip, ready, hf } = bootFrostGrove();
+    const tickFor = (ms: number) => {
+      for (let t = 0; t < ms; t += 50) {
+        vi.advanceTimersByTime(50);
+        grove.tickCombat(50, Date.now());
+      }
+    };
+    place(230, 310);
+    equip('frost-staff');
+    ready();
+    freshWisp();
+    const shotAt = Date.now();
+    const ammo = rt().ammo;
+    expect(engine.attackPrimary(conn, 310, 310, shotAt)).toBe(true);
+    expect(rt().actionLockUntil).toBe(shotAt + getStaffShotCooldownMs(hf()));
+    expect(rt().ammo).toBe(ammo);
+    expect(engine.getSnapshot(shotAt).projectiles[0]!.visual).toBe('frost-bolt');
+    wisp.nextCastAt = Date.now() + 60_000;
+    tickFor(200);
+    expect(wisp.chill).toBe(COMBAT_TUNING.staff.boltChill);
+    expect(wisp.poise).toBe(COMBAT_TUNING.staff.boltStagger);
+
+    // Blizzard Orb: charge, release, pierce + burst both chill
+    ready();
+    freshWisp();
+    expect(engine.startCharge(conn, 310, 310, Date.now())).toBe(true);
+    vi.advanceTimersByTime(getWeaponChargeTimeMs('frost-staff', computeCombatStats(rt().loadout).haste));
+    expect(engine.releaseCharge(conn, 310, 310, Date.now())).toBe(true);
+    expect(rt().actionLockUntil).toBe(Date.now() + getChargeRecoveryMs('staff', hf()));
+    tickFor(STAFF_CONFIG.orbLifetimeMs + 100);
+    expect(wisp.chill).toBe(COMBAT_TUNING.staff.orbChill); // pierced on contact; burst landed past it
+    expect(wisp.hp).toBeLessThan(wisp.maxHp);
+
+    // Frost Nova adds its Chill
+    ready();
+    equip('frost-staff', 'frost-nova');
+    freshWisp(280, 310);
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(wisp.chill).toBe(WEAPON_ABILITIES['frost-nova']!.chill);
+
+    // Glacial Path: zone slows enemies inside
+    ready();
+    grove.tickCombat(10, Date.now());
+    equip('frost-staff', 'glacial-path');
+    freshWisp();
+    wisp.stunUntil = Date.now() + 60_000;
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(engine.getSnapshot(Date.now()).zones.map((z) => z.abilityId)).toEqual(['glacial-path']);
+    grove.tickCombat(50, Date.now());
+    expect(wisp.snareUntil).toBeGreaterThan(Date.now());
+    expect(wisp.snareAmount).toBe(WEAPON_ABILITIES['glacial-path']!.slowAmount);
+
+    // Shatter: 2.5x only on Frozen enemies
+    ready();
+    grove.tickCombat(10, Date.now());
+    equip('frost-staff', 'shatter');
+    freshWisp(280, 310);
+    wisp.hp = 10_000;
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    const plain = 10_000 - wisp.hp;
+    ready();
+    freshWisp(280, 310);
+    wisp.hp = 10_000;
+    Object.assign(wisp, { frozenUntil: Date.now() + 1000, stunUntil: Date.now() + 1000 });
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(Math.abs(10_000 - wisp.hp - plain * WEAPON_ABILITIES.shatter!.shatterMult!)).toBeLessThanOrEqual(1);
+  });
+
+  it('Ember Axe: 2-step cleave, Steadfast only during the swing, Earthsplitter line hit', () => {
+    const { engine, conn, rt, pos, wisp, place, freshWisp, equip, ready, hf } = bootFrostGrove();
+    place(255, 310);
+    equip('ember-axe');
+    ready();
+    freshWisp();
+    wisp.hp = 10_000;
+    const t0 = Date.now();
+    expect(engine.attackPrimary(conn, 310, 310, t0)).toBe(true);
+    expect(rt().comboStep).toBe(1);
+    expect(rt().actionLockUntil).toBe(t0 + getAxeStepRecoveryMs(1, hf()));
+    expect(10_000 - wisp.hp).toBe(scalePlayerDamage(AXE_COMBO_STEPS[0].damage, computeCombatStats(rt().loadout).power));
+
+    // Steadfast: -40% damage taken while the swing is locked; full damage after
+    rt().hp = 100;
+    expect(engine.applyDamageToPlayer(rt(), pos(), 20, undefined, t0 + 10)).toBe(false);
+    const mult = COMBAT_TUNING.global.enemyDamageMult;
+    expect(rt().hp).toBe(100 - Math.round(20 * mult * (1 - COMBAT_TUNING.axe.steadfastReduction)));
+    expect(engine.getSnapshot(t0).players[0]!.steadfastUntil).toBe(rt().actionLockUntil);
+
+    vi.setSystemTime(rt().actionLockUntil);
+    expect(engine.attackPrimary(conn, 310, 310, Date.now())).toBe(true);
+    expect(rt().comboStep).toBe(2);
+    vi.setSystemTime(rt().actionLockUntil);
+    rt().hp = 100;
+    engine.applyDamageToPlayer(rt(), pos(), 20, undefined, Date.now());
+    expect(rt().hp).toBe(100 - Math.round(20 * mult));
+    expect(engine.attackPrimary(conn, 310, 310, Date.now())).toBe(true);
+    expect(rt().comboStep).toBe(1); // 2-step combo wraps
+
+    // Earthsplitter: line hit in front, miss off the line
+    ready();
+    place(130, 310);
+    freshWisp();
+    expect(engine.startCharge(conn, 310, 310, Date.now())).toBe(true);
+    vi.advanceTimersByTime(getWeaponChargeTimeMs('ember-axe', computeCombatStats(rt().loadout).haste));
+    expect(engine.releaseCharge(conn, 310, 310, Date.now())).toBe(true);
+    expect(wisp.hp).toBeLessThan(wisp.maxHp);
+    expect(wisp.stunUntil).toBeGreaterThan(Date.now()); // high stagger breaks a critter
+    ready();
+    freshWisp(310, 420);
+    engine.startCharge(conn, 310, 310, Date.now());
+    vi.advanceTimersByTime(getWeaponChargeTimeMs('ember-axe', computeCombatStats(rt().loadout).haste));
+    expect(engine.releaseCharge(conn, 310, 310, Date.now())).toBe(true);
+    expect(wisp.hp).toBe(wisp.maxHp);
+  });
+
+  it('Ember Axe abilities: Leap Slam moves and hits, War Cry taunts, Bloodthirst heals 3 hits', () => {
+    const { srv, engine, grove, conn, rt, pos, wisp, place, freshWisp, equip, ready } = bootFrostGrove();
+
+    // Leap Slam: capped leap to the aim point, AoE on landing
+    place(200, 310);
+    equip('ember-axe', 'leap-slam');
+    ready();
+    freshWisp(340, 310);
+    expect(engine.castWeaponAbility(conn, 0, 330, 310, Date.now())).toBe(true);
+    expect(pos().x).toBeCloseTo(330, 0);
+    expect(wisp.hp).toBeLessThan(wisp.maxHp);
+    place(200, 310);
+    ready();
+    engine.castWeaponAbility(conn, 0, 900, 310, Date.now());
+    expect(pos().x).toBeLessThanOrEqual(200 + WEAPON_ABILITIES['leap-slam']!.dashDistance! + 0.5);
+
+    // War Cry: the wisp chases the caster, not the closer ally; caster takes less damage
+    const allyUser: AuthUser = { ...TEST_USER, id: 'axe-ally', username: 'Ally' };
+    const ally = srv.roomManager.addPlayer(allyUser, () => {});
+    srv.roomManager.handleClientRawMessage(
+      ally,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 310, spawnY: 380 })
+    );
+    Object.assign(grove.getClient(ally)!.player, { x: 310, y: 380 });
+    place(310, 170);
+    ready();
+    equip('ember-axe', 'war-cry');
+    freshWisp();
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(wisp.tauntedBy).toBe(conn);
+    expect(wisp.tauntUntil).toBe(Date.now() + WEAPON_ABILITIES['war-cry']!.durationMs!);
+    grove.tickCombat(200, Date.now());
+    expect(wisp.y).toBeLessThan(310);
+    rt().hp = 100;
+    vi.setSystemTime(rt().actionLockUntil);
+    engine.applyDamageToPlayer(rt(), pos(), 20, undefined, Date.now());
+    expect(rt().hp).toBe(
+      100 - Math.round(20 * COMBAT_TUNING.global.enemyDamageMult * (1 - WEAPON_ABILITIES['war-cry']!.damageReduction!))
+    );
+
+    // Bloodthirst: the next 3 axe hits heal 25% of damage dealt, the 4th does not
+    place(255, 310);
+    ready();
+    equip('ember-axe', 'bloodthirst');
+    freshWisp();
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(rt().bloodthirstHits).toBe(3);
+    const heals: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      vi.setSystemTime(Math.max(Date.now(), rt().actionLockUntil));
+      freshWisp();
+      wisp.hp = 10_000;
+      rt().hp = 20;
+      engine.attackPrimary(conn, 310, 310, Date.now());
+      const dealt = 10_000 - wisp.hp;
+      heals.push(rt().hp - 20);
+      if (i < 3) expect(rt().hp - 20).toBe(Math.round(dealt * WEAPON_ABILITIES.bloodthirst!.healPct!));
+    }
+    expect(heals[3]).toBe(0);
+    expect(rt().bloodthirstHits).toBe(0);
+  });
+
+  it('Frost Staff and Ember Axe builds: rank-gated abilities, old builds and mastery rows load', () => {
+    const noXp = { 'lantern-blade': 0, starbow: 0, 'hearth-mender': 0 };
+    const base = createDefaultCombatBuild();
+    expect(base.weapons).toEqual(['lantern-blade', 'starbow']);
+    const build = (staff: [string | null, string | null], axe: [string | null, string | null]): CombatBuild => ({
+      weapons: ['frost-staff', 'ember-axe'],
+      abilities: { ...base.abilities, 'frost-staff': staff, 'ember-axe': axe },
+    });
+    expect(validateCombatBuild(build(['frost-nova', null], ['leap-slam', null]), noXp)).toBeNull();
+    expect(validateCombatBuild(build(['frost-nova', 'glacial-path'], ['leap-slam', null]), noXp)).toBe('Ability locked');
+    expect(
+      validateCombatBuild(build(['frost-nova', 'glacial-path'], ['leap-slam', null]), { ...noXp, 'frost-staff': 100 })
+    ).toBeNull();
+    expect(validateCombatBuild(build(['shatter', null], ['bloodthirst', null]), { 'frost-staff': 300 })).toBe(
+      'Ability locked'
+    );
+    expect(
+      validateCombatBuild(build(['shatter', null], ['bloodthirst', 'war-cry']), { 'frost-staff': 300, 'ember-axe': 300 })
+    ).toBeNull();
+    expect(validateCombatBuild(build(['leap-slam', null], [null, null]), noXp)).toBe('Ability belongs to another weapon');
+    expect(getDefaultWeaponForStance('frost-staff').id).toBe('frost-staff-starter');
+    expect(getDefaultWeaponForStance('ember-axe').id).toBe('ember-axe-starter');
+    expect(getChargeRecoveryMs('staff', 1)).toBe(COMBAT_TUNING.staff.chargeRecoveryMs);
+    expect(getChargeRecoveryMs('axe', 1)).toBe(COMBAT_TUNING.axe.chargeRecoveryMs);
+    expect(getWeaponChargeTimeMs('ember-axe', 0)).toBe(COMBAT_TUNING.axe.chargeTimeMs);
+
+    // A pre-staff/axe build (no entries for them) still parses
+    const { 'frost-staff': _f, 'ember-axe': _a, ...oldAbilities } = base.abilities;
+    const oldBuild = { weapons: ['lantern-blade', 'hearth-mender'], abilities: oldAbilities };
+    const parsed = CombatBuildSchema.parse(oldBuild);
+    expect(parsed.abilities['frost-staff']).toEqual([null, null]);
+
+    const store = new ProfileStore(':memory:');
+    try {
+      store.saveCombatLoadout('old-row', DEFAULT_COMBAT_LOADOUT);
+      (store as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => void } } }).db
+        .prepare('UPDATE player_combat_progress SET loadout_json = ?, mastery_json = ? WHERE user_id = ?')
+        .run(
+          JSON.stringify({ ...DEFAULT_COMBAT_LOADOUT, build: oldBuild }),
+          JSON.stringify({ 'lantern-blade': 150, starbow: 20 }),
+          'old-row'
+        );
+      const progress = store.getCombatProgress('old-row');
+      expect(progress.masteryXp).toEqual({
+        'lantern-blade': 150,
+        starbow: 20,
+        'hearth-mender': 0,
+        'frost-staff': 0,
+        'ember-axe': 0,
+      });
+      expect(progress.loadout.build.weapons).toEqual(['lantern-blade', 'hearth-mender']);
+      expect(progress.loadout.build.abilities['ember-axe']).toEqual([null, null]);
+    } finally {
+      store.close();
+    }
   });
 
 });

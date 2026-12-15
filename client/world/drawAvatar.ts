@@ -860,9 +860,11 @@ function drawCombatWeapon(
 ): void {
   switch (anim.weapon) {
     case 'sword':
+    case 'axe': // shortcut: axe/staff reuse sword/blaster art until P3.4 phase 3b visuals
       drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time);
       break;
     case 'blaster':
+    case 'staff':
       drawCombatBlaster(ctx, anim, time);
       break;
     case 'bomb':
