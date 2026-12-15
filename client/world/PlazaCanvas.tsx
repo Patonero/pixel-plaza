@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import { serverNow } from '../serverClock';
 import type {
   BrewCompletedEvent,
   BrewStationState,
@@ -697,7 +698,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const cur = propsRef.current;
       const combat = getActiveCombatState(cur);
       const selfCombat = getSelfCombatPlayer(cur, combat);
-      const wallNow = Date.now();
+      const wallNow = serverNow();
 
       // Shield-Cancel: raising shield cancels active swing recovery & charge buildup immediately
       cancelLocalCharge(true);
@@ -1434,7 +1435,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
         // Q / R -> active weapon's ability slot 0 / 1 (E stays interact, New World convention)
         if ((key === 'q' || key === 'r') && !e.repeat) {
-          if (executeWeaponAbility(key === 'q' ? 0 : 1, performance.now(), Date.now())) {
+          if (executeWeaponAbility(key === 'q' ? 0 : 1, performance.now(), serverNow())) {
             e.preventDefault();
             return;
           }
@@ -1444,7 +1445,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         if (e.code === 'Space' && !e.repeat && cur.onCombatDodge) {
           e.preventDefault();
           const now = performance.now();
-          const wallNow = Date.now();
+          const wallNow = serverNow();
           const combat = getActiveCombatState(cur);
           const selfCombat = getSelfCombatPlayer(cur, combat);
           if (selfCombat?.fainted) return;
@@ -1613,7 +1614,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         // 2. Combat LMB: 0ms Predicted Primary Attack + Hold-to-Charge (NEVER A* walk, NEVER findAvatarAt!)
         e.preventDefault();
         const now = performance.now();
-        const wallNow = Date.now();
+        const wallNow = serverNow();
         const combat = getActiveCombatState(cur);
         const selfCombat = getSelfCombatPlayer(cur, combat);
         if (selfCombat?.fainted) return;
@@ -1710,7 +1711,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               ? entities.get(propsRef.current.selfId) ?? null
               : null;
             const aim = resolveAimPoint(selfEnt);
-            executeChargeRelease(now, Date.now(), aim.x, aim.y);
+            executeChargeRelease(now, serverNow(), aim.x, aim.y);
           } else {
             propsRef.current.onCombatChargeCancel?.();
             pushLocalCombatHud(now, true);
@@ -1797,7 +1798,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
-      const wallNow = Date.now();
+      const wallNow = serverNow();
 
       const cur = propsRef.current;
       if (cur.roomId !== lastRoomId) {

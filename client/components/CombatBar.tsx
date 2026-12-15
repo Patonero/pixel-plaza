@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { serverNow } from '../serverClock';
 import {
   BOMB_CONFIG,
   COMBAT_GEAR,
@@ -125,7 +126,7 @@ export function CombatBar({
 }: CombatBarProps) {
   const [gearOpen, setGearOpen] = useState(false);
   const [hudShieldHeld, setHudShieldHeld] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const gearRef = useRef<HTMLDivElement | null>(null);
   const hudShieldHeldRef = useRef(false);
 
@@ -154,10 +155,10 @@ export function CombatBar({
     : 0;
 
   useEffect(() => {
-    if (latestTimerEnd <= Date.now()) return;
-    setNow(Date.now());
+    if (latestTimerEnd <= serverNow()) return;
+    setNow(serverNow());
     const timer = window.setInterval(() => {
-      const current = Date.now();
+      const current = serverNow();
       setNow(current);
       if (current >= latestTimerEnd) {
         window.clearInterval(timer);
@@ -168,7 +169,7 @@ export function CombatBar({
 
   if (!combatPlayer) return null;
 
-  const tickNow = Math.max(now, Date.now());
+  const tickNow = Math.max(now, serverNow());
   const stats = computeCombatStats(combatPlayer.loadout);
   const activeWeaponMeta = WEAPON_SLOTS[combatPlayer.stance];
   const build = combatProgress?.loadout.build ?? DEFAULT_COMBAT_BUILD;

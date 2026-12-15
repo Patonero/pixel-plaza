@@ -1,3 +1,4 @@
+import { serverNow } from '../serverClock';
 import {
   BOMB_CONFIG,
   WEAPON_ABILITIES,
@@ -1134,7 +1135,7 @@ export class CombatJuiceController {
       // Fallback sync for enemy hit flash if snapshot updated lastHitAt without a VFX hit event
       if (e.lastHitAt > existing.lastServerHitAt) {
         existing.lastServerHitAt = e.lastHitAt;
-        const now = this.lastWallNow || Date.now();
+        const now = this.lastWallNow || serverNow();
         const hitRec = this.enemyHits.get(e.id);
         if (!hitRec || now - hitRec.hitAt > 70) {
           this.recordEnemyHit(
