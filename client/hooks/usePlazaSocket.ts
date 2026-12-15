@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { noteServerTime, serverNow } from '../serverClock';
 import type {
   BrewCompletedEvent,
   BrewRecipeId,
@@ -549,6 +550,7 @@ export function usePlazaSocket(
             break;
           case 'combat_state': {
             combatStateRef.current = msg.state;
+            noteServerTime(msg.state.serverNow);
             const perfNow = performance.now();
             const urgent = shouldFlushCombatHud(
               lastSyncedCombatRef.current,
@@ -578,7 +580,7 @@ export function usePlazaSocket(
           }
           case 'combat_vfx': {
             if (msg.events.length === 0) break;
-            const now = Date.now();
+            const now = serverNow();
             const cutoff = now - 1200;
             let hasParry = false;
             let hasShieldBreak = false;
