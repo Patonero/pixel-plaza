@@ -180,6 +180,37 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - The server accepts tuning messages only when `NODE_ENV` is not `production`.
 - Some values apply on the next spawn, join, or cast: enemy max HP (next respawn or idle rescale), projectile and bomb stats (next shot or bomb), and shield max HP (next join or gear change).
 
+### 6.6 Two-Weapon Builds & Weapon Abilities (P3.4)
+A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the player's pseudo-class (New World model). Shield and dodge stay universal (Spiral Knights model).
+
+**Build rules**
+- Pick 2 different weapons at the **Armory** prop in Sunbeam Plaza (walk-to-interact). For each weapon, pick 2 of its 3 abilities.
+- Ability options unlock by that weapon's mastery rank: option 1 at rank 0, option 2 at rank 2, option 3 at rank 4. A slot can be empty.
+- The server rejects build edits inside combat rooms. In a combat room the build is fixed.
+- Default build: Sword + Blaster, rank-0 ability in slot `Q`, slot `E` empty.
+
+**Controls in combat rooms:** `1`/`2` swap between the 2 build weapons · `Q`/`E` cast the active weapon's abilities · `LMB` tap/hold · `RMB`/`Shift` shield · `Space` dodge.
+
+**Ability rules (anti-exploit, same pipeline as weapons)**
+- An ability needs `now >= actionLockUntil`. Casting sets its own per-slot cooldown and an action lock (`lockMs`). No ability skips weapon recovery.
+- Abilities cannot be cast with the shield raised. Casting cancels a charge.
+- Every enemy hit goes through `applyEnemyHit` with a stagger value (poise meter). No ability interrupts directly.
+- Each ability is a data entry (reuses `AbilityDef`/`EffectDef` and `applyAbilityEffects`). Every number is a tuning knob.
+
+**Weapons and abilities** (numbers are starting points for the tuning panel)
+
+| Weapon | Role | Tap / Hold | Q/E options (rank 0 / 2 / 4) |
+|---|---|---|---|
+| Sword | Melee damage | 3-step combo / Solar Vortex | **Lunge Strike**: 110px dash-slash · **Guard Breaker**: low-damage thrust, high stagger · **Riposte Spin**: 360° spin, double damage within 600ms of a Perfect Guard |
+| Blaster | Ranged damage | Bolts / Pulsar Orb | **Roll Reload**: short roll that refills the clip · **Scatter Shot**: 5-bolt cone with knockback · **Hunter's Mark**: marked enemy takes +25% damage from everyone for 6s |
+| Bomb | Support, control | Fused bomb / Supernova | **Healing Mist**: 4s zone that heals allies (not self) · **Sticky Bomb**: sticks to an enemy, short fuse, high stagger · **Gravity Well**: pulls enemies to a point for 1.5s, no damage |
+| Frost Staff (new) | Control | Frost Bolt (adds Chill) / Blizzard Orb (slow orb, chills an area) | **Frost Nova**: ring around self, +40 Chill · **Glacial Path**: 5s ground zone, enemies slowed 50% · **Shatter**: frozen enemies take a 2.5× burst |
+| Ember Axe (new) | Heavy hitter | 2-step heavy cleave with Steadfast (−40% damage taken, no knockback during the swing) / Earthsplitter line shockwave | **Leap Slam**: leap up to 160px, AoE on landing · **War Cry**: taunt nearby enemies 4s, −20% damage taken · **Bloodthirst**: next 3 hits heal 25% of damage dealt |
+
+**Chill** (Frost Staff): enemy status 0–100, decays over time. At 100 the enemy is Frozen (stunned 1.2s; bosses are slowed instead), then freeze-immune for 5s.
+
+**Phases:** (1) build model, protocol, ability pipeline, 9 abilities for existing weapons · (2) combat HUD, Armory, ability VFX · (3) Frost Staff and Ember Axe · (4) balance pass, e2e, PR.
+
 ---
 
 ## 7. Cozy Life-Skills, Minigames & Player Housing
