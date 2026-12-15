@@ -240,6 +240,28 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 ### Personal Housing & Layered Fashion (Phase 4)
 - **Grid-Snapped Personal Lofts (`home:<userId>`):** A coarse `48px` tile grid inside the existing `1200×800` room engine, stored as compact `{ itemId, gx, gy, rot }` JSON in SQLite (`player_rooms`, capped at 40 items) and compiled directly into standard `RectObstacle` + `InteractiveProp` entries so collisions, seating, and A* pathing work unchanged!
 - **Starter Furniture Catalog & Open-House Directory:** 12–16 procedural Canvas 2D items across 3 tabs (*Seating*, *Decor*, *Vibes*), 3-state door toggle (`open | unlisted | locked`), an **Open Lofts** tab in the room switcher, and **1-Click Base64 Room Layout Share Codes** to trade designs in Discord.
+#### P4.1 Personal Lofts — Implementation Spec
+- **Room:** `home:<userId>` uses template `home-loft` (1200×800, empty floor, walls, 1 door portal back to Sunbeam Plaza). Instanced like `club:<id>`: lazy create, evict when empty.
+- **Grid:** 48px tiles, 25×16. Edge ring and the door tile stay clear. Max 40 items. Layout row: `{ itemId, gx, gy, rot }`, `rot` 0–3 (90° steps; swaps w/h).
+- **Catalog:** 14 starter items, free, in 3 tabs:
+  - **Seating:** sofa, armchair, stool, bench. These have sit props.
+  - **Decor:** bookshelf, plant, table, lamp, rug, bed. A rug does not block movement.
+  - **Vibes:** lantern string, fireplace, aquarium, record player.
+  Each item has a footprint in tiles, a `blocks` flag and an optional seat. Data lives in `shared/lofts.ts`.
+- **Compile:** a layout becomes `RectObstacle[]` + `InteractiveProp[]` on a per-instance `RoomDefinition`. `getRoomDefinition('home:<id>')` reads a shared loft registry. The walk-grid cache keys on the room id for lofts and is invalidated on layout change.
+- **Editing:**
+  - Only the owner can edit, inside their own loft.
+  - The client sends the full layout (`loft_set_layout`). The server validates it: catalog ids, bounds, no overlap of blocking items, clear door tile, not standing on a player (players are nudged), cap.
+  - The server persists the layout and broadcasts `loft_state`.
+- **Door:**
+  - `open`: listed in the directory; anyone can enter.
+  - `unlisted`: anyone with a link can enter.
+  - `locked`: only the owner and friends can enter.
+  Locking kicks out anyone not allowed, as `syncClubLounge` does.
+- **Directory:** an **Open Lofts** tab in the District Atlas lists `open` lofts (owner name, online count, item count). Entry from the Atlas, the avatar menu ("My Loft"), and the player context menu ("Visit Loft").
+- **Share codes:** `PPL1.` + base64url(JSON layout). Importing one runs the same validator and replaces the layout after a confirmation.
+- **Storage:** `player_rooms (user_id PK, layout_json, door, updated_at)`.
+- **Out of scope:** crafted or bought furniture, wallpaper, loft expansions, trophies.
 - **Layered Paper-Doll Cosmetics:** Extend `AvatarCustomization` with `topStyle`, `backItem` (capes/wings/satchels), and split `headAccessory` + `faceAccessory` slots rendered procedurally with zero sprite-sheet bloat.
 
 ---
