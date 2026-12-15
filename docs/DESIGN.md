@@ -128,9 +128,9 @@ Each Stance is one weapon archetype. Players hot-swap with `1`/`2`/`3` (no chara
 **Shield:** has its own HP, regenerates, breaks for 3s. Raising it shoves nearby foes (Bump) and opens a short **Perfect Guard** window that counter-stuns.
 
 **Anti-exploit rules (server-authoritative):**
-- Shield-cancel and swap-cancel cut recovery down to `CANCEL_LOCK_FLOOR_MS` (180ms), never to 0.
-- Perfect Guard only arms if the shield was down for `PERFECT_GUARD_REARM_MS` (400ms).
-- Weapon swap has a `WEAPON_SWAP_COOLDOWN_MS` (150ms) cooldown; blaster reload keeps running while holstered.
+- Shield-cancel and swap-cancel cut recovery down to `COMBAT_TUNING.cancel.lockFloorMs` (180ms), never to 0.
+- Perfect Guard only arms if the shield was down for `COMBAT_TUNING.shield.perfectGuardRearmMs` (400ms).
+- Weapon swap has a `COMBAT_TUNING.cancel.swapCooldownMs` (150ms) cooldown; blaster reload keeps running while holstered.
 - `combat_*` inputs are rate-limited to 30/s per client.
 
 ### 6.2 Scannable Gear & Stat Progression (Adventure-Scoped)
@@ -163,6 +163,15 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - **Tier 2 — Sunken Lantern Crypt (1–4p Instanced Dungeon):** 3-room gauntlet (trash pack → co-op switch puzzle → multi-phase boss) with campfire checkpoints.
 - **Tier 3 — Eclipse Sanctum (Starlit Hard Mode Boss Gauntlet):** Tight telegraph timing, multi-mechanic phase choreography, and **Bind-on-Pickup Prestige Rewards** (glowing weapon trails, animated cloaks, Boss Trophy statues for Personal Lofts, and Challenge Titles).
 - **Zero-Toxicity Defeat Loop:** No XP loss, no gear breakage, no corpse runs. Hitting 0 hearts triggers a playful **Dizzy Faint**; teammates can **Cheer-Revive** you mid-fight, or a full wipe resets cleanly at the dungeon campfire.
+
+### 6.5 Combat Tuning
+- Knobs: `TUNING_KNOBS` in `shared/combatTuning.ts`. Each knob has a path, label, range, and unit.
+- Open the panel: press `` ` `` in a dev build (`npm run dev`). The panel does not exist in production builds.
+- Edits apply live on the server. The server broadcasts them to all clients in all rooms.
+- `Save` writes the changed values to `shared/combat-tuning.json`. Commit that file to ship the tuning.
+- Server and client load `shared/combat-tuning.json` at startup. Production uses the same file.
+- The server accepts tuning messages only when `NODE_ENV` is not `production`.
+- Some values apply on the next spawn, join, or cast: enemy max HP (next respawn or idle rescale), projectile and bomb stats (next shot or bomb), and shield max HP (next join or gear change).
 
 ---
 

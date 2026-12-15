@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BOMB_CONFIG,
   COMBAT_GEAR,
-  DODGE_COOLDOWN_MS,
   GEAR_SLOTS,
   SHIELD_CONFIG,
   STANCE_IDS,
@@ -14,6 +13,7 @@ import {
   type GearSlot,
   type StanceId,
 } from '@shared/combat';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import { ChevronUp, Shield } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 
@@ -198,7 +198,7 @@ export function CombatBar({
   const dodgeRemMs = Math.max(0, combatPlayer.dodgeReadyAt - tickNow);
   const dodgeOnCd = dodgeRemMs > 0;
   const dodgeSweepPct = dodgeOnCd
-    ? Math.min(100, (dodgeRemMs / DODGE_COOLDOWN_MS) * 100)
+    ? Math.min(100, (dodgeRemMs / COMBAT_TUNING.dodge.cooldownMs) * 100)
     : 0;
 
   const activeComboStep =

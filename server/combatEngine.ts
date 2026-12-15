@@ -7,35 +7,20 @@ import {
   COMBAT_STANCES,
   DEFAULT_COMBAT_LOADOUT,
   DIFFICULTY_MODIFIERS,
-  DODGE_COOLDOWN_MS,
-  DODGE_DISTANCE,
-  DODGE_IFRAME_MS,
   DUNGEON_DEFS,
   ENEMY_DEFS,
-  FAINT_AUTO_RECOVER_MS,
-  HEART_PICKUP_HEAL,
-  PARRY_STUN_MS,
   PICKUP_COLLECT_RADIUS,
   PICKUP_LIFETIME_MS,
   PICKUP_MAGNET_RADIUS,
   ROOM_ENEMY_SPAWNS,
   SHIELD_CONFIG,
-  CANCEL_LOCK_FLOOR_MS,
-  PERFECT_GUARD_REARM_MS,
-  WEAPON_SWAP_COOLDOWN_MS,
-  SWORD_CHARGE_DAMAGE,
-  SWORD_CHARGE_KNOCKBACK,
-  SWORD_CHARGE_LUNGE,
-  SWORD_CHARGE_RADIUS,
   SWORD_COMBO_STEPS,
-  SWORD_COMBO_WINDOW_MS,
   computeCombatStats,
   getCombatGearDef,
   getDefaultWeaponForStance,
   getLoadoutStance,
   getShieldMaxHp,
   getWeaponArchetype,
-  getWeaponChargeTimeMs,
   isPointInAbilityShape,
   type AbilityDef,
   type ActiveTelegraphState,
@@ -56,6 +41,18 @@ import {
   type RoomEnemySpawnDef,
   type StanceId,
 } from '../shared/combat.js';
+import {
+  COMBAT_TUNING,
+  getBombPlaceCooldownMs,
+  getChargeRecoveryMs,
+  getHasteFactor,
+  getReloadMs,
+  getShotCooldownMs,
+  getSwordStepRecoveryMs,
+  getWeaponChargeTimeMs,
+  scalePlayerDamage,
+  scalePlayerHeal,
+} from '../shared/combatTuning.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
@@ -144,7 +141,6 @@ interface CombatPlayerRuntime {
   chargeReadyAt: number | null;
   chargeReadyNotified: boolean;
   ammo: number;
-  maxAmmo: number;
   reloadingUntil: number;
   fainted: boolean;
   faintRecoverAt: number;
@@ -360,16 +356,17 @@ export class CombatEngine {
 
   private computeScaledEnemyMaxHp(def: EnemyDef, humanCount: number): number {
     const humans = Math.max(1, humanCount);
+    const hpMult = COMBAT_TUNING.global.enemyHpMult;
     if (this.dungeonConfig) {
       const mod = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty];
-      const partyScale = 1 + 0.35 * Math.max(0, humans - 1);
-      return Math.max(1, Math.round(def.maxHp * mod.hpScale * partyScale));
+      const partyScale = 1 + COMBAT_TUNING.scaling.partyHpDungeon * Math.max(0, humans - 1);
+      return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale));
     }
     if (def.kind === 'miniboss' || def.kind === 'boss') {
-      const scale = 1 + 0.45 * Math.max(0, humans - 1);
-      return Math.max(1, Math.round(def.maxHp * scale));
+      const scale = 1 + COMBAT_TUNING.scaling.partyHpOverworld * Math.max(0, humans - 1);
+      return Math.max(1, Math.round(def.maxHp * hpMult * scale));
     }
-    return def.maxHp;
+    return Math.max(1, Math.round(def.maxHp * hpMult));
   }
 
   private spawnEnemy(spawn: RoomEnemySpawnDef, now = 0): void {
@@ -449,7 +446,7 @@ export class CombatEngine {
     stats: CombatStats,
     now: number
   ): number {
-    return 1 + stats.haste * 0.015 + (player.hasteUntil > now ? 0.3 : 0);
+    return getHasteFactor(stats.haste, player.hasteUntil > now);
   }
 
   getDungeonState(): DungeonRunState | null {
@@ -522,7 +519,6 @@ export class CombatEngine {
       chargeReadyAt: null,
       chargeReadyNotified: false,
       ammo: BLASTER_CONFIG.clipSize,
-      maxAmmo: BLASTER_CONFIG.clipSize,
       reloadingUntil: 0,
       fainted: false,
       faintRecoverAt: 0,
@@ -573,11 +569,11 @@ export class CombatEngine {
           ? ((player.comboStep + 1) as 2 | 3)
           : 1;
       const stepDef = SWORD_COMBO_STEPS[nextStep - 1]!;
-      const scaledRecovery = Math.max(100, Math.round(stepDef.recoveryMs / hasteFactor));
+      const scaledRecovery = getSwordStepRecoveryMs(nextStep, hasteFactor);
 
       player.aimAngleRad = aimAngleRad;
       player.comboStep = nextStep;
-      player.comboExpiresAt = now + SWORD_COMBO_WINDOW_MS;
+      player.comboExpiresAt = now + COMBAT_TUNING.sword.comboWindowMs;
       player.actionLockUntil = now + scaledRecovery;
       player.cooldownEndsAt[0] = player.actionLockUntil;
 
@@ -602,7 +598,7 @@ export class CombatEngine {
         now
       );
 
-      const dmg = Math.max(1, Math.round(stepDef.damage * (1 + stats.power * 0.03)));
+      const dmg = scalePlayerDamage(stepDef.damage, stats.power);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         if (
@@ -628,7 +624,7 @@ export class CombatEngine {
             originY,
             aimAngleRad,
             stepDef.knockback,
-            canFlinch ? 420 : 0,
+            canFlinch ? COMBAT_TUNING.sword.combo3FlinchMs : 0,
             canFlinch,
             nextStep === 3,
             now
@@ -643,7 +639,7 @@ export class CombatEngine {
     if (archetype === 'blaster') {
       if (player.reloadingUntil > now) return false;
       if (player.ammo <= 0) {
-        player.ammo = player.maxAmmo;
+        player.ammo = BLASTER_CONFIG.clipSize;
         player.reloadingUntil = 0;
       }
 
@@ -655,7 +651,7 @@ export class CombatEngine {
       const sin = Math.sin(aimAngleRad);
       const spawnX = pos.x + cos * 18;
       const spawnY = pos.y + sin * 18;
-      const dmg = Math.max(1, Math.round(BLASTER_CONFIG.boltDamage * (1 + stats.power * 0.03)));
+      const dmg = scalePlayerDamage(BLASTER_CONFIG.boltDamage, stats.power);
 
       this.projectiles.push({
         id: `proj-${++this.projectileSeq}`,
@@ -683,12 +679,12 @@ export class CombatEngine {
 
       player.ammo = Math.max(0, player.ammo - 1);
       if (player.ammo <= 0) {
-        const reloadMs = Math.max(320, Math.round(BLASTER_CONFIG.reloadMs / hasteFactor));
+        const reloadMs = getReloadMs(hasteFactor);
         player.reloadingUntil = now + reloadMs;
         player.actionLockUntil = player.reloadingUntil;
         player.cooldownEndsAt[0] = player.reloadingUntil;
       } else {
-        const shotCd = Math.max(130, Math.round(BLASTER_CONFIG.shotCooldownMs / hasteFactor));
+        const shotCd = getShotCooldownMs(hasteFactor);
         player.actionLockUntil = now + shotCd;
         player.cooldownEndsAt[0] = player.actionLockUntil;
       }
@@ -728,8 +724,8 @@ export class CombatEngine {
       14,
       this.roomId
     );
-    const dmg = Math.max(1, Math.round(BOMB_CONFIG.damage * (1 + stats.power * 0.03)));
-    const allyHeal = Math.max(1, Math.round(BOMB_CONFIG.allyHeal * (1 + stats.power * 0.025)));
+    const dmg = scalePlayerDamage(BOMB_CONFIG.damage, stats.power);
+    const allyHeal = scalePlayerHeal(BOMB_CONFIG.allyHeal, stats.power);
 
     this.bombs.push({
       id: `bomb-${++this.bombSeq}`,
@@ -749,7 +745,7 @@ export class CombatEngine {
       detonatesAt: now + BOMB_CONFIG.fuseMs,
     });
 
-    const placeCd = Math.max(200, Math.round(BOMB_CONFIG.placeCooldownMs / hasteFactor));
+    const placeCd = getBombPlaceCooldownMs(hasteFactor);
     player.actionLockUntil = now + placeCd;
     player.cooldownEndsAt[0] = player.actionLockUntil;
 
@@ -835,14 +831,15 @@ export class CombatEngine {
     const sin = Math.sin(aimAngleRad);
 
     if (archetype === 'sword') {
-      // Brandish Solar Vortex: heavy 360° slash + forward shockwave point at +78px (r=76)
-      const lungeX = pos.x + cos * SWORD_CHARGE_LUNGE * 0.65;
-      const lungeY = pos.y + sin * SWORD_CHARGE_LUNGE * 0.65;
-      const waveX = lungeX + cos * 78;
-      const waveY = lungeY + sin * 78;
-      const waveRadius = 76;
+      // Brandish Solar Vortex: heavy 360° slash + forward shockwave point
+      const sw = COMBAT_TUNING.sword;
+      const lungeX = pos.x + cos * sw.chargeLunge * 0.65;
+      const lungeY = pos.y + sin * sw.chargeLunge * 0.65;
+      const waveX = lungeX + cos * sw.chargeWaveOffset;
+      const waveY = lungeY + sin * sw.chargeWaveOffset;
+      const waveRadius = sw.chargeWaveRadius;
 
-      player.actionLockUntil = now + Math.max(220, Math.round(380 / hasteFactor));
+      player.actionLockUntil = now + getChargeRecoveryMs('sword', hasteFactor);
       player.cooldownEndsAt[0] = player.actionLockUntil;
 
       this.pushVfx(
@@ -852,7 +849,7 @@ export class CombatEngine {
           y: lungeY,
           visual: 'sword-charge',
           aimAngleRad,
-          radius: SWORD_CHARGE_RADIUS,
+          radius: sw.chargeRadius,
           label: 'Solar Vortex',
           color: '#fde047',
           isCrit: true,
@@ -862,18 +859,22 @@ export class CombatEngine {
         now
       );
 
-      const dmg = Math.max(1, Math.round(SWORD_CHARGE_DAMAGE * (1 + stats.power * 0.03)));
+      const dmg = scalePlayerDamage(sw.chargeDamage, stats.power);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         const inVortex =
           Math.hypot(enemy.x - lungeX, enemy.y - lungeY) <=
-          SWORD_CHARGE_RADIUS + enemy.def.radius;
+          sw.chargeRadius + enemy.def.radius;
         const inWave =
           Math.hypot(enemy.x - waveX, enemy.y - waveY) <= waveRadius + enemy.def.radius;
         if (!inVortex && !inWave) continue;
 
         const staggerMs =
-          enemy.def.kind === 'critter' ? 650 : enemy.def.kind === 'miniboss' ? 360 : 0;
+          enemy.def.kind === 'critter'
+            ? sw.chargeStaggerCritterMs
+            : enemy.def.kind === 'miniboss'
+              ? sw.chargeStaggerMinibossMs
+              : 0;
         this.applyEnemyHit(
           enemy,
           player.userId,
@@ -883,7 +884,7 @@ export class CombatEngine {
           lungeX,
           lungeY,
           aimAngleRad,
-          SWORD_CHARGE_KNOCKBACK,
+          sw.chargeKnockback,
           staggerMs,
           true, // interrupts even boss non-immune windups!
           true,
@@ -899,7 +900,7 @@ export class CombatEngine {
       // Pulsar Charge Orb: piercing orb that explodes on wall/expiry with heavy KB + 45% snare
       const spawnX = pos.x + cos * 20;
       const spawnY = pos.y + sin * 20;
-      const dmg = Math.max(1, Math.round(BLASTER_CONFIG.chargeDamage * (1 + stats.power * 0.03)));
+      const dmg = scalePlayerDamage(BLASTER_CONFIG.chargeDamage, stats.power);
 
       this.projectiles.push({
         id: `proj-${++this.projectileSeq}`,
@@ -918,14 +919,14 @@ export class CombatEngine {
         damage: dmg,
         knockback: BLASTER_CONFIG.chargeKnockback,
         blastRadius: BLASTER_CONFIG.chargeBlastRadius,
-        snareAmount: 0.45,
-        snareDurationMs: 3200,
+        snareAmount: COMBAT_TUNING.blaster.orbSnare,
+        snareDurationMs: COMBAT_TUNING.blaster.orbSnareMs,
         spawnedAt: now,
         expiresAt: now + BLASTER_CONFIG.chargeLifetimeMs,
         hitIds: new Set(),
       });
 
-      player.actionLockUntil = now + Math.max(200, Math.round(320 / hasteFactor));
+      player.actionLockUntil = now + getChargeRecoveryMs('blaster', hasteFactor);
       player.cooldownEndsAt[0] = player.actionLockUntil;
 
       this.pushVfx(
@@ -973,11 +974,8 @@ export class CombatEngine {
       14,
       this.roomId
     );
-    const dmg = Math.max(1, Math.round(BOMB_CONFIG.chargeDamage * (1 + stats.power * 0.03)));
-    const allyHeal = Math.max(
-      1,
-      Math.round(BOMB_CONFIG.chargeAllyHeal * (1 + stats.power * 0.025))
-    );
+    const dmg = scalePlayerDamage(BOMB_CONFIG.chargeDamage, stats.power);
+    const allyHeal = scalePlayerHeal(BOMB_CONFIG.chargeAllyHeal, stats.power);
 
     this.bombs.push({
       id: `bomb-${++this.bombSeq}`,
@@ -997,7 +995,7 @@ export class CombatEngine {
       detonatesAt: now + BOMB_CONFIG.chargeFuseMs,
     });
 
-    player.actionLockUntil = now + Math.max(220, Math.round(BOMB_CONFIG.placeCooldownMs / hasteFactor));
+    player.actionLockUntil = now + getChargeRecoveryMs('bomb', hasteFactor);
     player.cooldownEndsAt[0] = player.actionLockUntil;
 
     this.pushVfx(
@@ -1062,7 +1060,7 @@ export class CombatEngine {
     }
 
     // Spiral Knights Shield-Cancel: cuts recovery/charge/combo, down to a floor
-    player.actionLockUntil = Math.min(player.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
+    player.actionLockUntil = Math.min(player.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
@@ -1071,7 +1069,7 @@ export class CombatEngine {
 
     player.shieldActive = true;
     player.shieldRaisedAt = now;
-    if (now - player.shieldLoweredAt >= PERFECT_GUARD_REARM_MS) {
+    if (now - player.shieldLoweredAt >= COMBAT_TUNING.shield.perfectGuardRearmMs) {
       player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
     }
 
@@ -1107,12 +1105,12 @@ export class CombatEngine {
             player.userId,
             connectionId,
             stance,
-            6,
+            COMBAT_TUNING.shield.bumpDamage,
             pos.x,
             pos.y,
             player.aimAngleRad,
             SHIELD_CONFIG.bumpKnockback,
-            isNonBoss ? 350 : 0,
+            isNonBoss ? COMBAT_TUNING.shield.bumpFlinchMs : 0,
             isNonBoss,
             false,
             now
@@ -1155,13 +1153,13 @@ export class CombatEngine {
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
     player.actionLockUntil = 0;
-    player.dodgeIframeUntil = now + DODGE_IFRAME_MS;
-    player.dodgeReadyAt = now + DODGE_COOLDOWN_MS;
+    player.dodgeIframeUntil = now + COMBAT_TUNING.dodge.iframeMs;
+    player.dodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs;
     player.aimAngleRad = Math.atan2(ny, nx);
 
     const resolved = resolveCollisions(
-      pos.x + nx * DODGE_DISTANCE,
-      pos.y + ny * DODGE_DISTANCE,
+      pos.x + nx * COMBAT_TUNING.dodge.distance,
+      pos.y + ny * COMBAT_TUNING.dodge.distance,
       PLAYER_RADIUS,
       this.roomId
     );
@@ -1199,8 +1197,11 @@ export class CombatEngine {
 
     target.fainted = false;
     target.faintRecoverAt = 0;
-    target.hp = Math.max(1, Math.round(target.maxHp * 0.6));
-    target.shieldHp = Math.max(target.shieldHp, Math.round(target.shieldMaxHp * 0.5));
+    target.hp = Math.max(1, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp));
+    target.shieldHp = Math.max(
+      target.shieldHp,
+      Math.round(target.shieldMaxHp * COMBAT_TUNING.global.reviveShield)
+    );
     target.shieldBrokenUntil = 0;
 
     this.pushVfx(
@@ -1222,7 +1223,7 @@ export class CombatEngine {
   switchStance(connId: string, stance: StanceId, now: number = Date.now()): boolean {
     const player = this.players.get(connId);
     if (!player) return false;
-    if (now - player.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return false;
+    if (now - player.lastSwapAt < COMBAT_TUNING.cancel.swapCooldownMs) return false;
     const weapon = getDefaultWeaponForStance(stance);
     if (player.loadout.weaponId === weapon.id) return true;
     this.applyLoadoutUpdate(player, { ...player.loadout, weaponId: weapon.id });
@@ -1239,7 +1240,7 @@ export class CombatEngine {
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
-    player.actionLockUntil = Math.min(player.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
+    player.actionLockUntil = Math.min(player.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
     player.comboStep = 0;
     player.comboExpiresAt = 0;
   }
@@ -1255,7 +1256,7 @@ export class CombatEngine {
     const gear = getCombatGearDef(gearId);
     if (!gear || gear.slot !== slot) return false;
     if (gear.bindOnPickup && !player.unlockedGearIds.has(gear.id)) return false;
-    if (slot === 'weapon' && now - player.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return false;
+    if (slot === 'weapon' && now - player.lastSwapAt < COMBAT_TUNING.cancel.swapCooldownMs) return false;
 
     const nextLoadout: CombatLoadout = { ...player.loadout };
     if (slot === 'weapon') nextLoadout.weaponId = gear.id;
@@ -1428,7 +1429,7 @@ export class CombatEngine {
           player.comboStep = 0;
           player.comboExpiresAt = 0;
           player.actionLockUntil = 0;
-          player.ammo = player.maxAmmo;
+          player.ammo = BLASTER_CONFIG.clipSize;
           player.reloadingUntil = 0;
           player.parryUntil = 0;
           player.snareUntil = 0;
@@ -1491,7 +1492,7 @@ export class CombatEngine {
       }
       if (player.reloadingUntil > 0 && now >= player.reloadingUntil) {
         player.reloadingUntil = 0;
-        player.ammo = player.maxAmmo;
+        player.ammo = BLASTER_CONFIG.clipSize;
         stateChanged = true;
       }
       if (
@@ -1519,7 +1520,7 @@ export class CombatEngine {
       if (player.shieldBrokenUntil > 0 && now >= player.shieldBrokenUntil) {
         player.shieldBrokenUntil = 0;
         if (player.shieldHp <= 0) {
-          player.shieldHp = Math.round(player.shieldMaxHp * 0.45);
+          player.shieldHp = Math.round(player.shieldMaxHp * COMBAT_TUNING.shield.breakRefill);
         }
         stateChanged = true;
       }
@@ -1551,7 +1552,7 @@ export class CombatEngine {
         player.chargingSince = null;
         player.chargeReadyAt = null;
         player.chargeReadyNotified = false;
-        player.ammo = player.maxAmmo;
+        player.ammo = BLASTER_CONFIG.clipSize;
         player.reloadingUntil = 0;
         const spawn = getRoomDefinition(this.roomId).defaultSpawn;
         const resolved = resolveCollisions(spawn.x, spawn.y, PLAYER_RADIUS, this.roomId);
@@ -1878,7 +1879,11 @@ export class CombatEngine {
                 ability.telegraphMs > 0
                   ? Math.max(
                       250,
-                      Math.round(ability.telegraphMs * (difficultyMod?.telegraphSpeedScale ?? 1))
+                      Math.round(
+                        ability.telegraphMs *
+                          COMBAT_TUNING.global.telegraphTimeMult *
+                          (difficultyMod?.telegraphSpeedScale ?? 1)
+                      )
                     )
                   : 0;
               if (telegraphMs > 0) {
@@ -1914,7 +1919,8 @@ export class CombatEngine {
                 );
               }
               enemy.patternIndex = (enemy.patternIndex + 1) % effectivePattern.length;
-              enemy.nextCastAt = now + ability.cooldownMs;
+              enemy.nextCastAt =
+                now + Math.round(ability.cooldownMs * COMBAT_TUNING.global.enemyCooldownMult);
               stateChanged = true;
             }
           }
@@ -2149,7 +2155,7 @@ export class CombatEngine {
         chargingSince: p.chargingSince,
         chargeReadyAt: p.chargeReadyAt,
         ammo: p.ammo,
-        maxAmmo: p.maxAmmo,
+        maxAmmo: BLASTER_CONFIG.clipSize,
         reloadingUntil: p.reloadingUntil,
         stance: getLoadoutStance(p.loadout),
         loadout: { ...p.loadout },
@@ -2279,6 +2285,8 @@ export class CombatEngine {
     isCrit: boolean,
     now: number
   ): void {
+    // Single choke point for every player-to-enemy hit
+    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult));
     enemy.taggedUsers.set(attackerUserId, stance);
     enemy.hp = Math.max(0, enemy.hp - dmg);
     enemy.lastHitAt = now;
@@ -2291,7 +2299,11 @@ export class CombatEngine {
 
     if (knockback > 0) {
       const kbMult =
-        enemy.def.kind === 'boss' ? 0.18 : enemy.def.kind === 'miniboss' ? 0.45 : 1.0;
+        enemy.def.kind === 'boss'
+          ? COMBAT_TUNING.scaling.knockbackBoss
+          : enemy.def.kind === 'miniboss'
+            ? COMBAT_TUNING.scaling.knockbackMiniboss
+            : 1.0;
       const impulse = knockback * KNOCKBACK_DECAY_RATE * kbMult;
       enemy.vx += Math.cos(kbAngle) * impulse;
       enemy.vy += Math.sin(kbAngle) * impulse;
@@ -2309,7 +2321,10 @@ export class CombatEngine {
         (t) => !(t.casterIsEnemy && t.casterId === enemy.id)
       );
       if (this.telegraphs.length < prevLen && enemy.def.kind === 'boss') {
-        enemy.nextCastAt = Math.max(enemy.nextCastAt, now + 600);
+        enemy.nextCastAt = Math.max(
+          enemy.nextCastAt,
+          now + COMBAT_TUNING.enemy.bossInterruptDelayMs
+        );
       }
     }
     if (flinchMs > 0 && enemy.hp > 0) {
@@ -2437,8 +2452,14 @@ export class CombatEngine {
         if (!bomb.charged) continue;
         target.fainted = false;
         target.faintRecoverAt = 0;
-        target.hp = Math.max(1, Math.min(target.maxHp, Math.round(target.maxHp * 0.6)));
-        target.shieldHp = Math.max(target.shieldHp, Math.round(target.shieldMaxHp * 0.5));
+        target.hp = Math.max(
+          1,
+          Math.min(target.maxHp, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp))
+        );
+        target.shieldHp = Math.max(
+          target.shieldHp,
+          Math.round(target.shieldMaxHp * COMBAT_TUNING.global.reviveShield)
+        );
         target.shieldBrokenUntil = 0;
         this.pushVfx(
           {
@@ -2479,6 +2500,8 @@ export class CombatEngine {
     casterEnemy: CombatEnemyRuntime | undefined,
     now: number
   ): boolean {
+    // Single choke point for every enemy-to-player hit
+    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.enemyDamageMult));
     if (target.dodgeIframeUntil > now) {
       this.pushVfx(
         {
@@ -2507,7 +2530,7 @@ export class CombatEngine {
         now
       );
       if (casterEnemy && casterEnemy.alive) {
-        casterEnemy.stunUntil = Math.max(casterEnemy.stunUntil, now + PARRY_STUN_MS);
+        casterEnemy.stunUntil = Math.max(casterEnemy.stunUntil, now + COMBAT_TUNING.enemy.parryStunMs);
         this.telegraphs = this.telegraphs.filter(
           (t) => !(t.casterIsEnemy && t.casterId === casterEnemy.id)
         );
@@ -2587,7 +2610,7 @@ export class CombatEngine {
     if (target.hp <= 0) {
       target.hp = 0;
       target.fainted = true;
-      target.faintRecoverAt = now + FAINT_AUTO_RECOVER_MS;
+      target.faintRecoverAt = now + COMBAT_TUNING.global.faintRecoverMs;
       target.shield = 0;
       target.shieldUntil = 0;
       target.shieldActive = false;
@@ -2728,7 +2751,7 @@ export class CombatEngine {
       switch (effect.kind) {
         case 'damage': {
           if (!casterIsEnemy && casterPlayer && casterStats) {
-            const dmg = Math.max(1, Math.round(effect.amount * (1 + casterStats.power * 0.03)));
+            const dmg = scalePlayerDamage(effect.amount, casterStats.power);
             for (const enemy of getTargetedEnemies(effect.target)) {
               this.applyEnemyHit(
                 enemy,
@@ -2764,7 +2787,9 @@ export class CombatEngine {
           const healAmt = Math.max(
             1,
             Math.round(
-              casterStats ? effect.amount * (1 + casterStats.power * 0.025) : effect.amount
+              casterStats
+                ? effect.amount * (1 + casterStats.power * COMBAT_TUNING.scaling.powerHeal)
+                : effect.amount
             )
           );
           for (const { player: target, pos } of getTargetedPlayers(
@@ -2775,8 +2800,14 @@ export class CombatEngine {
               if (!effect.reviveFainted) continue;
               target.fainted = false;
               target.faintRecoverAt = 0;
-              target.hp = Math.max(1, Math.min(target.maxHp, Math.round(target.maxHp * 0.6)));
-              target.shieldHp = Math.max(target.shieldHp, Math.round(target.shieldMaxHp * 0.5));
+              target.hp = Math.max(
+                1,
+                Math.min(target.maxHp, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp))
+              );
+              target.shieldHp = Math.max(
+                target.shieldHp,
+                Math.round(target.shieldMaxHp * COMBAT_TUNING.global.reviveShield)
+              );
               target.shieldBrokenUntil = 0;
               this.pushVfx(
                 {
@@ -2918,8 +2949,8 @@ export class CombatEngine {
         now > 0 &&
         (enemy.def.kind === 'miniboss' || enemy.def.kind === 'boss')
       ) {
-        this.spawnPickup('heart', enemy.x, enemy.y, 0.4, 34, HEART_PICKUP_HEAL, now);
-        this.spawnPickup('heart', enemy.x, enemy.y, Math.PI + 0.4, 34, HEART_PICKUP_HEAL, now);
+        this.spawnPickup('heart', enemy.x, enemy.y, 0.4, 34, COMBAT_TUNING.global.heartHeal, now);
+        this.spawnPickup('heart', enemy.x, enemy.y, Math.PI + 0.4, 34, COMBAT_TUNING.global.heartHeal, now);
       }
       return true;
     }
@@ -2950,13 +2981,13 @@ export class CombatEngine {
         }
       }
       if (anyWounded || Math.random() < 0.5) {
-        this.spawnPickup('heart', enemy.x, enemy.y, -0.7, 24, HEART_PICKUP_HEAL, now);
+        this.spawnPickup('heart', enemy.x, enemy.y, -0.7, 24, COMBAT_TUNING.global.heartHeal, now);
       }
       this.spawnPickup('crystal', enemy.x, enemy.y, 1.9, 26, 2, now);
     } else {
       // Miniboss & Boss pop 2 Heart pickups on defeat
-      this.spawnPickup('heart', enemy.x, enemy.y, 0.3, 34, HEART_PICKUP_HEAL, now);
-      this.spawnPickup('heart', enemy.x, enemy.y, Math.PI + 0.3, 34, HEART_PICKUP_HEAL, now);
+      this.spawnPickup('heart', enemy.x, enemy.y, 0.3, 34, COMBAT_TUNING.global.heartHeal, now);
+      this.spawnPickup('heart', enemy.x, enemy.y, Math.PI + 0.3, 34, COMBAT_TUNING.global.heartHeal, now);
     }
 
     const taggedEntries = Array.from(enemy.taggedUsers.entries());

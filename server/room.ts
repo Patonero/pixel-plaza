@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
@@ -10,6 +12,7 @@ import {
   type DungeonId,
   type StanceId,
 } from '../shared/combat.js';
+import { applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
@@ -1836,7 +1839,7 @@ export class PlazaRoom {
     }
   }
 
-  private broadcast(payload: ServerMessage): void {
+  broadcast(payload: ServerMessage): void {
     for (const client of this.clients.values()) {
       client.send(payload);
     }
@@ -1882,8 +1885,13 @@ export interface TradingHandler {
   ): void;
 }
 
+// Fixed dev save target; never derived from client input
+const COMBAT_TUNING_FILE = fileURLToPath(new URL('../shared/combat-tuning.json', import.meta.url));
+
 export interface RoomManagerOptions {
   enableNpcLoop?: boolean;
+  /** Dev combat tuning messages are accepted only when this is explicitly false. */
+  isProduction?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
   initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   onRecordArcadeScore?: (
@@ -2069,6 +2077,7 @@ export class RoomManager {
       rooms: this.getRoomSummaries(),
     });
     this.broadcastRoomsUpdate();
+    send({ type: 'combat_tuning', overrides: getTuningOverrides() });
     return connectionId;
   }
 
@@ -2331,6 +2340,22 @@ export class RoomManager {
 
     if (msg.type === 'dungeon_leave') {
       this.leaveDungeon(connectionId);
+      return;
+    }
+
+    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save') {
+      if (this.options.isProduction !== false) {
+        client.send({ type: 'error', message: 'Dev tuning disabled' });
+        return;
+      }
+      if (msg.type === 'dev_combat_tuning_save') {
+        writeFileSync(COMBAT_TUNING_FILE, `${JSON.stringify(getTuningOverrides(), null, 2)}\n`);
+        return;
+      }
+      if (msg.reset) resetTuning();
+      applyTuningOverrides(msg.overrides);
+      const payload: ServerMessage = { type: 'combat_tuning', overrides: getTuningOverrides() };
+      for (const r of this.rooms.values()) r.broadcast(payload);
       return;
     }
 

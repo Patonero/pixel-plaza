@@ -92,7 +92,6 @@ import {
 import {
   BLASTER_CONFIG,
   BOMB_CONFIG,
-  CANCEL_LOCK_FLOOR_MS,
   CHEER_REVIVE_RANGE,
   COMBAT_ABILITIES,
   COMBAT_STANCES,
@@ -100,11 +99,8 @@ import {
   DIFFICULTY_MODIFIERS,
   DUNGEON_DEFS,
   ENEMY_DEFS,
-  PARRY_STUN_MS,
-  PERFECT_GUARD_REARM_MS,
   SHIELD_CONFIG,
   STANCE_IDS,
-  WEAPON_SWAP_COOLDOWN_MS,
   computeCombatStats,
   isPointInAbilityShape,
   type CombatProgressionState,
@@ -112,6 +108,21 @@ import {
   type CombatVfxEvent,
   type DungeonRunState,
 } from '../shared/combat.js';
+import {
+  COMBAT_TUNING,
+  TUNING_KNOBS,
+  applyTuningOverrides,
+  getBombPlaceCooldownMs,
+  getChargeRecoveryMs,
+  getHasteFactor,
+  getReloadMs,
+  getShotCooldownMs,
+  getSwordStepRecoveryMs,
+  getTuningOverrides,
+  getTuningValue,
+  resetTuning,
+  scalePlayerDamage,
+} from '../shared/combatTuning.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
@@ -3966,7 +3977,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const wispAfterParry = afterParry.enemies.find((e) => e.enemyId === 'grove-wisp')!;
     expect(playerAfterParry.hp).toBe(startMaxHp);
     expect(wispAfterParry.stunUntil).toBeGreaterThan(resolveNow);
-    expect(wispAfterParry.stunUntil).toBeGreaterThanOrEqual(resolveNow + PARRY_STUN_MS - 100);
+    expect(wispAfterParry.stunUntil).toBeGreaterThanOrEqual(resolveNow + COMBAT_TUNING.enemy.parryStunMs - 100);
     expect(collectVfx(inbox).some((v) => v.kind === 'parry')).toBe(true);
 
     // Advance past stun + wisp cooldown + parry window so grove-wisp telegraphs again
@@ -4146,17 +4157,17 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const finisherLock = self().actionLockUntil;
     send({ type: 'combat_shield', active: true, ...aim });
     const raisedAt = Date.now();
-    expect(self().actionLockUntil).toBe(Math.min(finisherLock, raisedAt + CANCEL_LOCK_FLOOR_MS));
+    expect(self().actionLockUntil).toBe(Math.min(finisherLock, raisedAt + COMBAT_TUNING.cancel.lockFloorMs));
     expect(self().actionLockUntil).toBeGreaterThan(raisedAt);
     send({ type: 'combat_shield', active: false });
     send({ type: 'combat_attack', ...aim });
     expect(self().comboStep).toBe(0);
-    vi.advanceTimersByTime(CANCEL_LOCK_FLOOR_MS);
+    vi.advanceTimersByTime(COMBAT_TUNING.cancel.lockFloorMs);
     send({ type: 'combat_attack', ...aim });
     expect(self().comboStep).toBe(1);
 
     // Perfect guard arms after a rest, but not on an instant re-raise
-    vi.advanceTimersByTime(PERFECT_GUARD_REARM_MS);
+    vi.advanceTimersByTime(COMBAT_TUNING.shield.perfectGuardRearmMs);
     send({ type: 'combat_shield', active: true, ...aim });
     expect(self().parryUntil).toBeGreaterThan(Date.now());
     send({ type: 'combat_shield', active: false });
@@ -4179,10 +4190,10 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(self().ammo).toBe(0);
     const reloadEnds = self().reloadingUntil;
     expect(reloadEnds).toBeGreaterThan(Date.now());
-    vi.advanceTimersByTime(WEAPON_SWAP_COOLDOWN_MS);
+    vi.advanceTimersByTime(COMBAT_TUNING.cancel.swapCooldownMs);
     send({ type: 'combat_stance', stance: 'lantern-blade' });
     expect(self().stance).toBe('lantern-blade');
-    vi.advanceTimersByTime(WEAPON_SWAP_COOLDOWN_MS);
+    vi.advanceTimersByTime(COMBAT_TUNING.cancel.swapCooldownMs);
     send({ type: 'combat_stance', stance: 'starbow' });
     expect(self().ammo).toBe(0);
     expect(self().reloadingUntil).toBe(reloadEnds);
@@ -5140,5 +5151,133 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     };
     expect(checkData.myClub).toBeNull();
     expect(checkData.publicClubs.some((c) => c.id === club.id)).toBe(false);
+  });
+});
+
+describe('Combat tuning', () => {
+  let manager: RoomManager | null = null;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    manager?.stopAll();
+    manager = null;
+    resetTuning();
+  });
+
+  function boot(isProduction: boolean) {
+    manager = new RoomManager({ enableNpcLoop: false, isProduction });
+    const inbox: ServerMessage[] = [];
+    const conn = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (msg: object) => manager!.handleClientRawMessage(conn, JSON.stringify(msg));
+    return { inbox, conn, send };
+  }
+
+  function latestEnemies(inbox: ServerMessage[]) {
+    for (let i = inbox.length - 1; i >= 0; i -= 1) {
+      const m = inbox[i];
+      if (m?.type === 'combat_state') return m.state.enemies;
+      if (m?.type === 'welcome' && m.combat) return m.combat.enemies;
+    }
+    return [];
+  }
+
+  it('clamps to knob range, ignores unknown paths, and round-trips overrides', () => {
+    const knob = TUNING_KNOBS.find((k) => k.path === 'tuning.dodge.cooldownMs')!;
+    applyTuningOverrides({
+      'tuning.dodge.cooldownMs': knob.max + 99_999,
+      'config.SHIELD_CONFIG.regenPerSec': -5,
+      'tuning.nope.value': 3,
+    });
+    expect(COMBAT_TUNING.dodge.cooldownMs).toBe(knob.max);
+    expect(SHIELD_CONFIG.regenPerSec).toBe(0);
+    expect(getTuningValue('tuning.nope.value')).toBeUndefined();
+
+    const saved = getTuningOverrides();
+    expect(saved).toEqual({
+      'config.SHIELD_CONFIG.regenPerSec': 0,
+      'tuning.dodge.cooldownMs': knob.max,
+    });
+    resetTuning();
+    expect(getTuningOverrides()).toEqual({});
+    expect(COMBAT_TUNING.dodge.cooldownMs).toBe(1800);
+    applyTuningOverrides(saved);
+    expect(getTuningOverrides()).toEqual(saved);
+  });
+
+  it('generates per-enemy and enemy-ability knobs only', () => {
+    const paths = new Set(TUNING_KNOBS.map((k) => k.path));
+    for (const id of Object.keys(ENEMY_DEFS)) {
+      expect(paths.has(`enemy.${id}.maxHp`)).toBe(true);
+      expect(paths.has(`enemy.${id}.moveSpeed`)).toBe(true);
+    }
+    expect(paths.has('ability.wisp-bolt.telegraphMs')).toBe(true);
+    expect(paths.has('ability.wisp-bolt.effects.0.amount')).toBe(true);
+    expect(paths.has('ability.eclipse-nova-ring.cooldownMs')).toBe(true);
+    expect(paths.has('ability.blade-slash.cooldownMs')).toBe(false);
+    for (const k of TUNING_KNOBS) {
+      const v = getTuningValue(k.path)!;
+      expect(v, k.path).toBeGreaterThanOrEqual(k.min);
+      expect(v, k.path).toBeLessThanOrEqual(k.max);
+    }
+  });
+
+  it('shared recovery helpers match the previous inline server formulas at defaults', () => {
+    for (const haste of [0, 11, 25]) {
+      for (const buff of [false, true]) {
+        const h = 1 + haste * 0.015 + (buff ? 0.3 : 0);
+        expect(getHasteFactor(haste, buff)).toBeCloseTo(h, 10);
+        expect(getSwordStepRecoveryMs(1, h)).toBe(Math.max(100, Math.round(160 / h)));
+        expect(getSwordStepRecoveryMs(3, h)).toBe(Math.max(100, Math.round(340 / h)));
+        expect(getShotCooldownMs(h)).toBe(Math.max(130, Math.round(220 / h)));
+        expect(getReloadMs(h)).toBe(Math.max(320, Math.round(620 / h)));
+        expect(getBombPlaceCooldownMs(h)).toBe(Math.max(200, Math.round(420 / h)));
+        expect(getChargeRecoveryMs('sword', h)).toBe(Math.max(220, Math.round(380 / h)));
+        expect(getChargeRecoveryMs('blaster', h)).toBe(Math.max(200, Math.round(320 / h)));
+        expect(getChargeRecoveryMs('bomb', h)).toBe(Math.max(220, Math.round(420 / h)));
+      }
+    }
+  });
+
+  it('playerDamageMult scales sword hits and enemyHpMult scales enemy max HP', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:30:00Z'));
+    applyTuningOverrides({
+      'tuning.global.playerDamageMult': 0.5,
+      'tuning.global.enemyHpMult': 2,
+    });
+    const { inbox, send } = boot(false);
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
+    const wispBefore = latestEnemies(inbox).find((e) => e.enemyId === 'grove-wisp')!;
+    expect(wispBefore.maxHp).toBe(ENEMY_DEFS['grove-wisp']!.maxHp * 2);
+
+    send({ type: 'combat_attack', aimX: 310, aimY: 310 });
+    const wispAfter = latestEnemies(inbox).find((e) => e.enemyId === 'grove-wisp')!;
+    const fullHit = scalePlayerDamage(20, computeCombatStats(DEFAULT_COMBAT_LOADOUT).power);
+    expect(wispBefore.hp - wispAfter.hp).toBe(Math.round(fullHit * 0.5));
+  });
+
+  it('applies and broadcasts dev tuning only outside production', () => {
+    const prod = boot(true);
+    prod.send({ type: 'dev_combat_tuning', overrides: { 'tuning.dodge.distance': 10 } });
+    expect(COMBAT_TUNING.dodge.distance).toBe(92);
+    expect(prod.inbox.some((m) => m.type === 'error')).toBe(true);
+    manager?.stopAll();
+
+    const dev = boot(false);
+    const otherInbox: ServerMessage[] = [];
+    const other = manager!.addPlayer({ ...TEST_USER, id: 'guest-other', username: 'Other' }, (m) =>
+      otherInbox.push(m)
+    );
+    manager!.handleClientRawMessage(
+      other,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 })
+    );
+    dev.send({ type: 'dev_combat_tuning', overrides: { 'tuning.dodge.distance': 10 } });
+    expect(COMBAT_TUNING.dodge.distance).toBe(10);
+    const last = otherInbox.filter((m) => m.type === 'combat_tuning').at(-1);
+    expect(last).toEqual({ type: 'combat_tuning', overrides: { 'tuning.dodge.distance': 10 } });
+
+    dev.send({ type: 'dev_combat_tuning', overrides: {}, reset: true });
+    expect(COMBAT_TUNING.dodge.distance).toBe(92);
   });
 });

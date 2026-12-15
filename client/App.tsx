@@ -43,6 +43,7 @@ import { CombatBar, type LocalCombatHudState } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
 import { ClubDecorPopover } from './components/ClubDecorPopover';
+import { CombatTuningPanel } from './components/CombatTuningPanel';
 import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
@@ -1572,6 +1573,14 @@ export function App() {
           currentItemId={socket.clubLounge.decor[activeDecorSlotId] ?? 'none'}
           onSelectDecor={socket.setClubDecor}
           onClose={() => setActiveDecorSlotId(null)}
+        />
+      )}
+
+      {import.meta.env.DEV && user && (
+        <CombatTuningPanel
+          rev={socket.combatTuningRev}
+          onChange={socket.sendCombatTuning}
+          onSave={socket.saveCombatTuning}
         />
       )}
     </main>

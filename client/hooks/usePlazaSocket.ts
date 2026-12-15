@@ -18,6 +18,7 @@ import type {
   GearSlot,
   StanceId,
 } from '@shared/combat';
+import { applyTuningOverrides, resetTuning } from '@shared/combatTuning';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
   ArcadeGameId,
@@ -124,6 +125,7 @@ export interface PlazaSocketState {
   combatVfxRef: RefObject<CombatVfxEvent[]>;
   dungeon: DungeonRunState | null;
   combatProgress: CombatProgressionState | null;
+  combatTuningRev: number;
   clubLounge: ClubLoungeState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
@@ -194,6 +196,8 @@ export interface PlazaSocketState {
   enterClubLounge: (clubId: string) => void;
   leaveClubLounge: () => void;
   setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
+  sendCombatTuning: (overrides: Record<string, number>, reset?: boolean) => void;
+  saveCombatTuning: () => void;
 }
 
 export function usePlazaSocket(
@@ -224,6 +228,7 @@ export function usePlazaSocket(
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
+  const [combatTuningRev, setCombatTuningRev] = useState(0);
   const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
@@ -703,6 +708,12 @@ export function usePlazaSocket(
           case 'combat_progress':
             setCombatProgress(msg.progress);
             break;
+          case 'combat_tuning':
+            // Server copy is authoritative: defaults + its overrides
+            resetTuning();
+            applyTuningOverrides(msg.overrides);
+            setCombatTuningRev((n) => n + 1);
+            break;
           case 'club_lounge_state':
             setClubLounge(msg.lounge);
             break;
@@ -862,6 +873,9 @@ export function usePlazaSocket(
       leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
       setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
         send({ type: 'club_set_decor', slotId, itemId }),
+      sendCombatTuning: (overrides: Record<string, number>, reset = false) =>
+        send({ type: 'dev_combat_tuning', overrides, ...(reset ? { reset } : {}) }),
+      saveCombatTuning: () => send({ type: 'dev_combat_tuning_save' }),
     };
   }, []);
 
@@ -890,6 +904,7 @@ export function usePlazaSocket(
     combatVfxRef,
     dungeon,
     combatProgress,
+    combatTuningRev,
     clubLounge,
     pendingTradeInvite,
     activeTrade,

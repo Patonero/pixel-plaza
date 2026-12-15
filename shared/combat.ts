@@ -223,12 +223,8 @@ export function getLoadoutStance(loadout: CombatLoadout): StanceId {
   return w?.stance ?? 'lantern-blade';
 }
 
-export const DODGE_COOLDOWN_MS = 1800;
-export const DODGE_IFRAME_MS = 450;
-export const DODGE_DISTANCE = 92;
+// Tunable combat numbers (dodge, cancel, sword charge, scaling, ...) live in combatTuning.ts
 export const CHEER_REVIVE_RANGE = 96;
-export const FAINT_AUTO_RECOVER_MS = 8500;
-export const PARRY_STUN_MS = 2200;
 
 /** Spiral Knights Action Combat Archetypes & Feel Constants */
 export type WeaponArchetype = 'sword' | 'blaster' | 'bomb';
@@ -303,13 +299,6 @@ export const SWORD_COMBO_STEPS: readonly [
   },
 ] as const;
 
-export const SWORD_COMBO_WINDOW_MS = 780;
-export const SWORD_CHARGE_TIME_MS = 850;
-export const SWORD_CHARGE_DAMAGE = 68;
-export const SWORD_CHARGE_RADIUS = 114;
-export const SWORD_CHARGE_KNOCKBACK = 112;
-export const SWORD_CHARGE_LUNGE = 38;
-
 export const BLASTER_CONFIG = {
   clipSize: 3,
   shotCooldownMs: 220,
@@ -359,29 +348,9 @@ export const SHIELD_CONFIG = {
   moveSpeedMult: 0.55,
 } as const;
 
-// Shield- and swap-cancel cut recovery down to this floor, never to 0 (blocks attack/cancel spam loops)
-export const CANCEL_LOCK_FLOOR_MS = 180;
-// Perfect guard only arms if the shield was lowered at least this long ago (blocks toggle-spam parry)
-export const PERFECT_GUARD_REARM_MS = 400;
-export const WEAPON_SWAP_COOLDOWN_MS = 150; // blocks swap spam (DB writes); exploit itself is covered by CANCEL_LOCK_FLOOR_MS
-
-export const CHARGE_HOLD_THRESHOLD_MS = 220;
-export const CHARGE_MOVE_SPEED_MULT = 0.48;
-export const SWING_MOVE_SPEED_MULT = 0.28;
-export const HEART_PICKUP_HEAL = 26;
 export const PICKUP_MAGNET_RADIUS = 76;
 export const PICKUP_COLLECT_RADIUS = 30;
 export const PICKUP_LIFETIME_MS = 16_000;
-
-export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
-  const base =
-    stance === 'starbow'
-      ? BLASTER_CONFIG.chargeTimeMs
-      : stance === 'hearth-mender'
-        ? BOMB_CONFIG.chargeTimeMs
-        : SWORD_CHARGE_TIME_MS;
-  return Math.max(420, Math.round(base / (1 + Math.max(0, haste) * 0.012)));
-}
 
 export function getShieldMaxHp(spirit: number): number {
   return SHIELD_CONFIG.baseMaxHp + Math.max(0, spirit) * SHIELD_CONFIG.spiritScale;

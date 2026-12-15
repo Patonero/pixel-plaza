@@ -7,26 +7,14 @@ import type {
 import type { ClubLoungeState } from '@shared/clubs';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
-  BLASTER_CONFIG,
   BOMB_CONFIG,
-  CANCEL_LOCK_FLOOR_MS,
-  CHARGE_HOLD_THRESHOLD_MS,
-  CHARGE_MOVE_SPEED_MULT,
   COMBAT_STANCES,
-  DODGE_COOLDOWN_MS,
-  DODGE_DISTANCE,
   SHIELD_CONFIG,
   STANCE_IDS,
-  SWORD_CHARGE_LUNGE,
-  SWORD_CHARGE_RADIUS,
   SWORD_COMBO_STEPS,
-  SWORD_COMBO_WINDOW_MS,
-  SWING_MOVE_SPEED_MULT,
-  WEAPON_SWAP_COOLDOWN_MS,
   computeCombatStats,
   getCombatGearDef,
   getWeaponArchetype,
-  getWeaponChargeTimeMs,
   type CombatEnemyState,
   type CombatPlayerState,
   type CombatSnapshotState,
@@ -34,6 +22,15 @@ import {
   type DungeonRunState,
   type StanceId,
 } from '@shared/combat';
+import {
+  COMBAT_TUNING,
+  getBombPlaceCooldownMs,
+  getChargeRecoveryMs,
+  getHasteFactor,
+  getShotCooldownMs,
+  getSwordStepRecoveryMs,
+  getWeaponChargeTimeMs,
+} from '@shared/combatTuning';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
   SketchSessionState,
@@ -188,7 +185,7 @@ const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;
 const LOCAL_VFX_MAX_AGE_MS = 700;
 
-function isTypingInField(): boolean {
+export function isTypingInField(): boolean {
   const active = document.activeElement;
   if (!active) return false;
   const tag = active.tagName.toLowerCase();
@@ -453,6 +450,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return selfCombat?.stance ?? 'lantern-blade';
     };
 
+    // Same haste formula as the server so predicted recovery matches authoritative recovery
+    const getSelfHasteFactor = (selfCombat: CombatPlayerState | null, wallNow: number): number =>
+      getHasteFactor(
+        selfCombat?.loadout ? computeCombatStats(selfCombat.loadout).haste : 6,
+        (selfCombat?.hasteUntil ?? 0) > wallNow
+      );
+
     const getSelfTrailColor = (selfCombat: CombatPlayerState | null, stance: StanceId): string => {
       if (selfCombat) {
         const weaponTrail = getCombatGearDef(selfCombat.loadout.weaponId)?.weaponTrailColor;
@@ -636,7 +640,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       // Shield-Cancel: raising shield cancels active swing recovery & charge buildup immediately
       cancelLocalCharge(true);
-      localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
+      localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
       localCombat.bufferedAttackUntil = 0;
 
       if (selfCombat && (selfCombat.fainted || selfCombat.shieldBrokenUntil > wallNow)) {
@@ -696,6 +700,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const archetype = getWeaponArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       const castNonce = `p${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
+      const hasteFactor = getSelfHasteFactor(selfCombat, wallNow);
 
       if (archetype === 'sword') {
         const nextStep: 1 | 2 | 3 =
@@ -706,8 +711,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             : 1;
         const stepDef = SWORD_COMBO_STEPS[nextStep - 1]!;
         localCombat.comboStep = nextStep;
-        localCombat.comboExpiresAt = now + SWORD_COMBO_WINDOW_MS;
-        localCombat.actionLockUntil = now + stepDef.recoveryMs;
+        localCombat.comboExpiresAt = now + COMBAT_TUNING.sword.comboWindowMs;
+        localCombat.actionLockUntil = now + getSwordStepRecoveryMs(nextStep, hasteFactor);
 
         // Smooth exponential-decay lunge impulse
         localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
@@ -741,7 +746,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
         localCombat.comboStep = 0;
         localCombat.comboExpiresAt = 0;
-        localCombat.actionLockUntil = now + BLASTER_CONFIG.shotCooldownMs;
+        localCombat.actionLockUntil = now + getShotCooldownMs(hasteFactor);
         localCombat.swingStartedAt = now;
         localCombat.swingDurationMs = 175;
         localCombat.swingAimAngle = aimAngle;
@@ -765,7 +770,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       } else {
         localCombat.comboStep = 0;
         localCombat.comboExpiresAt = 0;
-        localCombat.actionLockUntil = now + BOMB_CONFIG.placeCooldownMs;
+        localCombat.actionLockUntil = now + getBombPlaceCooldownMs(hasteFactor);
         localCombat.swingStartedAt = now;
         localCombat.swingDurationMs = 230;
         localCombat.swingAimAngle = aimAngle;
@@ -816,15 +821,18 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const archetype = getWeaponArchetype(stance);
       const trailColor = getSelfTrailColor(selfCombat, stance);
       const castNonce = `q${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
+      const hasteFactor = getSelfHasteFactor(selfCombat, wallNow);
 
       localCombat.comboStep = 0;
       localCombat.comboExpiresAt = 0;
       soundEngine.playChargeRelease();
 
       if (archetype === 'sword') {
-        localCombat.actionLockUntil = now + 340;
-        localCombat.impulseVx = Math.cos(aimAngle) * SWORD_CHARGE_LUNGE * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * SWORD_CHARGE_LUNGE * IMPULSE_DECAY_RATE;
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('sword', hasteFactor);
+        localCombat.impulseVx =
+          Math.cos(aimAngle) * COMBAT_TUNING.sword.chargeLunge * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy =
+          Math.sin(aimAngle) * COMBAT_TUNING.sword.chargeLunge * IMPULSE_DECAY_RATE;
         localCombat.swingStartedAt = now;
         localCombat.swingDurationMs = 360;
         localCombat.swingAimAngle = aimAngle;
@@ -839,7 +847,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           y: selfEnt.y,
           visual: 'sword-charge',
           aimAngleRad: aimAngle,
-          radius: SWORD_CHARGE_RADIUS,
+          radius: COMBAT_TUNING.sword.chargeRadius,
           comboStep: 3,
           color: trailColor,
           casterId: cur.selfId ?? undefined,
@@ -847,7 +855,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else if (archetype === 'blaster') {
-        localCombat.actionLockUntil = now + 260;
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('blaster', hasteFactor);
         localCombat.impulseVx = -Math.cos(aimAngle) * 10 * IMPULSE_DECAY_RATE;
         localCombat.impulseVy = -Math.sin(aimAngle) * 10 * IMPULSE_DECAY_RATE;
         localCombat.swingStartedAt = now;
@@ -871,7 +879,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else {
-        localCombat.actionLockUntil = now + 320;
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('bomb', hasteFactor);
         localCombat.impulseVx = Math.cos(aimAngle) * 14 * IMPULSE_DECAY_RATE;
         localCombat.impulseVy = Math.sin(aimAngle) * 14 * IMPULSE_DECAY_RATE;
         localCombat.swingStartedAt = now;
@@ -1134,10 +1142,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           if (targetStance && cur.onCombatSwitchStance) {
             e.preventDefault();
             const now = performance.now();
-            if (now - localCombat.lastSwapAt < WEAPON_SWAP_COOLDOWN_MS) return;
+            if (now - localCombat.lastSwapAt < COMBAT_TUNING.cancel.swapCooldownMs) return;
             localCombat.lastSwapAt = now;
             cancelLocalCharge(true);
-            localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + CANCEL_LOCK_FLOOR_MS);
+            localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
             localCombat.bufferedAttackUntil = 0;
             localCombat.comboStep = 0;
             localCombat.comboExpiresAt = 0;
@@ -1201,10 +1209,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           if (selfEnt) {
             selfEnt.facing = vectorToDirection(ndx, ndy);
           }
-          localCombat.impulseVx = ndx * DODGE_DISTANCE * IMPULSE_DECAY_RATE;
-          localCombat.impulseVy = ndy * DODGE_DISTANCE * IMPULSE_DECAY_RATE;
+          localCombat.impulseVx = ndx * COMBAT_TUNING.dodge.distance * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = ndy * COMBAT_TUNING.dodge.distance * IMPULSE_DECAY_RATE;
           localCombat.dodgeUntil = now + 180;
-          localCombat.localDodgeReadyAt = now + DODGE_COOLDOWN_MS - 80;
+          localCombat.localDodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs - 80;
 
           soundEngine.playDodgeWhoosh();
           cur.onCombatDodge(ndx, ndy);
@@ -1572,7 +1580,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           lastReconcileNonce = live.reconcileNonce;
           const rdx = live.x - existing.x;
           const rdy = live.y - existing.y;
-          const maxSmoothDist = DODGE_DISTANCE + 36;
+          const maxSmoothDist = COMBAT_TUNING.dodge.distance + 36;
           if (
             inCombat &&
             now < localCombat.dodgeUntil &&
@@ -1631,11 +1639,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             speedMult = 0;
           } else {
             if (localCombat.charging) {
-              speedMult *= CHARGE_MOVE_SPEED_MULT;
+              speedMult *= COMBAT_TUNING.cancel.chargeMoveMult;
             } else if (localCombat.shieldActive) {
               speedMult *= SHIELD_CONFIG.moveSpeedMult;
             } else if (now < localCombat.actionLockUntil) {
-              speedMult *= SWING_MOVE_SPEED_MULT;
+              speedMult *= COMBAT_TUNING.sword.swingMoveMult;
             }
             if (selfCombat && selfCombat.snareUntil > wallNow) {
               speedMult *= 0.55;
@@ -1785,7 +1793,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             !localCombat.charging &&
             !localCombat.shieldActive &&
             !selfCombat?.fainted &&
-            now - localCombat.lmbDownAt >= CHARGE_HOLD_THRESHOLD_MS
+            now - localCombat.lmbDownAt >= COMBAT_TUNING.cancel.chargeHoldMs
           ) {
             const stance = getSelfStance(selfCombat, now);
             const haste = selfCombat?.loadout ? computeCombatStats(selfCombat.loadout).haste : 6;

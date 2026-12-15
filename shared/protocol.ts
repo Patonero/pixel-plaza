@@ -509,6 +509,17 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     slotId: z.string().trim().min(1).max(40),
     itemId: z.enum(CLUB_DECOR_ITEM_IDS),
   }),
+  // Dev-only combat tuning (server rejects in production)
+  z.object({
+    type: z.literal('dev_combat_tuning'),
+    overrides: z
+      .record(z.string().max(80), z.number().finite())
+      .refine((o) => Object.keys(o).length <= 64, 'Too many overrides'),
+    reset: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('dev_combat_tuning_save'),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -695,6 +706,10 @@ export type ServerMessage =
     tradeId: string;
     reason: 'completed' | 'cancelled' | 'declined' | 'disconnected';
     message: string;
+  }
+  | {
+    type: 'combat_tuning';
+    overrides: Record<string, number>;
   }
   | {
     type: 'error';
