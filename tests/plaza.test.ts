@@ -29,6 +29,7 @@ import {
   isValidAvatarId,
   isValidNameColorId,
   resolveAvatarAppearance,
+  type AvatarCustomization,
 } from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
 import { ProfileStore } from '../server/db.js';
@@ -261,7 +262,12 @@ describe('SQLite ProfileStore', () => {
         provider: 'discord',
         username: 'Ken',
         avatarId: 'pixel',
-        avatarCustom: { outfitColor: 'teal', hairColor: 'silver', accessory: 'cat-beanie' },
+        // Pre-P4.2 row shape: single `accessory` slot is migrated on load
+        avatarCustom: {
+          outfitColor: 'teal',
+          hairColor: 'silver',
+          accessory: 'cat-beanie',
+        } as AvatarCustomization,
         statusText: 'Testing SQLite!',
         nameColor: 'mint',
       });
@@ -274,10 +280,11 @@ describe('SQLite ProfileStore', () => {
       expect(loaded?.avatarCustom).toEqual({
         outfitColor: 'teal',
         hairColor: 'silver',
-        accessory: 'cat-beanie',
+        headAccessory: 'cat-beanie',
       });
       const resolved = resolveAvatarAppearance('pixel', loaded?.avatarCustom);
-      expect(resolved.accessory).toBe('cat-beanie');
+      expect(resolved.headAccessory).toBe('cat-beanie');
+      expect(resolved.faceAccessory).toBe('none');
       expect(loaded?.statusText).toBe('Testing SQLite!');
       expect(loaded?.nameColor).toBe('mint');
       storeB.close();

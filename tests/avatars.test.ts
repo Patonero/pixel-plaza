@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AVATAR_PRESETS,
+  BACK_ITEM_IDS,
+  FACE_ACCESSORY_IDS,
+  HAIR_COLOR_IDS,
+  HEAD_ACCESSORY_IDS,
+  OUTFIT_COLOR_IDS,
+  TOP_STYLE_IDS,
+  randomAvatarCustom,
+  resolveAvatarAppearance,
+  sanitizeAvatarCustom,
+} from '../shared/avatars.js';
+import { AvatarCustomSchema } from '../shared/protocol.js';
+
+describe('P4.2 paper-doll avatar customization', () => {
+  it('sanitize keeps valid new slots and drops junk', () => {
+    expect(
+      sanitizeAvatarCustom({
+        topStyle: 'hoodie',
+        backItem: 'wings',
+        headAccessory: 'headphones',
+        faceAccessory: 'shades',
+        outfitColor: 'teal',
+        evil: '<script>',
+      })
+    ).toEqual({
+      topStyle: 'hoodie',
+      backItem: 'wings',
+      headAccessory: 'headphones',
+      faceAccessory: 'shades',
+      outfitColor: 'teal',
+    });
+    expect(
+      sanitizeAvatarCustom({
+        topStyle: 'tuxedo',
+        backItem: 3,
+        headAccessory: 'glasses', // face id in head slot
+        faceAccessory: 'cat-beanie', // head id in face slot
+      })
+    ).toBeNull();
+    expect(sanitizeAvatarCustom('nope')).toBeNull();
+  });
+
+  it('migrates the legacy single accessory into its slot', () => {
+    expect(sanitizeAvatarCustom({ accessory: 'goggles' })).toEqual({ faceAccessory: 'goggles' });
+    expect(sanitizeAvatarCustom({ accessory: 'sprout-leaf' })).toEqual({
+      headAccessory: 'sprout-leaf',
+    });
+    expect(sanitizeAvatarCustom({ accessory: 'none' })).toEqual({
+      headAccessory: 'none',
+      faceAccessory: 'none',
+    });
+    // Explicit new slot wins over legacy value
+    expect(sanitizeAvatarCustom({ accessory: 'glasses', faceAccessory: 'shades' })).toEqual({
+      faceAccessory: 'shades',
+    });
+    expect(sanitizeAvatarCustom({ accessory: 'monocle' })).toBeNull();
+  });
+
+  it('legacy shape resolves to the same look as before', () => {
+    // Cinder's preset accessory was goggles; Pixel's was headphones
+    const cinder = resolveAvatarAppearance('cinder', sanitizeAvatarCustom({ accessory: 'goggles' }));
+    expect(cinder.faceAccessory).toBe('goggles');
+    expect(cinder.headAccessory).toBe('none');
+    const pixel = resolveAvatarAppearance('pixel', null);
+    expect(pixel.headAccessory).toBe('headphones');
+    expect(pixel.topStyle).toBe('tee');
+    expect(pixel.backItem).toBe('none');
+  });
+
+  it('zod schema accepts new fields and legacy accessory, rejects unknown values', () => {
+    expect(AvatarCustomSchema.safeParse({ backItem: 'cape', accessory: 'glasses' }).success).toBe(
+      true
+    );
+    expect(AvatarCustomSchema.safeParse({ backItem: 'jetpack' }).success).toBe(false);
+  });
+
+  it('Surprise Me fills every slot with valid values (injected RNG)', () => {
+    const seq = [0, 0.2, 0.4, 0.6, 0.8, 0.9999];
+    let i = 0;
+    const rng = () => seq[i++ % seq.length]!;
+    for (let n = 0; n < 12; n++) {
+      const custom = randomAvatarCustom(rng);
+      expect(sanitizeAvatarCustom(custom)).toEqual(custom);
+      expect(OUTFIT_COLOR_IDS).toContain(custom.outfitColor);
+      expect(HAIR_COLOR_IDS).toContain(custom.hairColor);
+      expect(TOP_STYLE_IDS).toContain(custom.topStyle);
+      expect(BACK_ITEM_IDS).toContain(custom.backItem);
+      expect(HEAD_ACCESSORY_IDS).toContain(custom.headAccessory);
+      expect(FACE_ACCESSORY_IDS).toContain(custom.faceAccessory);
+    }
+    // Deterministic: rng()=0 picks the first option everywhere
+    expect(randomAvatarCustom(() => 0)).toEqual({
+      outfitColor: OUTFIT_COLOR_IDS[0],
+      hairColor: HAIR_COLOR_IDS[0],
+      topStyle: 'tee',
+      backItem: 'none',
+      headAccessory: 'none',
+      faceAccessory: 'none',
+    });
+    // rng()=1 (out of contract) still yields a valid id
+    expect(randomAvatarCustom(() => 1).backItem).toBe(BACK_ITEM_IDS[0]);
+  });
+
+  it('every preset uses valid slot ids', () => {
+    for (const p of AVATAR_PRESETS) {
+      expect(HEAD_ACCESSORY_IDS).toContain(p.headAccessory);
+      expect(FACE_ACCESSORY_IDS).toContain(p.faceAccessory);
+    }
+  });
+});

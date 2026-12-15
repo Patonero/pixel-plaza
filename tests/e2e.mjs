@@ -31,11 +31,11 @@ async function connectBrowser() {
   }
 }
 
-async function saveShot(page, name) {
+async function saveShot(page, name, clip) {
   if (!SCREENSHOT_DIR) return;
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
   const filePath = path.join(SCREENSHOT_DIR, name);
-  await page.screenshot({ path: filePath });
+  await page.screenshot({ path: filePath, clip });
   console.log(`[e2e] Saved screenshot: ${filePath}`);
 }
 
@@ -582,7 +582,15 @@ async function main() {
     await page.getByRole('button', { name: /^Wardrobe$/i }).click();
     await page.getByRole('button', { name: 'Outfit color Teal' }).click();
     await page.getByRole('button', { name: 'Hair color Frost' }).click();
-    await page.getByRole('button', { name: /^Beanie$/i }).click();
+    await page.getByRole('button', { name: 'Head Beanie' }).click();
+    // P4.2 paper-doll: randomize all slots, then pin a back item
+    await page.getByRole('button', { name: /^Surprise Me$/i }).click();
+    await page.getByRole('button', { name: 'Back Wings' }).click();
+    await page
+      .getByRole('button', { name: 'Back Wings', pressed: true })
+      .waitFor({ timeout: 3000 });
+    await page.waitForTimeout(300);
+    await saveShot(page, 'e2e-p42-wardrobe.png');
     await page.getByRole('button', { name: 'Name color Mint' }).click();
     const statusInput = page.locator('#pp-status-input');
     await statusInput.fill('Brave E2E verified!');
@@ -593,7 +601,15 @@ async function main() {
     const muteBtn = page.getByRole('button', { name: /^Mute$/i });
     await muteBtn.click();
     await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
-    console.log('[e2e] 4. Profile popover (Mint color + status) and Mute toggle OK');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    const vp = page.viewportSize();
+    await saveShot(
+      page,
+      'e2e-p42-avatar.png',
+      vp ? { x: vp.width / 2 - 160, y: vp.height / 2 - 140, width: 320, height: 280 } : undefined
+    );
+    console.log('[e2e] 4. Profile popover (Mint color + status), P4.2 wardrobe and Mute toggle OK');
 
     // 5. Reload page to prove SQLite persistence + localStorage mute persistence + P2.1 economy/errand persistence
     await page.reload({ waitUntil: 'networkidle' });
