@@ -122,6 +122,7 @@ const CHAT_RATE_MAX = 5;
 const JAM_RATE_WINDOW_MS = 1000;
 const JAM_RATE_MAX = 10;
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
+const COMBAT_ROOM_TICK_MS = 33; // ~30Hz responsive combat & delta flush
 const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
 
 function formatClubRoomName(name: string): string {
@@ -671,6 +672,7 @@ export class PlazaRoom {
   private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private lastTickAt = Date.now();
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
@@ -801,8 +803,9 @@ export class PlazaRoom {
     }
   }
 
-  startTickLoop(intervalMs = ROOM_TICK_MS): void {
+  startTickLoop(intervalMs = this.combat ? COMBAT_ROOM_TICK_MS : ROOM_TICK_MS): void {
     if (this.tickTimer) return;
+    this.lastTickAt = Date.now();
     this.tickTimer = setInterval(() => this.flushMovementTick(), intervalMs);
   }
 
@@ -890,9 +893,12 @@ export class PlazaRoom {
   }
 
   flushMovementTick(): void {
+    const now = Date.now();
+    const dtMs = Math.min(100, Math.max(8, now - this.lastTickAt));
+    this.lastTickAt = now;
     this.flushDirtyMoves();
     if (this.clients.size > 0 && this.combat) {
-      this.combat.tick(ROOM_TICK_MS, Date.now());
+      this.combat.tick(dtMs, now);
       this.flushDirtyMoves();
     }
   }
@@ -1208,6 +1214,7 @@ export class PlazaRoom {
         const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
         client.lastMoveAt = now;
 
+        const seated = this.combat ? false : Boolean(msg.seated);
         let targetX = msg.x;
         let targetY = msg.y;
         let clampedBySpeed = false;
@@ -1217,28 +1224,30 @@ export class PlazaRoom {
         const dx = targetX - prevX;
         const dy = targetY - prevY;
         const dist = Math.hypot(dx, dy);
-        // Generous burst tolerance (1.45x + 36px) avoids legitimate lag snap-back while blocking teleports
-        const maxDist = PLAYER_SPEED * elapsedSec * 1.45 + 36;
+        // Generous burst tolerance avoids legitimate lag / combat lunge snap-back while blocking teleports
+        const maxDist = this.combat
+          ? Math.max(52, PLAYER_SPEED * elapsedSec * 1.95 + 48)
+          : PLAYER_SPEED * elapsedSec * 1.45 + 36;
 
-        if (!msg.seated && dist > maxDist) {
+        if (!seated && dist > maxDist) {
           const ratio = maxDist / dist;
           targetX = prevX + dx * ratio;
           targetY = prevY + dy * ratio;
           clampedBySpeed = true;
         }
 
-        const resolved = msg.seated
+        const resolved = seated
           ? { x: Math.round(targetX * 10) / 10, y: Math.round(targetY * 10) / 10 }
           : resolveCollisions(targetX, targetY, PLAYER_RADIUS, this.roomId);
 
         client.player.x = resolved.x;
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
-        client.player.seated = Boolean(msg.seated);
+        client.player.seated = seated;
 
         if (
           client.player.fishing &&
-          !msg.seated &&
+          !seated &&
           Math.hypot(resolved.x - prevX, resolved.y - prevY) > 2
         ) {
           client.player.fishing = null;
@@ -1256,9 +1265,10 @@ export class PlazaRoom {
             x: resolved.x,
             y: resolved.y,
             facing: msg.facing,
-            seated: Boolean(msg.seated),
+            seated,
           },
-          forceSelf: clampedBySpeed || Boolean(prevDirty?.forceSelf),
+          forceSelf:
+            clampedBySpeed || (Boolean(msg.seated) && !seated) || Boolean(prevDirty?.forceSelf),
         });
         // Auto-release any NPC conversation if the player walked well out of talk range
         for (const npc of this.npcs) {
@@ -1649,7 +1659,34 @@ export class PlazaRoom {
         break;
       }
       case 'combat_cast': {
-        this.combat?.castPlayerAbility(connectionId, msg.slot, msg.aimX, msg.aimY);
+        this.combat?.castPlayerAbility(
+          connectionId,
+          msg.slot,
+          msg.aimX,
+          msg.aimY,
+          Date.now(),
+          msg.castNonce
+        );
+        break;
+      }
+      case 'combat_attack': {
+        this.combat?.attackPrimary(connectionId, msg.aimX, msg.aimY, Date.now(), msg.castNonce);
+        break;
+      }
+      case 'combat_charge_start': {
+        this.combat?.startCharge(connectionId, msg.aimX, msg.aimY, Date.now());
+        break;
+      }
+      case 'combat_charge_release': {
+        this.combat?.releaseCharge(connectionId, msg.aimX, msg.aimY, Date.now(), msg.castNonce);
+        break;
+      }
+      case 'combat_charge_cancel': {
+        this.combat?.cancelCharge(connectionId, Date.now());
+        break;
+      }
+      case 'combat_shield': {
+        this.combat?.setShield(connectionId, msg.active, msg.aimX, msg.aimY, Date.now());
         break;
       }
       case 'combat_dodge': {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type {
   BrewCompletedEvent,
   BrewStationState,
@@ -7,11 +7,30 @@ import type {
 import type { ClubLoungeState } from '@shared/clubs';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
+  BLASTER_CONFIG,
+  BOMB_CONFIG,
+  CHARGE_HOLD_THRESHOLD_MS,
+  CHARGE_MOVE_SPEED_MULT,
+  COMBAT_STANCES,
+  DODGE_COOLDOWN_MS,
+  DODGE_DISTANCE,
+  SHIELD_CONFIG,
+  STANCE_IDS,
+  SWORD_CHARGE_LUNGE,
+  SWORD_CHARGE_RADIUS,
+  SWORD_COMBO_STEPS,
+  SWORD_COMBO_WINDOW_MS,
+  SWING_MOVE_SPEED_MULT,
+  computeCombatStats,
   getCombatGearDef,
+  getWeaponArchetype,
+  getWeaponChargeTimeMs,
   type CombatEnemyState,
+  type CombatPlayerState,
   type CombatSnapshotState,
   type CombatVfxEvent,
   type DungeonRunState,
+  type StanceId,
 } from '@shared/combat';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
@@ -41,8 +60,16 @@ import {
   type RoomId,
   type WorldPoint,
 } from '@shared/world';
+import { soundEngine } from '../audio/chimes';
 import { roundRectPath, vectorToDirection } from './canvasUtils';
-import { drawAvatarSprite } from './drawAvatar';
+import { createCombatJuice, type CombatJuiceController } from './combatJuice';
+import { drawAvatarSprite, type AvatarCombatAnim } from './drawAvatar';
+import {
+  drawCombatForeground,
+  drawCombatGround,
+  type LocalChargeOverlayState,
+  type LocalShieldOverlayState,
+} from './drawCombat';
 import {
   drawFishingLineAndBobber,
   drawMarketStallCounter,
@@ -54,6 +81,13 @@ import {
 
 export const NPC_INTERACT_RANGE = 76;
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
+
+export interface LocalCombatHudState {
+  chargeProgress: number;
+  chargeReady: boolean;
+  shieldActive: boolean;
+  comboStep: 0 | 1 | 2 | 3;
+}
 
 interface PlazaCanvasProps {
   roomId: string;
@@ -77,6 +111,8 @@ interface PlazaCanvasProps {
   tileFlip?: TileFlipState | null;
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
+  combatStateRef?: MutableRefObject<CombatSnapshotState | null>;
+  combatVfxRef?: MutableRefObject<CombatVfxEvent[]>;
   dungeon?: DungeonRunState | null;
   clubLounge?: ClubLoungeState | null;
   aimRef?: RefObject<{ x: number; y: number }>;
@@ -100,6 +136,13 @@ interface PlazaCanvasProps {
   onFirstMove?: () => void;
   onCombatCast?: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
   onCombatDodge?: (dirX: number, dirY: number) => void;
+  onCombatAttack?: (aimX: number, aimY: number, castNonce?: string) => void;
+  onCombatChargeStart?: (aimX: number, aimY: number) => void;
+  onCombatChargeRelease?: (aimX: number, aimY: number, castNonce?: string) => void;
+  onCombatChargeCancel?: () => void;
+  onCombatShield?: (active: boolean, aimX?: number, aimY?: number) => void;
+  onCombatSwitchStance?: (stance: StanceId) => void;
+  onLocalCombatHudUpdate?: (localHud: LocalCombatHudState) => void;
 }
 
 interface RenderEntity {
@@ -137,6 +180,13 @@ const MOVE_KEYS = new Set([
   'arrowright',
 ]);
 
+const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
+const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_switch', 'dungeon_campfire']);
+const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
+const INPUT_BUFFER_WINDOW_MS = 120;
+const IMPULSE_DECAY_RATE = 14;
+const LOCAL_VFX_MAX_AGE_MS = 700;
+
 function isTypingInField(): boolean {
   const active = document.activeElement;
   if (!active) return false;
@@ -155,6 +205,94 @@ function directionToVector(facing: Direction): { x: number; y: number } {
     case 'right':
       return { x: 1, y: 0 };
   }
+}
+
+function drawCombatAimReticle(
+  ctx: CanvasRenderingContext2D,
+  selfX: number,
+  selfY: number,
+  aimX: number,
+  aimY: number,
+  accentColor: string,
+  hoveringEnemy: boolean,
+  charging: boolean,
+  chargeReady: boolean,
+  now: number
+): void {
+  const aimAngle = Math.atan2(aimY - selfY, aimX - selfX);
+
+  // 1. Subtle 360-degree directional aim ring & forward chevron around player
+  ctx.save();
+  ctx.translate(selfX, selfY + 4);
+  ctx.strokeStyle = chargeReady
+    ? 'rgba(253, 224, 71, 0.72)'
+    : 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, aimAngle - 0.55, aimAngle + 0.55);
+  ctx.stroke();
+
+  ctx.rotate(aimAngle);
+  ctx.fillStyle = chargeReady ? '#fde047' : accentColor;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(32, 0);
+  ctx.lineTo(25.5, -4);
+  ctx.lineTo(27.2, 0);
+  ctx.lineTo(25.5, 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Crisp 360-degree crosshair reticle at cursor (visible even over enemies!)
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.012);
+  const ringR = hoveringEnemy ? 8.5 + pulse * 1.4 : charging ? 7.5 + pulse * 1.2 : 9.5;
+  const tickInner = ringR + 2;
+  const tickOuter = ringR + (hoveringEnemy ? 6.5 : 5);
+  const reticleColor = hoveringEnemy
+    ? '#fb7185'
+    : chargeReady
+      ? '#fde047'
+      : accentColor;
+
+  ctx.save();
+  ctx.translate(aimX, aimY);
+  if (charging) {
+    ctx.rotate(now * 0.004);
+  }
+
+  // Dark contrast halo for crisp readability on bright & dark floors alike
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = reticleColor;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4 directional ticks
+  ctx.beginPath();
+  ctx.moveTo(tickInner, 0);
+  ctx.lineTo(tickOuter, 0);
+  ctx.moveTo(-tickInner, 0);
+  ctx.lineTo(-tickOuter, 0);
+  ctx.moveTo(0, tickInner);
+  ctx.lineTo(0, tickOuter);
+  ctx.moveTo(0, -tickInner);
+  ctx.lineTo(0, -tickOuter);
+  ctx.stroke();
+
+  // Crisp center pip
+  ctx.fillStyle = hoveringEnemy ? '#fef08a' : '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, hoveringEnemy ? 2.2 : 1.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
 export function PlazaCanvas(props: PlazaCanvasProps) {
@@ -177,11 +315,89 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const pressedKeys = new Set<string>();
     const ripples: ClickRipple[] = [];
     const camera = { x: 600, y: 400 };
+    const juice: CombatJuiceController = createCombatJuice();
+    const localVfx: CombatVfxEvent[] = [];
+    const mergedVfx: CombatVfxEvent[] = [];
+    const liveIds = new Set<string>();
+    const sortedPlayers: PlayerState[] = [];
+    const combatPlayerMap = new Map<string, CombatPlayerState>();
+    const selfCombatAnim: AvatarCombatAnim = {
+      weapon: 'sword',
+      aimAngleRad: 0,
+      attackPhase: 0,
+      comboStep: 0,
+      lungePx: 0,
+      chargeProgress: 0,
+      shieldActive: false,
+      weaponTrailColor: null,
+    };
+    const remoteCombatAnim: AvatarCombatAnim = {
+      weapon: 'sword',
+      aimAngleRad: 0,
+      attackPhase: 0,
+      comboStep: 0,
+      lungePx: 0,
+      chargeProgress: 0,
+      shieldActive: false,
+      weaponTrailColor: null,
+    };
+    const localChargeOverlay: LocalChargeOverlayState = {
+      progress: 0,
+      ready: false,
+      aimAngleRad: 0,
+      x: 0,
+      y: 0,
+    };
+    const localShieldOverlay: LocalShieldOverlayState = {
+      active: false,
+      hp: 60,
+      maxHp: 60,
+      broken: false,
+      x: 0,
+      y: 0,
+      pulseUntil: 0,
+    };
+    const localCombat = {
+      lmbHeld: false,
+      lmbDownAt: 0,
+      charging: false,
+      chargeStartedAt: 0,
+      chargeDurationMs: 850,
+      chargeProgress: 0,
+      chargeReady: false,
+      chargeReadyFired: false,
+      rmbHeld: false,
+      shiftHeld: false,
+      shieldActive: false,
+      shieldPulseUntil: 0,
+      comboStep: 0 as 0 | 1 | 2 | 3,
+      comboExpiresAt: 0,
+      actionLockUntil: 0,
+      bufferedAttackUntil: 0,
+      swingStartedAt: 0,
+      swingDurationMs: 0,
+      swingAimAngle: 0,
+      swingComboStep: 0 as 0 | 1 | 2 | 3 | 4,
+      swingLungePx: 0,
+      localDodgeReadyAt: 0,
+      dodgeUntil: 0,
+      impulseVx: 0,
+      impulseVy: 0,
+      predictedStance: null as StanceId | null,
+      predictedStanceUntil: 0,
+      nonceSeq: 0,
+      lastHudChargePct: -1,
+      lastHudChargeReady: false,
+      lastHudShield: false,
+      lastHudCombo: 0 as 0 | 1 | 2 | 3,
+      lastHudPushAt: 0,
+    };
     let viewW = window.innerWidth;
     let viewH = window.innerHeight;
     let dpr = window.devicePixelRatio || 1;
     let waypoints: WorldPoint[] = [];
     let hoverWorld: WorldPoint | null = null;
+    let lastPointerClient: { x: number; y: number } | null = null;
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: string = propsRef.current.roomId;
@@ -210,6 +426,41 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return { x: clientX - rect.left - offsetX, y: clientY - rect.top - offsetY };
     };
 
+    const getActiveCombatState = (cur: PlazaCanvasProps): CombatSnapshotState | null =>
+      cur.combatStateRef ? cur.combatStateRef.current : (cur.combatState ?? null);
+
+    const getActiveCombatVfx = (cur: PlazaCanvasProps): readonly CombatVfxEvent[] =>
+      cur.combatVfxRef ? cur.combatVfxRef.current : (cur.combatVfx ?? EMPTY_COMBAT_VFX);
+
+    const getSelfCombatPlayer = (
+      cur: PlazaCanvasProps,
+      combat: CombatSnapshotState | null
+    ): CombatPlayerState | null => {
+      if (!combat || !cur.selfId) return null;
+      for (let i = 0; i < combat.players.length; i++) {
+        const cp = combat.players[i]!;
+        if (cp.connectionId === cur.selfId) return cp;
+      }
+      return null;
+    };
+
+    const getSelfStance = (selfCombat: CombatPlayerState | null, now: number): StanceId => {
+      if (localCombat.predictedStance && now < localCombat.predictedStanceUntil) {
+        return localCombat.predictedStance;
+      }
+      return selfCombat?.stance ?? 'lantern-blade';
+    };
+
+    const getSelfTrailColor = (selfCombat: CombatPlayerState | null, stance: StanceId): string => {
+      if (selfCombat) {
+        const weaponTrail = getCombatGearDef(selfCombat.loadout.weaponId)?.weaponTrailColor;
+        if (weaponTrail) return weaponTrail;
+        const cloakTrail = getCombatGearDef(selfCombat.loadout.cloakId)?.weaponTrailColor;
+        if (cloakTrail) return cloakTrail;
+      }
+      return COMBAT_STANCES[stance].accentColor;
+    };
+
     const findAvatarAt = (worldPt: WorldPoint): PlayerState | null => {
       const { players, selfId, hiddenPlayerIds } = propsRef.current;
       let closest: PlayerState | null = null;
@@ -231,16 +482,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const findEnemyAt = (worldPt: WorldPoint): CombatEnemyState | null => {
-      const enemies = propsRef.current.combatState?.enemies;
+      const enemies = getActiveCombatState(propsRef.current)?.enemies;
       if (!enemies || enemies.length === 0) return null;
       let closest: CombatEnemyState | null = null;
       let bestDistSq = Infinity;
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i]!;
         if (!enemy.alive) continue;
+        const renderPos = juice.getEnemyRenderPos(enemy);
         const hitR = enemy.radius + 10;
-        const dx = worldPt.x - enemy.x;
-        const dy = worldPt.y - enemy.y;
+        const dx = worldPt.x - renderPos.x;
+        const dy = worldPt.y - renderPos.y;
         const distSq = dx * dx + dy * dy;
         if (distSq <= hitR * hitR && distSq < bestDistSq) {
           bestDistSq = distSq;
@@ -251,15 +503,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const findNearestEnemy = (x: number, y: number, maxDist: number): CombatEnemyState | null => {
-      const enemies = propsRef.current.combatState?.enemies;
+      const enemies = getActiveCombatState(propsRef.current)?.enemies;
       if (!enemies || enemies.length === 0) return null;
       let closest: CombatEnemyState | null = null;
       let bestDistSq = maxDist * maxDist;
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i]!;
         if (!enemy.alive) continue;
-        const dx = enemy.x - x;
-        const dy = enemy.y - y;
+        const renderPos = juice.getEnemyRenderPos(enemy);
+        const dx = renderPos.x - x;
+        const dy = renderPos.y - y;
         const distSq = dx * dx + dy * dy;
         if (distSq <= bestDistSq) {
           bestDistSq = distSq;
@@ -267,6 +520,388 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       return closest;
+    };
+
+    const findCombatWorldPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
+      const roomProps = getRoomDefinition(roomId).props;
+      let closest: InteractiveProp | null = null;
+      let bestDistSq = COMBAT_WORLD_PROP_CLICK_RADIUS_SQ;
+      for (let i = 0; i < roomProps.length; i++) {
+        const prop = roomProps[i]!;
+        if (!COMBAT_WORLD_PROP_KINDS.has(prop.kind)) continue;
+        const dx = worldPt.x - prop.x;
+        const dy = worldPt.y - prop.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          closest = prop;
+        }
+      }
+      return closest;
+    };
+
+    const resolveAimPoint = (selfEnt: RenderEntity | null): WorldPoint => {
+      if (hoverWorld) return hoverWorld;
+      const aim = propsRef.current.aimRef?.current;
+      if (aim) return aim;
+      if (selfEnt) {
+        const nearest = findNearestEnemy(selfEnt.x, selfEnt.y, 320);
+        if (nearest) {
+          const rp = juice.getEnemyRenderPos(nearest);
+          return { x: rp.x, y: rp.y };
+        }
+        const dir = directionToVector(selfEnt.facing);
+        return { x: selfEnt.x + dir.x * 120, y: selfEnt.y + dir.y * 120 };
+      }
+      return { x: 600, y: 400 };
+    };
+
+    const pushLocalCombatHud = (now: number, force = false) => {
+      const cb = propsRef.current.onLocalCombatHudUpdate;
+      if (!cb) return;
+      const pct = Math.round(localCombat.chargeProgress * 100);
+      const changed =
+        pct !== localCombat.lastHudChargePct ||
+        localCombat.chargeReady !== localCombat.lastHudChargeReady ||
+        localCombat.shieldActive !== localCombat.lastHudShield ||
+        localCombat.comboStep !== localCombat.lastHudCombo;
+      if (!changed && !force) return;
+      if (
+        !force &&
+        localCombat.chargeReady === localCombat.lastHudChargeReady &&
+        localCombat.shieldActive === localCombat.lastHudShield &&
+        localCombat.comboStep === localCombat.lastHudCombo &&
+        now - localCombat.lastHudPushAt < 32
+      ) {
+        return;
+      }
+      localCombat.lastHudChargePct = pct;
+      localCombat.lastHudChargeReady = localCombat.chargeReady;
+      localCombat.lastHudShield = localCombat.shieldActive;
+      localCombat.lastHudCombo = localCombat.comboStep;
+      localCombat.lastHudPushAt = now;
+      cb({
+        chargeProgress: localCombat.chargeProgress,
+        chargeReady: localCombat.chargeReady,
+        shieldActive: localCombat.shieldActive,
+        comboStep: localCombat.comboStep,
+      });
+    };
+
+    const cancelLocalCharge = (notifyServer: boolean) => {
+      if (!localCombat.charging) return;
+      localCombat.charging = false;
+      localCombat.chargeProgress = 0;
+      localCombat.chargeReady = false;
+      localCombat.chargeReadyFired = false;
+      if (notifyServer) {
+        propsRef.current.onCombatChargeCancel?.();
+      }
+    };
+
+    const resetLocalCombat = (notifyServer: boolean) => {
+      cancelLocalCharge(notifyServer);
+      if (notifyServer && localCombat.shieldActive) {
+        propsRef.current.onCombatShield?.(false);
+      }
+      localCombat.lmbHeld = false;
+      localCombat.rmbHeld = false;
+      localCombat.shiftHeld = false;
+      localCombat.shieldActive = false;
+      localCombat.shieldPulseUntil = 0;
+      localCombat.comboStep = 0;
+      localCombat.comboExpiresAt = 0;
+      localCombat.actionLockUntil = 0;
+      localCombat.bufferedAttackUntil = 0;
+      localCombat.swingStartedAt = 0;
+      localCombat.swingDurationMs = 0;
+      localCombat.swingComboStep = 0;
+      localCombat.swingLungePx = 0;
+      localCombat.dodgeUntil = 0;
+      localCombat.impulseVx = 0;
+      localCombat.impulseVy = 0;
+      localCombat.predictedStance = null;
+      localCombat.predictedStanceUntil = 0;
+      localVfx.length = 0;
+      pushLocalCombatHud(performance.now(), true);
+    };
+
+    const raiseLocalShield = (now: number) => {
+      const cur = propsRef.current;
+      const combat = getActiveCombatState(cur);
+      const selfCombat = getSelfCombatPlayer(cur, combat);
+      const wallNow = Date.now();
+
+      // Shield-Cancel: raising shield cancels active swing recovery & charge buildup immediately
+      cancelLocalCharge(true);
+      localCombat.actionLockUntil = 0;
+      localCombat.bufferedAttackUntil = 0;
+
+      if (selfCombat && (selfCombat.fainted || selfCombat.shieldBrokenUntil > wallNow)) {
+        return;
+      }
+
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+      const aim = resolveAimPoint(selfEnt);
+      if (selfEnt) {
+        const dx = aim.x - selfEnt.x;
+        const dy = aim.y - selfEnt.y;
+        if (dx * dx + dy * dy > 1) {
+          selfEnt.facing = vectorToDirection(dx, dy);
+        }
+      }
+      if (!localCombat.shieldActive) {
+        localCombat.shieldActive = true;
+        localCombat.shieldPulseUntil = wallNow + 220;
+        soundEngine.playShieldUp();
+        cur.onCombatShield?.(true, aim.x, aim.y);
+        pushLocalCombatHud(now, true);
+      }
+    };
+
+    const maybeLowerLocalShield = (now: number) => {
+      if (!localCombat.rmbHeld && !localCombat.shiftHeld && localCombat.shieldActive) {
+        localCombat.shieldActive = false;
+        propsRef.current.onCombatShield?.(false);
+        pushLocalCombatHud(now, true);
+      }
+    };
+
+    const executePrimaryAttack = (now: number, wallNow: number, aimX: number, aimY: number) => {
+      const cur = propsRef.current;
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+      if (!selfEnt) return;
+      const combat = getActiveCombatState(cur);
+      const selfCombat = getSelfCombatPlayer(cur, combat);
+      if (selfCombat?.fainted) return;
+
+      waypoints = [];
+      pendingPropInteractId = null;
+      pendingNpcInteractId = null;
+      pendingStallMatId = null;
+
+      const dx = aimX - selfEnt.x;
+      const dy = aimY - selfEnt.y;
+      const aimAngle =
+        dx * dx + dy * dy > 1
+          ? Math.atan2(dy, dx)
+          : Math.atan2(directionToVector(selfEnt.facing).y, directionToVector(selfEnt.facing).x);
+      if (dx * dx + dy * dy > 1) {
+        selfEnt.facing = vectorToDirection(dx, dy);
+      }
+
+      const stance = getSelfStance(selfCombat, now);
+      const archetype = getWeaponArchetype(stance);
+      const trailColor = getSelfTrailColor(selfCombat, stance);
+      const castNonce = `p${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
+
+      if (archetype === 'sword') {
+        const nextStep: 1 | 2 | 3 =
+          localCombat.comboStep > 0 &&
+          now <= localCombat.comboExpiresAt &&
+          localCombat.comboStep < 3
+            ? ((localCombat.comboStep + 1) as 1 | 2 | 3)
+            : 1;
+        const stepDef = SWORD_COMBO_STEPS[nextStep - 1]!;
+        localCombat.comboStep = nextStep;
+        localCombat.comboExpiresAt = now + SWORD_COMBO_WINDOW_MS;
+        localCombat.actionLockUntil = now + stepDef.recoveryMs;
+
+        // Smooth exponential-decay lunge impulse
+        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = stepDef.recoveryMs + 75;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = nextStep;
+        localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
+
+        soundEngine.playSwordSlash(nextStep);
+        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep, trailColor);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: stepDef.visual,
+          aimAngleRad: aimAngle,
+          radius: stepDef.radius,
+          comboStep: nextStep,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'blaster') {
+        if (selfCombat && selfCombat.reloadingUntil > wallNow) {
+          return;
+        }
+        localCombat.comboStep = 0;
+        localCombat.comboExpiresAt = 0;
+        localCombat.actionLockUntil = now + BLASTER_CONFIG.shotCooldownMs;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 175;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 1;
+        localCombat.swingLungePx = -3;
+
+        soundEngine.playBlasterPew(false);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'blaster-shot',
+          aimAngleRad: aimAngle,
+          radius: 42,
+          color: '#38bdf8',
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else {
+        localCombat.comboStep = 0;
+        localCombat.comboExpiresAt = 0;
+        localCombat.actionLockUntil = now + BOMB_CONFIG.placeCooldownMs;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 230;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 1;
+        localCombat.swingLungePx = 4;
+
+        soundEngine.playBombPlant();
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x + Math.cos(aimAngle) * BOMB_CONFIG.placeOffset,
+          y: selfEnt.y + Math.sin(aimAngle) * BOMB_CONFIG.placeOffset,
+          visual: 'bomb-plant',
+          aimAngleRad: aimAngle,
+          radius: 36,
+          color: '#34d399',
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      }
+
+      cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, false);
+      lastSendTime = now;
+      if (cur.onCombatAttack) {
+        cur.onCombatAttack(aimX, aimY, castNonce);
+      } else {
+        cur.onCombatCast?.(0, aimX, aimY);
+      }
+      pushLocalCombatHud(now, true);
+    };
+
+    const executeChargeRelease = (now: number, wallNow: number, aimX: number, aimY: number) => {
+      const cur = propsRef.current;
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+      if (!selfEnt) return;
+      const combat = getActiveCombatState(cur);
+      const selfCombat = getSelfCombatPlayer(cur, combat);
+      if (selfCombat?.fainted) return;
+
+      const dx = aimX - selfEnt.x;
+      const dy = aimY - selfEnt.y;
+      const aimAngle =
+        dx * dx + dy * dy > 1
+          ? Math.atan2(dy, dx)
+          : Math.atan2(directionToVector(selfEnt.facing).y, directionToVector(selfEnt.facing).x);
+      if (dx * dx + dy * dy > 1) {
+        selfEnt.facing = vectorToDirection(dx, dy);
+      }
+
+      const stance = getSelfStance(selfCombat, now);
+      const archetype = getWeaponArchetype(stance);
+      const trailColor = getSelfTrailColor(selfCombat, stance);
+      const castNonce = `q${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
+
+      localCombat.comboStep = 0;
+      localCombat.comboExpiresAt = 0;
+      soundEngine.playChargeRelease();
+
+      if (archetype === 'sword') {
+        localCombat.actionLockUntil = now + 340;
+        localCombat.impulseVx = Math.cos(aimAngle) * SWORD_CHARGE_LUNGE * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * SWORD_CHARGE_LUNGE * IMPULSE_DECAY_RATE;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 360;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = 14;
+
+        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, 'charge', trailColor);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'sword-charge',
+          aimAngleRad: aimAngle,
+          radius: SWORD_CHARGE_RADIUS,
+          comboStep: 3,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else if (archetype === 'blaster') {
+        localCombat.actionLockUntil = now + 260;
+        localCombat.impulseVx = -Math.cos(aimAngle) * 10 * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = -Math.sin(aimAngle) * 10 * IMPULSE_DECAY_RATE;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 260;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = -6;
+
+        soundEngine.playBlasterPew(true);
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'blaster-charge',
+          aimAngleRad: aimAngle,
+          radius: 72,
+          color: '#7dd3fc',
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      } else {
+        localCombat.actionLockUntil = now + 320;
+        localCombat.impulseVx = Math.cos(aimAngle) * 14 * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * 14 * IMPULSE_DECAY_RATE;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 300;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = 8;
+
+        soundEngine.playBombPlant();
+        localVfx.push({
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x + Math.cos(aimAngle) * BOMB_CONFIG.placeOffset,
+          y: selfEnt.y + Math.sin(aimAngle) * BOMB_CONFIG.placeOffset,
+          visual: 'bomb-plant',
+          aimAngleRad: aimAngle,
+          radius: 56,
+          color: '#6ee7b7',
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        });
+      }
+
+      cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, false);
+      lastSendTime = now;
+      cur.onCombatChargeRelease?.(aimX, aimY, castNonce);
+      pushLocalCombatHud(now, true);
     };
 
     const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
@@ -437,6 +1072,40 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
     };
 
+    const initiatePropWalkInteract = (clickedProp: InteractiveProp) => {
+      const cur = propsRef.current;
+      cur.onSelectPlayer?.(null);
+      if (cur.followTargetId) cur.onStopFollow?.();
+      pendingNpcInteractId = null;
+      pendingNpcRepathed = false;
+      pendingStallMatId = null;
+
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) : null;
+      if (
+        selfEnt &&
+        Math.hypot(selfEnt.x - clickedProp.x, selfEnt.y - clickedProp.y) <= clickedProp.radius
+      ) {
+        pendingPropInteractId = null;
+        waypoints = [];
+        cur.onPropInteract?.(clickedProp);
+      } else if (selfEnt) {
+        pendingPropInteractId = clickedProp.id;
+        waypoints = findPath(
+          cur.roomId,
+          { x: selfEnt.x, y: selfEnt.y },
+          { x: clickedProp.x, y: clickedProp.y }
+        );
+        const dest = waypoints[waypoints.length - 1];
+        if (dest) {
+          ripples.push({ x: dest.x, y: dest.y, createdAt: performance.now() });
+        }
+        if (!hasMovedOnce && waypoints.length > 0) {
+          hasMovedOnce = true;
+          cur.onFirstMove?.();
+        }
+      }
+    };
+
     const handleResize = () => {
       dpr = window.devicePixelRatio || 1;
       viewW = window.innerWidth;
@@ -449,61 +1118,119 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (previewMode || isTypingInField()) return;
+      const cur = propsRef.current;
       const key = e.key.toLowerCase();
-      if (getRoomDefinition(propsRef.current.roomId).combatEnabled) {
-        if ((key === '1' || key === '2' || key === '3' || key === '4') && !e.repeat) {
-          const { selfId, onCombatCast } = propsRef.current;
-          if (onCombatCast) {
+      const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
+
+      if (inCombat) {
+        // Shift hold -> Energy Shield (with Shield-Cancel!)
+        if (e.key === 'Shift' && !e.repeat) {
+          localCombat.shiftHeld = true;
+          raiseLocalShield(performance.now());
+          return;
+        }
+
+        // Keys 1 / 2 / 3 -> Instant Weapon Hot-Swap (with Switch-Cancel!)
+        if ((key === '1' || key === '2' || key === '3') && !e.repeat) {
+          const targetStance = STANCE_IDS[Number(key) - 1];
+          if (targetStance && cur.onCombatSwitchStance) {
             e.preventDefault();
-            const selfEnt = selfId ? entities.get(selfId) : null;
-            let aimX = 600;
-            let aimY = 400;
-            if (hoverWorld) {
-              aimX = hoverWorld.x;
-              aimY = hoverWorld.y;
-            } else if (selfEnt) {
-              const nearest = findNearestEnemy(selfEnt.x, selfEnt.y, 320);
-              if (nearest) {
-                aimX = nearest.x;
-                aimY = nearest.y;
-              } else {
-                const dir = directionToVector(selfEnt.facing);
-                aimX = selfEnt.x + dir.x * 120;
-                aimY = selfEnt.y + dir.y * 120;
-              }
-            }
+            const now = performance.now();
+            cancelLocalCharge(true);
+            localCombat.actionLockUntil = 0;
+            localCombat.bufferedAttackUntil = 0;
+            localCombat.comboStep = 0;
+            localCombat.comboExpiresAt = 0;
+            localCombat.predictedStance = targetStance;
+            localCombat.predictedStanceUntil = now + 650;
+            cur.onCombatSwitchStance(targetStance);
+            pushLocalCombatHud(now, true);
+            return;
+          }
+        }
+
+        // Legacy fallback for key 4 (or 1-4 when onCombatSwitchStance isn't wired)
+        if ((key === '1' || key === '2' || key === '3' || key === '4') && !e.repeat) {
+          if (cur.onCombatCast) {
+            e.preventDefault();
+            const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+            const aim = resolveAimPoint(selfEnt);
             if (selfEnt) {
-              const dx = aimX - selfEnt.x;
-              const dy = aimY - selfEnt.y;
+              const dx = aim.x - selfEnt.x;
+              const dy = aim.y - selfEnt.y;
               if (dx * dx + dy * dy > 1) {
                 selfEnt.facing = vectorToDirection(dx, dy);
               }
             }
-            onCombatCast((Number(key) - 1) as 0 | 1 | 2 | 3, aimX, aimY);
+            cur.onCombatCast((Number(key) - 1) as 0 | 1 | 2 | 3, aim.x, aim.y);
             return;
           }
         }
-        if (e.code === 'Space' && !e.repeat) {
-          const { selfId, onCombatDodge } = propsRef.current;
-          if (onCombatDodge) {
-            e.preventDefault();
-            let dx = 0;
-            let dy = 0;
-            if (pressedKeys.has('w') || pressedKeys.has('arrowup')) dy -= 1;
-            if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) dy += 1;
-            if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) dx -= 1;
-            if (pressedKeys.has('d') || pressedKeys.has('arrowright')) dx += 1;
-            if (dx === 0 && dy === 0) {
-              const selfEnt = selfId ? entities.get(selfId) : null;
-              const dir = directionToVector(selfEnt?.facing ?? 'down');
+
+        // Space -> Predicted Smooth Dash Roll (cancels charge/shield!)
+        if (e.code === 'Space' && !e.repeat && cur.onCombatDodge) {
+          e.preventDefault();
+          const now = performance.now();
+          const wallNow = Date.now();
+          const combat = getActiveCombatState(cur);
+          const selfCombat = getSelfCombatPlayer(cur, combat);
+          if (selfCombat?.fainted) return;
+          if (
+            (selfCombat && wallNow < selfCombat.dodgeReadyAt) ||
+            now < localCombat.localDodgeReadyAt
+          ) {
+            return;
+          }
+
+          // Cancel charge & shield on dodge roll
+          cancelLocalCharge(true);
+          if (localCombat.shieldActive) {
+            localCombat.shieldActive = false;
+            cur.onCombatShield?.(false);
+          }
+          localCombat.actionLockUntil = 0;
+          localCombat.bufferedAttackUntil = 0;
+          waypoints = [];
+
+          const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+          let dx = 0;
+          let dy = 0;
+          if (pressedKeys.has('w') || pressedKeys.has('arrowup')) dy -= 1;
+          if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) dy += 1;
+          if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) dx -= 1;
+          if (pressedKeys.has('d') || pressedKeys.has('arrowright')) dx += 1;
+
+          if (dx === 0 && dy === 0 && selfEnt) {
+            if (hoverWorld) {
+              dx = hoverWorld.x - selfEnt.x;
+              dy = hoverWorld.y - selfEnt.y;
+            }
+            if (dx * dx + dy * dy <= 4) {
+              const dir = directionToVector(selfEnt.facing);
               dx = dir.x;
               dy = dir.y;
             }
-            onCombatDodge(dx, dy);
-            return;
           }
+
+          const len = Math.hypot(dx, dy) || 1;
+          const ndx = dx / len;
+          const ndy = dy / len;
+
+          if (selfEnt) {
+            selfEnt.facing = vectorToDirection(ndx, ndy);
+          }
+          localCombat.impulseVx = ndx * DODGE_DISTANCE * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = ndy * DODGE_DISTANCE * IMPULSE_DECAY_RATE;
+          localCombat.dodgeUntil = now + 180;
+          localCombat.localDodgeReadyAt = now + DODGE_COOLDOWN_MS - 80;
+
+          soundEngine.playDodgeWhoosh();
+          cur.onCombatDodge(ndx, ndy);
+          pushLocalCombatHud(now, true);
+          return;
         }
       }
+
       if (key === 'e' && !e.repeat) {
         const {
           selfId,
@@ -513,7 +1240,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           onSelectPlayer,
           onInteractNpc,
           onMove,
-        } = propsRef.current;
+        } = cur;
         const selfEnt = selfId ? entities.get(selfId) : null;
         if (selfEnt) {
           const prop = findInteractableNearestProp(roomId, selfEnt.x, selfEnt.y);
@@ -540,7 +1267,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       if (MOVE_KEYS.has(key)) {
-        if (propsRef.current.jamMode && (key === 'a' || key === 's' || key === 'd')) {
+        if (cur.jamMode && (key === 'a' || key === 's' || key === 'd')) {
           return;
         }
         pressedKeys.add(key);
@@ -549,48 +1276,94 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         pendingNpcRepathed = false;
         pendingPropInteractId = null;
         pendingStallMatId = null;
-        if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
+        if (cur.followTargetId) cur.onStopFollow?.();
       }
     };
 
-    const handleKeyUp = (e: KeyboardEvent) => pressedKeys.delete(e.key.toLowerCase());
-    const handleBlur = () => pressedKeys.clear();
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        localCombat.shiftHeld = false;
+        maybeLowerLocalShield(performance.now());
+      }
+      pressedKeys.delete(e.key.toLowerCase());
+    };
+
+    const handleBlur = () => {
+      pressedKeys.clear();
+      resetLocalCombat(true);
+    };
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (previewMode || e.button !== 0) return;
+      if (previewMode) return;
+      soundEngine.unlock();
+      lastPointerClient = { x: e.clientX, y: e.clientY };
+      const worldPt = screenToWorld(e.clientX, e.clientY);
+      hoverWorld = worldPt;
+      const aim = propsRef.current.aimRef?.current;
+      if (aim) {
+        aim.x = worldPt.x;
+        aim.y = worldPt.y;
+      }
+
+      const cur = propsRef.current;
       const {
         selfId,
         roomId,
         stalls,
         onSelectPlayer,
-        onPropInteract,
         onFirstMove,
-        onCombatCast,
-      } = propsRef.current;
-      const worldPt = screenToWorld(e.clientX, e.clientY);
+      } = cur;
+      const inCombat = Boolean(getRoomDefinition(roomId).combatEnabled);
 
-      if (getRoomDefinition(roomId).combatEnabled && onCombatCast) {
-        const hitEnemy = findEnemyAt(worldPt);
-        if (hitEnemy) {
-          const aim = propsRef.current.aimRef?.current;
-          if (aim) {
-            aim.x = hitEnemy.x;
-            aim.y = hitEnemy.y;
+      // Modal Spiral Knights Combat Controls (combat rooms only)
+      if (inCombat) {
+        // Right-click hold -> Energy Shield (unless Alt is held for social context menu)
+        if (e.button === 2) {
+          if (!e.altKey) {
+            e.preventDefault();
+            localCombat.rmbHeld = true;
+            raiseLocalShield(performance.now());
           }
-          const selfEnt = selfId ? entities.get(selfId) : null;
-          if (selfEnt) {
-            const dx = hitEnemy.x - selfEnt.x;
-            const dy = hitEnemy.y - selfEnt.y;
-            if (dx * dx + dy * dy > 1) {
-              selfEnt.facing = vectorToDirection(dx, dy);
-              propsRef.current.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, selfEnt.seated);
-              lastSendTime = performance.now();
-            }
-          }
-          onCombatCast(0, hitEnemy.x, hitEnemy.y);
           return;
         }
+
+        if (e.button !== 0) return;
+
+        // 1. Out-of-combat world props (Adventure Gate, Dungeon Switches, Campfire) remain click-to-walk
+        const combatProp = findCombatWorldPropAt(worldPt, roomId);
+        if (combatProp) {
+          initiatePropWalkInteract(combatProp);
+          return;
+        }
+
+        // 2. Combat LMB: 0ms Predicted Primary Attack + Hold-to-Charge (NEVER A* walk, NEVER findAvatarAt!)
+        e.preventDefault();
+        const now = performance.now();
+        const wallNow = Date.now();
+        const combat = getActiveCombatState(cur);
+        const selfCombat = getSelfCombatPlayer(cur, combat);
+        if (selfCombat?.fainted) return;
+
+        localCombat.lmbHeld = true;
+        localCombat.lmbDownAt = now;
+
+        if (localCombat.shieldActive) {
+          return;
+        }
+
+        if (now < localCombat.actionLockUntil) {
+          if (localCombat.actionLockUntil - now <= INPUT_BUFFER_WINDOW_MS) {
+            localCombat.bufferedAttackUntil = localCombat.actionLockUntil + 80;
+          }
+          return;
+        }
+
+        executePrimaryAttack(now, wallNow, worldPt.x, worldPt.y);
+        return;
       }
+
+      // Social rooms: 100% untouched click-to-walk & inspect interaction model
+      if (e.button !== 0) return;
 
       const clickedStall = findStallAt(worldPt, stalls);
       if (clickedStall && isPointOnStallSign(worldPt, clickedStall)) {
@@ -615,36 +1388,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       const clickedProp = findPropAt(worldPt, roomId);
       if (clickedProp) {
-        onSelectPlayer?.(null);
-        if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
-        pendingNpcInteractId = null;
-        pendingNpcRepathed = false;
-        pendingStallMatId = null;
-
-        const selfEnt = selfId ? entities.get(selfId) : null;
-        if (
-          selfEnt &&
-          Math.hypot(selfEnt.x - clickedProp.x, selfEnt.y - clickedProp.y) <= clickedProp.radius
-        ) {
-          pendingPropInteractId = null;
-          waypoints = [];
-          onPropInteract?.(clickedProp);
-        } else if (selfEnt) {
-          pendingPropInteractId = clickedProp.id;
-          waypoints = findPath(
-            roomId,
-            { x: selfEnt.x, y: selfEnt.y },
-            { x: clickedProp.x, y: clickedProp.y }
-          );
-          const dest = waypoints[waypoints.length - 1];
-          if (dest) {
-            ripples.push({ x: dest.x, y: dest.y, createdAt: performance.now() });
-          }
-          if (!hasMovedOnce && waypoints.length > 0) {
-            hasMovedOnce = true;
-            onFirstMove?.();
-          }
-        }
+        initiatePropWalkInteract(clickedProp);
         return;
       }
 
@@ -653,7 +1397,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       pendingPropInteractId = null;
       pendingStallMatId = null;
       onSelectPlayer?.(null);
-      if (propsRef.current.followTargetId) propsRef.current.onStopFollow?.();
+      if (cur.followTargetId) cur.onStopFollow?.();
       const selfEnt = selfId ? entities.get(selfId) : null;
       const path = selfEnt
         ? findPath(roomId, { x: selfEnt.x, y: selfEnt.y }, worldPt)
@@ -669,8 +1413,62 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
     };
 
+    const handlePointerUp = (e: PointerEvent) => {
+      if (previewMode) return;
+      const now = performance.now();
+      if (e.button === 2) {
+        localCombat.rmbHeld = false;
+        maybeLowerLocalShield(now);
+        return;
+      }
+      if (e.button === 0 && localCombat.lmbHeld) {
+        localCombat.lmbHeld = false;
+        if (localCombat.charging) {
+          const progress = localCombat.chargeProgress;
+          const wasReady = localCombat.chargeReady || progress >= 0.98;
+          localCombat.charging = false;
+          localCombat.chargeProgress = 0;
+          localCombat.chargeReady = false;
+          localCombat.chargeReadyFired = false;
+
+          if (wasReady && getRoomDefinition(propsRef.current.roomId).combatEnabled) {
+            const selfEnt = propsRef.current.selfId
+              ? entities.get(propsRef.current.selfId) ?? null
+              : null;
+            const aim = resolveAimPoint(selfEnt);
+            executeChargeRelease(now, Date.now(), aim.x, aim.y);
+          } else {
+            propsRef.current.onCombatChargeCancel?.();
+            pushLocalCombatHud(now, true);
+          }
+        }
+      }
+    };
+
+    const handlePointerCancel = () => {
+      if (previewMode) return;
+      const now = performance.now();
+      localCombat.lmbHeld = false;
+      localCombat.rmbHeld = false;
+      cancelLocalCharge(true);
+      maybeLowerLocalShield(now);
+      pushLocalCombatHud(now, true);
+    };
+
     const handleContextMenu = (e: MouseEvent) => {
       if (previewMode) return;
+      const inCombat = Boolean(getRoomDefinition(propsRef.current.roomId).combatEnabled);
+      if (inCombat) {
+        e.preventDefault();
+        if (e.altKey) {
+          const hit = findAvatarAt(screenToWorld(e.clientX, e.clientY));
+          if (hit) {
+            propsRef.current.onSelectPlayer?.(hit);
+            propsRef.current.onContextMenuPlayer?.(hit, e.clientX, e.clientY);
+          }
+        }
+        return;
+      }
       const hit = findAvatarAt(screenToWorld(e.clientX, e.clientY));
       if (hit) {
         e.preventDefault();
@@ -681,6 +1479,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!previewMode) {
+        lastPointerClient = { x: e.clientX, y: e.clientY };
         hoverWorld = screenToWorld(e.clientX, e.clientY);
         const aim = propsRef.current.aimRef?.current;
         if (aim) {
@@ -690,6 +1489,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
     };
     const handlePointerLeave = () => {
+      lastPointerClient = null;
       hoverWorld = null;
     };
 
@@ -698,6 +1498,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleBlur);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
     canvas.addEventListener('pointerdown', handlePointerDown);
     canvas.addEventListener('contextmenu', handleContextMenu);
     canvas.addEventListener('pointermove', handlePointerMove);
@@ -706,6 +1508,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
+      const wallNow = Date.now();
 
       const cur = propsRef.current;
       if (cur.roomId !== lastRoomId) {
@@ -718,6 +1521,40 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         pendingPropInteractId = null;
         pendingStallMatId = null;
         portalCooldownUntil = now + 1500;
+        resetLocalCombat(false);
+        juice.reset();
+      }
+
+      const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
+      const combatState = inCombat ? getActiveCombatState(cur) : null;
+      const serverVfx = inCombat ? getActiveCombatVfx(cur) : EMPTY_COMBAT_VFX;
+
+      combatPlayerMap.clear();
+      if (combatState) {
+        for (let i = 0; i < combatState.players.length; i++) {
+          const cp = combatState.players[i]!;
+          combatPlayerMap.set(cp.connectionId, cp);
+        }
+      }
+      const selfCombat = cur.selfId ? (combatPlayerMap.get(cur.selfId) ?? null) : null;
+
+      if (selfCombat) {
+        if (localCombat.predictedStance && selfCombat.stance === localCombat.predictedStance) {
+          localCombat.predictedStance = null;
+          localCombat.predictedStanceUntil = 0;
+        }
+        if (
+          localCombat.shieldActive &&
+          (selfCombat.fainted || selfCombat.shieldBrokenUntil > wallNow)
+        ) {
+          localCombat.shieldActive = false;
+        }
+        if (selfCombat.fainted && localCombat.charging) {
+          cancelLocalCharge(false);
+        }
+      }
+      if (localCombat.comboStep > 0 && now > localCombat.comboExpiresAt) {
+        localCombat.comboStep = 0;
       }
 
       const activePlayers =
@@ -725,8 +1562,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       // Sync render entities with roster + zero-React-churn liveCoordsRef
       const liveCoords = cur.liveCoordsRef?.current;
-      const liveIds = new Set<string>();
-      for (const p of activePlayers) {
+      liveIds.clear();
+      for (let i = 0; i < activePlayers.length; i++) {
+        const p = activePlayers[i]!;
         liveIds.add(p.id);
         const live = liveCoords?.get(p.id);
         const existing = entities.get(p.id);
@@ -750,18 +1588,31 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           existing.seated = live?.seated ?? Boolean(p.seated);
         } else if (live?.reconcileNonce && live.reconcileNonce !== lastReconcileNonce) {
           lastReconcileNonce = live.reconcileNonce;
-          existing.x = live.x;
-          existing.y = live.y;
-          existing.facing = live.facing;
-          existing.seated = live.seated;
-          waypoints = [];
+          const rdx = live.x - existing.x;
+          const rdy = live.y - existing.y;
+          const maxSmoothDist = DODGE_DISTANCE + 36;
+          if (
+            inCombat &&
+            now < localCombat.dodgeUntil &&
+            rdx * rdx + rdy * rdy <= maxSmoothDist * maxSmoothDist
+          ) {
+            // Smoothly steer predicted dash roll onto exact authoritative endpoint
+            localCombat.impulseVx = rdx * IMPULSE_DECAY_RATE;
+            localCombat.impulseVy = rdy * IMPULSE_DECAY_RATE;
+          } else {
+            existing.x = live.x;
+            existing.y = live.y;
+            existing.facing = live.facing;
+            existing.seated = live.seated;
+            waypoints = [];
+          }
         }
       }
       for (const id of entities.keys()) {
         if (!liveIds.has(id)) entities.delete(id);
       }
 
-      // Local player movement, sitting, props & portals
+      // Local player movement, combat speed/impulses, charge, sitting, props & portals
       const selfEntity = !previewMode && cur.selfId ? entities.get(cur.selfId) : undefined;
       if (selfEntity) {
         if (cur.sitRequest && cur.sitRequest.nonce !== lastHandledSitNonce) {
@@ -791,6 +1642,28 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
+        // Compute combat movement speed multiplier
+        let speedMult = 1;
+        if (inCombat) {
+          if (selfCombat?.fainted) {
+            speedMult = 0;
+          } else {
+            if (localCombat.charging) {
+              speedMult *= CHARGE_MOVE_SPEED_MULT;
+            } else if (localCombat.shieldActive) {
+              speedMult *= SHIELD_CONFIG.moveSpeedMult;
+            } else if (now < localCombat.actionLockUntil) {
+              speedMult *= SWING_MOVE_SPEED_MULT;
+            }
+            if (selfCombat && selfCombat.snareUntil > wallNow) {
+              speedMult *= 0.55;
+            }
+            if (selfCombat && selfCombat.hasteUntil > wallNow) {
+              speedMult *= 1.25;
+            }
+          }
+        }
+
         let moveX = 0;
         let moveY = 0;
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveY -= 1;
@@ -799,26 +1672,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveX += 1;
 
         let isMoving = false;
-        if (moveX !== 0 || moveY !== 0) {
+        if ((moveX !== 0 || moveY !== 0) && speedMult > 0) {
           selfEntity.seated = false;
           const len = Math.hypot(moveX, moveY) || 1;
+          const stepDist = PLAYER_SPEED * speedMult * dt;
           const next = resolveCollisions(
-            selfEntity.x + (moveX / len) * PLAYER_SPEED * dt,
-            selfEntity.y + (moveY / len) * PLAYER_SPEED * dt,
+            selfEntity.x + (moveX / len) * stepDist,
+            selfEntity.y + (moveY / len) * stepDist,
             PLAYER_RADIUS,
             cur.roomId
           );
           selfEntity.x = next.x;
           selfEntity.y = next.y;
-          selfEntity.facing = vectorToDirection(moveX, moveY);
+          if (!inCombat || (!localCombat.charging && now >= localCombat.actionLockUntil)) {
+            selfEntity.facing = vectorToDirection(moveX, moveY);
+          }
           isMoving = true;
           if (!hasMovedOnce) {
             hasMovedOnce = true;
             cur.onFirstMove?.();
           }
-        } else if (waypoints.length > 0) {
+        } else if (waypoints.length > 0 && speedMult > 0) {
           selfEntity.seated = false;
-          let remaining = PLAYER_SPEED * dt;
+          let remaining = PLAYER_SPEED * speedMult * dt;
           while (waypoints.length > 0 && remaining > 0) {
             const target = waypoints[0]!;
             const dx = target.x - selfEntity.x;
@@ -856,7 +1732,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             cur.onMove(selfEntity.x, selfEntity.y, selfEntity.facing, false);
             lastSendTime = now;
           }
-        } else if (cur.followTargetId) {
+        } else if (cur.followTargetId && speedMult > 0) {
           const targetEnt = entities.get(cur.followTargetId);
           if (targetEnt) {
             const dx = targetEnt.x - selfEntity.x;
@@ -864,7 +1740,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             const dist = Math.hypot(dx, dy);
             if (dist > 44) {
               selfEntity.seated = false;
-              const step = Math.min(dist - 38, PLAYER_SPEED * dt);
+              const step = Math.min(dist - 38, PLAYER_SPEED * speedMult * dt);
               const next = resolveCollisions(
                 selfEntity.x + (dx / dist) * step,
                 selfEntity.y + (dy / dist) * step,
@@ -877,6 +1753,105 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               isMoving = true;
             }
           }
+        }
+
+        // Apply smooth exponential-decay combat velocity impulses (sword lunges, charge lunges, dash roll)
+        if (
+          inCombat &&
+          (Math.abs(localCombat.impulseVx) > 2 || Math.abs(localCombat.impulseVy) > 2)
+        ) {
+          selfEntity.seated = false;
+          const next = resolveCollisions(
+            selfEntity.x + localCombat.impulseVx * dt,
+            selfEntity.y + localCombat.impulseVy * dt,
+            PLAYER_RADIUS,
+            cur.roomId
+          );
+          selfEntity.x = next.x;
+          selfEntity.y = next.y;
+          const decay = Math.exp(-IMPULSE_DECAY_RATE * dt);
+          localCombat.impulseVx *= decay;
+          localCombat.impulseVy *= decay;
+          isMoving = true;
+        } else {
+          localCombat.impulseVx = 0;
+          localCombat.impulseVy = 0;
+        }
+
+        // Write latest selfEntity coords back into liveCoordsRef every frame so CombatBar always has fresh coords
+        if (liveCoords && cur.selfId) {
+          const existingLive = liveCoords.get(cur.selfId);
+          if (existingLive) {
+            existingLive.x = selfEntity.x;
+            existingLive.y = selfEntity.y;
+            existingLive.facing = selfEntity.facing;
+            existingLive.seated = selfEntity.seated;
+          } else {
+            liveCoords.set(cur.selfId, {
+              x: selfEntity.x,
+              y: selfEntity.y,
+              facing: selfEntity.facing,
+              seated: selfEntity.seated,
+            });
+          }
+        }
+
+        // Hold-to-Charge progression + Input Buffer flush (combat rooms only)
+        if (inCombat) {
+          if (
+            localCombat.lmbHeld &&
+            !localCombat.charging &&
+            !localCombat.shieldActive &&
+            !selfCombat?.fainted &&
+            now - localCombat.lmbDownAt >= CHARGE_HOLD_THRESHOLD_MS
+          ) {
+            const stance = getSelfStance(selfCombat, now);
+            const haste = selfCombat?.loadout ? computeCombatStats(selfCombat.loadout).haste : 6;
+            localCombat.charging = true;
+            localCombat.chargeStartedAt = now;
+            localCombat.chargeDurationMs = getWeaponChargeTimeMs(stance, haste);
+            localCombat.chargeProgress = 0;
+            localCombat.chargeReady = false;
+            localCombat.chargeReadyFired = false;
+            const aim = resolveAimPoint(selfEntity);
+            cur.onCombatChargeStart?.(aim.x, aim.y);
+          }
+
+          if (localCombat.charging) {
+            localCombat.chargeProgress = Math.min(
+              1,
+              (now - localCombat.chargeStartedAt) / Math.max(1, localCombat.chargeDurationMs)
+            );
+            const aim = resolveAimPoint(selfEntity);
+            const adx = aim.x - selfEntity.x;
+            const ady = aim.y - selfEntity.y;
+            if (adx * adx + ady * ady > 1) {
+              selfEntity.facing = vectorToDirection(adx, ady);
+            }
+            if (localCombat.chargeProgress >= 1 && !localCombat.chargeReadyFired) {
+              localCombat.chargeReady = true;
+              localCombat.chargeReadyFired = true;
+              soundEngine.playChargeReady();
+              juice.spawnChargeReadyFlash(selfEntity.x, selfEntity.y);
+            }
+          }
+
+          if (localCombat.bufferedAttackUntil > 0) {
+            if (now > localCombat.bufferedAttackUntil) {
+              localCombat.bufferedAttackUntil = 0;
+            } else if (
+              now >= localCombat.actionLockUntil &&
+              !localCombat.shieldActive &&
+              !localCombat.charging &&
+              !selfCombat?.fainted
+            ) {
+              localCombat.bufferedAttackUntil = 0;
+              const aim = resolveAimPoint(selfEntity);
+              executePrimaryAttack(now, wallNow, aim.x, aim.y);
+            }
+          }
+
+          pushLocalCombatHud(now);
         }
 
         const wasMoving = selfEntity.isMoving;
@@ -1071,22 +2046,88 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       camera.x += (camX - camera.x) * camSmooth;
       camera.y += (camY - camera.y) * camSmooth;
 
-      const hoveredEnemy =
-        !previewMode && hoverWorld && getRoomDefinition(cur.roomId).combatEnabled
-          ? findEnemyAt(hoverWorld)
-          : null;
+      // Fix Cursor Aim Drift: recompute hoverWorld & aimRef every frame after camera updates!
+      if (!previewMode && lastPointerClient) {
+        hoverWorld = screenToWorld(lastPointerClient.x, lastPointerClient.y);
+        const aim = cur.aimRef?.current;
+        if (aim) {
+          aim.x = hoverWorld.x;
+          aim.y = hoverWorld.y;
+        }
+      }
+
+      // Step combat juice (hitstop, micro-shake, particles, 60fps enemy interpolation, VFX ingest & dedup)
+      const dtMs = dt * 1000;
+      const juiceStep = inCombat ? juice.step(dtMs, wallNow) : null;
+      if (inCombat && combatState) {
+        juice.updateEnemyInterp(combatState.enemies, juiceStep?.hitstopped ? 0 : dtMs);
+        juice.ingestVfx(serverVfx, cur.selfId, wallNow);
+
+        // Pulse local shield dome on server-confirmed block/bump
+        if (cur.selfId && serverVfx.length > 0) {
+          for (let i = 0; i < serverVfx.length; i++) {
+            const ev = serverVfx[i]!;
+            if (
+              (ev.kind === 'shield_block' || ev.kind === 'shield_bump') &&
+              (ev.targetId === cur.selfId || ev.casterId === cur.selfId) &&
+              wallNow - ev.timestamp < 140
+            ) {
+              localCombat.shieldPulseUntil = Math.max(localCombat.shieldPulseUntil, wallNow + 240);
+            }
+          }
+        }
+
+        // Prune expired or server-acknowledged local predicted VFX (zero double-rendering!)
+        for (let i = localVfx.length - 1; i >= 0; i--) {
+          const lv = localVfx[i]!;
+          if (wallNow - lv.timestamp > LOCAL_VFX_MAX_AGE_MS) {
+            localVfx.splice(i, 1);
+            continue;
+          }
+          if (lv.castNonce) {
+            let matched = false;
+            for (let j = 0; j < serverVfx.length; j++) {
+              if (serverVfx[j]!.castNonce === lv.castNonce) {
+                matched = true;
+                break;
+              }
+            }
+            if (matched) {
+              localVfx.splice(i, 1);
+            }
+          }
+        }
+
+        mergedVfx.length = 0;
+        for (let i = 0; i < serverVfx.length; i++) {
+          mergedVfx.push(serverVfx[i]!);
+        }
+        for (let i = 0; i < localVfx.length; i++) {
+          mergedVfx.push(localVfx[i]!);
+        }
+      } else {
+        mergedVfx.length = 0;
+      }
+
+      const hoveredEnemy = !previewMode && hoverWorld && inCombat ? findEnemyAt(hoverWorld) : null;
       const rawHoveredStall =
-        !previewMode && hoverWorld ? findStallAt(hoverWorld, cur.stalls) : null;
+        !previewMode && hoverWorld && !inCombat ? findStallAt(hoverWorld, cur.stalls) : null;
       const hoveringStallSign =
         rawHoveredStall !== null &&
         hoverWorld !== null &&
         isPointOnStallSign(hoverWorld, rawHoveredStall);
       const hoveredAvatar =
-        !previewMode && hoverWorld && !hoveringStallSign ? findAvatarAt(hoverWorld) : null;
+        !previewMode && hoverWorld && !inCombat && !hoveringStallSign
+          ? findAvatarAt(hoverWorld)
+          : null;
       const hoveredStall = hoveredAvatar ? null : rawHoveredStall;
       const rawHoveredProp =
-        !previewMode && hoverWorld && !hoveredAvatar && !hoveredStall && !hoveredEnemy
-          ? findPropAt(hoverWorld, cur.roomId)
+        !previewMode && hoverWorld
+          ? inCombat
+            ? findCombatWorldPropAt(hoverWorld, cur.roomId)
+            : !hoveredAvatar && !hoveredStall && !hoveredEnemy
+              ? findPropAt(hoverWorld, cur.roomId)
+              : null
           : null;
       let hoveredProp = rawHoveredProp;
       if (hoveredProp && cur.stalls && cur.stalls.length > 0) {
@@ -1097,10 +2138,15 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
       }
-      const nextCursor =
-        !previewMode && (hoveredEnemy || hoveredAvatar || hoveredProp || hoveredStall)
-          ? 'pointer'
-          : 'default';
+      const nextCursor = previewMode
+        ? 'default'
+        : inCombat
+          ? hoveredProp
+            ? 'pointer'
+            : 'crosshair'
+          : hoveredEnemy || hoveredAvatar || hoveredProp || hoveredStall
+            ? 'pointer'
+            : 'default';
       if (nextCursor !== lastCursor) {
         lastCursor = nextCursor;
         canvas.style.cursor = nextCursor;
@@ -1112,24 +2158,31 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       ctx.fillRect(0, 0, viewW, viewH);
 
       const { offsetX, offsetY } = getOffset();
-      const wallNow = Date.now();
+      const shakeX = juiceStep ? juiceStep.shakeX : 0;
+      const shakeY = juiceStep ? juiceStep.shakeY : 0;
       drawOptions.brews = cur.brews;
       drawOptions.brewEvents = cur.brewEvents;
       drawOptions.jamNotes = cur.jamNotes;
       drawOptions.tabletops = cur.tabletops;
       drawOptions.sketch = cur.sketch;
       drawOptions.tileFlip = cur.tileFlip;
-      drawOptions.combatState = cur.combatState;
-      drawOptions.combatVfx = cur.combatVfx;
+      // Combat ground & foreground are rendered directly below with juice + local overlays
+      drawOptions.combatState = null;
+      drawOptions.combatVfx = undefined;
       drawOptions.dungeon = cur.dungeon;
       drawOptions.clubLounge = clubLoungeRef.current;
       drawOptions.hoveredPropId = hoveredProp?.id ?? null;
       drawOptions.wallNow = wallNow;
 
       ctx.save();
-      ctx.translate(offsetX, offsetY);
+      ctx.translate(offsetX + shakeX, offsetY + shakeY);
 
       drawRoomGround(ctx, now, cur.roomId, drawOptions);
+
+      // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
+      if (inCombat && combatState) {
+        drawCombatGround(ctx, now, combatState, wallNow, juice);
+      }
 
       // Lantern Market pop-up stall counters (ground layer, beneath avatars)
       if (cur.stalls && cur.stalls.length > 0) {
@@ -1154,9 +2207,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.restore();
       }
 
-      // Hover reticle (open ground only)
+      // Social room hover reticle (open ground only)
       if (
         !previewMode &&
+        !inCombat &&
         hoverWorld &&
         !hoveredEnemy &&
         !hoveredAvatar &&
@@ -1245,12 +2299,20 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
 
-      // Y-sorted avatars
-      const sorted = [...activePlayers].sort(
+      // Y-sorted avatars (reusing sortedPlayers buffer for zero GC)
+      sortedPlayers.length = 0;
+      for (let i = 0; i < activePlayers.length; i++) {
+        sortedPlayers.push(activePlayers[i]!);
+      }
+      sortedPlayers.sort(
         (a, b) => (entities.get(a.id)?.y ?? a.y) - (entities.get(b.id)?.y ?? b.y)
       );
 
-      for (const p of sorted) {
+      let selfWeaponTrailColor: string | null = null;
+      const selfAimPt = inCombat && selfEntity ? resolveAimPoint(selfEntity) : null;
+
+      for (let i = 0; i < sortedPlayers.length; i++) {
+        const p = sortedPlayers[i]!;
         if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
@@ -1276,7 +2338,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               ? 'available'
               : null;
 
-        const combatPlayer = cur.combatState?.players.find((cp) => cp.connectionId === p.id);
+        const combatPlayer = combatPlayerMap.get(p.id) ?? null;
         const cloakColor = combatPlayer
           ? (getCombatGearDef(combatPlayer.loadout.cloakId)?.cloakColor ?? null)
           : null;
@@ -1285,7 +2347,65 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               getCombatGearDef(combatPlayer.loadout.cloakId)?.weaponTrailColor ??
               null)
           : null;
-        const dodgeGlow = Boolean(combatPlayer && combatPlayer.dodgeIframeUntil > wallNow);
+        const isSelf = p.id === cur.selfId;
+        if (isSelf) {
+          selfWeaponTrailColor = weaponTrailColor;
+        }
+        const dodgeGlow = Boolean(
+          (combatPlayer && combatPlayer.dodgeIframeUntil > wallNow) ||
+            (isSelf && inCombat && now < localCombat.dodgeUntil)
+        );
+
+        let combatAnim: AvatarCombatAnim | null = null;
+        if (inCombat && p.provider !== 'npc') {
+          if (isSelf) {
+            const stance = getSelfStance(combatPlayer, now);
+            const swingElapsed = now - localCombat.swingStartedAt;
+            const swingActive =
+              localCombat.swingDurationMs > 0 &&
+              swingElapsed >= 0 &&
+              swingElapsed < localCombat.swingDurationMs;
+            const attackPhase = swingActive ? swingElapsed / localCombat.swingDurationMs : 0;
+            const liveAimAngle =
+              selfAimPt && (selfAimPt.x - ent.x) ** 2 + (selfAimPt.y - ent.y) ** 2 > 1
+                ? Math.atan2(selfAimPt.y - ent.y, selfAimPt.x - ent.x)
+                : Math.atan2(directionToVector(ent.facing).y, directionToVector(ent.facing).x);
+
+            selfCombatAnim.weapon = getWeaponArchetype(stance);
+            selfCombatAnim.aimAngleRad = swingActive ? localCombat.swingAimAngle : liveAimAngle;
+            selfCombatAnim.attackPhase = attackPhase;
+            selfCombatAnim.comboStep = swingActive ? localCombat.swingComboStep : 0;
+            selfCombatAnim.lungePx = swingActive
+              ? Math.sin(attackPhase * Math.PI) * localCombat.swingLungePx
+              : 0;
+            selfCombatAnim.chargeProgress = localCombat.charging ? localCombat.chargeProgress : 0;
+            selfCombatAnim.shieldActive = localCombat.shieldActive;
+            selfCombatAnim.weaponTrailColor = weaponTrailColor;
+            combatAnim = selfCombatAnim;
+          } else if (combatPlayer && !combatPlayer.fainted) {
+            let remoteCharge = 0;
+            if (combatPlayer.chargingSince !== null && combatPlayer.chargeReadyAt !== null) {
+              const total = Math.max(1, combatPlayer.chargeReadyAt - combatPlayer.chargingSince);
+              remoteCharge = Math.max(
+                0,
+                Math.min(1, (wallNow - combatPlayer.chargingSince) / total)
+              );
+            }
+            const lockRem = combatPlayer.actionLockUntil - wallNow;
+            const remoteAttacking = lockRem > 0 && combatPlayer.comboStep > 0;
+            const remotePhase = remoteAttacking ? Math.max(0.05, 1 - Math.min(1, lockRem / 260)) : 0;
+
+            remoteCombatAnim.weapon = getWeaponArchetype(combatPlayer.stance);
+            remoteCombatAnim.aimAngleRad = combatPlayer.aimAngleRad;
+            remoteCombatAnim.attackPhase = remotePhase;
+            remoteCombatAnim.comboStep = remoteAttacking ? combatPlayer.comboStep : 0;
+            remoteCombatAnim.lungePx = remoteAttacking ? Math.sin(remotePhase * Math.PI) * 6 : 0;
+            remoteCombatAnim.chargeProgress = remoteCharge;
+            remoteCombatAnim.shieldActive = combatPlayer.shieldActive;
+            remoteCombatAnim.weaponTrailColor = weaponTrailColor;
+            combatAnim = remoteCombatAnim;
+          }
+        }
 
         drawAvatarSprite(ctx, {
           x: ent.x,
@@ -1301,7 +2421,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           statusText: p.statusText,
           nameColor: p.nameColor,
           provider: p.provider,
-          isSelf: p.id === cur.selfId,
+          isSelf,
           isHovered: hoveredAvatar?.id === p.id,
           isTargeted: cur.selectedTargetId === p.id,
           heldItemId: p.heldItemId,
@@ -1312,13 +2432,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           weaponTrailColor,
           dodgeGlow,
           clubBadge: p.clubBadge ?? null,
+          combatAnim,
         });
       }
 
       // Fishing rods, lines, bobbers & social +Luck aura
       const luckRadiusSq = FISHING_LUCK_RADIUS * FISHING_LUCK_RADIUS;
-      for (let i = 0; i < sorted.length; i++) {
-        const p = sorted[i]!;
+      for (let i = 0; i < sortedPlayers.length; i++) {
+        const p = sortedPlayers[i]!;
         if (!p.fishing) continue;
         if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
@@ -1326,8 +2447,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
         let hasLuckAura = false;
         const pBaseId = p.id.split('#')[0] ?? p.id;
-        for (let j = 0; j < sorted.length; j++) {
-          const other = sorted[j]!;
+        for (let j = 0; j < sortedPlayers.length; j++) {
+          const other = sortedPlayers[j]!;
           if (other.id === p.id || other.provider === 'npc') continue;
           if ((other.id.split('#')[0] ?? other.id) === pBaseId) continue;
           if (other.id !== cur.selfId && cur.hiddenPlayerIds?.has(other.id)) continue;
@@ -1469,6 +2590,48 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
 
+      // Combat foreground layer (projectiles, 0ms local charge aura & shield bubble, slash VFX, juice particles, floating numbers)
+      if (inCombat && combatState) {
+        let activeLocalCharge: LocalChargeOverlayState | null = null;
+        if (selfEntity && localCombat.charging && localCombat.chargeProgress > 0.02) {
+          const aim = selfAimPt ?? resolveAimPoint(selfEntity);
+          localChargeOverlay.progress = localCombat.chargeProgress;
+          localChargeOverlay.ready = localCombat.chargeReady;
+          localChargeOverlay.aimAngleRad = Math.atan2(aim.y - selfEntity.y, aim.x - selfEntity.x);
+          localChargeOverlay.x = selfEntity.x;
+          localChargeOverlay.y = selfEntity.y;
+          activeLocalCharge = localChargeOverlay;
+        }
+
+        let activeLocalShield: LocalShieldOverlayState | null = null;
+        if (selfEntity) {
+          const shieldBroken = Boolean(selfCombat && selfCombat.shieldBrokenUntil > wallNow);
+          if (localCombat.shieldActive || shieldBroken) {
+            localShieldOverlay.active = localCombat.shieldActive && !shieldBroken;
+            localShieldOverlay.hp = selfCombat?.shieldHp ?? SHIELD_CONFIG.baseMaxHp;
+            localShieldOverlay.maxHp = selfCombat?.shieldMaxHp ?? SHIELD_CONFIG.baseMaxHp;
+            localShieldOverlay.broken = shieldBroken;
+            localShieldOverlay.x = selfEntity.x;
+            localShieldOverlay.y = selfEntity.y;
+            localShieldOverlay.pulseUntil = localCombat.shieldPulseUntil;
+            activeLocalShield = localShieldOverlay;
+          }
+        }
+
+        drawCombatForeground(
+          ctx,
+          now,
+          combatState,
+          mergedVfx,
+          wallNow,
+          getPlayerPos,
+          selfWeaponTrailColor,
+          juice,
+          activeLocalCharge,
+          activeLocalShield
+        );
+      }
+
       drawRoomForegroundEffects(
         ctx,
         now,
@@ -1476,6 +2639,23 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         Boolean(cur.celebrationEndsAt && wallNow < cur.celebrationEndsAt),
         drawOptions
       );
+
+      // 360-degree Combat Aim Reticle + Self Directional Aim Ring (visible even over enemies!)
+      if (!previewMode && inCombat && selfEntity && !selfCombat?.fainted && hoverWorld) {
+        const stance = getSelfStance(selfCombat, now);
+        drawCombatAimReticle(
+          ctx,
+          selfEntity.x,
+          selfEntity.y,
+          hoverWorld.x,
+          hoverWorld.y,
+          COMBAT_STANCES[stance].accentColor,
+          hoveredEnemy !== null,
+          localCombat.charging,
+          localCombat.chargeReady,
+          now
+        );
+      }
 
       // Crisp floating micro-label pill above hovered interactive prop
       if (hoveredProp) {
@@ -1513,6 +2693,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
       canvas.removeEventListener('pointerdown', handlePointerDown);
       canvas.removeEventListener('contextmenu', handleContextMenu);
       canvas.removeEventListener('pointermove', handlePointerMove);

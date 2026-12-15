@@ -230,6 +230,157 @@ export const CHEER_REVIVE_RANGE = 96;
 export const FAINT_AUTO_RECOVER_MS = 8500;
 export const PARRY_STUN_MS = 2200;
 
+/** Spiral Knights Action Combat Archetypes & Feel Constants */
+export type WeaponArchetype = 'sword' | 'blaster' | 'bomb';
+
+export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
+  if (stance === 'starbow') return 'blaster';
+  if (stance === 'hearth-mender') return 'bomb';
+  return 'sword';
+}
+
+export interface SwordComboStepDef {
+  step: 1 | 2 | 3;
+  name: string;
+  damage: number;
+  radius: number;
+  halfAngleDeg: number;
+  lungeDistance: number;
+  recoveryMs: number;
+  knockback: number;
+  flinch: boolean;
+  visual: 'sword-c1' | 'sword-c2' | 'sword-c3';
+  hitstopMs: number;
+  shake: number;
+}
+
+export const SWORD_COMBO_STEPS: readonly [
+  SwordComboStepDef,
+  SwordComboStepDef,
+  SwordComboStepDef,
+] = [
+  {
+    step: 1,
+    name: 'Quick Slash',
+    damage: 20,
+    radius: 90,
+    halfAngleDeg: 66,
+    lungeDistance: 18,
+    recoveryMs: 160,
+    knockback: 24,
+    flinch: false,
+    visual: 'sword-c1',
+    hitstopMs: 0,
+    shake: 2.0,
+  },
+  {
+    step: 2,
+    name: 'Cross Slash',
+    damage: 25,
+    radius: 96,
+    halfAngleDeg: 74,
+    lungeDistance: 22,
+    recoveryMs: 180,
+    knockback: 34,
+    flinch: false,
+    visual: 'sword-c2',
+    hitstopMs: 16,
+    shake: 2.6,
+  },
+  {
+    step: 3,
+    name: 'Solar Cleave',
+    damage: 40,
+    radius: 108,
+    halfAngleDeg: 135,
+    lungeDistance: 32,
+    recoveryMs: 340,
+    knockback: 92,
+    flinch: true,
+    visual: 'sword-c3',
+    hitstopMs: 38,
+    shake: 5.2,
+  },
+] as const;
+
+export const SWORD_COMBO_WINDOW_MS = 780;
+export const SWORD_CHARGE_TIME_MS = 850;
+export const SWORD_CHARGE_DAMAGE = 68;
+export const SWORD_CHARGE_RADIUS = 114;
+export const SWORD_CHARGE_KNOCKBACK = 112;
+export const SWORD_CHARGE_LUNGE = 38;
+
+export const BLASTER_CONFIG = {
+  clipSize: 3,
+  shotCooldownMs: 220,
+  reloadMs: 620,
+  boltSpeed: 640,
+  boltRadius: 9,
+  boltDamage: 20,
+  boltKnockback: 22,
+  boltLifetimeMs: 620,
+  chargeTimeMs: 750,
+  chargeSpeed: 540,
+  chargeRadius: 16,
+  chargeDamage: 62,
+  chargeBlastRadius: 96,
+  chargeKnockback: 86,
+  chargeLifetimeMs: 850,
+} as const;
+
+export const BOMB_CONFIG = {
+  maxActive: 2,
+  placeCooldownMs: 420,
+  placeOffset: 26,
+  fuseMs: 1050,
+  radius: 118,
+  damage: 44,
+  allyHeal: 18,
+  knockback: 96,
+  chargeTimeMs: 850,
+  chargeFuseMs: 1150,
+  chargeRadius: 165,
+  chargeDamage: 74,
+  chargeAllyHeal: 42,
+  chargeKnockback: 118,
+  chargePullRadius: 195,
+} as const;
+
+export const SHIELD_CONFIG = {
+  baseMaxHp: 60,
+  spiritScale: 3,
+  regenPerSec: 18,
+  regenDelayMs: 1100,
+  brokenDurationMs: 3000,
+  perfectGuardWindowMs: 320,
+  bumpRadius: 64,
+  bumpKnockback: 86,
+  bumpCooldownMs: 650,
+  moveSpeedMult: 0.55,
+} as const;
+
+export const CHARGE_HOLD_THRESHOLD_MS = 220;
+export const CHARGE_MOVE_SPEED_MULT = 0.48;
+export const SWING_MOVE_SPEED_MULT = 0.28;
+export const HEART_PICKUP_HEAL = 26;
+export const PICKUP_MAGNET_RADIUS = 76;
+export const PICKUP_COLLECT_RADIUS = 30;
+export const PICKUP_LIFETIME_MS = 16_000;
+
+export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
+  const base =
+    stance === 'starbow'
+      ? BLASTER_CONFIG.chargeTimeMs
+      : stance === 'hearth-mender'
+        ? BOMB_CONFIG.chargeTimeMs
+        : SWORD_CHARGE_TIME_MS;
+  return Math.max(420, Math.round(base / (1 + Math.max(0, haste) * 0.012)));
+}
+
+export function getShieldMaxHp(spirit: number): number {
+  return SHIELD_CONFIG.baseMaxHp + Math.max(0, spirit) * SHIELD_CONFIG.spiritScale;
+}
+
 /** Unified Ability Registry (Player Stances + Enemy/Boss Patterns) */
 export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
   // --- Lantern Blade ---
@@ -771,6 +922,20 @@ export interface CombatPlayerState {
   hp: number;
   maxHp: number;
   shield: number;
+  shieldHp: number;
+  shieldMaxHp: number;
+  shieldActive: boolean;
+  shieldBrokenUntil: number;
+  shieldRaisedAt: number;
+  aimAngleRad: number;
+  comboStep: 0 | 1 | 2 | 3;
+  comboExpiresAt: number;
+  actionLockUntil: number;
+  chargingSince: number | null;
+  chargeReadyAt: number | null;
+  ammo: number;
+  maxAmmo: number;
+  reloadingUntil: number;
   stance: StanceId;
   loadout: CombatLoadout;
   fainted: boolean;
@@ -798,9 +963,49 @@ export interface CombatEnemyState {
   phaseIndex: number;
   stunUntil: number;
   snareUntil: number;
+  lastHitAt: number;
+  knockbackAngle: number;
   alive: boolean;
   respawnAt: number;
   taggedCount: number;
+}
+
+export interface CombatProjectileState {
+  id: string;
+  ownerId: string;
+  ownerIsEnemy: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  charged: boolean;
+  piercing: boolean;
+  spawnedAt: number;
+  expiresAt: number;
+}
+
+export interface CombatBombState {
+  id: string;
+  ownerId: string;
+  x: number;
+  y: number;
+  radius: number;
+  charged: boolean;
+  color: string;
+  plantedAt: number;
+  detonatesAt: number;
+}
+
+export interface CombatPickupState {
+  id: string;
+  kind: 'heart' | 'crystal';
+  x: number;
+  y: number;
+  value: number;
+  spawnedAt: number;
+  expiresAt: number;
 }
 
 export interface ActiveTelegraphState {
@@ -823,7 +1028,21 @@ export interface ActiveTelegraphState {
 
 export interface CombatVfxEvent {
   id: string;
-  kind: 'damage' | 'heal' | 'shield' | 'parry' | 'dodge' | 'revive' | 'cast';
+  kind:
+    | 'damage'
+    | 'heal'
+    | 'shield'
+    | 'shield_block'
+    | 'shield_break'
+    | 'shield_bump'
+    | 'charge_ready'
+    | 'explosion'
+    | 'pickup'
+    | 'knockback'
+    | 'parry'
+    | 'dodge'
+    | 'revive'
+    | 'cast';
   x: number;
   y: number;
   value?: number;
@@ -832,6 +1051,13 @@ export interface CombatVfxEvent {
   aimAngleRad?: number;
   radius?: number;
   color?: string;
+  comboStep?: 1 | 2 | 3;
+  isCrit?: boolean;
+  casterId?: string;
+  targetId?: string;
+  dx?: number;
+  dy?: number;
+  castNonce?: string;
   timestamp: number;
 }
 
@@ -841,6 +1067,9 @@ export interface CombatSnapshotState {
   players: CombatPlayerState[];
   enemies: CombatEnemyState[];
   telegraphs: ActiveTelegraphState[];
+  projectiles: CombatProjectileState[];
+  bombs: CombatBombState[];
+  pickups: CombatPickupState[];
 }
 
 /** Data-Driven Difficulty Modifier Table (Normal vs Starlit Hard Mode) */

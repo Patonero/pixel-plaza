@@ -824,7 +824,7 @@ async function main() {
     );
     console.log('[e2e] 11. Launch.1-3 Feedback modal, /api/health (dbOk) & Prometheus /metrics OK');
 
-    // 12. P3.1 Reusable Data-Driven Combat Engine & Lantern Grove Adventure Zone
+    // 12. P3.1 Spiral Knights Action Combat & Lantern Grove Adventure Zone
     const plazaDodgeCount = await page.getByRole('button', { name: 'Dodge Roll' }).count();
     assert(
       plazaDodgeCount === 0,
@@ -839,35 +839,82 @@ async function main() {
     await groveAtlasBtn.click();
 
     await page.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
-    const slashBtn = page.getByRole('button', { name: 'Cast Lantern Slash' });
+    const swordBtn = page.getByRole('button', { name: /Sword/i });
+    const blasterBtn = page.getByRole('button', { name: /Blaster/i });
+    const bombBtn = page.getByRole('button', { name: /Bomb/i });
+    const attackBtn = page.getByRole('button', { name: 'Attack' });
+    const shieldBtn = page.getByRole('button', { name: 'Raise Shield' });
     const dodgeBtn = page.getByRole('button', { name: 'Dodge Roll' });
-    const bladeStanceBtn = page.getByRole('button', { name: /Blade/i });
-    const starbowStanceBtn = page.getByRole('button', { name: /Starbow/i });
-    const menderStanceBtn = page.getByRole('button', { name: /Mender/i });
-    await slashBtn.waitFor({ timeout: 6000 });
+    const gearBtn = page.getByRole('button', { name: 'Combat Gear' });
+    await swordBtn.waitFor({ timeout: 6000 });
+    await blasterBtn.waitFor({ timeout: 4000 });
+    await bombBtn.waitFor({ timeout: 4000 });
+    await attackBtn.waitFor({ timeout: 4000 });
+    await shieldBtn.waitFor({ timeout: 4000 });
     await dodgeBtn.waitFor({ timeout: 4000 });
-    await bladeStanceBtn.waitFor({ timeout: 4000 });
-    await starbowStanceBtn.waitFor({ timeout: 4000 });
-    await menderStanceBtn.waitFor({ timeout: 4000 });
+    await gearBtn.waitFor({ timeout: 4000 });
+    await swordBtn.getByText('1', { exact: true }).waitFor({ timeout: 2000 });
+    await blasterBtn.getByText('2', { exact: true }).waitFor({ timeout: 2000 });
+    await bombBtn.getByText('3', { exact: true }).waitFor({ timeout: 2000 });
 
-    // Walk toward west Grove Wisp, swap stance to Starbow, fire Star Bolt + Comet Beam, Dodge Roll
-    await page.mouse.click(400, 310);
-    await page.waitForTimeout(900);
-    await starbowStanceBtn.click();
-    const starBoltBtn = page.getByRole('button', { name: 'Cast Star Bolt' });
-    const cometBeamBtn = page.getByRole('button', { name: 'Cast Comet Beam' });
-    await starBoltBtn.waitFor({ timeout: 4000 });
-    await cometBeamBtn.waitFor({ timeout: 4000 });
-    await starBoltBtn.click();
-    await cometBeamBtn.click();
-    await dodgeBtn.click();
+    // Perform a 3-hit Sword Combo (rhythmic LMB clicks aimed toward center-east)
+    await page.mouse.click(680, 400);
+    await page.waitForTimeout(220);
+    await page.mouse.click(680, 400);
+    await page.waitForTimeout(220);
+    await page.mouse.click(680, 400);
+    await page.waitForTimeout(380);
+
+    // Hold-to-Charge Attack (hold LMB until golden Charge spiral + READY ring appears, then release)
+    await page.mouse.move(680, 400);
+    await page.mouse.down();
+    await page.waitForTimeout(1050);
+    await page.mouse.up();
     await page.waitForTimeout(250);
+
+    // Hold Active Energy Shield (Shift) while capturing cyan Shield Bubble + 360° crosshair + 2-row CombatBar
+    await page.mouse.move(700, 390);
+    await page.keyboard.down('Shift');
+    await waitUntil(
+      async () => (await shieldBtn.getAttribute('aria-pressed')) === 'true',
+      'Active Energy Shield raised while holding Shift'
+    );
+    await page.waitForTimeout(180);
+    await saveShot(page, 'e2e-sk-sword-shield.png');
+    await page.keyboard.up('Shift');
+    await waitUntil(
+      async () => (await shieldBtn.getAttribute('aria-pressed')) === 'false',
+      'Active Energy Shield lowered after releasing Shift'
+    );
+
+    // Hot-swap to Blaster (2 key) & fire a glowing Blaster bolt
+    await page.keyboard.press('2');
+    await waitUntil(
+      async () => (await blasterBtn.getAttribute('aria-pressed')) === 'true',
+      'Hot-swap to Blaster via key 2'
+    );
+    await page.mouse.click(720, 390);
+    await page.waitForTimeout(120);
+
+    // Hot-swap to Bomb (3 key), plant a ticking Alchemy Bomb & capture ticking bomb + fuse ring
+    await page.keyboard.press('3');
+    await waitUntil(
+      async () => (await bombBtn.getAttribute('aria-pressed')) === 'true',
+      'Hot-swap to Bomb via key 3'
+    );
+    await page.mouse.click(640, 410);
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-sk-bomb-blaster.png');
     await saveShot(page, 'e2e-p31-lantern-grove.png');
 
-    // Switch back to Blade and verify 3-slot Gear popover (Weapon, Charm, Cloak)
-    await bladeStanceBtn.click();
-    await slashBtn.waitFor({ timeout: 4000 });
-    const gearBtn = page.getByRole('button', { name: 'Combat Gear' });
+    // Trigger Dodge Roll (Space), switch back to Sword (1 key) & verify 3-slot Combat Gear popover
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(220);
+    await page.keyboard.press('1');
+    await waitUntil(
+      async () => (await swordBtn.getAttribute('aria-pressed')) === 'true',
+      'Hot-swap back to Sword via key 1'
+    );
     await gearBtn.click();
     const weaponHeading = page.getByText('Weapon', { exact: true });
     const charmHeading = page.getByText('Charm', { exact: true });
@@ -878,7 +925,7 @@ async function main() {
     await gearBtn.click();
     await weaponHeading.waitFor({ state: 'hidden', timeout: 4000 });
     console.log(
-      '[e2e] 12. P3.1 Lantern Grove combat bar, stance swap, Starbow cast, Dodge Roll & 3-slot Gear popover OK'
+      '[e2e] 12. P3.1 Lantern Grove Spiral Knights combat (3-hit combo, hold-charge, Shield, Blaster, Bomb, Dash & Gear) OK'
     );
 
     // 13. P3.2 Tiered Adventure Content: Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard)
@@ -900,9 +947,9 @@ async function main() {
     await dungeonPill.getByText('Sunken Lantern Crypt').waitFor({ timeout: 4000 });
     await dungeonPill.getByText('Clear Crypt Shades').waitFor({ timeout: 4000 });
 
-    // Cast slot 0 (Lantern Slash) inside Sunken Lantern Crypt
-    await slashBtn.waitFor({ timeout: 4000 });
-    await slashBtn.click();
+    // Swing primary Attack inside Sunken Lantern Crypt
+    await attackBtn.waitFor({ timeout: 4000 });
+    await attackBtn.click();
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p32-crypt.png');
 

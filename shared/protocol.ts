@@ -438,6 +438,33 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     slot: z.number().int().min(0).max(3),
     aimX: z.number().finite(),
     aimY: z.number().finite(),
+    castNonce: z.string().trim().max(24).optional(),
+  }),
+  z.object({
+    type: z.literal('combat_attack'),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+    castNonce: z.string().trim().max(24).optional(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_start'),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_release'),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+    castNonce: z.string().trim().max(24).optional(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_cancel'),
+  }),
+  z.object({
+    type: z.literal('combat_shield'),
+    active: z.boolean(),
+    aimX: z.number().finite().optional(),
+    aimY: z.number().finite().optional(),
   }),
   z.object({
     type: z.literal('combat_dodge'),

@@ -39,7 +39,7 @@ import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { useStoredIdSet } from './hooks/useUiHelpers';
 import { LandingOverlay } from './components/LandingOverlay';
 import { ChatHud } from './components/ChatHud';
-import { CombatBar } from './components/CombatBar';
+import { CombatBar, type LocalCombatHudState } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
 import { ClubDecorPopover } from './components/ClubDecorPopover';
@@ -143,6 +143,7 @@ export function App() {
     facing: Direction;
     nonce: number;
   } | null>(null);
+  const [localCombatHud, setLocalCombatHud] = useState<LocalCombatHudState | null>(null);
 
   const mutedPlayers = useStoredIdSet('pp_muted_players');
   const hiddenPlayers = useStoredIdSet('pp_hidden_players');
@@ -1006,35 +1007,57 @@ export function App() {
     socket.selfId,
   ]);
 
-  const castAbility = socket.castAbility;
+  const activeBombCount = useMemo(() => {
+    if (!isCombatRoom || !socket.combatState || !socket.selfId) return 0;
+    let count = 0;
+    for (const bomb of socket.combatState.bombs) {
+      if (bomb.ownerId === socket.selfId) count += 1;
+    }
+    return count;
+  }, [isCombatRoom, socket.combatState, socket.selfId]);
+
+  const attackPrimary = socket.attackPrimary;
+  const setCombatShield = socket.setShield;
   const dodgeRoll = socket.dodgeRoll;
 
-  const handleCombatBarCast = useCallback(
-    (slot: 0 | 1 | 2 | 3) => {
-      const liveCoords = socket.liveCoordsRef.current;
-      const selfPlayer = socket.selfId
-        ? socket.players.find((p) => p.id === socket.selfId)
-        : undefined;
-      const selfCoord = (socket.selfId ? liveCoords.get(socket.selfId) : undefined) ?? selfPlayer;
-      let aimX = aimWorldRef.current.x;
-      let aimY = aimWorldRef.current.y;
-      if (selfCoord && socket.combatState) {
-        let bestDistSq = 340 * 340;
-        for (const enemy of socket.combatState.enemies) {
-          if (!enemy.alive) continue;
-          const dx = enemy.x - selfCoord.x;
-          const dy = enemy.y - selfCoord.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq <= bestDistSq) {
-            bestDistSq = distSq;
-            aimX = enemy.x;
-            aimY = enemy.y;
-          }
+  const handleCombatBarAttack = useCallback(() => {
+    const liveCoords = socket.liveCoordsRef.current;
+    const selfPlayer = socket.selfId
+      ? socket.players.find((p) => p.id === socket.selfId)
+      : undefined;
+    const selfCoord = (socket.selfId ? liveCoords.get(socket.selfId) : undefined) ?? selfPlayer;
+    let aimX = aimWorldRef.current.x;
+    let aimY = aimWorldRef.current.y;
+    const combatSnap = socket.combatStateRef.current ?? socket.combatState;
+    if (selfCoord && combatSnap) {
+      let bestDistSq = 340 * 340;
+      for (const enemy of combatSnap.enemies) {
+        if (!enemy.alive) continue;
+        const dx = enemy.x - selfCoord.x;
+        const dy = enemy.y - selfCoord.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
+          aimX = enemy.x;
+          aimY = enemy.y;
         }
       }
-      castAbility(slot, aimX, aimY);
+    }
+    attackPrimary(aimX, aimY);
+  }, [
+    attackPrimary,
+    socket.combatState,
+    socket.combatStateRef,
+    socket.liveCoordsRef,
+    socket.players,
+    socket.selfId,
+  ]);
+
+  const handleCombatBarShield = useCallback(
+    (active: boolean) => {
+      setCombatShield(active, aimWorldRef.current.x, aimWorldRef.current.y);
     },
-    [castAbility, socket.combatState, socket.liveCoordsRef, socket.players, socket.selfId]
+    [setCombatShield]
   );
 
   const handleCombatBarDodge = useCallback(() => {
@@ -1068,6 +1091,7 @@ export function App() {
     setActiveSketchProp(null);
     setDungeonGateOpen(false);
     setActiveDecorSlotId(null);
+    setLocalCombatHud(null);
   }, [socket.roomId]);
 
   useEffect(() => {
@@ -1102,7 +1126,9 @@ export function App() {
         sketch={socket.sketch}
         tileFlip={socket.tileFlip}
         combatState={isCombatRoom ? socket.combatState : null}
+        combatStateRef={isCombatRoom ? socket.combatStateRef : undefined}
         combatVfx={isCombatRoom ? socket.combatVfx : EMPTY_COMBAT_VFX}
+        combatVfxRef={isCombatRoom ? socket.combatVfxRef : undefined}
         dungeon={socket.dungeon}
         clubLounge={socket.clubLounge}
         aimRef={aimWorldRef}
@@ -1121,7 +1147,14 @@ export function App() {
         onNearbyNpcChange={setNearbyNpc}
         onPropInteract={handlePropInteract}
         onCombatCast={socket.castAbility}
+        onCombatAttack={socket.attackPrimary}
+        onCombatChargeStart={socket.startCharge}
+        onCombatChargeRelease={socket.releaseCharge}
+        onCombatChargeCancel={socket.cancelCharge}
+        onCombatShield={socket.setShield}
+        onCombatSwitchStance={socket.switchStance}
         onCombatDodge={socket.dodgeRoll}
+        onLocalCombatHudUpdate={setLocalCombatHud}
       />
 
       <div
@@ -1226,8 +1259,11 @@ export function App() {
         <CombatBar
           combatPlayer={selfCombatPlayer}
           combatProgress={socket.combatProgress}
+          localHud={localCombatHud}
+          activeBombCount={activeBombCount}
           nearbyFaintedAlly={nearbyFaintedAlly}
-          onCastSlot={handleCombatBarCast}
+          onAttack={handleCombatBarAttack}
+          onShieldChange={handleCombatBarShield}
           onDodge={handleCombatBarDodge}
           onSwitchStance={socket.switchStance}
           onEquipGear={socket.equipCombatGear}
