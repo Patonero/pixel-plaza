@@ -377,7 +377,7 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
     radius: 104,
     halfAngleDeg: 85,
     lungeDistance: 16,
-    recoveryMs: 560,
+    recoveryMs: 700, // sustained DPS ~ sword; axe wins on per-hit, stagger, Steadfast
     knockback: 48,
     stagger: 18,
     visual: 'axe-c1',
@@ -391,7 +391,7 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
     radius: 112,
     halfAngleDeg: 110,
     lungeDistance: 26,
-    recoveryMs: 720,
+    recoveryMs: 900,
     knockback: 96,
     stagger: 30,
     visual: 'axe-c2',

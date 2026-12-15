@@ -2,7 +2,7 @@
 
 > **Tagline:** *Walk around. Say hi. Hang out—and adventure together—in 2D.*
 > **Genre:** Cozy 2D browser MMORPG ("social hangout first, opt-in cozy MMO depth")
-> **Status:** Phases 1–3 shipped (P1.1–P3.3, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
+> **Status:** Phases 1–3 shipped (P1.1–P3.4, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
 
 ---
 
@@ -323,6 +323,7 @@ flowchart LR
 - [x] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 weapon Stances, reworked into Spiral Knights-style action combat: combo/charge, shield, hot-swap, `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
 - [x] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
 - [x] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
+- [x] **P3.4: Two-Weapon Builds & Weapon Abilities** (Armory, 2 weapons × Q/R abilities by mastery rank, Frost Staff with Chill/Freeze, Ember Axe with Steadfast; §6.6)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)
