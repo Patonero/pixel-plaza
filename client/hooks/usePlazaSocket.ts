@@ -9,6 +9,13 @@ import type {
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubDecorItemId, ClubLoungeState } from '@shared/clubs';
+import {
+  compileLoftRoom,
+  type LoftDoor,
+  type LoftLayoutItem,
+  type LoftState,
+  type OpenLoftEntry,
+} from '@shared/lofts';
 import type {
   AbilitySlot,
   CombatBuild,
@@ -52,7 +59,7 @@ import type {
   TradeSessionState,
   TreatGiftEvent,
 } from '@shared/protocol';
-import type { RoomId } from '@shared/world';
+import { clearLoftRoomDefinition, setLoftRoomDefinition, type RoomId } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -132,6 +139,8 @@ export interface PlazaSocketState {
   combatProgress: CombatProgressionState | null;
   combatTuningRev: number;
   clubLounge: ClubLoungeState | null;
+  loft: LoftState | null;
+  openLofts: OpenLoftEntry[];
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
@@ -205,6 +214,10 @@ export interface PlazaSocketState {
   enterClubLounge: (clubId: string) => void;
   leaveClubLounge: () => void;
   setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
+  enterLoft: (ownerId: string) => void;
+  /** Optimistic; the next loft_state (or an error) restores server truth */
+  setLoftLayout: (layout: LoftLayoutItem[]) => void;
+  setLoftDoor: (door: LoftDoor) => void;
   sendCombatTuning: (overrides: Record<string, number>, reset?: boolean) => void;
   saveCombatTuning: () => void;
 }
@@ -239,6 +252,19 @@ export function usePlazaSocket(
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
   const [combatTuningRev, setCombatTuningRev] = useState(0);
   const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
+  const [loft, setLoftState] = useState<LoftState | null>(null);
+  const [openLofts, setOpenLofts] = useState<OpenLoftEntry[]>([]);
+  const serverLoftRef = useRef<LoftState | null>(null);
+  const loftRoomRef = useRef<string | null>(null);
+  // Registry drives collisions/pathing/hover via getRoomDefinition
+  const applyLoft = useCallback((roomKey: string | null, next: LoftState | null) => {
+    if (loftRoomRef.current && loftRoomRef.current !== roomKey) {
+      clearLoftRoomDefinition(loftRoomRef.current);
+    }
+    loftRoomRef.current = next && roomKey ? roomKey : null;
+    if (next && roomKey) setLoftRoomDefinition(roomKey, compileLoftRoom(next.layout));
+    setLoftState(next);
+  }, []);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
@@ -304,6 +330,9 @@ export function usePlazaSocket(
       dungeonStageRef.current = null;
       setCombatProgress(null);
       setClubLounge(null);
+      serverLoftRef.current = null;
+      applyLoft(null, null);
+      setOpenLofts([]);
       setPendingTradeInvite(null);
       setActiveTrade(null);
       return;
@@ -401,6 +430,8 @@ export function usePlazaSocket(
             setDungeon(msg.dungeon ?? null);
             setCombatProgress(msg.combatProgress ?? null);
             setClubLounge(msg.clubLounge ?? null);
+            serverLoftRef.current = msg.loft ?? null;
+            applyLoft(msg.roomId, msg.loft ?? null);
             setPendingTradeInvite(null);
             setActiveTrade(null);
             setSelfId(msg.selfId);
@@ -409,6 +440,7 @@ export function usePlazaSocket(
             break;
           case 'rooms_update':
             setRooms(msg.rooms);
+            if (msg.openLofts) setOpenLofts(msg.openLofts);
             break;
           case 'room_jukebox':
             setJukeboxTrack(msg.track);
@@ -737,6 +769,10 @@ export function usePlazaSocket(
           case 'club_lounge_state':
             setClubLounge(msg.lounge);
             break;
+          case 'loft_state':
+            serverLoftRef.current = msg.loft;
+            applyLoft(currentRoomRef.current, msg.loft);
+            break;
           case 'player_club_badge':
             patchPlayer(msg.id, { clubBadge: msg.clubBadge });
             break;
@@ -755,6 +791,10 @@ export function usePlazaSocket(
             if (msg.message) showToast(msg.message);
             break;
           case 'error':
+            // Roll back an optimistic loft edit the server refused
+            if (serverLoftRef.current && loftRoomRef.current) {
+              applyLoft(loftRoomRef.current, serverLoftRef.current);
+            }
             showToast(msg.message);
             break;
         }
@@ -785,7 +825,7 @@ export function usePlazaSocket(
       wsRef.current = null;
       soundEngine.setJukeboxTrack('off');
     };
-  }, [user?.id, showToast]);
+  }, [user?.id, showToast, applyLoft]);
 
   const actions = useMemo(() => {
     const send = (payload: ClientMessage) => {
@@ -897,11 +937,19 @@ export function usePlazaSocket(
       leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
       setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
         send({ type: 'club_set_decor', slotId, itemId }),
+      enterLoft: (ownerId: string) => send({ type: 'loft_enter', ownerId }),
+      setLoftLayout: (layout: LoftLayoutItem[]) => {
+        const room = loftRoomRef.current;
+        const current = serverLoftRef.current;
+        if (room && current) applyLoft(room, { ...current, layout });
+        send({ type: 'loft_set_layout', layout });
+      },
+      setLoftDoor: (door: LoftDoor) => send({ type: 'loft_set_door', door }),
       sendCombatTuning: (overrides: Record<string, number>, reset = false) =>
         send({ type: 'dev_combat_tuning', overrides, ...(reset ? { reset } : {}) }),
       saveCombatTuning: () => send({ type: 'dev_combat_tuning_save' }),
     };
-  }, []);
+  }, [applyLoft]);
 
   return {
     status,
@@ -930,6 +978,8 @@ export function usePlazaSocket(
     combatProgress,
     combatTuningRev,
     clubLounge,
+    loft,
+    openLofts,
     pendingTradeInvite,
     activeTrade,
     selfId,

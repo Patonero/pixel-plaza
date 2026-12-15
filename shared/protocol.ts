@@ -10,6 +10,12 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+import {
+  LOFT_DOORS,
+  LoftLayoutSchema,
+  type LoftState,
+  type OpenLoftEntry,
+} from './lofts.js';
 import { FISHING_ROD_IDS, type FishingRodId } from './codex.js';
 import {
   BREW_RECIPE_IDS,
@@ -536,6 +542,24 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('club_leave_lounge'),
   }),
+  z
+    .object({
+      type: z.literal('loft_enter'),
+      ownerId: z.string().trim().min(1).max(64),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('loft_set_layout'),
+      layout: LoftLayoutSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('loft_set_door'),
+      door: z.enum(LOFT_DOORS),
+    })
+    .strict(),
   z.object({
     type: z.literal('club_set_decor'),
     slotId: z.string().trim().min(1).max(40),
@@ -586,10 +610,13 @@ export type ServerMessage =
     dungeon?: DungeonRunState | null;
     combatProgress?: CombatProgressionState | null;
     clubLounge?: ClubLoungeState | null;
+    loft?: LoftState | null;
   }
   | {
     type: 'rooms_update';
     rooms: RoomSummary[];
+    /** Open lofts: online desc, then most recently updated; max 30 */
+    openLofts?: OpenLoftEntry[];
   }
   | {
     type: 'room_jukebox';
@@ -719,6 +746,10 @@ export type ServerMessage =
   | {
     type: 'club_lounge_state';
     lounge: ClubLoungeState;
+  }
+  | {
+    type: 'loft_state';
+    loft: LoftState;
   }
   | {
     type: 'player_club_badge';

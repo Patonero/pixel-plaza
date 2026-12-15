@@ -1062,6 +1062,97 @@ async function main() {
       '[e2e] 14. P3.3 Cozy Clubs ([COZY]), instanced Club Lounge, Pin-and-Swap Starlit Rug & Hearth Vibe OK'
     );
 
+    // 15. P4.1 Personal Lofts: My Loft -> edit (place, rotate) -> door Open -> sit -> share -> exit via door
+    // World -> screen offset is (+40, 0) at 1280x800
+    await page.getByRole('button', { name: /BraveE2E/i }).click();
+    await page.getByRole('button', { name: /^My Loft$/ }).click();
+    const loftPill = page.getByRole('button', { name: /BraveE2E's Loft/ });
+    await loftPill.waitFor({ timeout: 8000 });
+    await page.waitForTimeout(400);
+
+    const editLoftBtn = page.getByRole('button', { name: 'Edit loft' });
+    await editLoftBtn.click();
+    const catalog = page.getByRole('tablist', { name: 'Catalog' });
+    await catalog.waitFor({ timeout: 4000 });
+    const loftCount = page.getByText(/^\d+\/40$/);
+
+    // Sofa (seating) at tiles 5-6, row 4
+    await page.locator('button[data-loft-item="sofa"]').click();
+    await page.mouse.click(328, 216);
+    await waitUntil(async () => (await loftCount.innerText()) === '1/40', 'sofa placed', 5000);
+
+    // Plant (decor) at tile 9, row 4
+    await catalog.getByRole('tab', { name: 'Decor' }).click();
+    await page.locator('button[data-loft-item="plant"]').click();
+    await page.mouse.click(496, 216);
+    await waitUntil(async () => (await loftCount.innerText()) === '2/40', 'plant placed', 5000);
+
+    // Rug rotated once (2x3) at tiles 14-15, rows 5-7
+    await page.locator('button[data-loft-item="rug"]').click();
+    await page.keyboard.press('r');
+    await page.mouse.click(760, 312);
+    await waitUntil(async () => (await loftCount.innerText()) === '3/40', 'rotated rug placed', 5000);
+
+    const doorOpenBtn = page.getByRole('radio', { name: 'Door Open' });
+    await doorOpenBtn.click();
+    await waitUntil(
+      async () => (await doorOpenBtn.getAttribute('aria-checked')) === 'true',
+      'door set to Open',
+      5000
+    );
+
+    // Hold a stool ghost over the floor for the edit screenshot, then cancel
+    await catalog.getByRole('tab', { name: 'Seating' }).click();
+    await page.locator('button[data-loft-item="stool"]').click();
+    await page.mouse.move(456, 408);
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-p41-loft-edit.png');
+    await page.keyboard.press('Escape');
+
+    await editLoftBtn.click();
+    await catalog.waitFor({ state: 'hidden', timeout: 4000 });
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-p41-loft.png');
+
+    // Sit on the sofa (walks up via A*, then sits)
+    await page.mouse.click(328, 216);
+    await page.waitForTimeout(2500);
+    await saveShot(page, 'e2e-p41-loft-sit.png');
+
+    // Share code to clipboard (clipboard may be unavailable headless)
+    try {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE_URL });
+    } catch {
+      // Not supported over every CDP connection
+    }
+    await page.getByRole('button', { name: 'Share layout' }).click();
+    await page.getByText(/^(Copied|Copy failed)$/).first().waitFor({ timeout: 4000 });
+    const shareCode = await page
+      .evaluate(() => navigator.clipboard?.readText?.() ?? '')
+      .catch(() => '');
+    if (shareCode) assert(shareCode.startsWith('PPL1.'), `Unexpected share code "${shareCode}"`);
+
+    // Invalid import code is rejected inline
+    const importBtn = page.getByRole('button', { name: 'Import layout' });
+    await importBtn.click();
+    await page.getByRole('textbox', { name: 'Share code' }).fill('not-a-code');
+    await page.getByRole('button', { name: /^Load$/ }).click();
+    await page.getByText('Invalid code').waitFor({ timeout: 3000 });
+    await importBtn.click();
+
+    // Exit through the left-wall door portal (world 24, 360)
+    await page.mouse.click(64, 360);
+    await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 10000 });
+
+    // Open Lofts directory lists the loft
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await atlasHeading.waitFor({ timeout: 4000 });
+    await page.getByRole('tab', { name: 'Open Lofts' }).click();
+    await page.locator('li button', { hasText: 'BraveE2E' }).waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await atlasHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    console.log('[e2e] 15. P4.1 Personal Loft edit, rotate, door Open, sit, share, door exit & Open Lofts OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');

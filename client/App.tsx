@@ -21,6 +21,7 @@ import {
   type PocketItemId,
   type TreatKind,
 } from '@shared/economy';
+import { LOFT_TILE, validateLoftLayout } from '@shared/lofts';
 import type { ArcadeGameId } from '@shared/minigames';
 import {
   JUKEBOX_TRACKS,
@@ -35,6 +36,7 @@ import {
 import { getRoomDefinition, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
+import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './world/loftEdit';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { useStoredIdSet } from './hooks/useUiHelpers';
 import { LandingOverlay } from './components/LandingOverlay';
@@ -56,6 +58,7 @@ import {
 } from './components/FishingOverlay';
 import { GuestbookModal } from './components/GuestbookModal';
 import { JamOverlay } from './components/JamOverlay';
+import { LoftHud } from './components/LoftHud';
 import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
@@ -147,6 +150,8 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [localCombatHud, setLocalCombatHud] = useState<LocalCombatHudState | null>(null);
+  const [loftEditing, setLoftEditing] = useState(false);
+  const [loftPlacing, setLoftPlacing] = useState<LoftPlacing | null>(null);
 
   const mutedPlayers = useStoredIdSet('pp_muted_players');
   const hiddenPlayers = useStoredIdSet('pp_hidden_players');
@@ -158,7 +163,7 @@ export function App() {
   }, [isCombatRoom]);
   const overworldRoomId: RoomId = isValidRoomId(socket.roomId)
     ? socket.roomId
-    : socket.roomId.startsWith('club:')
+    : socket.roomId.startsWith('club:') || socket.roomId.startsWith('home:')
       ? 'sunbeam-plaza'
       : 'lantern-grove';
 
@@ -166,6 +171,7 @@ export function App() {
     if (
       !user ||
       socket.roomId.startsWith('club:') ||
+      socket.roomId.startsWith('home:') ||
       socket.roomId.startsWith('dungeon:') ||
       !isValidRoomId(socket.roomId)
     ) {
@@ -912,6 +918,50 @@ export function App() {
     []
   );
 
+  const canEditLoft = Boolean(socket.loft?.canEdit);
+  const loftEditActive = loftEditing && canEditLoft;
+  const setLoftLayout = socket.setLoftLayout;
+  const handleLoftClick = useCallback(
+    (x: number, y: number): boolean => {
+      const loft = socket.loft;
+      if (!loft?.canEdit) return false;
+      if (loftPlacing) {
+        const { gx, gy } = snapLoftCell(x, y, loftPlacing.itemId, loftPlacing.rot);
+        const next = buildLoftCandidate(loft.layout, loftPlacing, gx, gy);
+        const check = validateLoftLayout(next);
+        if (!check.ok) {
+          showToast(check.error);
+          return true;
+        }
+        setLoftLayout(next);
+        setLoftPlacing(null);
+        return true;
+      }
+      const index = findLoftItemAt(
+        loft.layout,
+        Math.floor(x / LOFT_TILE),
+        Math.floor(y / LOFT_TILE)
+      );
+      const item = loft.layout[index];
+      if (!item) return false;
+      setLoftPlacing({ itemId: item.itemId, rot: item.rot, fromIndex: index });
+      return true;
+    },
+    [socket.loft, loftPlacing, showToast, setLoftLayout]
+  );
+
+  useEffect(() => {
+    if (!canEditLoft) {
+      setLoftEditing(false);
+      setLoftPlacing(null);
+    }
+  }, [canEditLoft]);
+
+  const enterLoft = socket.enterLoft;
+  const handleOpenMyLoft = useCallback(() => {
+    if (user) enterLoft(user.id);
+  }, [user, enterLoft]);
+
   const handleWalkAndTalkNpc = useCallback((npcId: string) => {
     setWalkToNpcRequest({ npcId, nonce: Date.now() });
   }, []);
@@ -1100,6 +1150,8 @@ export function App() {
     setDungeonGateOpen(false);
     setActiveDecorSlotId(null);
     setLocalCombatHud(null);
+    setLoftEditing(false);
+    setLoftPlacing(null);
   }, [socket.roomId]);
 
   useEffect(() => {
@@ -1139,6 +1191,10 @@ export function App() {
         combatVfxRef={isCombatRoom ? socket.combatVfxRef : undefined}
         dungeon={socket.dungeon}
         clubLounge={socket.clubLounge}
+        loft={socket.loft}
+        loftEditing={loftEditActive}
+        loftPlacing={loftEditActive ? loftPlacing : null}
+        onLoftClick={handleLoftClick}
         aimRef={aimWorldRef}
         jamMode={Boolean(activeJamProp || activeArcadeGame)}
         previewMode={!user}
@@ -1215,7 +1271,8 @@ export function App() {
             activeTabletopProp ||
             activeSketchProp ||
             activeArcadeGame ||
-            activeDecorSlotId
+            activeDecorSlotId ||
+            loftEditActive
               ? null
               : nearbyProp
           }
@@ -1261,6 +1318,23 @@ export function App() {
           onUpdateProfile={handleUpdateProfile}
           onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
+          onOpenMyLoft={handleOpenMyLoft}
+        />
+      )}
+
+      {user && socket.loft?.canEdit && (
+        <LoftHud
+          loft={socket.loft}
+          editing={loftEditActive}
+          placing={loftEditActive ? loftPlacing : null}
+          onSetEditing={(next) => {
+            setLoftEditing(next);
+            if (!next) setLoftPlacing(null);
+          }}
+          onSetPlacing={setLoftPlacing}
+          onSetLayout={socket.setLoftLayout}
+          onSetDoor={socket.setLoftDoor}
+          showToast={socket.showToast}
         />
       )}
 
@@ -1312,6 +1386,11 @@ export function App() {
                 }
               : undefined
           }
+          onVisitLoft={
+            selectedTarget.provider !== 'npc'
+              ? () => enterLoft(selectedTarget.id.split('#')[0] ?? selectedTarget.id)
+              : undefined
+          }
           onToggleFriend={() => handleToggleFriend(selectedTarget)}
           onToggleFollow={() =>
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
@@ -1353,6 +1432,11 @@ export function App() {
                   socket.requestTrade(contextMenuTarget.id);
                   socket.showToast(`Trade sent to ${contextMenuTarget.username}`);
                 }
+              : undefined
+          }
+          onVisitLoft={
+            contextMenuTarget.provider !== 'npc'
+              ? () => enterLoft(contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
               : undefined
           }
           onToggleFriend={() => handleToggleFriend(contextMenuTarget)}
@@ -1434,7 +1518,9 @@ export function App() {
         <DistrictAtlasModal
           currentRoomId={overworldRoomId}
           rooms={socket.rooms}
+          openLofts={socket.openLofts}
           onSelectRoom={(id) => handleSwitchRoom(id)}
+          onSelectLoft={enterLoft}
           onClose={() => setAtlasOpen(false)}
         />
       )}
