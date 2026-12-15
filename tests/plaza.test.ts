@@ -9,6 +9,7 @@ import {
   findPath,
   findTriggeredPortal,
   getActiveSeason,
+  getRoomDefinition,
   hasLineOfSight,
   resolveCollisions,
   WORLD_HEIGHT,
@@ -204,6 +205,16 @@ describe('shared world & avatars', () => {
     const libPath = findPath('cozy-library', { x: 740, y: 120 }, { x: 1120, y: 120 });
     expect(libPath.length).toBeGreaterThan(1);
     expect(libPath[libPath.length - 1]).toEqual({ x: 1120, y: 120 });
+  });
+
+  it('places the Armory prop on open, reachable ground in Sunbeam Plaza', () => {
+    const plaza = getRoomDefinition('sunbeam-plaza');
+    const armory = plaza.props.find((p) => p.kind === 'armory');
+    expect(armory?.id).toBe('plaza-armory');
+    const at = { x: armory!.x, y: armory!.y };
+    expect(resolveCollisions(at.x, at.y, undefined, 'sunbeam-plaza')).toEqual(at);
+    const route = findPath('sunbeam-plaza', plaza.defaultSpawn, at);
+    expect(route[route.length - 1]).toEqual(at);
   });
 });
 

@@ -1027,6 +1027,12 @@ export function ChatHud({
                 <span>Enter Gate</span>
               </>
             )}
+            {visibleNearbyProp.kind === 'armory' && (
+              <>
+                <Swords className="h-3.5 w-3.5 text-amber-300" />
+                <span>Armory</span>
+              </>
+            )}
             {visibleNearbyProp.kind === 'dungeon_switch' && (
               <>
                 <Sparkles className="h-3.5 w-3.5 text-violet-300" />

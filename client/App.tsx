@@ -47,6 +47,7 @@ import { CombatTuningPanel } from './components/CombatTuningPanel';
 import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
+import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import {
   FishingOverlay,
@@ -101,6 +102,7 @@ export function App() {
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [dungeonGateOpen, setDungeonGateOpen] = useState(false);
+  const [armoryOpen, setArmoryOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
   const [activeTabletopProp, setActiveTabletopProp] = useState<InteractiveProp | null>(null);
@@ -151,6 +153,9 @@ export function App() {
   const aimWorldRef = useRef({ x: 600, y: 400 });
   const socket = usePlazaSocket(user, initialRoom);
   const isCombatRoom = Boolean(getRoomDefinition(socket.roomId).combatEnabled);
+  useEffect(() => {
+    if (isCombatRoom) setArmoryOpen(false);
+  }, [isCombatRoom]);
   const overworldRoomId: RoomId = isValidRoomId(socket.roomId)
     ? socket.roomId
     : socket.roomId.startsWith('club:')
@@ -771,6 +776,8 @@ export function App() {
         setMuseumModalMode('museum');
       } else if (prop.kind === 'dungeon_gate') {
         setDungeonGateOpen(true);
+      } else if (prop.kind === 'armory') {
+        setArmoryOpen(true);
       } else if (prop.kind === 'dungeon_switch') {
         interactDungeonSwitch(prop.id);
       } else if (prop.kind === 'dungeon_campfire') {
@@ -1153,6 +1160,8 @@ export function App() {
         onCombatChargeCancel={socket.cancelCharge}
         onCombatShield={socket.setShield}
         onCombatSwitchStance={socket.switchStance}
+        combatBuild={socket.combatProgress?.loadout.build ?? null}
+        onCombatCastAbility={socket.castWeaponAbility}
         onCombatDodge={socket.dodgeRoll}
         onLocalCombatHudUpdate={setLocalCombatHud}
       />
@@ -1266,6 +1275,9 @@ export function App() {
           onShieldChange={handleCombatBarShield}
           onDodge={handleCombatBarDodge}
           onSwitchStance={socket.switchStance}
+          onCastAbility={(slot) =>
+            socket.castWeaponAbility(slot, aimWorldRef.current.x, aimWorldRef.current.y)
+          }
           onEquipGear={socket.equipCombatGear}
           onSelectTitle={socket.selectCombatTitle}
           onCheerRevive={socket.cheerRevive}
@@ -1435,6 +1447,14 @@ export function App() {
             setDungeonGateOpen(false);
           }}
           onClose={() => setDungeonGateOpen(false)}
+        />
+      )}
+
+      {user && armoryOpen && (
+        <ArmoryModal
+          combatProgress={socket.combatProgress}
+          onSave={socket.setCombatBuild}
+          onClose={() => setArmoryOpen(false)}
         />
       )}
 

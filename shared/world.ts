@@ -93,7 +93,8 @@ export type PropKind =
   | 'dungeon_switch'
   | 'dungeon_campfire'
   | 'club_decor_slot'
-  | 'club_hearth';
+  | 'club_hearth'
+  | 'armory';
 
 export interface InteractiveProp {
   id: string;
@@ -318,6 +319,14 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         x: 382,
         y: 256,
         radius: 66,
+      },
+      {
+        id: 'plaza-armory',
+        kind: 'armory',
+        label: 'Armory',
+        x: 470,
+        y: 150,
+        radius: 64,
       },
       {
         id: 'sakura-bench',

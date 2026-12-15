@@ -7,9 +7,11 @@ import type {
   CombatProjectileState,
   CombatSnapshotState,
   CombatVfxEvent,
+  CombatZoneState,
 } from '@shared/combat';
+import { WEAPON_ABILITIES } from '@shared/combat';
 import { roundRectPath } from './canvasUtils';
-import type { CombatJuiceController } from './combatJuice';
+import { isRiposteCast, type CombatJuiceController } from './combatJuice';
 
 export interface LocalChargeOverlayState {
   progress: number;
@@ -58,6 +60,155 @@ function hashId(str: string): number {
   return h >>> 0;
 }
 
+// Scratch position for bombs (sticky bombs follow their enemy's interpolated render position)
+const bombPos = { x: 0, y: 0 };
+
+/** Writes the bomb draw position into bombPos; returns the attached enemy's radius, or 0. */
+function resolveBombPos(
+  bomb: CombatBombState,
+  enemies: readonly CombatEnemyState[],
+  juice?: CombatJuiceController
+): number {
+  bombPos.x = bomb.x;
+  bombPos.y = bomb.y;
+  if (!bomb.attachedTo) return 0;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i]!;
+    if (enemy.id !== bomb.attachedTo || !enemy.alive) continue;
+    const rp = juice ? juice.getEnemyRenderPos(enemy) : enemy;
+    bombPos.x = rp.x;
+    bombPos.y = rp.y;
+    return enemy.radius;
+  }
+  return 0;
+}
+
+/** Four corner brackets + center tick: the Hunter's Mark reticle. */
+function drawMarkReticle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  rotation: number,
+  alpha: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+  ctx.lineWidth = 4.4;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 + Math.PI / 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, a - 0.32, a + 0.32);
+      ctx.stroke();
+      const c = Math.cos(a - Math.PI / 4);
+      const sn = Math.sin(a - Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(c * (r + 6), sn * (r + 6));
+      ctx.lineTo(c * (r - 5), sn * (r - 5));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+  }
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Ground zone: Healing Mist (green pulse + rising motes) or Gravity Well (purple spiral + inward motes). */
+function drawZone(
+  ctx: CanvasRenderingContext2D,
+  zone: CombatZoneState,
+  time: number,
+  wallNow: number
+): void {
+  if (wallNow >= zone.endsAt) return;
+  const fade = Math.min(1, (wallNow - zone.startedAt) / 200, (zone.endsAt - wallNow) / 250);
+  if (fade <= 0) return;
+  const r = zone.radius;
+  const seed = hashId(zone.id) & 0xff;
+  const mist = zone.abilityId === 'healing-mist';
+  const main = mist ? '#34d399' : '#a855f7';
+  const light = mist ? '#a7f3d0' : '#e9d5ff';
+
+  ctx.save();
+  ctx.translate(zone.x, zone.y);
+
+  const pulse = 0.8 + 0.2 * Math.sin(time * (mist ? 0.006 : 0.012));
+  ctx.globalAlpha = fade * (mist ? 0.2 : 0.18) * pulse;
+  ctx.fillStyle = main;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.14;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = fade * 0.7 * pulse;
+  ctx.strokeStyle = main;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = light;
+  if (mist) {
+    // Motes drift upward and wrap
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2 + seed;
+      const life = (time * 0.0006 + k * 0.37) % 1;
+      const dist = r * (0.25 + 0.6 * ((k * 0.618) % 1));
+      ctx.globalAlpha = fade * 0.85 * Math.sin(life * Math.PI);
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * dist, Math.sin(a) * dist * 0.7 - life * 26, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Three spiral arms turning inward
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = light;
+    const spin = time * 0.006;
+    for (let arm = 0; arm < 3; arm++) {
+      const base = spin + (arm * Math.PI * 2) / 3;
+      ctx.globalAlpha = fade * 0.75;
+      ctx.beginPath();
+      for (let s = 0; s <= 12; s++) {
+        const f = s / 12;
+        const a = base + f * 3.2;
+        const d = r * (1 - f * 0.92);
+        if (s === 0) ctx.moveTo(Math.cos(a) * d, Math.sin(a) * d);
+        else ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+      }
+      ctx.stroke();
+    }
+    // Motes pulled to the center
+    for (let k = 0; k < 12; k++) {
+      const life = (time * 0.0014 + k / 12) % 1;
+      const a = (k / 12) * Math.PI * 2 + seed + life * 2.4;
+      const d = r * (1 - life);
+      ctx.globalAlpha = fade * (0.3 + 0.7 * life);
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * d, Math.sin(a) * d, 1.6 + life * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = '#1e1b4b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7 + Math.sin(time * 0.02) * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 export function drawCombatGround(
   ctx: CanvasRenderingContext2D,
   time: number,
@@ -71,11 +222,20 @@ export function drawCombatGround(
     drawTelegraph(ctx, telegraphs[i]!, time, wallNow);
   }
 
-  // 2. Physical bomb ground blast-radius telegraphs & vortex rings
+  // 2. Weapon ability ground zones (Healing Mist, Gravity Well)
+  const zones = combat.zones;
+  if (zones && zones.length > 0) {
+    for (let i = 0; i < zones.length; i++) {
+      drawZone(ctx, zones[i]!, time, wallNow);
+    }
+  }
+
+  // 2b. Physical bomb ground blast-radius telegraphs & vortex rings
   const bombs = combat.bombs;
   if (bombs && bombs.length > 0) {
     for (let i = 0; i < bombs.length; i++) {
-      drawBombGround(ctx, bombs[i]!, time, wallNow);
+      resolveBombPos(bombs[i]!, combat.enemies, juice);
+      drawBombGround(ctx, bombs[i]!, bombPos.x, bombPos.y, time, wallNow);
     }
   }
 
@@ -101,7 +261,9 @@ export function drawCombatGround(
   // 5. Physical hopping bomb sprites on top of ground blast rings
   if (bombs && bombs.length > 0) {
     for (let i = 0; i < bombs.length; i++) {
-      drawBombSprite(ctx, bombs[i]!, time, wallNow);
+      const bomb = bombs[i]!;
+      const r = resolveBombPos(bomb, combat.enemies, juice);
+      drawBombSprite(ctx, bomb, bombPos.x, bombPos.y, r, time, wallNow);
     }
   }
 }
@@ -246,7 +408,11 @@ export function drawCombatForeground(
     if (ev.kind !== 'cast') continue;
     const age = wallNow - ev.timestamp;
     if (age < 0 || age >= VFX_DURATION_MS) continue;
-    drawCastVfx(ctx, ev, age / VFX_DURATION_MS, time, weaponTrailColor);
+    if (ev.visual && WEAPON_ABILITIES[ev.visual] !== undefined) {
+      drawAbilityCastVfx(ctx, ev, age / VFX_DURATION_MS, time, vfx, getPlayerPos);
+    } else {
+      drawCastVfx(ctx, ev, age / VFX_DURATION_MS, time, weaponTrailColor);
+    }
   }
 
   // 5. Juice particles (sparks, dust, shards, smoke, rings, stars)
@@ -716,6 +882,12 @@ function drawEnemy(
       ctx.arc(Math.cos(a) * 14, stunY + Math.sin(a) * 4.5, 2.1, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // Hunter's Mark reticle (blinks in its last second)
+  const markLeft = enemy.markedUntil - wallNow;
+  if (markLeft > 0 && (markLeft > 1000 || Math.sin(time * 0.03) > -0.4)) {
+    drawMarkReticle(ctx, 0, 0, enemy.radius + 8, time * 0.0025, 0.9);
   }
 
   // Crisp HP bar above head
@@ -1400,6 +1572,8 @@ function drawFallbackEnemyBody(ctx: CanvasRenderingContext2D, r: number, color: 
 function drawBombGround(
   ctx: CanvasRenderingContext2D,
   bomb: CombatBombState,
+  bx: number,
+  by: number,
   time: number,
   wallNow: number
 ): void {
@@ -1412,7 +1586,7 @@ function drawBombGround(
   const accent = bomb.color || '#34d399';
 
   ctx.save();
-  ctx.translate(bomb.x, bomb.y);
+  ctx.translate(bx, by);
 
   // Subtle ground blast footprint
   ctx.globalAlpha = 0.14 + (final25 ? 0.1 * urgencyPulse : 0.04);
@@ -1472,26 +1646,40 @@ function drawBombGround(
 function drawBombSprite(
   ctx: CanvasRenderingContext2D,
   bomb: CombatBombState,
+  bx: number,
+  by: number,
+  attachedR: number,
   time: number,
   wallNow: number
 ): void {
   const totalFuse = Math.max(1, bomb.detonatesAt - bomb.plantedAt);
   const progress = clamp01((wallNow - bomb.plantedAt) / totalFuse);
+  const attached = attachedR > 0;
   const final25 = progress >= 0.75;
-  const flashWhite = final25 && Math.sin(time * 0.055) > 0;
-  const hop = Math.abs(Math.sin(time * (final25 ? 0.028 : 0.013) + bomb.x * 0.05)) * (final25 ? 5.2 : 2.6);
+  // Sticky bombs have a short fuse: blink for the whole fuse, faster near the end
+  const flashWhite = attached
+    ? Math.sin(time * (final25 ? 0.09 : 0.05)) > 0
+    : final25 && Math.sin(time * 0.055) > 0;
+  const hop = attached
+    ? 0
+    : Math.abs(Math.sin(time * (final25 ? 0.028 : 0.013) + bomb.x * 0.05)) * (final25 ? 5.2 : 2.6);
   const swell = final25 ? 1 + (progress - 0.75) * 0.75 : 1 + Math.sin(time * 0.016) * 0.04;
   const r = bomb.charged ? 11.5 : 9.2;
   const accent = bomb.color || '#34d399';
 
   ctx.save();
-  ctx.translate(bomb.x, bomb.y);
+  if (attached) {
+    // Stuck on the enemy's upper flank, no ground shadow
+    ctx.translate(bx + attachedR * 0.55, by - attachedR * 0.35);
+  } else {
+    ctx.translate(bx, by);
 
-  // Soft shadow on ground
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
-  ctx.beginPath();
-  ctx.ellipse(0, 6, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
-  ctx.fill();
+    // Soft shadow on ground
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(0, 6, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Hopping ceramic/alchemy bomb body
   ctx.translate(0, -3 - hop);
@@ -2599,6 +2787,277 @@ function drawCastVfx(
         ctx.arc(ev.x + Math.cos(a) * r * 0.78, ev.y + Math.sin(a) * r * 0.78, 2.8 * (1 - t * 0.5), 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+  }
+
+  ctx.restore();
+}
+
+const LUNGE_DASH = WEAPON_ABILITIES['lunge-strike']!.dashDistance ?? 110;
+const ROLL_DASH = WEAPON_ABILITIES['roll-reload']!.dashDistance ?? 70;
+const SCATTER_HALF_RAD = ((WEAPON_ABILITIES['scatter-shot']!.width ?? 30) * Math.PI) / 180;
+
+/** Q/E weapon ability cast silhouettes (§6.6); particles come from combatJuice. */
+function drawAbilityCastVfx(
+  ctx: CanvasRenderingContext2D,
+  ev: CombatVfxEvent,
+  t: number,
+  time: number,
+  vfx: readonly CombatVfxEvent[],
+  getPlayerPos?: (id: string) => { x: number; y: number } | null | undefined
+): void {
+  const color = ev.color ?? '#ffffff';
+  const angle = ev.aimAngleRad ?? 0;
+  const radius = ev.radius ?? 96;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // Local echoes of targeted casts sit on the caster with no target: wait for the server event
+  if ((ev.visual === 'hunters-mark' || ev.visual === 'sticky-bomb') && !ev.targetId) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  switch (ev.visual) {
+    case 'lunge-strike': {
+      // Dash streak from the start point, then a slash at the end
+      if (t < 0.5) {
+        const st = t / 0.5;
+        const head = Math.min(1, st * 2.4);
+        const tail = Math.max(0, st * 1.6 - 0.4);
+        ctx.translate(ev.x, ev.y);
+        ctx.rotate(angle);
+        ctx.globalAlpha = (1 - st) * 0.5;
+        ctx.fillStyle = color;
+        roundRectPath(ctx, LUNGE_DASH * tail, -9, LUNGE_DASH * (head - tail) + 1, 18, 9);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.fillStyle = '#fef9c3';
+        roundRectPath(ctx, LUNGE_DASH * tail, -3, LUNGE_DASH * (head - tail) + 1, 6, 3);
+        ctx.fill();
+        if (st > 0.25) {
+          ctx.translate(LUNGE_DASH, 0);
+          drawSweepingCrescent(ctx, 46, -1.2, 1.2, (st - 0.25) / 0.75, 20, '#f59e0b', '#fef08a', color);
+        }
+      }
+      break;
+    }
+    case 'guard-breaker': {
+      // Narrow piercing thrust + armor-crack spark at the tip
+      if (t < 0.45) {
+        const st = t / 0.45;
+        const ext = Math.min(1, st * 3);
+        const alpha = 1 - st * st;
+        ctx.translate(ev.x, ev.y);
+        ctx.rotate(angle);
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(10, -7);
+        ctx.lineTo(radius * ext, 0);
+        ctx.lineTo(10, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(radius * ext, 0);
+        ctx.stroke();
+        if (ext >= 1) {
+          // Jagged crack star at the tip
+          const cr = 10 + st * 14;
+          ctx.translate(radius, 0);
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 2;
+          for (let k = 0; k < 5; k++) {
+            const a = (k / 5) * Math.PI * 2 + 0.3;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(a + 0.25) * cr * 0.5, Math.sin(a + 0.25) * cr * 0.5);
+            ctx.lineTo(Math.cos(a) * cr, Math.sin(a) * cr);
+            ctx.stroke();
+          }
+        }
+      }
+      break;
+    }
+    case 'riposte-spin': {
+      // 360° golden spin ring; riposte bonus = bigger, brighter, double ring
+      if (t < 0.6) {
+        const st = t / 0.6;
+        const bonus = isRiposteCast(ev, vfx);
+        const ease = 1 - (1 - st) * (1 - st);
+        const r = radius * (bonus ? 1.15 : 1) * (0.6 + 0.4 * ease);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * (bonus ? 0.3 : 0.18);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.rotate(angle + st * Math.PI * 4);
+        drawSweepingCrescent(ctx, r, 0, Math.PI * 2, st, bonus ? 30 : 22, '#f59e0b', '#fef08a', bonus ? '#ffffff' : color);
+        if (bonus) {
+          ctx.globalAlpha = (1 - st) * 0.9;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, r + 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'roll-reload': {
+      // Roll trail behind the caster + 3 ammo pips filling above the head
+      // (follows the caster: the local echo starts at the roll start, the server event at its end)
+      const at = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+      const px = at ? at.x : ev.x;
+      const py = at ? at.y : ev.y;
+      if (t < 0.55) {
+        const st = t / 0.55;
+        for (let k = 1; k <= 3; k++) {
+          const d = (ROLL_DASH * k) / 3;
+          ctx.globalAlpha = (1 - st) * (0.5 - k * 0.12);
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(px - cos * d, py - sin * d, 12 - k * 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      for (let k = 0; k < 3; k++) {
+        const pt = (t - k * 0.1) / 0.6;
+        if (pt <= 0 || pt >= 1) continue;
+        const pop = pt < 0.2 ? pt / 0.2 : 1;
+        ctx.globalAlpha = pt < 0.75 ? 1 : (1 - pt) / 0.25;
+        ctx.fillStyle = pt < 0.2 ? '#ffffff' : color;
+        roundRectPath(ctx, px - 14 + k * 10, py - 40 - 3 * pop, 7, 10 * pop + 0.5, 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'scatter-shot': {
+      // 5 bolts fanning out across the cone
+      if (t < 0.4) {
+        const st = t / 0.4;
+        const dist = radius * (0.15 + 0.85 * (1 - (1 - st) * (1 - st)));
+        ctx.translate(ev.x, ev.y);
+        for (let b = 0; b < 5; b++) {
+          const a = angle + ((b - 2) / 2) * SCATTER_HALF_RAD;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.globalAlpha = (1 - st) * 0.5;
+          ctx.fillStyle = color;
+          roundRectPath(ctx, dist - 26, -3.5, 26, 7, 3.5);
+          ctx.fill();
+          ctx.globalAlpha = 1 - st * st;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(dist, 0, 3.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      break;
+    }
+    case 'hunters-mark': {
+      // Large reticle snaps onto the target, then flashes
+      const st = Math.min(1, t / 0.3);
+      const snap = 1 - (1 - st) * (1 - st) * (1 - st);
+      const r = radius + 8 + (1 - snap) * 46;
+      drawMarkReticle(ctx, ev.x, ev.y, r, (1 - snap) * 1.6, t < 0.3 ? 0.4 + 0.6 * st : 1 - (t - 0.3) / 0.7);
+      if (t >= 0.3 && t < 0.5) {
+        ctx.globalAlpha = 1 - (t - 0.3) / 0.2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(ev.x, ev.y, radius + 8 + (t - 0.3) * 60, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'healing-mist': {
+      // Soft puff expanding to the zone edge
+      if (t < 0.5) {
+        const st = t / 0.5;
+        const ease = 1 - (1 - st) * (1 - st);
+        ctx.fillStyle = '#6ee7b7';
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.4;
+          ctx.globalAlpha = (1 - st) * 0.35;
+          ctx.beginPath();
+          ctx.arc(ev.x + Math.cos(a) * radius * 0.5 * ease, ev.y + Math.sin(a) * radius * 0.35 * ease, 14 + 12 * ease, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = (1 - st) * 0.9;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(ev.x, ev.y, radius * ease, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'sticky-bomb': {
+      // Bomb arcs from the caster onto the target, then a splat ring
+      const from = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+      const flight = 0.3;
+      if (from && t < flight) {
+        const ft = t / flight;
+        const bx = from.x + (ev.x - from.x) * ft;
+        const by = from.y + (ev.y - from.y) * ft - Math.sin(ft * Math.PI) * 40 - 10;
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bx, by, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(bx + 4, by - 8, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (t < flight + 0.3) {
+        const st = (t - (from ? flight : 0)) / 0.3;
+        if (st >= 0 && st < 1) {
+          ctx.globalAlpha = 1 - st;
+          ctx.strokeStyle = '#f97316';
+          ctx.lineWidth = 3 * (1 - st * 0.5);
+          ctx.beginPath();
+          ctx.arc(ev.x, ev.y, 10 + st * 22, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'gravity-well': {
+      // Implosion: shrinking ring + spiral arms swirling inward
+      if (t < 0.55) {
+        const st = t / 0.55;
+        const r = radius * (1.3 - 1.1 * st * st);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.22;
+        ctx.fillStyle = '#7c3aed';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.4 + 0.6 * st;
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.rotate(-st * Math.PI * 2.5 + time * 0.002);
+        ctx.strokeStyle = '#e9d5ff';
+        ctx.lineWidth = 2;
+        for (let arm = 0; arm < 4; arm++) {
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.7, (arm * Math.PI) / 2, (arm * Math.PI) / 2 + 1.1);
+          ctx.stroke();
+        }
+      }
+      break;
     }
   }
 

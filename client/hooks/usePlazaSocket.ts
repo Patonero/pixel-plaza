@@ -20,6 +20,7 @@ import type {
   GearSlot,
   StanceId,
 } from '@shared/combat';
+import { WEAPON_ABILITIES } from '@shared/combat';
 import { applyTuningOverrides, resetTuning } from '@shared/combatTuning';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
@@ -651,7 +652,9 @@ export function usePlazaSocket(
             if (hasDamage) soundEngine.playImpactCrunch(damageHeavy);
             if (castEvent) {
               const vis = castEvent.visual ?? '';
-              if (vis.includes('charge')) {
+              if (WEAPON_ABILITIES[vis]) {
+                // weapon ability chimes are played by combatJuice
+              } else if (vis.includes('charge')) {
                 soundEngine.playChargeRelease();
               } else if (vis.includes('bomb')) {
                 soundEngine.playBombPlant();

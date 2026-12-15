@@ -187,9 +187,9 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 - Pick 2 different weapons at the **Armory** prop in Sunbeam Plaza (walk-to-interact). For each weapon, pick 2 of its 3 abilities.
 - Ability options unlock by that weapon's mastery rank: option 1 at rank 0, option 2 at rank 2, option 3 at rank 4. A slot can be empty.
 - The server rejects build edits inside combat rooms. In a combat room the build is fixed.
-- Default build: Sword + Blaster, rank-0 ability in slot `Q`, slot `E` empty.
+- Default build: Sword + Blaster, rank-0 ability in slot `Q`, slot `R` empty.
 
-**Controls in combat rooms:** `1`/`2` swap between the 2 build weapons · `Q`/`E` cast the active weapon's abilities · `LMB` tap/hold · `RMB`/`Shift` shield · `Space` dodge.
+**Controls in combat rooms:** `1`/`2` swap between the 2 build weapons · `Q`/`R` cast the active weapon's abilities · `E` interact · `LMB` tap/hold · `RMB`/`Shift` shield · `Space` dodge.
 
 **Ability rules (anti-exploit, same pipeline as weapons)**
 - An ability needs `now >= actionLockUntil`. Casting sets its own per-slot cooldown and an action lock (`lockMs`). No ability skips weapon recovery.
@@ -199,7 +199,7 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 
 **Weapons and abilities** (numbers are starting points for the tuning panel)
 
-| Weapon | Role | Tap / Hold | Q/E options (rank 0 / 2 / 4) |
+| Weapon | Role | Tap / Hold | Q/R options (rank 0 / 2 / 4) |
 |---|---|---|---|
 | Sword | Melee damage | 3-step combo / Solar Vortex | **Lunge Strike**: 110px dash-slash · **Guard Breaker**: low-damage thrust, high stagger · **Riposte Spin**: 360° spin, double damage within 600ms of a Perfect Guard |
 | Blaster | Ranged damage | Bolts / Pulsar Orb | **Roll Reload**: short roll that refills the clip · **Scatter Shot**: 5-bolt cone with knockback · **Hunter's Mark**: marked enemy takes +25% damage from everyone for 6s |

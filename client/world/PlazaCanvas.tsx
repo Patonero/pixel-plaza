@@ -10,11 +10,15 @@ import {
   BOMB_CONFIG,
   COMBAT_STANCES,
   SHIELD_CONFIG,
-  STANCE_IDS,
   SWORD_COMBO_STEPS,
+  WEAPON_ABILITIES,
   computeCombatStats,
+  createDefaultCombatBuild,
   getCombatGearDef,
   getWeaponArchetype,
+  isPointInAbilityShape,
+  type AbilitySlot,
+  type CombatBuild,
   type CombatEnemyState,
   type CombatPlayerState,
   type CombatSnapshotState,
@@ -29,6 +33,7 @@ import {
   getHasteFactor,
   getShotCooldownMs,
   getSwordStepRecoveryMs,
+  getWeaponAbilityTimings,
   getWeaponChargeTimeMs,
 } from '@shared/combatTuning';
 import { TREAT_DEFS } from '@shared/economy';
@@ -140,6 +145,8 @@ interface PlazaCanvasProps {
   onCombatChargeCancel?: () => void;
   onCombatShield?: (active: boolean, aimX?: number, aimY?: number) => void;
   onCombatSwitchStance?: (stance: StanceId) => void;
+  combatBuild?: CombatBuild | null;
+  onCombatCastAbility?: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) => void;
   onLocalCombatHudUpdate?: (localHud: LocalCombatHudState) => void;
 }
 
@@ -184,6 +191,9 @@ const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
 const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;
 const LOCAL_VFX_MAX_AGE_MS = 700;
+const DEFAULT_COMBAT_BUILD = createDefaultCombatBuild();
+// Local Q/R cooldown only bridges the gap until the snapshot carries the server value
+const LOCAL_ABILITY_CD_GRACE_MS = 400;
 
 export function isTypingInField(): boolean {
   const active = document.activeElement;
@@ -386,6 +396,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       predictedStance: null as StanceId | null,
       predictedStanceUntil: 0,
       lastSwapAt: Number.NEGATIVE_INFINITY,
+      abilityDashUntil: 0,
       nonceSeq: 0,
       lastHudChargePct: -1,
       lastHudChargeReady: false,
@@ -393,6 +404,24 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       lastHudCombo: 0 as 0 | 1 | 2 | 3,
       lastHudPushAt: 0,
     };
+    // Q/R cooldown ends (wall-clock) per weapon: last value seen in a snapshot, and local prediction
+    const abilityCdSeen = new Map<StanceId, [number, number]>();
+    const abilityCdLocal = new Map<StanceId, [number, number]>();
+    const getAbilityCd = (map: Map<StanceId, [number, number]>, stance: StanceId) => {
+      let cd = map.get(stance);
+      if (!cd) {
+        cd = [0, 0];
+        map.set(stance, cd);
+      }
+      return cd;
+    };
+    const recordSeenAbilityCd = (selfCombat: CombatPlayerState | null) => {
+      if (!selfCombat) return;
+      const seen = getAbilityCd(abilityCdSeen, selfCombat.stance);
+      seen[0] = selfCombat.abilityCooldownEndsAt[0];
+      seen[1] = selfCombat.abilityCooldownEndsAt[1];
+    };
+    const getSelfBuild = (): CombatBuild => propsRef.current.combatBuild ?? DEFAULT_COMBAT_BUILD;
     let viewW = window.innerWidth;
     let viewH = window.innerHeight;
     let dpr = window.devicePixelRatio || 1;
@@ -643,6 +672,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.swingComboStep = 0;
       localCombat.swingLungePx = 0;
       localCombat.dodgeUntil = 0;
+      localCombat.abilityDashUntil = 0;
       localCombat.impulseVx = 0;
       localCombat.impulseVy = 0;
       localCombat.predictedStance = null;
@@ -939,6 +969,89 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       pushLocalCombatHud(now, true);
     };
 
+    /** Mirrors server castWeaponAbility gates. Returns false only for an empty slot (key falls through). */
+    const executeWeaponAbility = (slot: AbilitySlot, now: number, wallNow: number): boolean => {
+      const cur = propsRef.current;
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
+      const combat = getActiveCombatState(cur);
+      const selfCombat = getSelfCombatPlayer(cur, combat);
+      const stance = getSelfStance(selfCombat, now);
+      const abilityId = getSelfBuild().abilities[stance]?.[slot] ?? null;
+      const ability = abilityId ? WEAPON_ABILITIES[abilityId] : undefined;
+      if (!ability) return false;
+      if (!selfEnt || !cur.onCombatCastAbility || selfCombat?.fainted) return true;
+      if (localCombat.shieldActive || now < localCombat.actionLockUntil) return true;
+      recordSeenAbilityCd(selfCombat);
+      if (
+        getAbilityCd(abilityCdSeen, stance)[slot] > wallNow ||
+        getAbilityCd(abilityCdLocal, stance)[slot] > wallNow
+      ) {
+        return true;
+      }
+
+      const aim = resolveAimPoint(selfEnt);
+      const dx = aim.x - selfEnt.x;
+      const dy = aim.y - selfEnt.y;
+      const facingVec = directionToVector(selfEnt.facing);
+      const aimAngle = dx * dx + dy * dy > 1 ? Math.atan2(dy, dx) : Math.atan2(facingVec.y, facingVec.x);
+
+      // Targeted abilities need an enemy on the aim line; the server refuses a miss
+      if (ability.id === 'hunters-mark' || ability.id === 'sticky-bomb') {
+        const enemies = combat?.enemies;
+        let hit = false;
+        for (let i = 0; enemies && i < enemies.length && !hit; i++) {
+          const enemy = enemies[i]!;
+          hit =
+            enemy.alive &&
+            isPointInAbilityShape(ability, selfEnt.x, selfEnt.y, aimAngle, enemy.x, enemy.y, enemy.radius);
+        }
+        if (!hit) return true;
+      }
+
+      waypoints = [];
+      pendingPropInteractId = null;
+      pendingNpcInteractId = null;
+      pendingStallMatId = null;
+      if (dx * dx + dy * dy > 1) selfEnt.facing = vectorToDirection(dx, dy);
+
+      const timings = getWeaponAbilityTimings(ability, getSelfHasteFactor(selfCombat, wallNow));
+      cancelLocalCharge(false); // the server cancels the charge as part of the cast
+      localCombat.actionLockUntil = now + timings.lockMs;
+      localCombat.bufferedAttackUntil = 0;
+      localCombat.comboStep = 0;
+      localCombat.comboExpiresAt = 0;
+      getAbilityCd(abilityCdLocal, stance)[slot] =
+        wallNow + Math.min(timings.cooldownMs, LOCAL_ABILITY_CD_GRACE_MS);
+      if (ability.dashDistance) {
+        localCombat.impulseVx = Math.cos(aimAngle) * ability.dashDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * ability.dashDistance * IMPULSE_DECAY_RATE;
+        localCombat.abilityDashUntil = now + 220;
+      }
+
+      const castNonce = `a${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
+      localVfx.push({
+        id: `local-${castNonce}`,
+        kind: 'cast',
+        x: selfEnt.x,
+        y: selfEnt.y,
+        visual: ability.visual,
+        aimAngleRad: aimAngle,
+        radius: ability.radius,
+        label: ability.name,
+        color: COMBAT_STANCES[stance].accentColor,
+        casterId: cur.selfId ?? undefined,
+        castNonce,
+        timestamp: wallNow,
+      });
+      soundEngine.playWeaponAbility(ability.id);
+
+      cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, false);
+      lastSendTime = now;
+      cur.onCombatCastAbility(slot, aim.x, aim.y, castNonce);
+      pushLocalCombatHud(now, true);
+      return true;
+    };
+
     const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
       const canDecorate = Boolean(clubLoungeRef.current?.canDecorate);
@@ -1165,13 +1278,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           return;
         }
 
-        // Keys 1 / 2 / 3 -> Instant Weapon Hot-Swap (with Switch-Cancel!)
-        if ((key === '1' || key === '2' || key === '3') && !e.repeat) {
-          const targetStance = STANCE_IDS[Number(key) - 1];
-          if (targetStance && cur.onCombatSwitchStance) {
+        // Keys 1 / 2 -> Instant swap between the 2 build weapons (with Switch-Cancel!)
+        if ((key === '1' || key === '2') && !e.repeat) {
+          const targetStance = getSelfBuild().weapons[key === '1' ? 0 : 1];
+          if (cur.onCombatSwitchStance) {
             e.preventDefault();
             const now = performance.now();
+            const selfCombat = getSelfCombatPlayer(cur, getActiveCombatState(cur));
+            if (getSelfStance(selfCombat, now) === targetStance) return;
             if (now - localCombat.lastSwapAt < COMBAT_TUNING.cancel.swapCooldownMs) return;
+            recordSeenAbilityCd(selfCombat);
             localCombat.lastSwapAt = now;
             cancelLocalCharge(true);
             localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
@@ -1182,6 +1298,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             localCombat.predictedStanceUntil = now + 650;
             cur.onCombatSwitchStance(targetStance);
             pushLocalCombatHud(now, true);
+            return;
+          }
+        }
+
+        // Q / R -> active weapon's ability slot 0 / 1 (E stays interact, New World convention)
+        if ((key === 'q' || key === 'r') && !e.repeat) {
+          if (executeWeaponAbility(key === 'q' ? 0 : 1, performance.now(), Date.now())) {
+            e.preventDefault();
             return;
           }
         }
@@ -1613,7 +1737,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const maxSmoothDist = COMBAT_TUNING.dodge.distance + 36;
           if (
             inCombat &&
-            now < localCombat.dodgeUntil &&
+            now < Math.max(localCombat.dodgeUntil, localCombat.abilityDashUntil) &&
             rdx * rdx + rdy * rdy <= maxSmoothDist * maxSmoothDist
           ) {
             // Smoothly steer predicted dash roll onto exact authoritative endpoint

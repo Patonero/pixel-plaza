@@ -8,7 +8,7 @@ export function roundRectPath(
   h: number,
   r: number
 ): void {
-  const radius = Math.min(r, w / 2, h / 2);
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2)); // animated sizes can dip below 0; arcTo throws on a negative radius
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.arcTo(x + w, y, x + w, y + h, radius);

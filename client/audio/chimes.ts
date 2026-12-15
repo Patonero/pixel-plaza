@@ -511,6 +511,46 @@ class SoundEngine {
     }
   }
 
+  /** Q/E weapon ability cast (§6.6): one chime per weapon family, pitch-shifted per ability. */
+  playWeaponAbility(abilityId: string): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    switch (abilityId) {
+      case 'lunge-strike':
+      case 'guard-breaker':
+      case 'riposte-spin': {
+        // Sword: low steel ring + rising blade whoosh
+        const k = abilityId === 'lunge-strike' ? 1 : abilityId === 'guard-breaker' ? 0.84 : 1.26;
+        this.filteredNoise(ctx, now, 0.14, 'bandpass', 700 * k, 2600 * k, 2, 0.08);
+        this.tone(ctx, 392 * k, now, 0.2, 0.05, 'triangle');
+        this.tone(ctx, 784 * k, now + 0.03, 0.22, 0.04, 'sine');
+        if (abilityId === 'guard-breaker') this.sweepTone(ctx, 150, 50, now, 0.12, 0.1, 'sine');
+        break;
+      }
+      case 'roll-reload':
+      case 'scatter-shot':
+      case 'hunters-mark': {
+        // Blaster: bright two-note chirp
+        const k = abilityId === 'roll-reload' ? 1 : abilityId === 'scatter-shot' ? 0.8 : 1.33;
+        this.sweepTone(ctx, 1200 * k, 1800 * k, now, 0.07, 0.04, 'square');
+        this.tone(ctx, 1568 * k, now + 0.06, 0.12, 0.04, 'triangle');
+        this.filteredNoise(ctx, now, 0.05, 'highpass', 2600, 1400, 1.2, 0.05);
+        break;
+      }
+      case 'healing-mist':
+      case 'sticky-bomb':
+      case 'gravity-well': {
+        // Bomb: soft glass bubble pop + low hum
+        const k = abilityId === 'healing-mist' ? 1.2 : abilityId === 'sticky-bomb' ? 1 : 0.7;
+        this.sweepTone(ctx, 330 * k, 660 * k, now, 0.12, 0.05, 'sine');
+        this.tone(ctx, 990 * k, now + 0.05, 0.18, 0.035, 'triangle');
+        this.sweepTone(ctx, 140 * k, 70 * k, now, 0.16, 0.07, 'sine');
+        break;
+      }
+    }
+  }
+
   playHeartPickup(): void {
     const ctx = this.readyContext();
     if (!ctx) return;

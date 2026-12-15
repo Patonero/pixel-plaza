@@ -4,17 +4,19 @@ import {
   COMBAT_GEAR,
   GEAR_SLOTS,
   SHIELD_CONFIG,
-  STANCE_IDS,
+  WEAPON_ABILITIES,
   computeCombatStats,
+  createDefaultCombatBuild,
   getMasteryRank,
   getShieldMaxHp,
+  type AbilitySlot,
   type CombatPlayerState,
   type CombatProgressionState,
   type GearSlot,
   type StanceId,
 } from '@shared/combat';
-import { COMBAT_TUNING } from '@shared/combatTuning';
-import { ChevronUp, Shield } from 'lucide-react';
+import { COMBAT_TUNING, getHasteFactor, getWeaponAbilityTimings } from '@shared/combatTuning';
+import { ChevronUp, Lock, Shield } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 
 export interface LocalCombatHudState {
@@ -34,10 +36,14 @@ export interface CombatBarProps {
   onShieldChange: (active: boolean) => void;
   onDodge: () => void;
   onSwitchStance: (stance: StanceId) => void;
+  onCastAbility: (slot: AbilitySlot) => void;
   onEquipGear: (slot: GearSlot, gearId: string) => void;
   onSelectTitle?: (title: string | null) => void;
   onCheerRevive: (targetId: string) => void;
 }
+
+const DEFAULT_COMBAT_BUILD = createDefaultCombatBuild();
+const ABILITY_KEYS = ['Q', 'R'] as const; // E stays interact (New World convention)
 
 const SLOT_LABELS: Record<GearSlot, string> = {
   weapon: 'Weapon',
@@ -46,7 +52,6 @@ const SLOT_LABELS: Record<GearSlot, string> = {
 };
 
 interface WeaponSlotMeta {
-  keycap: string;
   emoji: string;
   label: string;
   actionLabel: string;
@@ -57,7 +62,6 @@ interface WeaponSlotMeta {
 
 const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
   'lantern-blade': {
-    keycap: '1',
     emoji: '⚔️',
     label: 'Sword',
     actionLabel: 'Slash',
@@ -67,7 +71,6 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
     pipActive: 'bg-amber-300 shadow-[0_0_5px_rgba(251,191,36,0.85)]',
   },
   starbow: {
-    keycap: '2',
     emoji: '🏹',
     label: 'Blaster',
     actionLabel: 'Fire',
@@ -77,7 +80,6 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
     pipActive: 'bg-sky-300 shadow-[0_0_5px_rgba(56,189,248,0.85)]',
   },
   'hearth-mender': {
-    keycap: '3',
     emoji: '💣',
     label: 'Bomb',
     actionLabel: 'Bomb',
@@ -98,6 +100,7 @@ export function CombatBar({
   onShieldChange,
   onDodge,
   onSwitchStance,
+  onCastAbility,
   onEquipGear,
   onSelectTitle,
   onCheerRevive,
@@ -126,7 +129,9 @@ export function CombatBar({
         combatPlayer.shieldBrokenUntil,
         combatPlayer.reloadingUntil,
         combatPlayer.comboStep > 0 ? combatPlayer.comboExpiresAt : 0,
-        combatPlayer.chargeReadyAt ?? 0
+        combatPlayer.chargeReadyAt ?? 0,
+        combatPlayer.abilityCooldownEndsAt[0],
+        combatPlayer.abilityCooldownEndsAt[1]
       )
     : 0;
 
@@ -148,6 +153,8 @@ export function CombatBar({
   const tickNow = Math.max(now, Date.now());
   const stats = computeCombatStats(combatPlayer.loadout);
   const activeWeaponMeta = WEAPON_SLOTS[combatPlayer.stance];
+  const build = combatProgress?.loadout.build ?? DEFAULT_COMBAT_BUILD;
+  const hasteFactor = getHasteFactor(stats.haste, combatPlayer.hasteUntil > tickNow);
 
   const hp = Math.max(0, Math.ceil(combatPlayer.hp));
   const maxHp = Math.max(1, combatPlayer.maxHp);
@@ -439,9 +446,9 @@ export function CombatBar({
         </div>
       </div>
 
-      {/* Row 2: 3 Weapon Hot-Swap Slots + Attack / Shield / Dash / Cheer */}
+      {/* Row 2: 2 Build Weapon Slots + Q/R Abilities + Attack / Shield / Dash / Cheer */}
       <div className="flex items-center gap-1.5">
-        {STANCE_IDS.map((id) => {
+        {build.weapons.map((id, idx) => {
           const meta = WEAPON_SLOTS[id];
           const active = combatPlayer.stance === id;
           const masteryRank = getMasteryRank(combatProgress?.masteryXp[id] ?? 0);
@@ -452,14 +459,14 @@ export function CombatBar({
               type="button"
               aria-pressed={active}
               onClick={() => onSwitchStance(id)}
-              className={`relative flex h-11 min-w-[78px] cursor-pointer flex-col items-center justify-center rounded-xl border px-2 transition ${
+              className={`relative flex h-11 min-w-[72px] cursor-pointer flex-col items-center justify-center rounded-xl border px-2 transition ${
                 active
                   ? meta.activeClasses
                   : 'border-white/10 bg-slate-950/75 text-slate-400 hover:border-white/25 hover:bg-slate-800/80 hover:text-slate-100'
               }`}
             >
               <span className="pointer-events-none absolute left-1.5 top-0.5 text-[8px] font-black leading-none text-slate-400">
-                {meta.keycap}
+                {idx + 1}
               </span>
               <span
                 className={`pointer-events-none absolute right-1.5 top-0.5 text-[8px] font-extrabold leading-none tabular-nums ${
@@ -527,6 +534,60 @@ export function CombatBar({
                       );
                     })}
                 </span>
+              )}
+            </button>
+          );
+        })}
+
+        {/* Q / E Abilities of the Active Weapon */}
+        {ABILITY_KEYS.map((keycap, idx) => {
+          const slot = idx as AbilitySlot;
+          const abilityId = build.abilities[combatPlayer.stance]?.[slot] ?? null;
+          const ability = abilityId ? WEAPON_ABILITIES[abilityId] : undefined;
+          const cdRemMs = Math.max(0, combatPlayer.abilityCooldownEndsAt[slot] - tickNow);
+          const onCd = Boolean(ability) && cdRemMs > 0;
+          const cdTotalMs = ability ? getWeaponAbilityTimings(ability, hasteFactor).cooldownMs : 1;
+          const cdSweepPct = onCd ? Math.min(100, (cdRemMs / Math.max(1, cdTotalMs)) * 100) : 0;
+          const disabled = !ability || onCd || combatPlayer.fainted;
+          return (
+            <button
+              key={keycap}
+              type="button"
+              disabled={disabled}
+              onClick={() => onCastAbility(slot)}
+              aria-label={ability?.name ?? `${keycap} Empty`}
+              title={ability?.name}
+              className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
+                !ability
+                  ? 'cursor-not-allowed border-dashed border-white/20 bg-slate-950/50 text-slate-600'
+                  : disabled
+                    ? 'cursor-not-allowed border-white/10 bg-slate-950/80 text-slate-400'
+                    : 'cursor-pointer border-violet-400/40 bg-violet-950/60 text-violet-50 hover:-translate-y-0.5 hover:border-violet-300/75 hover:bg-violet-900/70 active:translate-y-0'
+              }`}
+            >
+              <span className="pointer-events-none absolute left-1 top-0.5 text-[8px] font-black leading-none text-violet-300/75">
+                {keycap}
+              </span>
+              {ability ? (
+                <>
+                  <span className="text-base leading-none">{ability.emoji}</span>
+                  <span className="mt-0.5 max-w-full truncate px-0.5 text-[8px] font-bold leading-none">
+                    {ability.name.split(' ')[0]}
+                  </span>
+                </>
+              ) : (
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {onCd && (
+                <>
+                  <span
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-slate-950/75 transition-[height] duration-75"
+                    style={{ height: `${cdSweepPct}%` }}
+                  />
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/45 text-xs font-black tabular-nums text-violet-100">
+                    {Math.ceil(cdRemMs / 1000)}
+                  </span>
+                </>
               )}
             </button>
           );
