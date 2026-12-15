@@ -9,6 +9,8 @@ import type {
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubDecorItemId, ClubLoungeState } from '@shared/clubs';
 import type {
+  AbilitySlot,
+  CombatBuild,
   CombatProgressionState,
   CombatSnapshotState,
   CombatVfxEvent,
@@ -94,7 +96,8 @@ function shouldFlushCombatHud(
     prevSelf.reloadingUntil !== nextSelf.reloadingUntil ||
     prevSelf.chargingSince !== nextSelf.chargingSince ||
     prevSelf.dodgeReadyAt !== nextSelf.dodgeReadyAt ||
-    prevSelf.loadout.weaponId !== nextSelf.loadout.weaponId ||
+    prevSelf.abilityCooldownEndsAt[0] !== nextSelf.abilityCooldownEndsAt[0] ||
+    prevSelf.abilityCooldownEndsAt[1] !== nextSelf.abilityCooldownEndsAt[1] ||    prevSelf.loadout.weaponId !== nextSelf.loadout.weaponId ||
     prevSelf.loadout.charmId !== nextSelf.loadout.charmId ||
     prevSelf.loadout.cloakId !== nextSelf.loadout.cloakId
   );
@@ -183,6 +186,10 @@ export interface PlazaSocketState {
   dodgeRoll: (dirX: number, dirY: number) => void;
   cheerRevive: (targetId: string) => void;
   switchStance: (stance: StanceId) => void;
+  /** Q = slot 0, E = slot 1 of the active weapon */
+  castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) => void;
+  /** Rejected inside combat rooms; the result arrives as combat_progress (or an error toast) */
+  setCombatBuild: (build: CombatBuild) => void;
   equipCombatGear: (slot: GearSlot, gearId: string) => void;
   enterDungeon: (
     dungeonId: DungeonId,
@@ -849,6 +856,10 @@ export function usePlazaSocket(
       dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
       cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
+      castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) =>
+        send({ type: 'combat_ability', slot, aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
+      setCombatBuild: (build: CombatBuild) =>
+        send({ type: 'combat_set_build', weapons: build.weapons, abilities: build.abilities }),
       equipCombatGear: (slot: GearSlot, gearId: string) =>
         send({ type: 'combat_equip', slot, gearId }),
       enterDungeon: (

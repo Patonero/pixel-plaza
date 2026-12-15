@@ -10,7 +10,9 @@ import {
   SHIELD_CONFIG,
   SWORD_COMBO_STEPS,
   type StanceId,
+  type WeaponAbilityDef,
   type WeaponArchetype,
+  WEAPON_ABILITIES,
 } from './combat.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
@@ -101,6 +103,10 @@ export const COMBAT_TUNING = {
     bossInterruptDelayMs: 600,
     minTelegraphMs: 500,
   },
+  abilities: {
+    // Q/E lock and cooldown never drop below this, whatever the haste
+    lockFloorMs: 150,
+  },
   global: {
     playerDamageMult: 1,
     enemyHpMult: 1,
@@ -131,6 +137,7 @@ const ROOTS: Record<string, unknown> = {
   config: { SWORD_COMBO_STEPS, BLASTER_CONFIG, BOMB_CONFIG, SHIELD_CONFIG },
   enemy: ENEMY_DEFS,
   ability: COMBAT_ABILITIES,
+  weaponAbility: WEAPON_ABILITIES,
 };
 
 function resolvePath(path: string): { obj: Record<string, number>; key: string } | null {
@@ -185,6 +192,25 @@ const swordStepKnobs = SWORD_COMBO_STEPS.flatMap((s, i) =>
     ['stagger', `C${s.step} stagger`, undefined, 200],
   ])
 );
+
+const WEAPON_ABILITY_KNOB_ROWS: [keyof WeaponAbilityDef, string, TuningUnit | undefined, number?][] = [
+  ['cooldownMs', 'cd', 'ms'],
+  ['lockMs', 'lock', 'ms'],
+  ['stagger', 'stagger', undefined, 300],
+  ['knockback', 'knockback', 'px', 300],
+  ['range', 'range', 'px', 600],
+  ['radius', 'radius', 'px'],
+  ['width', 'width', undefined, 180],
+  ['dashDistance', 'dash', 'px'],
+  ['durationMs', 'duration', 'ms'],
+  ['tickMs', 'tick', 'ms'],
+  ['fuseMs', 'fuse', 'ms'],
+  ['blastRadius', 'blast', 'px'],
+  ['pullSpeed', 'pull', '/s'],
+  ['markBonus', 'bonus', 'x', 2],
+  ['riposteWindowMs', 'window', 'ms'],
+  ['riposteMult', 'mult', 'x', 5],
+];
 
 const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
@@ -349,6 +375,19 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     });
     return knobs('abilities', `ability.${id}`, rows);
   }),
+  ...knobs('weapon abilities', 'tuning.abilities', [['lockFloorMs', 'Lock floor', 'ms']]),
+  ...Object.values(WEAPON_ABILITIES).flatMap((a) => {
+    const rows: KnobRow[] = [];
+    for (const [key, label, unit, max] of WEAPON_ABILITY_KNOB_ROWS) {
+      if (typeof a[key] === 'number') rows.push([key, `${a.name} ${label}`, unit, max]);
+    }
+    a.effects.forEach((e, i) => {
+      if (e.kind === 'damage' || e.kind === 'heal') {
+        rows.push([`effects.${i}.amount`, `${a.name} ${e.kind === 'heal' ? 'heal' : 'dmg'}`, 'hp']);
+      }
+    });
+    return knobs('weapon abilities', `weaponAbility.${a.id}`, rows);
+  }),
 ];
 
 const KNOB_BY_PATH = new Map(TUNING_KNOBS.map((k) => [k.path, k]));
@@ -400,6 +439,18 @@ export function getHasteFactor(haste: number, hasteBuffActive: boolean): number 
 
 function scaleMs(baseMs: number, floorMs: number, hasteFactor: number): number {
   return Math.max(floorMs, Math.round(baseMs / hasteFactor));
+}
+
+/** Haste-scaled Q/E action lock and cooldown */
+export function getWeaponAbilityTimings(
+  ability: Pick<WeaponAbilityDef, 'lockMs' | 'cooldownMs'>,
+  hasteFactor: number
+): { lockMs: number; cooldownMs: number } {
+  const floor = COMBAT_TUNING.abilities.lockFloorMs;
+  return {
+    lockMs: scaleMs(ability.lockMs, floor, hasteFactor),
+    cooldownMs: scaleMs(ability.cooldownMs, floor, hasteFactor),
+  };
 }
 
 export function getSwordStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): number {

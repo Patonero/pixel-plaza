@@ -102,9 +102,18 @@ import {
   SHIELD_CONFIG,
   STANCE_IDS,
   SWORD_COMBO_STEPS,
+  WEAPON_ABILITIES,
+  applyCombatBuild,
   computeCombatStats,
+  createDefaultCombatBuild,
+  getDefaultWeaponForStance,
   getShieldMaxHp,
+  getWeaponAbilityOptions,
+  isAbilityUnlocked,
   isPointInAbilityShape,
+  validateCombatBuild,
+  type CombatBuild,
+  type CombatLoadout,
   type CombatProgressionState,
   type CombatSnapshotState,
   type CombatVfxEvent,
@@ -126,6 +135,7 @@ import {
   getSwordStepRecoveryMs,
   getTuningOverrides,
   getTuningValue,
+  getWeaponAbilityTimings,
   resetTuning,
   scalePlayerDamage,
 } from '../shared/combatTuning.js';
@@ -3640,6 +3650,11 @@ describe('Launch.1–3: Production config, observability /metrics, rate limits &
   });
 });
 
+const SWORD_BOMB_BUILD: CombatBuild = {
+  ...createDefaultCombatBuild(),
+  weapons: ['lantern-blade', 'hearth-mender'],
+};
+
 describe('P3.1 Reusable Data-Driven Combat Engine', () => {
   let server: PlazaServerInstance | null = null;
   let tmpDir: string | null = null;
@@ -3882,7 +3897,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(hpAfterFirstHit).toBeLessThan(ENEMY_DEFS['grove-wisp']!.maxHp);
     expect(wispAfterTag.taggedCount).toBe(1);
     const playerAState = afterTag.players.find((p) => p.connectionId === connA)!;
-    expect(playerAState.cooldownEndsAt[0]).toBeGreaterThan(Date.now());
+    expect(playerAState.actionLockUntil).toBeGreaterThan(Date.now());
 
     // Attacking immediately again is blocked by swing recovery
     srv.roomManager.handleClientRawMessage(
@@ -4032,6 +4047,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
 
     const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
     const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'combat_set_build', ...SWORD_BOMB_BUILD }));
 
     // connA enters lantern-grove next to lantern-stag (600, 530); connB waits in sunbeam-plaza
     srv.roomManager.handleClientRawMessage(
@@ -4385,6 +4401,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
     const connB = srv.roomManager.addPlayer(userB, () => {});
     const sendA = (msg: object) => srv.roomManager.handleClientRawMessage(connA, JSON.stringify(msg));
+    sendA({ type: 'combat_set_build', ...SWORD_BOMB_BUILD });
     sendA({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
     srv.roomManager.handleClientRawMessage(
       connB,
@@ -4435,6 +4452,373 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       { name: 'Wisp Bolt', pct: Math.round((16 / starterHp) * 100) },
     ]);
   });
+  // --- P3.4 Two-weapon builds & weapon abilities ---
+
+  type AbilityPlayerRt = {
+    hp: number;
+    maxHp: number;
+    ammo: number;
+    reloadingUntil: number;
+    actionLockUntil: number;
+    shieldActive: boolean;
+    parryUntil: number;
+    lastPerfectGuardAt: number;
+    loadout: CombatLoadout;
+  };
+  type AbilityEnemyRt = {
+    id: string;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    hp: number;
+    maxHp: number;
+    poise: number;
+    lastHitAt: number;
+    stunUntil: number;
+    staggerImmuneUntil: number;
+    markedUntil: number;
+    alive: boolean;
+  };
+  type AbilityEngine = {
+    players: Map<string, AbilityPlayerRt>;
+    enemies: Map<string, AbilityEnemyRt>;
+    castWeaponAbility: (conn: string, slot: 0 | 1, aimX: number, aimY: number, now?: number, nonce?: string) => boolean;
+    applyEnemyHit: (...args: unknown[]) => void;
+    applyDamageToPlayer: (...args: unknown[]) => boolean;
+    setShield: (conn: string, active: boolean, aimX?: number, aimY?: number, now?: number) => boolean;
+    getSnapshot: (now: number) => CombatSnapshotState;
+  };
+
+  const BOMB_STAFF_BUILD = (abilities: [string | null, string | null]): CombatBuild => ({
+    weapons: ['starbow', 'hearth-mender'],
+    abilities: { ...createDefaultCombatBuild().abilities, 'hearth-mender': abilities },
+  });
+
+  it('build model: default build, ability table, validation, unlocks, knobs, old saves', () => {
+    const def = createDefaultCombatBuild();
+    expect(def.weapons).toEqual(['lantern-blade', 'starbow']);
+    expect(DEFAULT_COMBAT_LOADOUT.build).toEqual(def);
+    for (const stance of STANCE_IDS) {
+      const options = getWeaponAbilityOptions(stance);
+      expect(options.map((o) => o.unlockRank)).toEqual([0, 2, 4]);
+      expect(def.abilities[stance]).toEqual([options[0]!.id, null]);
+      for (const o of options) {
+        expect(o.weapon).toBe(stance);
+        expect(o.visual).toBe(o.id);
+        expect(TUNING_KNOBS.some((k) => k.path === `weaponAbility.${o.id}.cooldownMs`)).toBe(true);
+      }
+    }
+    expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(9);
+    expect(TUNING_KNOBS.some((k) => k.path === 'weaponAbility.hunters-mark.markBonus')).toBe(true);
+
+    const noXp = { 'lantern-blade': 0, starbow: 0, 'hearth-mender': 0 };
+    const withSword = (slots: [string | null, string | null]): CombatBuild => ({
+      ...def,
+      abilities: { ...def.abilities, 'lantern-blade': slots },
+    });
+    expect(validateCombatBuild(def, noXp)).toBeNull();
+    expect(validateCombatBuild({ ...def, weapons: ['starbow', 'starbow'] }, noXp)).toBe('Pick 2 different weapons');
+    expect(validateCombatBuild(withSword(['roll-reload', null]), noXp)).toBe('Ability belongs to another weapon');
+    expect(validateCombatBuild(withSword(['lunge-strike', 'guard-breaker']), noXp)).toBe('Ability locked');
+    expect(validateCombatBuild(withSword(['lunge-strike', 'guard-breaker']), { ...noXp, 'lantern-blade': 100 })).toBeNull();
+    expect(validateCombatBuild(withSword(['lunge-strike', 'lunge-strike']), noXp)).toBe('Ability already equipped');
+    expect(validateCombatBuild(withSword(['nope', null]), noXp)).toBe('Unknown ability');
+    expect(validateCombatBuild(withSword([null, null]), noXp)).toBeNull();
+    const riposte = WEAPON_ABILITIES['riposte-spin']!;
+    expect(isAbilityUnlocked(riposte, { 'lantern-blade': 299 })).toBe(false);
+    expect(isAbilityUnlocked(riposte, { 'lantern-blade': 300 })).toBe(true);
+
+    // applyCombatBuild keeps the active weapon inside the build
+    expect(applyCombatBuild({ ...DEFAULT_COMBAT_LOADOUT, weaponId: 'starlit-blade' }, def).weaponId).toBe('starlit-blade');
+    expect(applyCombatBuild(DEFAULT_COMBAT_LOADOUT, BOMB_STAFF_BUILD(['healing-mist', null])).weaponId).toBe(
+      'starbow-starter'
+    );
+
+    // A pre-P3.4 save without `build` parses to the default build, active weapon forced into it
+    const store = new ProfileStore(':memory:');
+    try {
+      store.saveCombatLoadout('old-save', DEFAULT_COMBAT_LOADOUT);
+      (store as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => void } } }).db
+        .prepare('UPDATE player_combat_progress SET loadout_json = ? WHERE user_id = ?')
+        .run(
+          JSON.stringify({ weaponId: 'hearth-staff-starter', charmId: 'breeze-talisman', cloakId: 'twilight-cloak' }),
+          'old-save'
+        );
+      const loaded = store.getCombatProgress('old-save').loadout;
+      expect(loaded.build).toEqual(def);
+      expect(loaded.weaponId).toBe('lantern-blade-starter');
+      expect(loaded.charmId).toBe('breeze-talisman');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('combat_set_build: validated, rejected in combat rooms, persisted; swaps stay inside the build', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T01:00:00Z'));
+    const srv = bootCombatServer();
+    const dbFile = path.join(tmpDir!, 'combat.sqlite');
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (msg: object) => srv.roomManager.handleClientRawMessage(conn, JSON.stringify(msg));
+    const lastProgress = () =>
+      [...inbox].reverse().find((m) => m.type === 'combat_progress') as
+        | { type: 'combat_progress'; progress: CombatProgressionState }
+        | undefined;
+    const lastError = () =>
+      ([...inbox].reverse().find((m) => m.type === 'error') as { message: string } | undefined)?.message;
+
+    // Locked option is refused
+    send({ type: 'combat_set_build', ...BOMB_STAFF_BUILD(['healing-mist', 'gravity-well']) });
+    expect(lastError()).toBe('Ability locked');
+    expect(lastProgress()).toBeUndefined();
+
+    // Rank 4 unlocks it; the active sword is outside the new build, so the active weapon moves to the blaster
+    srv.profiles.awardCombatMastery(TEST_USER.id, 'hearth-mender', 300);
+    const build = BOMB_STAFF_BUILD(['gravity-well', 'sticky-bomb']);
+    send({ type: 'combat_set_build', ...build });
+    expect(lastProgress()!.progress.loadout.build).toEqual(build);
+    expect(lastProgress()!.progress.loadout.weaponId).toBe('starbow-starter');
+
+    // Strict payload: unknown keys are dropped as malformed
+    inbox.length = 0;
+    send({ type: 'combat_set_build', ...build, extra: 1 });
+    expect(lastProgress()).toBeUndefined();
+
+    // Inside a combat room the build is fixed
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
+    inbox.length = 0;
+    send({ type: 'combat_set_build', ...createDefaultCombatBuild() });
+    expect(lastError()).toBe('Build is locked in combat');
+    expect(lastProgress()).toBeUndefined();
+
+    // Swap only between the 2 build weapons
+    const self = () => latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    vi.advanceTimersByTime(1000);
+    send({ type: 'combat_stance', stance: 'hearth-mender' });
+    expect(self().stance).toBe('hearth-mender');
+    vi.advanceTimersByTime(1000);
+    send({ type: 'combat_stance', stance: 'lantern-blade' });
+    expect(self().stance).toBe('hearth-mender');
+    send({ type: 'combat_equip', slot: 'weapon', gearId: 'lantern-blade-starter' });
+    expect(self().stance).toBe('hearth-mender');
+
+    await srv.close();
+    server = null;
+    const reopened = new ProfileStore(dbFile);
+    try {
+      const persisted = reopened.getCombatProgress(TEST_USER.id).loadout;
+      expect(persisted.build).toEqual(build);
+      expect(persisted.weaponId).toBe('hearth-staff-starter');
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('castWeaponAbility: action lock, shield, empty slot, per-weapon cooldown that survives a swap, cast VFX', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T01:10:00Z'));
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (msg: object) => srv.roomManager.handleClientRawMessage(conn, JSON.stringify(msg));
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const engine = grove.combat as unknown as AbilityEngine;
+    const self = () => latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
+    const aim = { aimX: 600, aimY: 300 };
+
+    // Empty E slot
+    expect(engine.castWeaponAbility(conn, 1, aim.aimX, aim.aimY, Date.now())).toBe(false);
+
+    // Locked by a sword swing
+    send({ type: 'combat_attack', ...aim });
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(false);
+    vi.advanceTimersByTime(Math.max(0, self().actionLockUntil - Date.now()));
+
+    // Shield raised blocks casting
+    vi.advanceTimersByTime(1000);
+    send({ type: 'combat_shield', active: true, ...aim });
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(false);
+    send({ type: 'combat_shield', active: false });
+    vi.advanceTimersByTime(COMBAT_TUNING.shield.lowerLagMs);
+
+    // Cast through the socket: lock + cooldown + cast VFX with nonce
+    inbox.length = 0;
+    const castAt = Date.now();
+    send({ type: 'combat_ability', slot: 0, ...aim, castNonce: 'q1' });
+    const lunge = WEAPON_ABILITIES['lunge-strike']!;
+    const hf = getHasteFactor(computeCombatStats(DEFAULT_COMBAT_LOADOUT).haste, false);
+    const timings = getWeaponAbilityTimings(lunge, hf);
+    expect(self().actionLockUntil).toBe(castAt + timings.lockMs);
+    expect(self().abilityCooldownEndsAt).toEqual([castAt + timings.cooldownMs, 0]);
+    expect(
+      collectVfx(inbox).some(
+        (v) => v.kind === 'cast' && v.visual === 'lunge-strike' && v.castNonce === 'q1' && v.casterId === conn
+      )
+    ).toBe(true);
+
+    // Own cooldown blocks a recast after the lock ends
+    vi.advanceTimersByTime(timings.lockMs);
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(false);
+
+    // Swap to the blaster: its own Q is ready; swap back: the sword cooldown kept running
+    send({ type: 'combat_stance', stance: 'starbow' });
+    expect(self().abilityCooldownEndsAt).toEqual([0, 0]);
+    vi.advanceTimersByTime(COMBAT_TUNING.cancel.lockFloorMs);
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(true);
+    vi.advanceTimersByTime(1000);
+    send({ type: 'combat_stance', stance: 'lantern-blade' });
+    expect(self().abilityCooldownEndsAt[0]).toBe(castAt + timings.cooldownMs);
+    vi.advanceTimersByTime(COMBAT_TUNING.cancel.lockFloorMs);
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(false);
+    vi.setSystemTime(castAt + timings.cooldownMs);
+    expect(engine.castWeaponAbility(conn, 0, aim.aimX, aim.aimY, Date.now())).toBe(true);
+  });
+
+  it('each of the 9 weapon abilities does its job', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T01:20:00Z'));
+    const srv = bootCombatServer();
+    const allyUser: AuthUser = { ...TEST_USER, id: 'ability-ally', username: 'Ally' };
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const ally = srv.roomManager.addPlayer(allyUser, () => {});
+    srv.roomManager.handleClientRawMessage(
+      conn,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+    );
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const engine = grove.combat as unknown as AbilityEngine;
+    const rt = () => engine.players.get(conn)!;
+    const pos = () => grove.getClient(conn)!.player;
+    const wisp = engine.enemies.get('grove-wisp-west')!;
+    const place = (x: number, y: number) => Object.assign(pos(), { x, y });
+    const freshWisp = () =>
+      Object.assign(wisp, {
+        x: 310, y: 310, vx: 0, vy: 0, hp: wisp.maxHp, poise: 0, lastHitAt: 0,
+        stunUntil: 0, staggerImmuneUntil: 0, markedUntil: 0, alive: true,
+      });
+    const equip = (id: string) => {
+      const a = WEAPON_ABILITIES[id]!;
+      const other = a.weapon === 'lantern-blade' ? 'starbow' : 'lantern-blade';
+      const base = createDefaultCombatBuild();
+      rt().loadout = applyCombatBuild(
+        { ...rt().loadout, weaponId: getDefaultWeaponForStance(a.weapon).id },
+        { weapons: [a.weapon, other], abilities: { ...base.abilities, [a.weapon]: [id, null] } }
+      );
+    };
+    const cast = (id: string, aimX: number, aimY: number) => {
+      vi.advanceTimersByTime(20_000); // clears every cooldown, lock and poise decay
+      equip(id);
+      freshWisp();
+      return engine.castWeaponAbility(conn, 0, aimX, aimY, Date.now());
+    };
+    const dealt = () => wisp.maxHp - wisp.hp;
+
+    // Lunge Strike: dashes and hits along the path
+    place(200, 310);
+    expect(cast('lunge-strike', 310, 310)).toBe(true);
+    expect(pos().x).toBeGreaterThan(300);
+    expect(dealt()).toBeGreaterThan(0);
+    expect(wisp.poise).toBe(WEAPON_ABILITIES['lunge-strike']!.stagger);
+
+    // Guard Breaker: low damage, enough stagger to break a critter
+    place(255, 310);
+    expect(cast('guard-breaker', 310, 310)).toBe(true);
+    expect(dealt()).toBeGreaterThan(0);
+    expect(wisp.stunUntil).toBeGreaterThan(Date.now());
+
+    // Scatter Shot: cone damage, stagger and knockback away from the caster
+    expect(cast('scatter-shot', 310, 310)).toBe(true);
+    expect(dealt()).toBeGreaterThan(0);
+    expect(wisp.poise).toBe(WEAPON_ABILITIES['scatter-shot']!.stagger);
+    expect(wisp.vx).toBeGreaterThan(0);
+
+    // Roll Reload: moves and refills the clip mid-reload
+    place(600, 155);
+    vi.advanceTimersByTime(20_000);
+    equip('roll-reload');
+    Object.assign(rt(), { ammo: 0, reloadingUntil: Date.now() + 900 });
+    expect(engine.castWeaponAbility(conn, 0, 900, 155, Date.now())).toBe(true);
+    expect(rt().ammo).toBe(BLASTER_CONFIG.clipSize);
+    expect(rt().reloadingUntil).toBe(0);
+    expect(pos().x).toBeGreaterThan(660);
+
+    // Hunter's Mark: needs a target; marked enemy takes +markBonus damage from any hit
+    place(255, 310);
+    expect(cast('hunters-mark', 255, 0)).toBe(false);
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(wisp.markedUntil).toBe(Date.now() + WEAPON_ABILITIES['hunters-mark']!.durationMs!);
+    const hit = () => engine.applyEnemyHit(wisp, 'x', 'x', 'starbow', 40, 300, 310, 0, 0, 0, false, Date.now());
+    hit();
+    const marked = dealt();
+    freshWisp();
+    hit();
+    const plain = dealt();
+    expect(marked).toBe(Math.max(1, Math.round(plain * (1 + WEAPON_ABILITIES['hunters-mark']!.markBonus!))));
+
+    // Riposte Spin: double damage only within the window after a Perfect Guard
+    expect(cast('riposte-spin', 310, 310)).toBe(true);
+    const normalSpin = dealt();
+    vi.advanceTimersByTime(20_000);
+    freshWisp();
+    const guardAt = Date.now();
+    Object.assign(rt(), { shieldActive: true, parryUntil: guardAt + 200 });
+    expect(engine.applyDamageToPlayer(rt(), pos(), 10, undefined, guardAt)).toBe(true);
+    expect(rt().lastPerfectGuardAt).toBe(guardAt);
+    engine.setShield(conn, false, undefined, undefined, guardAt);
+    vi.advanceTimersByTime(COMBAT_TUNING.shield.lowerLagMs + 50);
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(Math.abs(dealt() - normalSpin * WEAPON_ABILITIES['riposte-spin']!.riposteMult!)).toBeLessThanOrEqual(1);
+    rt().lastPerfectGuardAt = Date.now() - WEAPON_ABILITIES['riposte-spin']!.riposteWindowMs! - 100;
+    expect(cast('riposte-spin', 310, 310)).toBe(true);
+    expect(dealt()).toBe(normalSpin);
+
+    // Sticky Bomb: sticks to the enemy, follows it, detonates with high stagger
+    expect(cast('sticky-bomb', 310, 310)).toBe(true);
+    const bomb = () => engine.getSnapshot(Date.now()).bombs.find((b) => b.attachedTo === wisp.id);
+    expect(bomb()).toBeDefined();
+    wisp.stunUntil = Date.now() + 60_000; // hold the wisp still for the check
+    wisp.x = 340;
+    grove.tickCombat(10, Date.now());
+    expect(bomb()!.x).toBe(340);
+    vi.advanceTimersByTime(WEAPON_ABILITIES['sticky-bomb']!.fuseMs!);
+    wisp.stunUntil = 0;
+    grove.tickCombat(10, Date.now());
+    expect(bomb()).toBeUndefined();
+    expect(dealt()).toBeGreaterThan(0);
+    expect(wisp.stunUntil).toBeGreaterThan(Date.now()); // poise broken
+
+    // Gravity Well: pulls toward the zone, no damage
+    expect(cast('gravity-well', 400, 310)).toBe(true);
+    wisp.stunUntil = Date.now() + 60_000;
+    expect(engine.getSnapshot(Date.now()).zones.map((z) => z.abilityId)).toEqual(['gravity-well']);
+    grove.tickCombat(200, Date.now());
+    expect(wisp.x).toBeGreaterThan(310);
+    expect(dealt()).toBe(0);
+
+    // Healing Mist: heals allies in the zone over time, never the caster
+    vi.advanceTimersByTime(20_000);
+    grove.tickCombat(10, Date.now());
+    srv.roomManager.handleClientRawMessage(
+      ally,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 660, spawnY: 155 })
+    );
+    place(600, 155);
+    equip('healing-mist');
+    rt().hp = 50;
+    engine.players.get(ally)!.hp = 50;
+    expect(engine.castWeaponAbility(conn, 0, 660, 155, Date.now())).toBe(true);
+    for (let i = 0; i < 4; i += 1) {
+      vi.advanceTimersByTime(500);
+      grove.tickCombat(500, Date.now());
+    }
+    expect(engine.players.get(ally)!.hp).toBeGreaterThan(50);
+    expect(rt().hp).toBe(50);
+  });
+
 });
 
 describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sanctum)', () => {

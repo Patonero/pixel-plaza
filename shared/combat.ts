@@ -26,6 +26,9 @@ export interface AbilityDef {
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
+  /** Player casters only: knockback px and poise damage per enemy hit (default 0) */
+  knockback?: number;
+  stagger?: number;
 }
 
 export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender';
@@ -59,11 +62,25 @@ export interface CombatGearDef {
   unlockRequirement?: string; // short badge e.g. 'Crypt Clear' / 'Eclipse Clear'
 }
 
+/** Q = slot 0, E = slot 1 */
+export type AbilitySlot = 0 | 1;
+export type BuildAbilitySlots = [string | null, string | null];
+
+/** Two-weapon build (§6.6). Abilities are kept for all 3 weapons so swapping a weapon in keeps its picks. */
+export interface CombatBuild {
+  weapons: [StanceId, StanceId];
+  abilities: Record<StanceId, BuildAbilitySlots>;
+}
+
 export interface CombatLoadout {
+  /** Active weapon gear id; its stance is always one of build.weapons */
   weaponId: string;
   charmId: string;
   cloakId: string;
+  build: CombatBuild;
 }
+
+export type CombatGearIds = Pick<CombatLoadout, 'weaponId' | 'charmId' | 'cloakId'>;
 
 export interface CombatStats {
   power: number; // scales damage & heal
@@ -197,13 +214,36 @@ export function getDefaultWeaponForStance(stance: StanceId): CombatGearDef {
   );
 }
 
+export function createDefaultCombatBuild(): CombatBuild {
+  return {
+    weapons: ['lantern-blade', 'starbow'],
+    abilities: {
+      'lantern-blade': ['lunge-strike', null],
+      starbow: ['roll-reload', null],
+      'hearth-mender': ['healing-mist', null],
+    },
+  };
+}
+
 export const DEFAULT_COMBAT_LOADOUT: CombatLoadout = {
   weaponId: 'lantern-blade-starter',
   charmId: 'sunbeam-charm-gear',
   cloakId: 'traveler-cloak',
+  build: createDefaultCombatBuild(),
 };
 
-export function computeCombatStats(loadout: CombatLoadout): CombatStats {
+/** Sets the build and keeps the active weapon inside it (falls back to the first build weapon). */
+export function applyCombatBuild(loadout: CombatGearIds, build: CombatBuild): CombatLoadout {
+  const inBuild = build.weapons.includes(getLoadoutStance(loadout));
+  return {
+    weaponId: inBuild ? loadout.weaponId : getDefaultWeaponForStance(build.weapons[0]).id,
+    charmId: loadout.charmId,
+    cloakId: loadout.cloakId,
+    build,
+  };
+}
+
+export function computeCombatStats(loadout: CombatGearIds): CombatStats {
   const w = getCombatGearDef(loadout.weaponId) ?? COMBAT_GEAR[0]!;
   const c = getCombatGearDef(loadout.charmId) ?? COMBAT_GEAR[3]!;
   const k = getCombatGearDef(loadout.cloakId) ?? COMBAT_GEAR[5]!;
@@ -218,7 +258,7 @@ export function computeCombatStats(loadout: CombatLoadout): CombatStats {
   };
 }
 
-export function getLoadoutStance(loadout: CombatLoadout): StanceId {
+export function getLoadoutStance(loadout: Pick<CombatLoadout, 'weaponId'>): StanceId {
   const w = getCombatGearDef(loadout.weaponId);
   return w?.stance ?? 'lantern-blade';
 }
@@ -669,6 +709,246 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
   },
 };
 
+/** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
+export interface WeaponAbilityDef extends AbilityDef {
+  weapon: StanceId;
+  /** Weapon mastery rank needed to equip (0 = always) */
+  unlockRank: 0 | 2 | 4;
+  /** Action lock after the cast (haste-scaled) */
+  lockMs: number;
+  knockback: number;
+  stagger: number;
+  /** Lunge Strike / Roll Reload move distance (px) */
+  dashDistance?: number;
+  /** Healing Mist / Gravity Well zone time, Hunter's Mark debuff time (ms) */
+  durationMs?: number;
+  /** Healing Mist heal interval (ms) */
+  tickMs?: number;
+  /** Sticky Bomb fuse (ms) and blast radius (px) */
+  fuseMs?: number;
+  blastRadius?: number;
+  /** Gravity Well pull speed (px/s, scaled down for minibosses/bosses) */
+  pullSpeed?: number;
+  /** Hunter's Mark: extra damage taken by the marked enemy (0.25 = +25%) */
+  markBonus?: number;
+  /** Riposte Spin: damage multiplier within riposteWindowMs after a Perfect Guard */
+  riposteWindowMs?: number;
+  riposteMult?: number;
+}
+
+export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
+  // --- Sword ---
+  'lunge-strike': {
+    id: 'lunge-strike',
+    name: 'Lunge Strike',
+    emoji: '💨',
+    weapon: 'lantern-blade',
+    unlockRank: 0,
+    shape: 'line', // hits along the dash path from the start point
+    range: 0,
+    radius: 140,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 4000,
+    lockMs: 350,
+    knockback: 40,
+    stagger: 15,
+    dashDistance: 110,
+    effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
+    visual: 'lunge-strike',
+  },
+  'guard-breaker': {
+    id: 'guard-breaker',
+    name: 'Guard Breaker',
+    emoji: '🔨',
+    weapon: 'lantern-blade',
+    unlockRank: 2,
+    shape: 'line',
+    range: 0,
+    radius: 120,
+    width: 24,
+    telegraphMs: 0,
+    cooldownMs: 5000,
+    lockMs: 400,
+    knockback: 30,
+    stagger: 45,
+    effects: [{ kind: 'damage', amount: 14, target: 'enemy' }],
+    visual: 'guard-breaker',
+  },
+  'riposte-spin': {
+    id: 'riposte-spin',
+    name: 'Riposte Spin',
+    emoji: '🌪️',
+    weapon: 'lantern-blade',
+    unlockRank: 4,
+    shape: 'circle',
+    range: 0,
+    radius: 100,
+    telegraphMs: 0,
+    cooldownMs: 6000,
+    lockMs: 450,
+    knockback: 50,
+    stagger: 20,
+    riposteWindowMs: 600,
+    riposteMult: 2,
+    effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
+    visual: 'riposte-spin',
+  },
+  // --- Blaster ---
+  'roll-reload': {
+    id: 'roll-reload',
+    name: 'Roll Reload',
+    emoji: '🔄',
+    weapon: 'starbow',
+    unlockRank: 0,
+    shape: 'self',
+    range: 0,
+    radius: 24,
+    telegraphMs: 0,
+    cooldownMs: 6000,
+    lockMs: 200,
+    knockback: 0,
+    stagger: 0,
+    dashDistance: 70,
+    effects: [],
+    visual: 'roll-reload',
+  },
+  'scatter-shot': {
+    id: 'scatter-shot',
+    name: 'Scatter Shot',
+    emoji: '🎆',
+    weapon: 'starbow',
+    unlockRank: 2,
+    shape: 'cone', // 5 bolts drawn by the client; one cone hit per enemy
+    range: 0,
+    radius: 190,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 5000,
+    lockMs: 350,
+    knockback: 70,
+    stagger: 20,
+    effects: [{ kind: 'damage', amount: 40, target: 'enemy' }],
+    visual: 'scatter-shot',
+  },
+  'hunters-mark': {
+    id: 'hunters-mark',
+    name: "Hunter's Mark",
+    emoji: '🎯',
+    weapon: 'starbow',
+    unlockRank: 4,
+    shape: 'line', // marks the nearest enemy on the line
+    range: 0,
+    radius: 320,
+    width: 30,
+    telegraphMs: 0,
+    cooldownMs: 10000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 6000,
+    markBonus: 0.25,
+    effects: [],
+    visual: 'hunters-mark',
+  },
+  // --- Bomb ---
+  'healing-mist': {
+    id: 'healing-mist',
+    name: 'Healing Mist',
+    emoji: '🌫️',
+    weapon: 'hearth-mender',
+    unlockRank: 0,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 140,
+    radius: 90,
+    telegraphMs: 0,
+    cooldownMs: 9000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 4000,
+    tickMs: 500,
+    effects: [{ kind: 'heal', amount: 6, target: 'ally' }], // per tick, allies only
+    visual: 'healing-mist',
+  },
+  'sticky-bomb': {
+    id: 'sticky-bomb',
+    name: 'Sticky Bomb',
+    emoji: '🧲',
+    weapon: 'hearth-mender',
+    unlockRank: 2,
+    shape: 'line', // sticks to the nearest enemy on the line
+    range: 0,
+    radius: 240,
+    width: 36,
+    telegraphMs: 0,
+    cooldownMs: 7000,
+    lockMs: 300,
+    knockback: 30,
+    stagger: 60,
+    fuseMs: 700,
+    blastRadius: 60,
+    effects: [{ kind: 'damage', amount: 26, target: 'enemy' }],
+    visual: 'sticky-bomb',
+  },
+  'gravity-well': {
+    id: 'gravity-well',
+    name: 'Gravity Well',
+    emoji: '🌀',
+    weapon: 'hearth-mender',
+    unlockRank: 4,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 200,
+    radius: 120,
+    telegraphMs: 0,
+    cooldownMs: 9000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 1500,
+    pullSpeed: 160,
+    effects: [],
+    visual: 'gravity-well',
+  },
+};
+
+/** The 3 ability options of a weapon, in unlock-rank order. */
+export function getWeaponAbilityOptions(stance: StanceId): WeaponAbilityDef[] {
+  return Object.values(WEAPON_ABILITIES)
+    .filter((a) => a.weapon === stance)
+    .sort((a, b) => a.unlockRank - b.unlockRank);
+}
+
+export function isAbilityUnlocked(
+  ability: WeaponAbilityDef,
+  masteryXp: Partial<Record<StanceId, number>>
+): boolean {
+  return getMasteryRank(masteryXp[ability.weapon] ?? 0) >= ability.unlockRank;
+}
+
+/** Returns an error message, or null when the build is valid. Server and client share this. */
+export function validateCombatBuild(
+  build: CombatBuild,
+  masteryXp: Partial<Record<StanceId, number>>
+): string | null {
+  const [a, b] = build.weapons;
+  if (!STANCE_IDS.includes(a) || !STANCE_IDS.includes(b)) return 'Unknown weapon';
+  if (a === b) return 'Pick 2 different weapons';
+  for (const stance of STANCE_IDS) {
+    const slots = build.abilities[stance];
+    if (!slots) return 'Unknown ability';
+    if (slots[0] !== null && slots[0] === slots[1]) return 'Ability already equipped';
+    for (const id of slots) {
+      if (id === null) continue;
+      const def = WEAPON_ABILITIES[id];
+      if (!def) return 'Unknown ability';
+      if (def.weapon !== stance) return 'Ability belongs to another weapon';
+      if (!isAbilityUnlocked(def, masteryXp)) return 'Ability locked';
+    }
+  }
+  return null;
+}
+
 /** Phase-Driven Enemy & Boss Data Definitions (Zero Per-Boss Engine Code!) */
 export interface BossPhaseDef {
   hpPercentThreshold: number; // phase activates when hpPct <= threshold
@@ -913,7 +1193,7 @@ export interface CombatPlayerState {
   maxAmmo: number;
   reloadingUntil: number;
   stance: StanceId;
-  loadout: CombatLoadout;
+  loadout: CombatGearIds; // own build comes via combat_progress, not the 20Hz snapshot
   fainted: boolean;
   faintRecoverAt: number;
   parryUntil: number;
@@ -921,7 +1201,8 @@ export interface CombatPlayerState {
   snareUntil: number;
   dodgeIframeUntil: number;
   dodgeReadyAt: number;
-  cooldownEndsAt: [number, number, number, number];
+  /** Q/E cooldown end times for the ACTIVE weapon's slots (each weapon keeps its own) */
+  abilityCooldownEndsAt: [number, number];
 }
 
 export interface CombatEnemyState {
@@ -942,6 +1223,8 @@ export interface CombatEnemyState {
   poise: number;
   staggerImmuneUntil: number;
   snareUntil: number;
+  /** Hunter's Mark: takes extra damage from everyone until this time */
+  markedUntil: number;
   lastHitAt: number;
   knockbackAngle: number;
   alive: boolean;
@@ -975,6 +1258,20 @@ export interface CombatBombState {
   color: string;
   plantedAt: number;
   detonatesAt: number;
+  /** Sticky Bomb: enemy id the bomb follows */
+  attachedTo?: string;
+}
+
+/** Ground zone from a weapon ability (Healing Mist, Gravity Well) */
+export interface CombatZoneState {
+  id: string;
+  ownerId: string;
+  abilityId: 'healing-mist' | 'gravity-well';
+  x: number;
+  y: number;
+  radius: number;
+  startedAt: number;
+  endsAt: number;
 }
 
 export interface CombatPickupState {
@@ -1049,6 +1346,7 @@ export interface CombatSnapshotState {
   telegraphs: ActiveTelegraphState[];
   projectiles: CombatProjectileState[];
   bombs: CombatBombState[];
+  zones: CombatZoneState[];
   pickups: CombatPickupState[];
 }
 

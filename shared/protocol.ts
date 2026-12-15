@@ -254,6 +254,25 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+const abilitySlotsSchema = z.tuple([
+  z.string().max(32).nullable(),
+  z.string().max(32).nullable(),
+]);
+
+/** Shape of a CombatBuild; rules (ranks, ownership) live in validateCombatBuild */
+export const CombatBuildSchema = z
+  .object({
+    weapons: z.tuple([z.enum(STANCE_IDS), z.enum(STANCE_IDS)]),
+    abilities: z
+      .object({
+        'lantern-blade': abilitySlotsSchema,
+        starbow: abilitySlotsSchema,
+        'hearth-mender': abilitySlotsSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
 export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('move'),
@@ -468,6 +487,16 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('combat_cheer_revive'),
     targetId: z.string().trim().min(1).max(64),
   }),
+  z
+    .object({
+      type: z.literal('combat_ability'),
+      slot: z.union([z.literal(0), z.literal(1)]),
+      aimX: z.number().finite(),
+      aimY: z.number().finite(),
+      castNonce: z.string().trim().max(24).optional(),
+    })
+    .strict(),
+  CombatBuildSchema.extend({ type: z.literal('combat_set_build') }).strict(),
   z.object({
     type: z.literal('combat_stance'),
     stance: z.enum(STANCE_IDS),

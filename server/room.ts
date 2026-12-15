@@ -6,6 +6,8 @@ import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import {
   DUNGEON_DEFS,
+  applyCombatBuild,
+  validateCombatBuild,
   type CombatLoadout,
   type CombatProgressionState,
   type DifficultyId,
@@ -673,6 +675,7 @@ export class PlazaRoom {
   private onBrewComplete?: (info: BrewCompleteInfo) => void;
   private getInitialCombatProgress?: (userId: string) => CombatProgressionState;
   private onCombatSelectTitle?: (userId: string, title: string | null) => void;
+  private onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
   readonly minigames: RoomMinigameController;
   readonly combat: CombatEngine | null;
   private activeBrews = new Map<string, ActiveBrew>();
@@ -711,6 +714,7 @@ export class PlazaRoom {
     this.onBrewComplete = options?.onBrewComplete;
     this.getInitialCombatProgress = options?.getInitialCombatProgress;
     this.onCombatSelectTitle = options?.onCombatSelectTitle;
+    this.onCombatLoadoutChanged = options?.onCombatLoadoutChanged;
     this.minigames = new RoomMinigameController({
       roomId: isValidRoomId(this.roomId)
         ? this.roomId
@@ -1215,7 +1219,8 @@ export class PlazaRoom {
     const client = this.clients.get(connectionId);
     if (!client) return;
 
-    if (this.combat && msg.type.startsWith('combat_')) {
+    // All rooms: combat_set_build and combat_select_title write to the DB
+    if (msg.type.startsWith('combat_')) {
       const now = Date.now();
       client.combatTimestamps = client.combatTimestamps.filter(
         (ts) => now - ts < COMBAT_RATE_WINDOW_MS
@@ -1700,6 +1705,26 @@ export class PlazaRoom {
       }
       case 'combat_cheer_revive': {
         this.combat?.cheerRevive(connectionId, msg.targetId);
+        break;
+      }
+      case 'combat_ability': {
+        this.combat?.castWeaponAbility(connectionId, msg.slot, msg.aimX, msg.aimY, Date.now(), msg.castNonce);
+        break;
+      }
+      case 'combat_set_build': {
+        if (this.combat) {
+          client.send({ type: 'error', message: 'Build is locked in combat' });
+          break;
+        }
+        const progress = this.getInitialCombatProgress?.(client.user.id);
+        if (!progress || !this.onCombatLoadoutChanged) break;
+        const build = { weapons: msg.weapons, abilities: msg.abilities };
+        const error = validateCombatBuild(build, progress.masteryXp);
+        if (error) {
+          client.send({ type: 'error', message: error });
+          break;
+        }
+        this.onCombatLoadoutChanged(client.user.id, applyCombatBuild(progress.loadout, build));
         break;
       }
       case 'combat_stance': {
