@@ -22,7 +22,7 @@ export interface AbilityDef {
   radius: number; // AoE radius / arc reach / line length
   innerRadius?: number; // safe-center radius for 'ring'
   width?: number; // line half-width (px) OR arc/cone half-angle (degrees)
-  telegraphMs: number; // 0 for instant player hits; 800..1500ms painted canvas telegraphs for enemies
+  telegraphMs: number; // 0 for instant player hits; 600..1100ms painted canvas telegraphs for enemies
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
@@ -223,12 +223,139 @@ export function getLoadoutStance(loadout: CombatLoadout): StanceId {
   return w?.stance ?? 'lantern-blade';
 }
 
-export const DODGE_COOLDOWN_MS = 1800;
-export const DODGE_IFRAME_MS = 450;
-export const DODGE_DISTANCE = 92;
+// Tunable combat numbers (dodge, cancel, sword charge, scaling, ...) live in combatTuning.ts
 export const CHEER_REVIVE_RANGE = 96;
-export const FAINT_AUTO_RECOVER_MS = 8500;
-export const PARRY_STUN_MS = 2200;
+
+/** Spiral Knights Action Combat Archetypes & Feel Constants */
+export type WeaponArchetype = 'sword' | 'blaster' | 'bomb';
+
+export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
+  if (stance === 'starbow') return 'blaster';
+  if (stance === 'hearth-mender') return 'bomb';
+  return 'sword';
+}
+
+export interface SwordComboStepDef {
+  step: 1 | 2 | 3;
+  name: string;
+  damage: number;
+  radius: number;
+  halfAngleDeg: number;
+  lungeDistance: number;
+  recoveryMs: number;
+  knockback: number;
+  /** Poise damage dealt per hit (see enemy poise in combatTuning) */
+  stagger: number;
+  visual: 'sword-c1' | 'sword-c2' | 'sword-c3';
+  hitstopMs: number;
+  shake: number;
+}
+
+export const SWORD_COMBO_STEPS: readonly [
+  SwordComboStepDef,
+  SwordComboStepDef,
+  SwordComboStepDef,
+] = [
+  {
+    step: 1,
+    name: 'Quick Slash',
+    damage: 20,
+    radius: 90,
+    halfAngleDeg: 66,
+    lungeDistance: 18,
+    recoveryMs: 220,
+    knockback: 24,
+    stagger: 8,
+    visual: 'sword-c1',
+    hitstopMs: 0,
+    shake: 2.0,
+  },
+  {
+    step: 2,
+    name: 'Cross Slash',
+    damage: 25,
+    radius: 96,
+    halfAngleDeg: 74,
+    lungeDistance: 22,
+    recoveryMs: 260,
+    knockback: 34,
+    stagger: 10,
+    visual: 'sword-c2',
+    hitstopMs: 16,
+    shake: 2.6,
+  },
+  {
+    step: 3,
+    name: 'Solar Cleave',
+    damage: 40,
+    radius: 108,
+    halfAngleDeg: 135,
+    lungeDistance: 32,
+    recoveryMs: 480,
+    knockback: 92,
+    stagger: 20,
+    visual: 'sword-c3',
+    hitstopMs: 38,
+    shake: 5.2,
+  },
+] as const;
+
+export const BLASTER_CONFIG = {
+  clipSize: 3,
+  shotCooldownMs: 260,
+  reloadMs: 900,
+  boltSpeed: 640,
+  boltRadius: 9,
+  boltDamage: 20,
+  boltKnockback: 22,
+  boltLifetimeMs: 620,
+  chargeTimeMs: 750,
+  chargeSpeed: 540,
+  chargeRadius: 16,
+  chargeDamage: 62,
+  chargeBlastRadius: 96,
+  chargeKnockback: 86,
+  chargeLifetimeMs: 850,
+} as const;
+
+export const BOMB_CONFIG = {
+  maxActive: 1,
+  placeCooldownMs: 900,
+  placeOffset: 26,
+  fuseMs: 1050,
+  radius: 85,
+  damage: 32,
+  allyHeal: 12,
+  knockback: 96,
+  chargeTimeMs: 850,
+  chargeFuseMs: 1150,
+  chargeRadius: 165,
+  chargeDamage: 74,
+  chargeAllyHeal: 30,
+  chargeKnockback: 118,
+  chargePullRadius: 195,
+} as const;
+
+export const SHIELD_CONFIG = {
+  baseMaxHp: 60,
+  spiritScale: 3,
+  regenPerSec: 12,
+  regenDelayMs: 2000,
+  brokenDurationMs: 6000,
+  perfectGuardWindowMs: 200,
+  bumpRadius: 64,
+  bumpKnockback: 86,
+  bumpCooldownMs: 2000,
+  moveSpeedMult: 0.55,
+} as const;
+
+export const PICKUP_MAGNET_RADIUS = 76;
+export const PICKUP_COLLECT_RADIUS = 30;
+export const PICKUP_LIFETIME_MS = 16_000;
+
+export function getShieldMaxHp(spirit: number): number {
+  return SHIELD_CONFIG.baseMaxHp + Math.max(0, spirit) * SHIELD_CONFIG.spiritScale;
+}
 
 /** Unified Ability Registry (Player Stances + Enemy/Boss Patterns) */
 export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
@@ -408,7 +535,7 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 210,
     width: 24,
-    telegraphMs: 950,
+    telegraphMs: 800,
     cooldownMs: 3200,
     effects: [{ kind: 'damage', amount: 16, target: 'enemy' }],
     visual: 'enemy-line',
@@ -420,7 +547,7 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     shape: 'circle',
     range: 0,
     radius: 86,
-    telegraphMs: 1050,
+    telegraphMs: 850,
     cooldownMs: 3600,
     effects: [
       { kind: 'damage', amount: 20, target: 'enemy' },
@@ -436,9 +563,9 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 150,
     width: 48,
-    telegraphMs: 1100,
+    telegraphMs: 750,
     cooldownMs: 3400,
-    effects: [{ kind: 'damage', amount: 26, target: 'enemy' }],
+    effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
     visual: 'enemy-cone',
   },
   'stag-lantern-ring': {
@@ -449,9 +576,9 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 175,
     innerRadius: 72,
-    telegraphMs: 1250,
+    telegraphMs: 1050,
     cooldownMs: 4200,
-    effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
+    effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
     visual: 'enemy-ring',
   },
   // --- Tier 2 Sunken Crypt & Tier 3 Eclipse Sanctum Boss Abilities (100% Data-Driven!) ---
@@ -463,10 +590,10 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 165,
     width: 55,
-    telegraphMs: 1050,
+    telegraphMs: 900,
     cooldownMs: 3100,
     effects: [
-      { kind: 'damage', amount: 28, target: 'enemy' },
+      { kind: 'damage', amount: 44, target: 'enemy' },
       { kind: 'snare', amount: 0.3, durationMs: 2000, target: 'enemy' },
     ],
     visual: 'enemy-cone',
@@ -479,9 +606,9 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 280,
     width: 30,
-    telegraphMs: 1000,
+    telegraphMs: 800,
     cooldownMs: 3300,
-    effects: [{ kind: 'damage', amount: 26, target: 'enemy' }],
+    effects: [{ kind: 'damage', amount: 20, target: 'enemy' }],
     visual: 'enemy-line',
   },
   'eclipse-nova-ring': {
@@ -492,9 +619,9 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 215,
     innerRadius: 78,
-    telegraphMs: 1150,
+    telegraphMs: 1000,
     cooldownMs: 3500,
-    effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
+    effects: [{ kind: 'damage', amount: 48, target: 'enemy' }],
     visual: 'enemy-ring',
   },
   'eclipse-cross-beam': {
@@ -505,10 +632,10 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     range: 0,
     radius: 340,
     width: 34,
-    telegraphMs: 950,
+    telegraphMs: 700,
     cooldownMs: 2900,
     effects: [
-      { kind: 'damage', amount: 32, target: 'enemy' },
+      { kind: 'damage', amount: 38, target: 'enemy' },
       { kind: 'snare', amount: 0.35, durationMs: 2200, target: 'enemy' },
     ],
     visual: 'enemy-line',
@@ -572,7 +699,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Grove Wisp',
     emoji: '✨',
     kind: 'critter',
-    maxHp: 90,
+    maxHp: 180,
     radius: 17,
     moveSpeed: 72,
     aggroRange: 230,
@@ -588,7 +715,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Moss Bramble',
     emoji: '🌿',
     kind: 'critter',
-    maxHp: 120,
+    maxHp: 220,
     radius: 19,
     moveSpeed: 84,
     aggroRange: 220,
@@ -604,7 +731,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Lantern Stag',
     emoji: '🦌',
     kind: 'miniboss',
-    maxHp: 340,
+    maxHp: 750,
     radius: 26,
     moveSpeed: 92,
     aggroRange: 270,
@@ -627,7 +754,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Crypt Shade',
     emoji: '👻',
     kind: 'critter',
-    maxHp: 135,
+    maxHp: 240,
     radius: 18,
     moveSpeed: 86,
     aggroRange: 280,
@@ -643,7 +770,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Lantern Warden',
     emoji: '🗿',
     kind: 'boss',
-    maxHp: 460,
+    maxHp: 1500,
     radius: 28,
     moveSpeed: 88,
     aggroRange: 380,
@@ -671,7 +798,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Eclipse Archon',
     emoji: '🌑',
     kind: 'boss',
-    maxHp: 560,
+    maxHp: 1650,
     radius: 30,
     moveSpeed: 96,
     aggroRange: 420,
@@ -771,6 +898,20 @@ export interface CombatPlayerState {
   hp: number;
   maxHp: number;
   shield: number;
+  shieldHp: number;
+  shieldMaxHp: number;
+  shieldActive: boolean;
+  shieldBrokenUntil: number;
+  shieldRaisedAt: number;
+  aimAngleRad: number;
+  comboStep: 0 | 1 | 2 | 3;
+  comboExpiresAt: number;
+  actionLockUntil: number;
+  chargingSince: number | null;
+  chargeReadyAt: number | null;
+  ammo: number;
+  maxAmmo: number;
+  reloadingUntil: number;
   stance: StanceId;
   loadout: CombatLoadout;
   fainted: boolean;
@@ -797,10 +938,53 @@ export interface CombatEnemyState {
   color: string;
   phaseIndex: number;
   stunUntil: number;
+  /** Accumulated stagger as a 0..1 fill fraction */
+  poise: number;
+  staggerImmuneUntil: number;
   snareUntil: number;
+  lastHitAt: number;
+  knockbackAngle: number;
   alive: boolean;
   respawnAt: number;
   taggedCount: number;
+}
+
+export interface CombatProjectileState {
+  id: string;
+  ownerId: string;
+  ownerIsEnemy: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  charged: boolean;
+  piercing: boolean;
+  spawnedAt: number;
+  expiresAt: number;
+}
+
+export interface CombatBombState {
+  id: string;
+  ownerId: string;
+  x: number;
+  y: number;
+  radius: number;
+  charged: boolean;
+  color: string;
+  plantedAt: number;
+  detonatesAt: number;
+}
+
+export interface CombatPickupState {
+  id: string;
+  kind: 'heart' | 'crystal';
+  x: number;
+  y: number;
+  value: number;
+  spawnedAt: number;
+  expiresAt: number;
 }
 
 export interface ActiveTelegraphState {
@@ -823,7 +1007,22 @@ export interface ActiveTelegraphState {
 
 export interface CombatVfxEvent {
   id: string;
-  kind: 'damage' | 'heal' | 'shield' | 'parry' | 'dodge' | 'revive' | 'cast';
+  kind:
+    | 'damage'
+    | 'heal'
+    | 'shield'
+    | 'shield_block'
+    | 'shield_break'
+    | 'shield_bump'
+    | 'charge_ready'
+    | 'explosion'
+    | 'pickup'
+    | 'knockback'
+    | 'parry'
+    | 'dodge'
+    | 'revive'
+    | 'stagger'
+    | 'cast';
   x: number;
   y: number;
   value?: number;
@@ -832,6 +1031,13 @@ export interface CombatVfxEvent {
   aimAngleRad?: number;
   radius?: number;
   color?: string;
+  comboStep?: 1 | 2 | 3;
+  isCrit?: boolean;
+  casterId?: string;
+  targetId?: string;
+  dx?: number;
+  dy?: number;
+  castNonce?: string;
   timestamp: number;
 }
 
@@ -841,6 +1047,9 @@ export interface CombatSnapshotState {
   players: CombatPlayerState[];
   enemies: CombatEnemyState[];
   telegraphs: ActiveTelegraphState[];
+  projectiles: CombatProjectileState[];
+  bombs: CombatBombState[];
+  pickups: CombatPickupState[];
 }
 
 /** Data-Driven Difficulty Modifier Table (Normal vs Starlit Hard Mode) */

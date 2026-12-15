@@ -1,27 +1,69 @@
 import type {
   ActiveTelegraphState,
+  CombatBombState,
   CombatEnemyState,
+  CombatPickupState,
   CombatPlayerState,
+  CombatProjectileState,
   CombatSnapshotState,
   CombatVfxEvent,
 } from '@shared/combat';
 import { roundRectPath } from './canvasUtils';
+import type { CombatJuiceController } from './combatJuice';
+
+export interface LocalChargeOverlayState {
+  progress: number;
+  ready: boolean;
+  aimAngleRad: number;
+  x: number;
+  y: number;
+}
+
+export interface LocalShieldOverlayState {
+  active: boolean;
+  hp: number;
+  maxHp: number;
+  broken: boolean;
+  x: number;
+  y: number;
+  pulseUntil: number;
+}
 
 const VFX_DURATION_MS = 900;
 const DEG_TO_RAD = Math.PI / 180;
 const RESPAWN_RING_DASH = [4, 4];
 const SAFE_RING_DASH = [5, 4];
 const BOSS_AURA_DASH = [7, 5];
+const BOMB_VORTEX_DASH = [8, 6];
+const SHIELD_BROKEN_DASH = [4, 4];
+
+// Pre-defined static shield fracture polylines (x, y pairs relative to shield center, r=25)
+const SHIELD_CRACK_1: readonly number[] = [-16, -12, -9, -7, -4, -10, 1, -5];
+const SHIELD_CRACK_1B: readonly number[] = [-9, -7, -11, 0];
+const SHIELD_CRACK_2: readonly number[] = [15, -10, 9, -4, 12, 3, 6, 8];
+const SHIELD_CRACK_2B: readonly number[] = [9, -4, 3, -2];
+const SHIELD_CRACK_3: readonly number[] = [-13, 12, -6, 7, 0, 11, 6, 6, 13, 10];
+const SHIELD_CRACK_3B: readonly number[] = [-6, 7, -4, 0, 2, -2];
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function hashId(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 export function drawCombatGround(
   ctx: CanvasRenderingContext2D,
   time: number,
   combat: CombatSnapshotState,
-  wallNow: number
+  wallNow: number,
+  juice?: CombatJuiceController
 ): void {
   // 1. Ground telegraphs (painted beneath entities so silhouettes stay sharp)
   const telegraphs = combat.telegraphs;
@@ -29,14 +71,37 @@ export function drawCombatGround(
     drawTelegraph(ctx, telegraphs[i]!, time, wallNow);
   }
 
-  // 2. Respawn markers & living enemies
+  // 2. Physical bomb ground blast-radius telegraphs & vortex rings
+  const bombs = combat.bombs;
+  if (bombs && bombs.length > 0) {
+    for (let i = 0; i < bombs.length; i++) {
+      drawBombGround(ctx, bombs[i]!, time, wallNow);
+    }
+  }
+
+  // 3. Floating pulsing pickups (hearts & golden sunbeam crystals)
+  const pickups = combat.pickups;
+  if (pickups && pickups.length > 0) {
+    for (let i = 0; i < pickups.length; i++) {
+      drawPickup(ctx, pickups[i]!, time, wallNow);
+    }
+  }
+
+  // 4. Respawn markers & living enemies (interpolated + hit-flash + squash recoil)
   const enemies = combat.enemies;
   for (let i = 0; i < enemies.length; i++) {
     const enemy = enemies[i]!;
     if (enemy.alive) {
-      drawEnemy(ctx, enemy, time, wallNow);
+      drawEnemy(ctx, enemy, time, wallNow, juice);
     } else if (enemy.respawnAt > 0) {
       drawRespawnRing(ctx, enemy, time, wallNow);
+    }
+  }
+
+  // 5. Physical hopping bomb sprites on top of ground blast rings
+  if (bombs && bombs.length > 0) {
+    for (let i = 0; i < bombs.length; i++) {
+      drawBombSprite(ctx, bombs[i]!, time, wallNow);
     }
   }
 }
@@ -48,30 +113,152 @@ export function drawCombatForeground(
   vfx: readonly CombatVfxEvent[],
   wallNow: number,
   getPlayerPos?: (id: string) => { x: number; y: number } | null | undefined,
-  weaponTrailColor?: string | null
+  weaponTrailColor?: string | null,
+  juice?: CombatJuiceController,
+  localCharge?: LocalChargeOverlayState | null,
+  localShield?: LocalShieldOverlayState | null
 ): void {
-  // 1. Player combat HUD bars, parry ward domes & dizzy states
+  // 1. Traveling glowing gun bolts & charged pulsar orbs
+  const projectiles = combat.projectiles;
+  if (projectiles && projectiles.length > 0) {
+    const rawSkew = wallNow - combat.serverNow;
+    const extrapSec = rawSkew > 0 && rawSkew < 65 ? rawSkew * 0.001 : 0;
+    for (let i = 0; i < projectiles.length; i++) {
+      drawProjectile(ctx, projectiles[i]!, time, extrapSec);
+    }
+  }
+
+  // 2. Local 0ms charge aura (if active)
+  if (localCharge && localCharge.progress > 0.02) {
+    drawChargeAura(
+      ctx,
+      localCharge.x,
+      localCharge.y,
+      clamp01(localCharge.progress),
+      localCharge.ready || localCharge.progress >= 1,
+      localCharge.aimAngleRad,
+      time,
+      weaponTrailColor ?? '#fbbf24'
+    );
+  }
+
+  // 3. Player combat overlays: remote charge auras, Spiral Knights shield bubbles, HUD bars & dizzy
   const players = combat.players;
+  let localShieldDrawn = false;
   if (getPlayerPos) {
     for (let i = 0; i < players.length; i++) {
       const p = players[i]!;
       const pos = getPlayerPos(p.connectionId);
       if (!pos) continue;
-      drawPlayerCombatOverlay(ctx, p, pos.x, pos.y, time, wallNow);
+
+      const matchesLocalCharge =
+        localCharge != null &&
+        Math.abs(pos.x - localCharge.x) < 14 &&
+        Math.abs(pos.y - localCharge.y) < 14;
+      if (!matchesLocalCharge && p.chargingSince !== null && p.chargeReadyAt !== null) {
+        const total = Math.max(1, p.chargeReadyAt - p.chargingSince);
+        const progress = clamp01((wallNow - p.chargingSince) / total);
+        if (progress > 0.02) {
+          const accent =
+            p.stance === 'starbow'
+              ? '#38bdf8'
+              : p.stance === 'hearth-mender'
+                ? '#34d399'
+                : '#fbbf24';
+          drawChargeAura(
+            ctx,
+            pos.x,
+            pos.y,
+            progress,
+            wallNow >= p.chargeReadyAt,
+            p.aimAngleRad,
+            time,
+            accent
+          );
+        }
+      }
+
+      const matchesLocalShield =
+        localShield != null &&
+        Math.abs(pos.x - localShield.x) < 14 &&
+        Math.abs(pos.y - localShield.y) < 14;
+      const parryActive = p.parryUntil > wallNow;
+      let drewEnergyShield = false;
+
+      if (matchesLocalShield && localShield) {
+        localShieldDrawn = true;
+        if (localShield.active) {
+          drewEnergyShield = true;
+          drawEnergyShieldBubble(
+            ctx,
+            localShield.x,
+            localShield.y,
+            localShield.hp,
+            localShield.maxHp,
+            parryActive,
+            localShield.pulseUntil > wallNow,
+            time
+          );
+        } else if (localShield.broken) {
+          drawBrokenShieldRing(ctx, localShield.x, localShield.y, time);
+        }
+      } else if (p.shieldActive) {
+        drewEnergyShield = true;
+        drawEnergyShieldBubble(
+          ctx,
+          pos.x,
+          pos.y,
+          p.shieldHp,
+          p.shieldMaxHp,
+          parryActive,
+          false,
+          time
+        );
+      } else if (p.shieldBrokenUntil > wallNow) {
+        drawBrokenShieldRing(ctx, pos.x, pos.y, time);
+      }
+
+      drawPlayerCombatOverlay(ctx, p, pos.x, pos.y, time, wallNow, drewEnergyShield);
     }
   }
 
-  // 2. Cast flashes & floating combat text (within 900ms)
+  // Fallback: render local shield if not matched to a player entry above
+  if (localShield && !localShieldDrawn) {
+    if (localShield.active) {
+      drawEnergyShieldBubble(
+        ctx,
+        localShield.x,
+        localShield.y,
+        localShield.hp,
+        localShield.maxHp,
+        false,
+        localShield.pulseUntil > wallNow,
+        time
+      );
+    } else if (localShield.broken) {
+      drawBrokenShieldRing(ctx, localShield.x, localShield.y, time);
+    }
+  }
+
+  // 4. Cast flashes & crescent sword slashes (within 900ms)
   for (let i = 0; i < vfx.length; i++) {
     const ev = vfx[i]!;
+    if (ev.kind !== 'cast') continue;
     const age = wallNow - ev.timestamp;
     if (age < 0 || age >= VFX_DURATION_MS) continue;
-    const t = age / VFX_DURATION_MS;
-    if (ev.kind === 'cast') {
-      drawCastVfx(ctx, ev, t, time, weaponTrailColor);
-    } else {
-      drawFloatingCombatText(ctx, ev, t);
-    }
+    drawCastVfx(ctx, ev, age / VFX_DURATION_MS, time, weaponTrailColor);
+  }
+
+  // 5. Juice particles (sparks, dust, shards, smoke, rings, stars)
+  juice?.drawParticles(ctx);
+
+  // 6. Scattered & tiered floating combat numbers/callouts (drawn crisp on top of particles)
+  for (let i = 0; i < vfx.length; i++) {
+    const ev = vfx[i]!;
+    if (ev.kind === 'cast') continue;
+    const age = wallNow - ev.timestamp;
+    if (age < 0 || age >= VFX_DURATION_MS) continue;
+    drawFloatingCombatText(ctx, ev, age / VFX_DURATION_MS);
   }
 }
 
@@ -317,21 +504,56 @@ function drawRespawnRing(
   ctx.restore();
 }
 
+function drawEnemyBodyById(
+  ctx: CanvasRenderingContext2D,
+  enemy: CombatEnemyState,
+  time: number
+): void {
+  if (enemy.enemyId === 'grove-wisp') {
+    drawGroveWispBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'moss-bramble') {
+    drawMossBrambleBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'lantern-stag') {
+    drawLanternStagBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
+  } else if (enemy.enemyId === 'crypt-shade') {
+    drawCryptShadeBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'crypt-warden') {
+    drawCryptWardenBody(ctx, enemy.radius, enemy.phaseIndex, time);
+  } else if (enemy.enemyId === 'eclipse-archon') {
+    drawEclipseArchonBody(ctx, enemy.radius, enemy.phaseIndex, time);
+  } else {
+    drawFallbackEnemyBody(ctx, enemy.radius, enemy.color);
+  }
+}
+
 function drawEnemy(
   ctx: CanvasRenderingContext2D,
   enemy: CombatEnemyState,
   time: number,
-  wallNow: number
+  wallNow: number,
+  juice?: CombatJuiceController
 ): void {
   const isBoss = enemy.kind === 'miniboss' || enemy.kind === 'boss';
   const isStunned = enemy.stunUntil > wallNow;
   const isSnared = enemy.snareUntil > wallNow;
+
+  const renderPos = juice ? juice.getEnemyRenderPos(enemy) : null;
+  const ex = renderPos ? renderPos.x : enemy.x;
+  const ey = renderPos ? renderPos.y : enemy.y;
+
+  const vis = juice ? juice.getEnemyVisual(enemy.id, wallNow) : null;
+  const flashAlpha = vis ? vis.flashAlpha : 0;
+  const recoilX = vis ? vis.recoilX : 0;
+  const recoilY = vis ? vis.recoilY : 0;
+  const scaleX = vis ? vis.scaleX : 1;
+  const scaleY = vis ? vis.scaleY : 1;
+
   const bob = isStunned
     ? Math.sin(time * 0.028) * 1.4
-    : Math.sin(time * 0.0048 + enemy.x * 0.03) * (isBoss ? 2.4 : 2.1);
+    : Math.sin(time * 0.0048 + ex * 0.03) * (isBoss ? 2.4 : 2.1);
 
   ctx.save();
-  ctx.translate(enemy.x, enemy.y);
+  ctx.translate(ex, ey);
 
   // Snare vine ring around feet
   if (isSnared) {
@@ -444,23 +666,38 @@ function drawEnemy(
   ctx.ellipse(0, enemy.radius * 0.62, enemy.radius * 0.9, enemy.radius * 0.38, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Stylized creature sprite
+  // Stylized creature sprite with squash-and-stretch recoil + crisp white hit-flash
   ctx.save();
-  ctx.translate(0, bob);
-  if (enemy.enemyId === 'grove-wisp') {
-    drawGroveWispBody(ctx, enemy.radius, time);
-  } else if (enemy.enemyId === 'moss-bramble') {
-    drawMossBrambleBody(ctx, enemy.radius, time);
-  } else if (enemy.enemyId === 'lantern-stag') {
-    drawLanternStagBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
-  } else if (enemy.enemyId === 'crypt-shade') {
-    drawCryptShadeBody(ctx, enemy.radius, time);
-  } else if (enemy.enemyId === 'crypt-warden') {
-    drawCryptWardenBody(ctx, enemy.radius, enemy.phaseIndex, time);
-  } else if (enemy.enemyId === 'eclipse-archon') {
-    drawEclipseArchonBody(ctx, enemy.radius, enemy.phaseIndex, time);
-  } else {
-    drawFallbackEnemyBody(ctx, enemy.radius, enemy.color);
+  ctx.translate(recoilX, bob + recoilY);
+  if (scaleX !== 1 || scaleY !== 1) {
+    ctx.scale(scaleX, scaleY);
+  }
+  drawEnemyBodyById(ctx, enemy, time);
+
+  if (flashAlpha > 0.01) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Pure-white hit-flash silhouette overlay
+    ctx.globalAlpha = Math.min(1, flashAlpha * 0.88);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(0, -1, enemy.radius * 0.92, enemy.radius * 0.88, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brightened sprite pass so antlers, pauldrons & wings flash crisply too
+    ctx.globalAlpha = Math.min(1, flashAlpha * 0.82);
+    drawEnemyBodyById(ctx, enemy, time);
+
+    // Crisp bright white impact rim
+    ctx.globalAlpha = Math.min(1, flashAlpha * 0.96);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, -1, enemy.radius * 0.96 + (1 - flashAlpha) * 3.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
   }
   ctx.restore();
 
@@ -522,6 +759,23 @@ function drawEnemy(
   ctx.lineWidth = isBoss ? 1.6 : 1;
   roundRectPath(ctx, -barW / 2 - 1, barY - 1, barW + 2, barH + 2, 4);
   ctx.stroke();
+
+  // Poise (stagger) bar: hidden when empty; grey outline while stagger-immune
+  const poiseImmune = enemy.staggerImmuneUntil > wallNow;
+  const poisePct = clamp01(enemy.poise);
+  if (poiseImmune || poisePct > 0) {
+    const poiseY = barY + barH + 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(-barW / 2, poiseY, barW, 2.5);
+    if (poiseImmune) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-barW / 2, poiseY, barW, 2.5);
+    } else {
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-barW / 2, poiseY, barW * poisePct, 2.5);
+    }
+  }
 
   ctx.restore();
 }
@@ -1141,6 +1395,642 @@ function drawFallbackEnemyBody(ctx: CanvasRenderingContext2D, r: number, color: 
   ctx.fill();
 }
 
+// === PHYSICAL BOMBS, PROJECTILES & PICKUPS ===
+
+function drawBombGround(
+  ctx: CanvasRenderingContext2D,
+  bomb: CombatBombState,
+  time: number,
+  wallNow: number
+): void {
+  const totalFuse = Math.max(1, bomb.detonatesAt - bomb.plantedAt);
+  const progress = clamp01((wallNow - bomb.plantedAt) / totalFuse);
+  const final25 = progress >= 0.75;
+  const urgencyPulse = final25
+    ? 0.55 + 0.45 * Math.sin(time * 0.045)
+    : 0.75 + 0.25 * Math.sin(time * 0.012);
+  const accent = bomb.color || '#34d399';
+
+  ctx.save();
+  ctx.translate(bomb.x, bomb.y);
+
+  // Subtle ground blast footprint
+  ctx.globalAlpha = 0.14 + (final25 ? 0.1 * urgencyPulse : 0.04);
+  ctx.fillStyle = final25 ? '#fb923c' : accent;
+  ctx.beginPath();
+  ctx.arc(0, 0, bomb.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Expanding inner fuse fill circle
+  const fillR = bomb.radius * progress;
+  if (fillR > 2) {
+    ctx.globalAlpha = 0.18 + progress * 0.18;
+    ctx.fillStyle = final25 ? '#fde047' : accent;
+    ctx.beginPath();
+    ctx.arc(0, 0, fillR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.75;
+    ctx.strokeStyle = final25 ? '#fef08a' : '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Pulsing outer blast-radius ring
+  ctx.globalAlpha = 0.65 + 0.3 * urgencyPulse;
+  ctx.strokeStyle = final25 ? '#fde047' : accent;
+  ctx.lineWidth = final25 ? 2.6 : 2.0;
+  ctx.beginPath();
+  ctx.arc(0, 0, bomb.radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle swirling inward vortex rings for charged Supernova Remedy Bombs
+  if (bomb.charged) {
+    ctx.save();
+    ctx.rotate(time * 0.0045);
+    ctx.globalAlpha = 0.62;
+    ctx.strokeStyle = '#6ee7b7';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash(BOMB_VORTEX_DASH);
+    ctx.beginPath();
+    ctx.arc(0, 0, bomb.radius * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.rotate(-time * 0.0095);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.arc(0, 0, bomb.radius * 0.48, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawBombSprite(
+  ctx: CanvasRenderingContext2D,
+  bomb: CombatBombState,
+  time: number,
+  wallNow: number
+): void {
+  const totalFuse = Math.max(1, bomb.detonatesAt - bomb.plantedAt);
+  const progress = clamp01((wallNow - bomb.plantedAt) / totalFuse);
+  const final25 = progress >= 0.75;
+  const flashWhite = final25 && Math.sin(time * 0.055) > 0;
+  const hop = Math.abs(Math.sin(time * (final25 ? 0.028 : 0.013) + bomb.x * 0.05)) * (final25 ? 5.2 : 2.6);
+  const swell = final25 ? 1 + (progress - 0.75) * 0.75 : 1 + Math.sin(time * 0.016) * 0.04;
+  const r = bomb.charged ? 11.5 : 9.2;
+  const accent = bomb.color || '#34d399';
+
+  ctx.save();
+  ctx.translate(bomb.x, bomb.y);
+
+  // Soft shadow on ground
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(0, 6, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hopping ceramic/alchemy bomb body
+  ctx.translate(0, -3 - hop);
+  ctx.scale(swell, swell);
+
+  ctx.fillStyle = flashWhite ? '#fff7ed' : '#1e293b';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = flashWhite ? '#fb923c' : bomb.charged ? '#fde047' : '#64748b';
+  ctx.lineWidth = bomb.charged ? 2.0 : 1.6;
+  ctx.stroke();
+
+  // Glowing alchemy core band / gem
+  ctx.fillStyle = flashWhite ? '#fb923c' : accent;
+  ctx.beginPath();
+  ctx.arc(0, 0.8, r * 0.44, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  ctx.arc(-r * 0.34, -r * 0.34, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Metallic fuse collar
+  ctx.fillStyle = '#475569';
+  roundRectPath(ctx, -3.8, -r - 2.4, 7.6, 4, 1.5);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Lit fuse wick & sparkling ember tip
+  const wickLen = Math.max(3, 8.5 * (1 - progress * 0.65));
+  ctx.strokeStyle = '#d6d3d1';
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -r - 2.4);
+  ctx.quadraticCurveTo(3.5, -r - 2.4 - wickLen * 0.6, 5.5, -r - 2.4 - wickLen);
+  ctx.stroke();
+
+  const sx = 5.5;
+  const sy = -r - 2.4 - wickLen;
+  const sparkR = (final25 ? 4.8 : 3.5) + Math.sin(time * 0.05) * 1.1;
+  ctx.fillStyle = flashWhite ? '#ffffff' : '#fb923c';
+  ctx.beginPath();
+  ctx.arc(sx, sy, sparkR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - sparkR * 1.25);
+  ctx.lineTo(sx + sparkR * 0.38, sy - sparkR * 0.38);
+  ctx.lineTo(sx + sparkR * 1.25, sy);
+  ctx.lineTo(sx + sparkR * 0.38, sy + sparkR * 0.38);
+  ctx.lineTo(sx, sy + sparkR * 1.25);
+  ctx.lineTo(sx - sparkR * 0.38, sy + sparkR * 0.38);
+  ctx.lineTo(sx - sparkR * 1.25, sy);
+  ctx.lineTo(sx - sparkR * 0.38, sy - sparkR * 0.38);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawProjectile(
+  ctx: CanvasRenderingContext2D,
+  proj: CombatProjectileState,
+  time: number,
+  extrapSec: number
+): void {
+  const bx = proj.x + proj.vx * extrapSec;
+  const by = proj.y + proj.vy * extrapSec;
+  const angle = Math.atan2(proj.vy, proj.vx);
+  const color = proj.color || (proj.ownerIsEnemy ? '#fb7185' : '#38bdf8');
+
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.rotate(angle);
+
+  if (proj.charged) {
+    // Charged Pulsar orb: wide plasma wake + glowing orb + orbiting crackling arcs
+    const r = Math.max(12, proj.radius);
+    const pulse = 0.9 + 0.14 * Math.sin(time * 0.032);
+
+    // Tapered speed wake
+    ctx.globalAlpha = 0.36;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(4, -r * 0.78);
+    ctx.lineTo(-r * 2.7, 0);
+    ctx.lineTo(4, r * 0.78);
+    ctx.closePath();
+    ctx.fill();
+
+    // Outer plasma halo
+    ctx.globalAlpha = 0.38;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.32 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Main energy sphere
+    ctx.globalAlpha = 0.88;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pure white-hot core
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(1.5, 0, r * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Orbiting crackling electric arcs
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 1.9;
+    ctx.lineCap = 'round';
+    const rot = time * 0.018;
+    for (let i = 0; i < 3; i++) {
+      const a0 = rot + (i * Math.PI * 2) / 3;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.15, a0, a0 + 0.82);
+      ctx.stroke();
+    }
+  } else {
+    // Elongated glowing white-core energy bolt with colored outer aura + tapered speed tail
+    const halfH = Math.max(2.6, proj.radius * 0.34);
+    const len = Math.max(12, proj.radius * 1.55);
+
+    // Tapered outer speed tail
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(len * 0.3, -halfH * 1.35);
+    ctx.lineTo(-len * 2.1, 0);
+    ctx.lineTo(len * 0.3, halfH * 1.35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Colored outer aura capsule
+    ctx.globalAlpha = 0.62;
+    ctx.fillStyle = color;
+    roundRectPath(ctx, -len * 0.85, -halfH * 1.45, len * 1.55, halfH * 2.9, halfH * 1.45);
+    ctx.fill();
+
+    // Elongated bright white core
+    ctx.globalAlpha = 0.98;
+    ctx.fillStyle = '#ffffff';
+    roundRectPath(ctx, -len * 0.55, -halfH * 0.72, len * 1.15, halfH * 1.44, halfH * 0.72);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawPickup(
+  ctx: CanvasRenderingContext2D,
+  pickup: CombatPickupState,
+  time: number,
+  wallNow: number
+): void {
+  const remainMs = pickup.expiresAt - wallNow;
+  if (remainMs <= 0) return;
+
+  // Despawn blink in last 3 seconds
+  const blinkAlpha = remainMs < 3000 && Math.floor(remainMs / 130) % 2 === 0 ? 0.28 : 1;
+  const pulse = 0.76 + 0.24 * Math.sin(time * 0.007 + pickup.x * 0.04);
+  const bob = Math.sin(time * 0.0055 + pickup.x * 0.07) * 3.2;
+
+  ctx.save();
+  ctx.globalAlpha = blinkAlpha;
+  ctx.translate(pickup.x, pickup.y);
+
+  if (pickup.kind === 'heart') {
+    // Pulsing pink floor halo
+    ctx.fillStyle = `rgba(251, 113, 133, ${0.26 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 5, 12.5, 5.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(253, 164, 175, ${0.62 * pulse})`;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // Glowing ruby heart sprite
+    ctx.translate(0, -6 + bob);
+    ctx.fillStyle = `rgba(244, 63, 94, ${0.26 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f43f5e';
+    ctx.beginPath();
+    ctx.moveTo(0, 6.8);
+    ctx.bezierCurveTo(-1.2, 5.6, -8.5, 1.2, -8.5, -3.2);
+    ctx.bezierCurveTo(-8.5, -6.8, -5.2, -8.4, -2.5, -7.2);
+    ctx.bezierCurveTo(-1.0, -6.5, 0, -5.0, 0, -4.4);
+    ctx.bezierCurveTo(0, -5.0, 1.0, -6.5, 2.5, -7.2);
+    ctx.bezierCurveTo(5.2, -8.4, 8.5, -6.8, 8.5, -3.2);
+    ctx.bezierCurveTo(8.5, 1.2, 1.2, 5.6, 0, 6.8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#881337';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // Bright ruby lobe tint + white specular gleam
+    ctx.fillStyle = '#fda4af';
+    ctx.beginPath();
+    ctx.ellipse(-3.6, -3.4, 2.2, 1.4, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-4.2, -3.8, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Faceted golden spinning sunbeam crystal
+    ctx.fillStyle = `rgba(250, 204, 21, ${0.24 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 5, 12, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(253, 224, 71, ${0.58 * pulse})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.translate(0, -7 + bob);
+    const spin = 0.55 + 0.45 * Math.abs(Math.cos(time * 0.0048 + pickup.x * 0.05));
+    const hw = 7.4 * spin;
+    const hh = 9.8;
+
+    // Soft golden aura
+    ctx.fillStyle = `rgba(253, 224, 71, ${0.25 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Left brighter facet
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(0, hh);
+    ctx.lineTo(-hw, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right deeper amber facet
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(hw, 0);
+    ctx.lineTo(0, hh);
+    ctx.closePath();
+    ctx.fill();
+
+    // Upper specular crystal glint
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(hw * 0.35, -hh * 0.15);
+    ctx.lineTo(-hw * 0.55, -hh * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp outline
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(hw, 0);
+    ctx.lineTo(0, hh);
+    ctx.lineTo(-hw, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    // 2 tiny orbiting star sparkles
+    for (let s = 0; s < 2; s++) {
+      const a = time * 0.0065 + s * Math.PI;
+      const sx = Math.cos(a) * 11;
+      const sy = Math.sin(a) * 5.5 - 1;
+      const sr = 2.6 * (0.65 + 0.35 * Math.sin(time * 0.014 + s * 2.1));
+      ctx.fillStyle = s === 0 ? '#ffffff' : '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - sr);
+      ctx.lineTo(sx + sr * 0.35, sy - sr * 0.35);
+      ctx.lineTo(sx + sr, sy);
+      ctx.lineTo(sx + sr * 0.35, sy + sr * 0.35);
+      ctx.lineTo(sx, sy + sr);
+      ctx.lineTo(sx - sr * 0.35, sy + sr * 0.35);
+      ctx.lineTo(sx - sr, sy);
+      ctx.lineTo(sx - sr * 0.35, sy - sr * 0.35);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+// === CHARGE-UP SPIRAL AURA & ENERGY SHIELD BUBBLE ===
+
+function drawChargeAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  progress: number,
+  ready: boolean,
+  aimAngleRad: number,
+  time: number,
+  accentColor: string
+): void {
+  const footY = y + 4;
+  const ringR = 22;
+  const col = ready ? '#fde047' : accentColor;
+
+  ctx.save();
+  ctx.translate(x, footY);
+
+  // Subtle base foot track
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Clockwise foot charge progress arc
+  ctx.strokeStyle = col;
+  ctx.lineWidth = ready ? 3.2 : 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+  ctx.stroke();
+
+  // Crisp aim direction pip on charge ring
+  const ax = Math.cos(aimAngleRad) * (ringR + 4);
+  const ay = Math.sin(aimAngleRad) * (ringR + 4);
+  ctx.fillStyle = ready ? '#ffffff' : col;
+  ctx.beginPath();
+  ctx.arc(ax, ay, ready ? 3.2 : 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Converging spiral energy ribbons pulling inward
+  ctx.translate(0, -8);
+  const ribbonCount = 3;
+  for (let i = 0; i < ribbonCount; i++) {
+    const phase = (time * 0.0024 + i / ribbonCount) % 1;
+    const inv = 1 - phase;
+    const r = 10 + inv * 26;
+    const a0 = phase * 3.8 + (i * Math.PI * 2) / ribbonCount;
+    const a1 = a0 + 0.72 + progress * 0.38;
+    ctx.globalAlpha = Math.sin(phase * Math.PI) * (0.45 + 0.45 * progress);
+    ctx.strokeStyle = ready ? '#fef08a' : col;
+    ctx.lineWidth = 2.1 * (0.5 + 0.5 * inv);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, a0, a1);
+    ctx.stroke();
+  }
+
+  // Radiant pulsing golden corona + 4 orbiting glints when charge reaches 100%
+  if (ready) {
+    const pulse = 0.76 + 0.24 * Math.sin(time * 0.018);
+    ctx.globalAlpha = 0.22 * pulse;
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.88 * pulse;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24.5 + pulse * 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 orbiting starlight glints
+    ctx.globalAlpha = 0.96;
+    for (let i = 0; i < 4; i++) {
+      const a = time * 0.0068 + (i * Math.PI) / 2;
+      const gx = Math.cos(a) * 25.5;
+      const gy = Math.sin(a) * 25.5;
+      const gr = i % 2 === 0 ? 4.4 : 3.4;
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - gr);
+      ctx.lineTo(gx + gr * 0.34, gy - gr * 0.34);
+      ctx.lineTo(gx + gr, gy);
+      ctx.lineTo(gx + gr * 0.34, gy + gr * 0.34);
+      ctx.lineTo(gx, gy + gr);
+      ctx.lineTo(gx - gr * 0.34, gy + gr * 0.34);
+      ctx.lineTo(gx - gr, gy);
+      ctx.lineTo(gx - gr * 0.34, gy - gr * 0.34);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function strokePolyline(ctx: CanvasRenderingContext2D, pts: readonly number[]): void {
+  if (pts.length < 4) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0]!, pts[1]!);
+  for (let i = 2; i < pts.length; i += 2) {
+    ctx.lineTo(pts[i]!, pts[i + 1]!);
+  }
+  ctx.stroke();
+}
+
+function drawEnergyShieldBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  hp: number,
+  maxHp: number,
+  parryActive: boolean,
+  pulseActive: boolean,
+  time: number
+): void {
+  const frac = clamp01(hp / Math.max(1, maxHp));
+  const isCritical = frac < 0.3;
+  const isDamaged = frac <= 0.6 && !isCritical;
+
+  // Rapid micro-jitter when shield durability is critical (<30%)
+  const jitterX = isCritical ? Math.sin(time * 0.085) * 1.4 : 0;
+  const jitterY = isCritical ? Math.cos(time * 0.098) * 1.1 : 0;
+  const r = pulseActive ? 27 : 25;
+
+  const fillCol = isCritical
+    ? 'rgba(251, 113, 133, 0.24)'
+    : isDamaged
+      ? 'rgba(245, 158, 11, 0.21)'
+      : 'rgba(56, 189, 248, 0.20)';
+  const rimCol = isCritical ? '#fb7185' : isDamaged ? '#f59e0b' : '#38bdf8';
+  const specCol = isCritical
+    ? 'rgba(255, 228, 230, 0.85)'
+    : isDamaged
+      ? 'rgba(254, 243, 199, 0.85)'
+      : 'rgba(224, 242, 254, 0.88)';
+
+  ctx.save();
+  ctx.translate(x + jitterX, y - 4 + jitterY);
+
+  // Translucent dome fill
+  ctx.fillStyle = fillCol;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright outer rim
+  ctx.strokeStyle = rimCol;
+  ctx.lineWidth = pulseActive ? 3.0 : 2.3;
+  ctx.stroke();
+
+  // Subtle inner energy ring
+  ctx.strokeStyle = specCol;
+  ctx.globalAlpha = 0.32;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r - 3.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Upper-left specular crescent highlight
+  ctx.globalAlpha = 0.88;
+  ctx.strokeStyle = specCol;
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 0, r - 4.2, Math.PI * 1.08, Math.PI * 1.46);
+  ctx.stroke();
+
+  // Progressive static crack polylines below 66%, 40%, and 20%
+  if (frac < 0.66) {
+    ctx.globalAlpha = isCritical ? 0.92 : 0.76;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.35;
+    ctx.lineJoin = 'round';
+    strokePolyline(ctx, SHIELD_CRACK_1);
+    strokePolyline(ctx, SHIELD_CRACK_1B);
+    if (frac < 0.4) {
+      strokePolyline(ctx, SHIELD_CRACK_2);
+      strokePolyline(ctx, SHIELD_CRACK_2B);
+    }
+    if (frac < 0.2) {
+      ctx.strokeStyle = '#ffe4e6';
+      ctx.lineWidth = 1.6;
+      strokePolyline(ctx, SHIELD_CRACK_3);
+      strokePolyline(ctx, SHIELD_CRACK_3B);
+    }
+  }
+
+  // Bright golden flash rim during Perfect Guard window
+  if (parryActive) {
+    const pPulse = 0.78 + 0.22 * Math.sin(time * 0.032);
+    ctx.globalAlpha = 0.95 * pPulse;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 2.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 4.8, Math.PI * 1.15, Math.PI * 1.6);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawBrokenShieldRing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number
+): void {
+  const pulse = 0.45 + 0.35 * Math.sin(time * 0.015);
+  ctx.save();
+  ctx.translate(x, y + 6);
+  ctx.strokeStyle = `rgba(251, 113, 133, ${pulse})`;
+  ctx.lineWidth = 1.7;
+  ctx.setLineDash(SHIELD_BROKEN_DASH);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 17, 7.5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
 // === PLAYER COMBAT OVERLAY ===
 
 function drawPlayerCombatOverlay(
@@ -1149,13 +2039,14 @@ function drawPlayerCombatOverlay(
   x: number,
   y: number,
   time: number,
-  wallNow: number
+  wallNow: number,
+  hasEnergyShield: boolean
 ): void {
   ctx.save();
   ctx.translate(x, y);
 
-  // Golden parry shield dome
-  if (player.parryUntil > wallNow) {
+  // Standalone golden parry ward dome (only when not already wrapped in the energy shield bubble)
+  if (player.parryUntil > wallNow && !hasEnergyShield) {
     const pulse = 0.8 + 0.2 * Math.sin(time * 0.018);
     ctx.fillStyle = `rgba(250, 204, 21, ${0.18 * pulse})`;
     ctx.beginPath();
@@ -1244,6 +2135,86 @@ function drawPlayerCombatOverlay(
 
 // === COMBAT VFX & FLOATING TEXT ===
 
+/** Traces a closed tapered crescent blade path (outer arc + tapered inner return arc, zero allocations) */
+function traceTaperedCrescent(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  tailAngle: number,
+  headAngle: number,
+  maxThickness: number
+): void {
+  const segs = 14;
+  ctx.beginPath();
+  for (let i = 0; i <= segs; i++) {
+    const f = i / segs;
+    const a = tailAngle + (headAngle - tailAngle) * f;
+    const x = Math.cos(a) * radius;
+    const y = Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  for (let i = segs; i >= 0; i--) {
+    const f = i / segs;
+    const a = tailAngle + (headAngle - tailAngle) * f;
+    const taper = Math.sin(f * Math.PI) * (0.38 + 0.62 * f);
+    const innerR = Math.max(8, radius - maxThickness * taper);
+    ctx.lineTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+  }
+  ctx.closePath();
+}
+
+function drawSweepingCrescent(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  startAngle: number,
+  endAngle: number,
+  st: number,
+  thickness: number,
+  outerColor: string,
+  innerColor: string,
+  trailAccent: string | null
+): void {
+  const easeOut = 1 - (1 - st) * (1 - st) * (1 - st);
+  const headU = Math.min(1, 0.24 + easeOut * 0.88);
+  const tailU = Math.max(0, (st - 0.14) * 1.18);
+  if (headU <= tailU + 0.03) return;
+
+  const span = endAngle - startAngle;
+  const tailA = startAngle + span * tailU;
+  const headA = startAngle + span * headU;
+  const alpha = 1 - st * st;
+
+  // Optional prestige outer glow crescent
+  if (trailAccent) {
+    ctx.globalAlpha = alpha * 0.36;
+    ctx.fillStyle = trailAccent;
+    traceTaperedCrescent(ctx, radius + 5, tailA, headA, thickness * 1.25);
+    ctx.fill();
+  }
+
+  // Primary tapered golden crescent body
+  ctx.globalAlpha = alpha * 0.62;
+  ctx.fillStyle = outerColor;
+  traceTaperedCrescent(ctx, radius, tailA, headA, thickness);
+  ctx.fill();
+
+  // Bright inner core crescent
+  ctx.globalAlpha = alpha * 0.94;
+  ctx.fillStyle = innerColor;
+  traceTaperedCrescent(ctx, radius, tailA + (headA - tailA) * 0.18, headA, thickness * 0.48);
+  ctx.fill();
+
+  // Razor-bright white leading edge arc
+  ctx.globalAlpha = alpha * 0.98;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1.5, 3.4 * (1 - st * 0.5));
+  ctx.lineCap = 'round';
+  const rimStart = tailA + (headA - tailA) * 0.35;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, Math.min(rimStart, headA), Math.max(rimStart, headA));
+  ctx.stroke();
+}
+
 function drawCastVfx(
   ctx: CanvasRenderingContext2D,
   ev: CombatVfxEvent,
@@ -1260,7 +2231,170 @@ function drawCastVfx(
 
   ctx.save();
 
-  if (visual === 'solar-slash' || visual === 'ember-wisps') {
+  if (visual === 'sword-c1' || visual === 'sword-c2') {
+    const durFrac = visual === 'sword-c2' ? 0.42 : 0.38;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const isC2 = visual === 'sword-c2';
+      const halfArc = isC2 ? 1.32 : 1.18;
+      const startA = isC2 ? halfArc : -halfArc;
+      const endA = isC2 ? -halfArc : halfArc;
+      const r = radius * (0.86 + 0.16 * st);
+      const trailAccent = prestigeTrail ?? ev.color ?? null;
+
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      drawSweepingCrescent(
+        ctx,
+        r,
+        startA,
+        endA,
+        st,
+        isC2 ? 27 : 23,
+        isC2 ? '#f59e0b' : '#fbbf24',
+        isC2 ? '#fef9c3' : '#fef08a',
+        trailAccent
+      );
+    }
+  } else if (visual === 'sword-c3') {
+    // Wide 260° heavy golden double-crescent + expanding shockwave ring
+    const durFrac = 0.52;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const halfArc = 2.27; // ~260 degrees total sweep
+      const r = radius * (0.84 + 0.2 * st);
+      const trailAccent = prestigeTrail ?? ev.color ?? '#f59e0b';
+
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+
+      // Primary heavy outer crescent
+      drawSweepingCrescent(ctx, r, -halfArc, halfArc, st, 34, '#f59e0b', '#fef08a', trailAccent);
+
+      // Secondary offset inner golden crescent
+      drawSweepingCrescent(
+        ctx,
+        r * 0.72,
+        -halfArc * 0.85,
+        halfArc * 0.92,
+        clamp01(st * 1.08),
+        18,
+        '#fbbf24',
+        '#ffffff',
+        null
+      );
+
+      // Crisp shockwave ring
+      const alpha = 1 - st;
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3.2 * (1 - st * 0.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * (0.42 + 0.65 * (1 - (1 - st) * (1 - st))), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (visual === 'sword-charge') {
+    // Radiant spinning solar vortex + 3 forward shock-bursts
+    const durFrac = 0.64;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const alpha = 1 - st * st;
+      const ease = 1 - (1 - st) * (1 - st);
+      const r = radius * (0.76 + 0.28 * ease);
+      const trailAccent = prestigeTrail ?? ev.color ?? '#f59e0b';
+
+      ctx.translate(ev.x, ev.y);
+
+      // Warm radiant solar core bloom
+      ctx.globalAlpha = alpha * 0.26;
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spinning dual-layer solar vortex crescents
+      ctx.save();
+      ctx.rotate(angle + st * Math.PI * 3.1);
+      drawSweepingCrescent(ctx, r, 0, Math.PI * 1.45, st * 0.88, 30, '#f59e0b', '#fef08a', trailAccent);
+      drawSweepingCrescent(
+        ctx,
+        r * 0.76,
+        Math.PI,
+        Math.PI * 2.4,
+        st * 0.92,
+        22,
+        '#fde047',
+        '#ffffff',
+        null
+      );
+      ctx.restore();
+
+      // 3 forward shock-bursts arcing outward along aimAngleRad
+      for (let b = -1; b <= 1; b++) {
+        const ba = angle + b * 0.36;
+        const dist = radius * (0.35 + 0.92 * ease);
+        const bx = Math.cos(ba) * dist;
+        const by = Math.sin(ba) * dist;
+        const burstR = (b === 0 ? 22 : 16) * (0.55 + 0.75 * ease);
+
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(ba);
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = b === 0 ? '#ffffff' : '#fde047';
+        ctx.lineWidth = (b === 0 ? 4.2 : 3.0) * (1 - st * 0.45);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-burstR * 0.4, 0, burstR, -0.78, 0.78);
+        ctx.stroke();
+
+        ctx.globalAlpha = alpha * 0.42;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = (b === 0 ? 9 : 6.5) * (1 - st * 0.5);
+        ctx.beginPath();
+        ctx.arc(-burstR * 0.45, 0, burstR, -0.82, 0.82);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  } else if (visual === 'blaster-shot' || visual === 'blaster-charge') {
+    const durFrac = visual === 'blaster-charge' ? 0.34 : 0.22;
+    if (t < durFrac) {
+      const st = t / durFrac;
+      const alpha = 1 - st;
+      const isCharged = visual === 'blaster-charge';
+      const mx = ev.x + Math.cos(angle) * 16;
+      const my = ev.y + Math.sin(angle) * 16;
+      const sr = (isCharged ? 18 : 11) * (1 - st * 0.55);
+
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.fillStyle = ev.color ?? '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(0, 0, sr * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(sr * 1.4, 0);
+      ctx.lineTo(0, -sr * 0.38);
+      ctx.lineTo(-sr * 0.5, 0);
+      ctx.lineTo(0, sr * 0.38);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (visual === 'bomb-plant') {
+    if (t < 0.32) {
+      const st = t / 0.32;
+      ctx.globalAlpha = (1 - st) * 0.75;
+      ctx.strokeStyle = ev.color ?? '#34d399';
+      ctx.lineWidth = 2.4 * (1 - st * 0.5);
+      ctx.beginPath();
+      ctx.arc(ev.x, ev.y, 12 + st * 22, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (visual === 'solar-slash' || visual === 'ember-wisps') {
     if (t < 0.62) {
       const st = t / 0.62;
       const alpha = 1 - st;
@@ -1478,16 +2612,27 @@ function drawFloatingCombatText(
 ): void {
   let text = ev.label;
   let color = ev.color;
+  const isBigHit = ev.kind === 'damage' && (Boolean(ev.isCrit) || (ev.value ?? 0) >= 35);
 
   if (!text) {
     if (ev.kind === 'damage') {
       text = ev.value !== undefined ? `-${Math.round(ev.value)}` : '';
     } else if (ev.kind === 'heal') {
       text = ev.value !== undefined ? `+${Math.round(ev.value)}` : '';
+    } else if (ev.kind === 'pickup') {
+      if (ev.value !== undefined) {
+        text = ev.visual === 'heart' ? `+${Math.round(ev.value)} HP` : `+${Math.round(ev.value)}`;
+      }
     } else if (ev.kind === 'shield') {
       text = ev.value !== undefined ? `+${Math.round(ev.value)}` : '';
     } else if (ev.kind === 'parry') {
-      text = 'PARRY!';
+      text = 'PERFECT GUARD!';
+    } else if (ev.kind === 'shield_break') {
+      text = 'SHIELD BREAK!';
+    } else if (ev.kind === 'shield_bump') {
+      text = 'BUMP!';
+    } else if (ev.kind === 'shield_block') {
+      text = 'BLOCK';
     } else if (ev.kind === 'dodge') {
       text = 'DODGE';
     } else if (ev.kind === 'revive') {
@@ -1497,30 +2642,56 @@ function drawFloatingCombatText(
   if (!text) return;
 
   if (!color) {
-    if (ev.kind === 'damage') color = '#fb7185';
-    else if (ev.kind === 'heal') color = '#34d399';
-    else if (ev.kind === 'shield' || ev.kind === 'dodge') color = '#38bdf8';
-    else if (ev.kind === 'parry') color = '#facc15';
+    if (isBigHit) color = '#fde047';
+    else if (ev.kind === 'damage') color = '#fb7185';
+    else if (ev.kind === 'heal' || (ev.kind === 'pickup' && ev.visual === 'heart')) color = '#34d399';
+    else if (ev.kind === 'shield' || ev.kind === 'shield_block' || ev.kind === 'shield_bump' || ev.kind === 'dodge') {
+      color = '#38bdf8';
+    } else if (ev.kind === 'shield_break') color = '#fb7185';
+    else if (ev.kind === 'parry') color = '#fde047';
     else color = '#fbbf24';
   }
 
+  // Deterministic horizontal scatter from ev.id + parabolic pop-up arc
+  const h = hashId(ev.id);
+  const scatterDir = ((h % 29) - 14) * 1.25;
   const easeOut = 1 - (1 - t) * (1 - t);
+  const popX = ev.x + scatterDir * (0.4 + 0.6 * easeOut);
+  const popY = ev.y - 22 - (t * 50 - t * t * 18);
+
   const alpha = t < 0.65 ? 1 : (1 - t) / 0.35;
-  const scale = t < 0.14 ? 0.7 + (t / 0.14) * 0.42 : 1.05 - t * 0.12;
-  const isCallout = ev.kind === 'parry' || ev.kind === 'dodge' || ev.kind === 'revive';
+  const isMajorCallout =
+    ev.kind === 'parry' || ev.kind === 'shield_break' || ev.kind === 'revive' || ev.kind === 'stagger';
+  const isCallout =
+    isMajorCallout ||
+    ev.kind === 'dodge' ||
+    ev.kind === 'shield_bump' ||
+    ev.kind === 'shield_block';
+
+  const scale = isBigHit || isMajorCallout
+    ? t < 0.14
+      ? 0.55 + (t / 0.14) * 0.72
+      : 1.18 - t * 0.18
+    : t < 0.14
+      ? 0.7 + (t / 0.14) * 0.42
+      : 1.05 - t * 0.12;
 
   ctx.save();
   ctx.globalAlpha = clamp01(alpha);
-  ctx.translate(ev.x, ev.y - 24 - easeOut * 36);
+  ctx.translate(popX, popY);
   ctx.scale(scale, scale);
 
-  ctx.font = isCallout
-    ? '800 13.5px "Plus Jakarta Sans", system-ui, sans-serif'
-    : '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = isBigHit
+    ? '800 16px "Plus Jakarta Sans", system-ui, sans-serif'
+    : isMajorCallout
+      ? '800 14.5px "Plus Jakarta Sans", system-ui, sans-serif'
+      : isCallout
+        ? '800 13.5px "Plus Jakarta Sans", system-ui, sans-serif'
+        : '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = isBigHit ? 'rgba(69, 26, 3, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+  ctx.lineWidth = isBigHit ? 3.8 : 3.2;
   ctx.lineJoin = 'round';
   ctx.strokeText(text, 0, 0);
   ctx.fillStyle = color;

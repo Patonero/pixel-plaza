@@ -8,9 +8,25 @@ import {
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
 import { getPocketItemDef, type HeldVisualId, type PocketItemId } from '@shared/economy';
 import { getClubEmblemDef, type ClubBadge, type ClubEmblemId } from '@shared/clubs';
+import type { WeaponArchetype } from '@shared/combat';
 import { roundRectPath } from './canvasUtils';
 
 const NPC_GROUND_RING_DASH = [4, 3];
+
+export interface AvatarCombatAnim {
+  weapon: WeaponArchetype;
+  aimAngleRad: number;
+  /** 0..1 progress through active swing/shot animation (0 = idle) */
+  attackPhase: number;
+  /** 1 = L->R, 2 = R->L, 3 = heavy cleave, 4 = charge release */
+  comboStep: 0 | 1 | 2 | 3 | 4;
+  /** Forward step offset in px during swing/charge lunge */
+  lungePx: number;
+  /** 0..1 charge buildup */
+  chargeProgress: number;
+  shieldActive: boolean;
+  weaponTrailColor?: string | null;
+}
 
 export interface DrawAvatarOptions {
   x: number;
@@ -38,6 +54,7 @@ export interface DrawAvatarOptions {
   dodgeGlow?: boolean;
   weaponTrailColor?: string | null;
   clubBadge?: ClubBadge | null;
+  combatAnim?: AvatarCombatAnim | null;
 }
 
 /**
@@ -343,10 +360,53 @@ export function drawAvatarSprite(
 ): void {
   const preset = resolveAvatarAppearance(opts.avatarId, opts.avatarCustom);
   const scale = opts.scale ?? 1;
+  const combatAnim = opts.combatAnim ?? null;
   const idleBob = Math.sin(opts.time * 0.004 + opts.x * 0.05) * (opts.seated ? 0.6 : 1.2);
   const walkBob = opts.isMoving && !opts.seated ? Math.abs(Math.sin(opts.walkPhase)) * 3.5 : 0;
   const bob = idleBob - walkBob + (opts.seated ? 4 : 0);
   const footSwing = opts.isMoving && !opts.seated ? Math.sin(opts.walkPhase) * 3.8 : 0;
+
+  // Combat lunge, charge crouch/vibration & shield stance (0 / identity in peaceful rooms)
+  let lungeX = 0;
+  let lungeY = 0;
+  let vibX = 0;
+  let vibY = 0;
+  let bodyScaleX = 1;
+  let bodyScaleY = 1;
+  let bodyLean = 0;
+
+  if (combatAnim) {
+    if (combatAnim.lungePx > 0) {
+      lungeX = Math.cos(combatAnim.aimAngleRad) * combatAnim.lungePx;
+      lungeY = Math.sin(combatAnim.aimAngleRad) * combatAnim.lungePx;
+    }
+    const charge = combatAnim.chargeProgress > 0 ? Math.min(1, combatAnim.chargeProgress) : 0;
+    if (charge > 0.05) {
+      bodyScaleX *= 1 + 0.05 * charge;
+      bodyScaleY *= 1 - 0.06 * charge;
+      if (charge >= 0.95) {
+        vibX = Math.sin(opts.time * 0.095) * 1.2;
+        vibY = Math.cos(opts.time * 0.125) * 0.85;
+      }
+    }
+    if (combatAnim.shieldActive) {
+      bodyScaleX *= 1.03;
+      bodyScaleY *= 0.95;
+    }
+  }
+
+  // Dodge-roll squash-and-stretch along movement direction
+  if (opts.dodgeGlow) {
+    const rollPulse = 0.94 + 0.06 * Math.sin(opts.time * 0.045);
+    if (opts.facing === 'left' || opts.facing === 'right') {
+      bodyScaleX *= 1.15 * rollPulse;
+      bodyScaleY *= 0.87;
+      bodyLean = opts.facing === 'right' ? 0.11 : -0.11;
+    } else {
+      bodyScaleX *= 0.9;
+      bodyScaleY *= 1.12 * rollPulse;
+    }
+  }
 
   const isNpc = opts.provider === 'npc';
 
@@ -403,64 +463,56 @@ export function drawAvatarSprite(
     ctx.restore();
   }
 
-  // Ground shadow
+  // Ground shadow (stays anchored slightly behind combat lunge for physical weight)
   ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
   ctx.beginPath();
-  ctx.ellipse(0, 12, 14, 6, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    lungeX * 0.25,
+    12 + lungeY * 0.25,
+    opts.dodgeGlow ? 15.2 : 14,
+    6,
+    0,
+    0,
+    Math.PI * 2
+  );
   ctx.fill();
 
-  // Shoes / feet (tucked gently forward when seated)
+  // Shoes / feet (tucked gently forward when seated; follows lunge with slight trail)
+  const footOffX = lungeX * 0.85 + vibX * 0.35;
+  const footOffY = lungeY * 0.85;
   ctx.fillStyle = preset.shoeColor;
   if (opts.seated) {
     ctx.beginPath();
-    ctx.ellipse(-6, 11.5, 4.8, 2.8, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(6, 11.5, 4.8, 2.8, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(-6 + footOffX, 11.5 + footOffY, 4.8, 2.8, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(6 + footOffX, 11.5 + footOffY, 4.8, 2.8, -0.2, 0, Math.PI * 2);
     ctx.fill();
   } else {
     ctx.beginPath();
-    ctx.ellipse(-5.5, 10 + footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
-    ctx.ellipse(5.5, 10 - footSwing * 0.5, 4.2, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(-5.5 + footOffX, 10 + footSwing * 0.5 + footOffY, 4.2, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(5.5 + footOffX, 10 - footSwing * 0.5 + footOffY, 4.2, 3, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Body / cozy outfit
   ctx.save();
-  ctx.translate(0, bob);
+  ctx.translate(lungeX + vibX, bob + lungeY + vibY);
 
-  // Translucent cyan Dodge-Roll i-frame shimmer aura
+  // Translucent cyan Dodge-Roll i-frame shimmer aura & directional speed streaks
   if (opts.dodgeGlow) {
-    const shimmer = 0.78 + 0.22 * Math.sin(opts.time * 0.032);
-    ctx.save();
-    ctx.fillStyle = `rgba(56, 189, 248, ${0.26 * shimmer})`;
-    ctx.beginPath();
-    ctx.ellipse(0, -4, 19, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
+    drawDodgeRollAura(ctx, opts.facing, opts.time);
+  }
 
-    ctx.strokeStyle = `rgba(125, 211, 252, ${0.9 * shimmer})`;
-    ctx.lineWidth = 2.1;
-    ctx.beginPath();
-    ctx.ellipse(0, -4, 17, 20, 0, 0, Math.PI * 2);
-    ctx.stroke();
+  // Ground-anchored squash/stretch/crouch/brace pivot near feet
+  if (bodyScaleX !== 1 || bodyScaleY !== 1 || bodyLean !== 0) {
+    ctx.translate(0, 10);
+    if (bodyLean !== 0) ctx.rotate(bodyLean);
+    if (bodyScaleX !== 1 || bodyScaleY !== 1) ctx.scale(bodyScaleX, bodyScaleY);
+    ctx.translate(0, -10);
+  }
 
-    // Subtle directional speed streaks
-    const streakDir = opts.facing === 'left' ? 1 : opts.facing === 'right' ? -1 : 0;
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    if (streakDir !== 0) {
-      ctx.moveTo(streakDir * 14, -10);
-      ctx.lineTo(streakDir * 24, -10);
-      ctx.moveTo(streakDir * 15, 1);
-      ctx.lineTo(streakDir * 27, 1);
-    } else {
-      ctx.moveTo(-16, -6);
-      ctx.lineTo(-16, 4);
-      ctx.moveTo(16, -6);
-      ctx.lineTo(16, 4);
-    }
-    ctx.stroke();
-    ctx.restore();
+  const weaponBehind = combatAnim !== null && shouldDrawWeaponBehind(combatAnim);
+  if (combatAnim && weaponBehind) {
+    drawCombatWeapon(ctx, combatAnim, opts.weaponTrailColor ?? null, opts.time);
   }
 
   // Prestige Weapon / Mantle animated orbiting shimmer trail behind avatar
@@ -564,8 +616,10 @@ export function drawAvatarSprite(
   // Unique seeded accessory
   drawAccessory(ctx, preset.accessory, opts.facing, opts.time);
 
-  // Held Pocket item near right hand
-  if (opts.heldItemId) {
+  // Combat weapon-in-hand (suppresses social heldItemId in combat rooms)
+  if (combatAnim && !weaponBehind) {
+    drawCombatWeapon(ctx, combatAnim, opts.weaponTrailColor ?? null, opts.time);
+  } else if (opts.heldItemId && !combatAnim) {
     const heldVisual = getPocketItemDef(opts.heldItemId).heldVisual;
     if (heldVisual) {
       drawHeldItem(ctx, heldVisual, 13.5, 1 + footSwing * 0.4, opts.time);
@@ -706,6 +760,525 @@ export function drawAvatarSprite(
       opts.speech.scope === 'nearby'
     );
   }
+
+  ctx.restore();
+}
+
+function drawDodgeRollAura(
+  ctx: CanvasRenderingContext2D,
+  facing: Direction,
+  time: number
+): void {
+  const shimmer = 0.78 + 0.22 * Math.sin(time * 0.032);
+  const trailX = facing === 'left' ? 1 : facing === 'right' ? -1 : 0;
+  const trailY = facing === 'up' ? 1 : facing === 'down' ? -1 : 0;
+
+  ctx.save();
+
+  // Translucent cyan motion afterimage trailing behind dodge direction
+  ctx.fillStyle = '#38bdf8';
+  ctx.globalAlpha = 0.16 * shimmer;
+  ctx.beginPath();
+  ctx.ellipse(trailX * 10, -4 + trailY * 8, 15, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Primary i-frame cyan aura
+  ctx.globalAlpha = 0.26 * shimmer;
+  ctx.beginPath();
+  ctx.ellipse(0, -4, 19.5, 22, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.globalAlpha = 0.9 * shimmer;
+  ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  ctx.ellipse(0, -4, 17.5, 20, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crisp directional speed streaks trailing opposite to movement
+  ctx.lineCap = 'round';
+  const streakShift = Math.sin(time * 0.05) * 2.5;
+  if (trailX !== 0) {
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(trailX * 13, -13);
+    ctx.lineTo(trailX * (27 + streakShift), -13);
+    ctx.moveTo(trailX * 15, -2);
+    ctx.lineTo(trailX * (32 - streakShift), -2);
+    ctx.moveTo(trailX * 12, 8);
+    ctx.lineTo(trailX * (25 + streakShift * 0.6), 8);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#38bdf8';
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(trailX * 16, -7);
+    ctx.lineTo(trailX * (34 + streakShift), -7);
+    ctx.moveTo(trailX * 14, 3);
+    ctx.lineTo(trailX * (29 - streakShift), 3);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-14, -4 + trailY * 10);
+    ctx.lineTo(-14, -4 + trailY * (24 + streakShift));
+    ctx.moveTo(0, -4 + trailY * 14);
+    ctx.lineTo(0, -4 + trailY * (30 - streakShift));
+    ctx.moveTo(14, -4 + trailY * 10);
+    ctx.lineTo(14, -4 + trailY * (24 + streakShift));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#38bdf8';
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-8, -4 + trailY * 12);
+    ctx.lineTo(-8, -4 + trailY * (28 - streakShift));
+    ctx.moveTo(8, -4 + trailY * 12);
+    ctx.lineTo(8, -4 + trailY * (28 + streakShift));
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function shouldDrawWeaponBehind(anim: AvatarCombatAnim): boolean {
+  if (anim.attackPhase > 0 || anim.weapon === 'bomb') return false;
+  return Math.sin(anim.aimAngleRad) < -0.55;
+}
+
+function drawCombatWeapon(
+  ctx: CanvasRenderingContext2D,
+  anim: AvatarCombatAnim,
+  fallbackTrailColor: string | null,
+  time: number
+): void {
+  switch (anim.weapon) {
+    case 'sword':
+      drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time);
+      break;
+    case 'blaster':
+      drawCombatBlaster(ctx, anim, time);
+      break;
+    case 'bomb':
+      drawCombatBomb(ctx, anim, time);
+      break;
+  }
+}
+
+function drawCombatSword(
+  ctx: CanvasRenderingContext2D,
+  anim: AvatarCombatAnim,
+  trailColor: string,
+  time: number
+): void {
+  const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
+  const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
+  const isSwinging = phase > 0;
+  const isHeavy = anim.comboStep === 3 || anim.comboStep === 4;
+  const aim = anim.aimAngleRad;
+
+  let bladeAngle: number;
+  if (isSwinging) {
+    // Cubic ease-out for snappy Spiral Knights strike + follow-through
+    const inv = 1 - phase;
+    const ease = 1 - inv * inv * inv;
+    if (anim.comboStep === 2) {
+      bladeAngle = aim + (1.35 - 2.5 * ease);
+    } else if (isHeavy) {
+      bladeAngle = aim - 1.35 + Math.PI * 2 * ease;
+    } else {
+      bladeAngle = aim + (-1.35 + 2.5 * ease);
+    }
+  } else {
+    // Ready guard angled at side toward aimAngleRad, coiling back while charging
+    const sideSign = Math.cos(aim) < -0.15 ? -1 : 1;
+    bladeAngle = aim - sideSign * (0.48 + charge * 0.65);
+  }
+
+  ctx.save();
+
+  // Dynamic motion smear arc during active swing
+  if (isSwinging && phase < 0.92) {
+    const trailAlpha = (1 - phase / 0.92) * (isHeavy ? 0.5 : 0.36);
+    const sweepSpan = (isHeavy ? 1.45 : 0.88) * (1 - phase * 0.42);
+    const anticlockwise = anim.comboStep === 2;
+    const trailStart = anticlockwise ? bladeAngle : bladeAngle - sweepSpan;
+    const trailEnd = anticlockwise ? bladeAngle + sweepSpan : bladeAngle;
+    const arcRadius = isHeavy ? 31 : 27;
+
+    ctx.strokeStyle = trailColor;
+    ctx.globalAlpha = trailAlpha;
+    ctx.lineWidth = isHeavy ? 10.5 : 7.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 1, arcRadius, trailStart, trailEnd, false);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fffbeb';
+    ctx.globalAlpha = trailAlpha * 0.85;
+    ctx.lineWidth = isHeavy ? 3.2 : 2.1;
+    ctx.beginPath();
+    ctx.arc(0, 1, arcRadius + 3.5, trailStart, trailEnd, false);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Orbit hand grip smoothly around torso
+  const gripDist = isSwinging ? (isHeavy ? 13 : 12) : 11;
+  const gripX = Math.cos(bladeAngle) * gripDist;
+  const gripY = 1 + Math.sin(bladeAngle) * (gripDist * 0.85);
+
+  ctx.translate(gripX, gripY);
+  ctx.rotate(bladeAngle);
+
+  const bladeLen = isHeavy ? 28.5 : 24.5;
+  const glowBoost = isSwinging ? 0.42 : charge > 0.05 ? 0.18 + charge * 0.36 : 0.16;
+
+  // Outer energy blade aura
+  ctx.fillStyle = trailColor;
+  ctx.globalAlpha = glowBoost;
+  ctx.beginPath();
+  ctx.moveTo(3, -4.6);
+  ctx.lineTo(bladeLen - 3, -3.8);
+  ctx.lineTo(bladeLen + 4.5, 0);
+  ctx.lineTo(bladeLen - 3, 3.8);
+  ctx.lineTo(3, 4.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Handle & pommel
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+  ctx.lineWidth = 1;
+  roundRectPath(ctx, -5.5, -1.5, 7.2, 3, 1.2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(-5.6, 0, 1.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Steel blade body
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(3.5, -2.9);
+  ctx.lineTo(bladeLen - 4, -2.3);
+  ctx.lineTo(bladeLen + 2, 0);
+  ctx.lineTo(bladeLen - 4, 2.3);
+  ctx.lineTo(3.5, 2.9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing tinted cutting edge
+  ctx.strokeStyle = trailColor;
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  ctx.moveTo(4.5, -2.5);
+  ctx.lineTo(bladeLen - 4, -2.0);
+  ctx.lineTo(bladeLen + 2, 0);
+  ctx.lineTo(bladeLen - 4, 2.0);
+  ctx.lineTo(4.5, 2.5);
+  ctx.stroke();
+
+  // Luminous core ridge
+  ctx.strokeStyle = '#fffbeb';
+  ctx.globalAlpha = isSwinging || charge > 0.3 ? 0.95 : 0.72;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(5.5, 0);
+  ctx.lineTo(bladeLen - 1.5, 0);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Golden wing crossguard
+  ctx.fillStyle = '#f59e0b';
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(1.5, -6.2);
+  ctx.lineTo(4.8, -4.6);
+  ctx.lineTo(5.2, 0);
+  ctx.lineTo(4.8, 4.6);
+  ctx.lineTo(1.5, 6.2);
+  ctx.lineTo(0.8, 2.2);
+  ctx.lineTo(0.8, -2.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Hilt core gem
+  ctx.fillStyle = trailColor;
+  ctx.beginPath();
+  ctx.arc(3.0, 0, 1.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fffbeb';
+  ctx.beginPath();
+  ctx.arc(2.7, -0.35, 0.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Charge buildup starlight glint at blade tip
+  if (charge > 0.08) {
+    const pulse = 0.82 + 0.25 * Math.sin(time * (charge >= 0.95 ? 0.032 : 0.015));
+    const glintR = (2.8 + charge * 4.5) * pulse;
+    ctx.fillStyle = trailColor;
+    ctx.globalAlpha = 0.35 + charge * 0.45;
+    ctx.beginPath();
+    ctx.arc(bladeLen, 0, glintR * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.globalAlpha = 0.7 + charge * 0.3;
+    ctx.beginPath();
+    ctx.moveTo(bladeLen, -glintR);
+    ctx.lineTo(bladeLen + glintR * 0.28, -glintR * 0.28);
+    ctx.lineTo(bladeLen + glintR, 0);
+    ctx.lineTo(bladeLen + glintR * 0.28, glintR * 0.28);
+    ctx.lineTo(bladeLen, glintR);
+    ctx.lineTo(bladeLen - glintR * 0.28, glintR * 0.28);
+    ctx.lineTo(bladeLen - glintR, 0);
+    ctx.lineTo(bladeLen - glintR * 0.28, -glintR * 0.28);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCombatBlaster(
+  ctx: CanvasRenderingContext2D,
+  anim: AvatarCombatAnim,
+  time: number
+): void {
+  const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
+  const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
+  const aim = anim.aimAngleRad;
+  const cosA = Math.cos(aim);
+  const sinA = Math.sin(aim);
+  const flipY = cosA < 0 ? -1 : 1;
+
+  // Sharp -4px kickback recoil along barrel axis on shot
+  const recoil = phase > 0 ? -4 * (1 - phase) * (1 - phase) : 0;
+  // Smooth right-shoulder shift when aiming upward so barrel clears head cleanly
+  const upBlend = sinA < -0.25 ? Math.min(1, (-sinA - 0.25) / 0.6) : 0;
+  const handDist = 10.5 + recoil;
+  const hx = cosA * handDist + upBlend * 9.5;
+  const hy = 1 + sinA * (handDist * 0.85);
+
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(aim);
+  if (flipY < 0) {
+    ctx.scale(1, -1);
+  }
+
+  // Angled blaster grip
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-2.2, 1.2);
+  ctx.lineTo(1.6, 1.2);
+  ctx.lineTo(0.4, 5.8);
+  ctx.lineTo(-3.2, 5.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Brushed steel arcane receiver
+  ctx.fillStyle = '#94a3b8';
+  roundRectPath(ctx, -3.5, -3.4, 11.5, 6.2, 1.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Upper steel bevel highlight
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(-2.2, -2.8, 9.2, 1.3);
+
+  // Twin-rail arcane barrel
+  ctx.fillStyle = '#475569';
+  roundRectPath(ctx, 7.2, -2.4, 9.5, 4.4, 1.2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing cyan energy core & barrel channel
+  const coreBright = charge > 0.05 ? 0.78 + 0.22 * Math.sin(time * 0.025) : 0.85;
+  ctx.fillStyle = '#38bdf8';
+  ctx.globalAlpha = coreBright;
+  roundRectPath(ctx, -0.5, -1.3, 5.8, 2.5, 1);
+  ctx.fill();
+  ctx.fillStyle = '#67e8f9';
+  ctx.fillRect(6.2, -0.8, 10.2, 1.5);
+  ctx.globalAlpha = 1;
+
+  // Flared steel muzzle collar
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+  ctx.lineWidth = 0.95;
+  roundRectPath(ctx, 15.2, -3.1, 2.5, 5.8, 0.9);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crisp cyan muzzle flash on early shot phase
+  if (phase > 0 && phase < 0.36) {
+    const flashT = 1 - phase / 0.36;
+    const r = (4.5 + (anim.comboStep === 4 ? 3.5 : 0)) * flashT;
+    ctx.fillStyle = '#38bdf8';
+    ctx.globalAlpha = 0.65 * flashT;
+    ctx.beginPath();
+    ctx.arc(19.5, -0.2, r * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.globalAlpha = 0.95 * flashT;
+    ctx.beginPath();
+    ctx.moveTo(18.5, -0.2 - r * 0.9);
+    ctx.lineTo(19.8, -0.2 - r * 0.25);
+    ctx.lineTo(18.5 + r * 1.9, -0.2);
+    ctx.lineTo(19.8, -0.2 + r * 0.25);
+    ctx.lineTo(18.5, -0.2 + r * 0.9);
+    ctx.lineTo(18.0, -0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // Bright cyan barrel charge glow orb
+  if (charge > 0.05) {
+    const pulse = 0.86 + 0.18 * Math.sin(time * (charge >= 0.95 ? 0.036 : 0.016));
+    const orbR = (2.6 + charge * 4.4) * pulse;
+    ctx.fillStyle = '#0ea5e9';
+    ctx.globalAlpha = 0.28 + charge * 0.34;
+    ctx.beginPath();
+    ctx.arc(19, -0.2, orbR * 1.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.globalAlpha = 0.72 + charge * 0.28;
+    ctx.beginPath();
+    ctx.arc(19, -0.2, orbR * 0.95, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.arc(19, -0.2, orbR * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCombatBomb(
+  ctx: CanvasRenderingContext2D,
+  anim: AvatarCombatAnim,
+  time: number
+): void {
+  const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
+  const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
+  const aim = anim.aimAngleRad;
+  const cosA = Math.cos(aim);
+  const sinA = Math.sin(aim);
+
+  // Smooth forward plant dip on attackPhase; held aloft & rising during charge
+  const plantArc = phase > 0 ? Math.sin(phase * Math.PI) : 0;
+  const hoverBob = phase > 0 ? 0 : Math.sin(time * 0.008) * 1.1;
+  const upBlend = sinA < -0.25 ? Math.min(1, (-sinA - 0.25) / 0.6) : 0;
+
+  const bx = cosA * (10 + plantArc * 11.5) + upBlend * 8.5 * (1 - plantArc * 0.5);
+  const by = -7 + sinA * (6 + plantArc * 10) - charge * 8 + plantArc * 10 + hoverBob;
+
+  // Pulses larger and brighter gold as chargeProgress rises
+  const pulseSpeed = charge >= 0.95 ? 0.032 : 0.014;
+  const pulse = 1 + Math.sin(time * pulseSpeed) * (0.04 + charge * 0.1);
+  const bombScale = (1 + charge * 0.36) * pulse * (1 - plantArc * 0.08);
+
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.scale(bombScale, bombScale);
+
+  // Outer emerald-to-gold energy halo
+  ctx.fillStyle = charge > 0.55 ? '#facc15' : '#34d399';
+  ctx.globalAlpha = 0.22 + charge * 0.34;
+  ctx.beginPath();
+  ctx.arc(0, 0, 10.5 + charge * 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (charge > 0.2) {
+    ctx.fillStyle = '#fde047';
+    ctx.globalAlpha = charge * 0.42;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.2 + charge * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Alchemy Conduit sphere
+  ctx.fillStyle = '#10b981';
+  ctx.strokeStyle = '#064e3b';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(0, 0, 5.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner luminous emerald/gold core
+  ctx.fillStyle = charge > 0.45 ? '#fde047' : '#6ee7b7';
+  ctx.globalAlpha = 0.65 + charge * 0.35;
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.8 + charge * 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Specular crystal gleam
+  ctx.fillStyle = '#fffbeb';
+  ctx.beginPath();
+  ctx.arc(-1.8, -1.8, 1.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brass equatorial conduit band
+  ctx.strokeStyle = '#d97706';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-5.8, 0);
+  ctx.lineTo(5.8, 0);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(-5.3, -0.35);
+  ctx.lineTo(5.3, -0.35);
+  ctx.stroke();
+
+  // Brass top cap finial
+  ctx.fillStyle = '#b45309';
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 0.85;
+  roundRectPath(ctx, -2.4, -7.4, 4.8, 2.3, 0.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Alchemy conduit spark at finial top
+  const sparkR = 1.5 + charge * 2.1;
+  ctx.fillStyle = charge > 0.35 ? '#fef08a' : '#a7f3d0';
+  ctx.beginPath();
+  ctx.arc(0, -8.5, sparkR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, -8.5, sparkR * 0.48, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }

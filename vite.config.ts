@@ -16,6 +16,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Dev tuning saves write this file; live values already reach clients over the socket
+    watch: { ignored: ['**/shared/combat-tuning.json'] },
     proxy: {
       '/api': {
         target: 'http://localhost:3001',

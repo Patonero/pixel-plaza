@@ -2,7 +2,7 @@
 
 > **Tagline:** *Walk around. Say hi. Hang out—and adventure together—in 2D.*
 > **Genre:** Cozy 2D browser MMORPG ("social hangout first, opt-in cozy MMO depth")
-> **Status:** v0.2 Social Hangout shipped (Issues `#1`–`#6`, A* pathfinding, offscreen canvas cache) · **v1.0 Cozy MMO Expansion Blueprint**
+> **Status:** Phases 1–3 shipped (P1.1–P3.3, Fly.io launch) · Phase 4 planned (`#28`–`#30`) · **v1.0 Cozy MMO Expansion Blueprint**
 
 ---
 
@@ -114,17 +114,34 @@ Grounded in *Sky: Children of the Light*, *WEBFISHING*, *Palia*, *Gather.town*, 
 
 Adapted from *Fantasy Life* (tool-driven role switching), *FFXIV* (readable boss choreography + prestige clears), *Palia* (positive-sum credit), and *Stardew Valley* (escalating optional dungeon challenge). Peaceful hubs (*Sunbeam Plaza*, *Rooftop Lounge*, *Cozy Library*, *Harbor Boardwalk*, *Lantern Market*) stay **100% combat-free**; challenge-seekers opt in through adventure portals.
 
-### 6.1 Tool-Driven Combat Stances (Zero Class Lock-In)
-Players swap freely between **3 distinct Combat Stances** via a 1-click Pocket/Loadout toggle (no character rerolling). Inside Adventure Zones, a compact **4-slot contextual bar** (`1–4` + `Space` Dodge-Roll with brief i-frames) slides up cleanly; in social rooms it stays completely hidden.
+### 6.1 Spiral Knights-Style Action Combat (Zero Class Lock-In)
+Each Stance is one weapon archetype. Players hot-swap with `1`/`2`/`3` (no character rerolling). Depth comes from one weapon, a shield, swaps and positioning, not an ability bar. Inside Adventure Zones a compact combat bar slides up; in social rooms it stays hidden.
 
-| Stance            | Fantasy                   | `1` Primary             | `2` Signature                    | `3` Tactical / Defense                            | `4` Burst Ultimate                          |
-| :---------------- | :------------------------ | :---------------------- | :------------------------------- | :------------------------------------------------ | :------------------------------------------ |
-| **Lantern Blade** | Crisp melee & timed parry | 3-hit lantern slash arc | Whirlwind cleave                 | **Timed Parry Ward** (blocks hit + counter-stuns) | Solar Crescent Wave                         |
-| **Starbow**       | Kiting & area control     | Aimed starlight bolt    | Piercing comet beam              | Briar Snare circle                                | Starfall Barrage                            |
-| **Hearth Mender** | Support & battle-cleric   | Arcing ember wisps      | Warmth Pulse (AoE heal + shield) | Breeze Haste aura                                 | Revival Lantern (instant team Cheer-Revive) |
+**Controls:** `LMB` attack (tap = combo, hold = charge attack) · `RMB` / `Shift` hold = shield · `1`–`3` hot-swap · `Space` dodge-roll (i-frames) · `Alt+RMB` social context menu.
+
+| Stance            | Weapon  | Tap                                       | Hold (charge)                                   |
+| :---------------- | :------ | :---------------------------------------- | :---------------------------------------------- |
+| **Lantern Blade** | Sword   | 3-step combo (Quick → Cross → Solar Cleave) | Solar Vortex: 360° slash + forward shockwave    |
+| **Starbow**       | Blaster | Bolt, 3-shot clip, reload                 | Pulsar Orb: piercing, explodes, snares          |
+| **Hearth Mender** | Bomb    | Fused bomb (max 1, 250ms root): damages foes, heals allies, never the owner | Supernova: bigger radius + pull, revives fainted allies (not the owner) |
+
+**Shield:** has its own HP. Regen (12/s) starts 2s after the last hit and only while lowered. Breaks for 6s. Raising it Bumps nearby foes and opens a 200ms **Perfect Guard** window. A Perfect Guard stuns the attacker by kind: critter 1.5s, miniboss 1.2s, boss 0.9s.
+
+**Bump:** knockback and stagger on every foe in range. 2s cooldown. A bump that hits costs 15% shield max HP and can break the shield.
+
+**Poise:** every player hit adds stagger (sword 8/10/20, charge 55, bolt 5, orb 35, bomb 10, Supernova 55, bump 12). Max poise: critter 30, miniboss 110, boss 260; it drains 25/s after 1.5s without a hit.
+At max the foe breaks: its telegraphs clear, it is stunned (900/700/500ms by kind), then takes no stagger for 2.5s. Knockback is separate.
+
+**Anti-exploit rules (server-authoritative):**
+- Shield-cancel and swap-cancel cut recovery down to `COMBAT_TUNING.cancel.lockFloorMs` (250ms), never to 0.
+- Lowering the shield locks attack and charge for `COMBAT_TUNING.shield.lowerLagMs` (250ms).
+- Perfect Guard only arms if the shield was down for `COMBAT_TUNING.shield.perfectGuardRearmMs` (900ms).
+- Enemy telegraphs never resolve faster than `COMBAT_TUNING.enemy.minTelegraphMs` (500ms).
+- Weapon swap has a `COMBAT_TUNING.cancel.swapCooldownMs` (150ms) cooldown; blaster reload keeps running while holstered.
+- `combat_*` inputs are rate-limited to 30/s per client.
 
 ### 6.2 Scannable Gear & Stat Progression (Adventure-Scoped)
-- **3 Readable Stats:** **Power** (damage/heals), **Haste** (cooldowns/attack speed), **Spirit** (shield strength & ultimate charge).
+- **3 Readable Stats:** **Power** (damage/heals), **Haste** (recovery/charge/reload speed), **Spirit** (shield HP).
 - **3 Gear Slots:** **Weapon** (sets Stance + Power), **Charm** (passives/Haste, often crafted by artisans), **Cloak** (Spirit + visual canvas cape).
 - **Mastery Ranks:** Each Stance tracks independent mastery XP from adventure clears, unlocking cosmetic trails and titles—never locking friends out of playing together.
 
@@ -153,6 +170,15 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - **Tier 2 — Sunken Lantern Crypt (1–4p Instanced Dungeon):** 3-room gauntlet (trash pack → co-op switch puzzle → multi-phase boss) with campfire checkpoints.
 - **Tier 3 — Eclipse Sanctum (Starlit Hard Mode Boss Gauntlet):** Tight telegraph timing, multi-mechanic phase choreography, and **Bind-on-Pickup Prestige Rewards** (glowing weapon trails, animated cloaks, Boss Trophy statues for Personal Lofts, and Challenge Titles).
 - **Zero-Toxicity Defeat Loop:** No XP loss, no gear breakage, no corpse runs. Hitting 0 hearts triggers a playful **Dizzy Faint**; teammates can **Cheer-Revive** you mid-fight, or a full wipe resets cleanly at the dungeon campfire.
+
+### 6.5 Combat Tuning
+- Knobs: `TUNING_KNOBS` in `shared/combatTuning.ts`. Each knob has a path, label, range, and unit.
+- Open the panel: press `` ` `` in a dev build (`npm run dev`). The panel does not exist in production builds.
+- Edits apply live on the server. The server broadcasts them to all clients in all rooms.
+- `Save` writes the changed values to `shared/combat-tuning.json`. Commit that file to ship the tuning.
+- Server and client load `shared/combat-tuning.json` at startup. Production uses the same file.
+- The server accepts tuning messages only when `NODE_ENV` is not `production`.
+- Some values apply on the next spawn, join, or cast: enemy max HP (next respawn or idle rescale), projectile and bomb stats (next shot or bomb), and shield max HP (next join or gear change).
 
 ---
 
@@ -243,21 +269,21 @@ flowchart LR
 ## 10. Phased Implementation Roadmap (Ready for GitHub Issues)
 
 ### Phase 1 — Living World & Social Graph
-- [ ] **P1.1: Zero-React-Churn Movement Ref & 15Hz Authoritative Tick Loop** (foundation before adding more rooms/players)
-- [ ] **P1.2: Hub-and-Spoke Districts + Illustrated District Atlas** (*Harbor Boardwalk*, *Lantern Market*, *Whispering Meadow*, live crowd map, 1-line landmark lore, seasonal overlays)
-- [ ] **P1.3: Friends, Join-Friend Warp & Ephemeral Hangout Crews** (`friendships` SQLite table, `PlayerCard` actions, Follow tether, Discord mutual-server pill, room guestbooks)
+- [x] **P1.1: Zero-React-Churn Movement Ref & 15Hz Authoritative Tick Loop** (foundation before adding more rooms/players)
+- [x] **P1.2: Hub-and-Spoke Districts + Illustrated District Atlas** (*Harbor Boardwalk*, *Lantern Market*, *Whispering Meadow*, live crowd map, 1-line landmark lore, seasonal overlays)
+- [x] **P1.3: Friends, Join-Friend Warp & Ephemeral Hangout Crews** (`friendships` SQLite table, `PlayerCard` actions, Follow tether, Discord mutual-server pill, room guestbooks)
 
 ### Phase 2 — Cozy Activities, Minigames & Ragnarok-Style Economy
-- [ ] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily bonus, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
-- [ ] **P2.2: Bounded P2P Trading & Lantern Market Pop-Up Stalls** (safe 2-step Lock→Confirm face-to-face trade, RO-style floating-sign Vending stalls with 5% fee, Bind-on-Pickup item flag)
-- [ ] **P2.3: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
-- [ ] **P2.4: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" dungeon-buff lattes & held-cup sprites, room-synced pentatonic jamming)
-- [ ] **P2.5: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
+- [x] **P2.1: Sunbeam Tokens, Pocket Inventory & 1-Click NPC Errands** (soft daily bonus, Wardrobe/Fountain Wishing sinks, soulbound Treat Gifting, 1-pin quest chip)
+- [x] **P2.2: Bounded P2P Trading & Lantern Market Pop-Up Stalls** (safe 2-step Lock→Confirm face-to-face trade, RO-style floating-sign Vending stalls with 5% fee, Bind-on-Pickup item flag)
+- [x] **P2.3: Social Fishing, Community Museum & Silhouette Codex** (*Harbor Boardwalk* fishing with proximity luck, *Cozy Library* Museum display case, shared forage/planter boxes)
+- [x] **P2.4: Co-op Café Brewing & Pentatonic Jam Circles** ("Help Stir" dungeon-buff lattes & held-cup sprites, room-synced pentatonic jamming)
+- [x] **P2.5: Drop-In Minigame Suite** (Multi-cabinet Arcade, 2P Café Connect 4 / Card Duel tables, 2–4p Quick-Sketch Easel, 30s Fountain Tile-Flip Mini-GATE)
 
 ### Phase 3 — Data-Driven Cozy Combat, Tiered Dungeons & Clubs (Guilds)
-- [ ] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 tool-driven Stances, 4-slot contextual bar + `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
-- [ ] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
-- [ ] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
+- [x] **P3.1: Reusable Data-Driven Combat Engine (`shared/combat.ts` + `server/combatEngine.ts`)** (Unified `AbilityDef`, 6 atomic `EffectDef` primitives, 3 weapon Stances, reworked into Spiral Knights-style action combat: combo/charge, shield, hot-swap, `Space` Dodge-Roll, 3 Stats / 3 Gear Slots)
+- [x] **P3.2: Tiered Adventure Content (Data-Only Expansion)** (Tier 1 *Lantern Grove* open co-op, Tier 2 *Sunken Lantern Crypt* 1–4p instanced dungeon, Tier 3 *Eclipse Sanctum* Starlit Hard Mode with BoP prestige trophies & titles)
+- [x] **P3.3: Cozy Clubs (Guilds) & Instanced Club Lounges** (Club tags/preset emblems, 2-role Host/Member permissions, `club:<id>` template, Pin-and-Swap decor slots, Weekly Hearth Vibe Meter)
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [ ] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)

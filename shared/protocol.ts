@@ -434,10 +434,30 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     propId: z.string().trim().min(1).max(40),
   }),
   z.object({
-    type: z.literal('combat_cast'),
-    slot: z.number().int().min(0).max(3),
+    type: z.literal('combat_attack'),
     aimX: z.number().finite(),
     aimY: z.number().finite(),
+    castNonce: z.string().trim().max(24).optional(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_start'),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_release'),
+    aimX: z.number().finite(),
+    aimY: z.number().finite(),
+    castNonce: z.string().trim().max(24).optional(),
+  }),
+  z.object({
+    type: z.literal('combat_charge_cancel'),
+  }),
+  z.object({
+    type: z.literal('combat_shield'),
+    active: z.boolean(),
+    aimX: z.number().finite().optional(),
+    aimY: z.number().finite().optional(),
   }),
   z.object({
     type: z.literal('combat_dodge'),
@@ -488,6 +508,17 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('club_set_decor'),
     slotId: z.string().trim().min(1).max(40),
     itemId: z.enum(CLUB_DECOR_ITEM_IDS),
+  }),
+  // Dev-only combat tuning (server rejects in production)
+  z.object({
+    type: z.literal('dev_combat_tuning'),
+    overrides: z
+      .record(z.string().max(80), z.number().finite())
+      .refine((o) => Object.keys(o).length <= 64, 'Too many overrides'),
+    reset: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('dev_combat_tuning_save'),
   }),
 ]);
 
@@ -675,6 +706,10 @@ export type ServerMessage =
     tradeId: string;
     reason: 'completed' | 'cancelled' | 'declined' | 'disconnected';
     message: string;
+  }
+  | {
+    type: 'combat_tuning';
+    overrides: Record<string, number>;
   }
   | {
     type: 'error';

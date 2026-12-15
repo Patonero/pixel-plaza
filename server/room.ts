@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
@@ -10,6 +12,7 @@ import {
   type DungeonId,
   type StanceId,
 } from '../shared/combat.js';
+import { applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
@@ -88,6 +91,7 @@ interface ConnectedClient {
   send: SendFn;
   chatTimestamps: number[];
   jamTimestamps: number[];
+  combatTimestamps: number[];
   lastMoveAt: number;
 }
 
@@ -121,7 +125,10 @@ const CHAT_RATE_WINDOW_MS = 4000;
 const CHAT_RATE_MAX = 5;
 const JAM_RATE_WINDOW_MS = 1000;
 const JAM_RATE_MAX = 10;
+const COMBAT_RATE_WINDOW_MS = 1000;
+const COMBAT_RATE_MAX = 30; // ~5x legit input rate; each accepted input forces a room broadcast
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
+const COMBAT_ROOM_TICK_MS = 33; // ~30Hz responsive combat & delta flush
 const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
 
 function formatClubRoomName(name: string): string {
@@ -671,6 +678,7 @@ export class PlazaRoom {
   private activeBrews = new Map<string, ActiveBrew>();
   private dirtyMoves = new Map<string, { delta: PlayerMoveDelta; forceSelf: boolean }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private lastTickAt = Date.now();
   private npcTimer: ReturnType<typeof setInterval> | null = null;
   private npcTickCount = 0;
 
@@ -801,8 +809,9 @@ export class PlazaRoom {
     }
   }
 
-  startTickLoop(intervalMs = ROOM_TICK_MS): void {
+  startTickLoop(intervalMs = this.combat ? COMBAT_ROOM_TICK_MS : ROOM_TICK_MS): void {
     if (this.tickTimer) return;
+    this.lastTickAt = Date.now();
     this.tickTimer = setInterval(() => this.flushMovementTick(), intervalMs);
   }
 
@@ -890,9 +899,12 @@ export class PlazaRoom {
   }
 
   flushMovementTick(): void {
+    const now = Date.now();
+    const dtMs = Math.min(100, Math.max(8, now - this.lastTickAt));
+    this.lastTickAt = now;
     this.flushDirtyMoves();
     if (this.clients.size > 0 && this.combat) {
-      this.combat.tick(ROOM_TICK_MS, Date.now());
+      this.combat.tick(dtMs, now);
       this.flushDirtyMoves();
     }
   }
@@ -978,6 +990,7 @@ export class PlazaRoom {
       send,
       chatTimestamps: [],
       jamTimestamps: [],
+      combatTimestamps: [],
       lastMoveAt: Date.now(),
     };
     this.clients.set(connectionId, client);
@@ -1202,12 +1215,22 @@ export class PlazaRoom {
     const client = this.clients.get(connectionId);
     if (!client) return;
 
+    if (this.combat && msg.type.startsWith('combat_')) {
+      const now = Date.now();
+      client.combatTimestamps = client.combatTimestamps.filter(
+        (ts) => now - ts < COMBAT_RATE_WINDOW_MS
+      );
+      if (client.combatTimestamps.length >= COMBAT_RATE_MAX) return;
+      client.combatTimestamps.push(now);
+    }
+
     switch (msg.type) {
       case 'move': {
         const now = Date.now();
         const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
         client.lastMoveAt = now;
 
+        const seated = this.combat ? false : Boolean(msg.seated);
         let targetX = msg.x;
         let targetY = msg.y;
         let clampedBySpeed = false;
@@ -1217,28 +1240,30 @@ export class PlazaRoom {
         const dx = targetX - prevX;
         const dy = targetY - prevY;
         const dist = Math.hypot(dx, dy);
-        // Generous burst tolerance (1.45x + 36px) avoids legitimate lag snap-back while blocking teleports
-        const maxDist = PLAYER_SPEED * elapsedSec * 1.45 + 36;
+        // Generous burst tolerance avoids legitimate lag / combat lunge snap-back while blocking teleports
+        const maxDist = this.combat
+          ? Math.max(52, PLAYER_SPEED * elapsedSec * 1.95 + 48)
+          : PLAYER_SPEED * elapsedSec * 1.45 + 36;
 
-        if (!msg.seated && dist > maxDist) {
+        if (!seated && dist > maxDist) {
           const ratio = maxDist / dist;
           targetX = prevX + dx * ratio;
           targetY = prevY + dy * ratio;
           clampedBySpeed = true;
         }
 
-        const resolved = msg.seated
+        const resolved = seated
           ? { x: Math.round(targetX * 10) / 10, y: Math.round(targetY * 10) / 10 }
           : resolveCollisions(targetX, targetY, PLAYER_RADIUS, this.roomId);
 
         client.player.x = resolved.x;
         client.player.y = resolved.y;
         client.player.facing = msg.facing;
-        client.player.seated = Boolean(msg.seated);
+        client.player.seated = seated;
 
         if (
           client.player.fishing &&
-          !msg.seated &&
+          !seated &&
           Math.hypot(resolved.x - prevX, resolved.y - prevY) > 2
         ) {
           client.player.fishing = null;
@@ -1256,9 +1281,10 @@ export class PlazaRoom {
             x: resolved.x,
             y: resolved.y,
             facing: msg.facing,
-            seated: Boolean(msg.seated),
+            seated,
           },
-          forceSelf: clampedBySpeed || Boolean(prevDirty?.forceSelf),
+          forceSelf:
+            clampedBySpeed || (Boolean(msg.seated) && !seated) || Boolean(prevDirty?.forceSelf),
         });
         // Auto-release any NPC conversation if the player walked well out of talk range
         for (const npc of this.npcs) {
@@ -1648,8 +1674,24 @@ export class PlazaRoom {
         this.minigames.startTileFlip(msg.propId);
         break;
       }
-      case 'combat_cast': {
-        this.combat?.castPlayerAbility(connectionId, msg.slot, msg.aimX, msg.aimY);
+      case 'combat_attack': {
+        this.combat?.attackPrimary(connectionId, msg.aimX, msg.aimY, Date.now(), msg.castNonce);
+        break;
+      }
+      case 'combat_charge_start': {
+        this.combat?.startCharge(connectionId, msg.aimX, msg.aimY, Date.now());
+        break;
+      }
+      case 'combat_charge_release': {
+        this.combat?.releaseCharge(connectionId, msg.aimX, msg.aimY, Date.now(), msg.castNonce);
+        break;
+      }
+      case 'combat_charge_cancel': {
+        this.combat?.cancelCharge(connectionId, Date.now());
+        break;
+      }
+      case 'combat_shield': {
+        this.combat?.setShield(connectionId, msg.active, msg.aimX, msg.aimY, Date.now());
         break;
       }
       case 'combat_dodge': {
@@ -1797,7 +1839,7 @@ export class PlazaRoom {
     }
   }
 
-  private broadcast(payload: ServerMessage): void {
+  broadcast(payload: ServerMessage): void {
     for (const client of this.clients.values()) {
       client.send(payload);
     }
@@ -1843,8 +1885,13 @@ export interface TradingHandler {
   ): void;
 }
 
+// Fixed dev save target; never derived from client input
+const COMBAT_TUNING_FILE = fileURLToPath(new URL('../shared/combat-tuning.json', import.meta.url));
+
 export interface RoomManagerOptions {
   enableNpcLoop?: boolean;
+  /** Dev combat tuning messages are accepted only when this is explicitly false. */
+  isProduction?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
   initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   onRecordArcadeScore?: (
@@ -2030,6 +2077,7 @@ export class RoomManager {
       rooms: this.getRoomSummaries(),
     });
     this.broadcastRoomsUpdate();
+    send({ type: 'combat_tuning', overrides: getTuningOverrides() });
     return connectionId;
   }
 
@@ -2292,6 +2340,22 @@ export class RoomManager {
 
     if (msg.type === 'dungeon_leave') {
       this.leaveDungeon(connectionId);
+      return;
+    }
+
+    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save') {
+      if (this.options.isProduction !== false) {
+        client.send({ type: 'error', message: 'Dev tuning disabled' });
+        return;
+      }
+      if (msg.type === 'dev_combat_tuning_save') {
+        writeFileSync(COMBAT_TUNING_FILE, `${JSON.stringify(getTuningOverrides(), null, 2)}\n`);
+        return;
+      }
+      if (msg.reset) resetTuning();
+      applyTuningOverrides(msg.overrides);
+      const payload: ServerMessage = { type: 'combat_tuning', overrides: getTuningOverrides() };
+      for (const r of this.rooms.values()) r.broadcast(payload);
       return;
     }
 

@@ -1,0 +1,519 @@
+import {
+  BLASTER_CONFIG,
+  BOMB_CONFIG,
+  COMBAT_ABILITIES,
+  DEFAULT_COMBAT_LOADOUT,
+  DIFFICULTY_MODIFIERS,
+  ENEMY_DEFS,
+  computeCombatStats,
+  type EnemyDef,
+  SHIELD_CONFIG,
+  SWORD_COMBO_STEPS,
+  type StanceId,
+  type WeaponArchetype,
+} from './combat.js';
+import tuningFile from './combat-tuning.json' with { type: 'json' };
+
+/** Mutable combat numbers. Read at call time so live tuning applies without restart. */
+export const COMBAT_TUNING = {
+  sword: {
+    comboWindowMs: 780,
+    recoveryFloorMs: 100,
+    chargeTimeMs: 850,
+    chargeDamage: 68,
+    chargeRadius: 114,
+    chargeKnockback: 112,
+    chargeLunge: 38,
+    chargeWaveOffset: 78,
+    chargeWaveRadius: 76,
+    chargeRecoveryMs: 380,
+    chargeRecoveryFloorMs: 220,
+    chargeStagger: 55,
+    swingMoveMult: 0.28,
+  },
+  blaster: {
+    shotFloorMs: 130,
+    reloadFloorMs: 320,
+    chargeRecoveryMs: 320,
+    chargeRecoveryFloorMs: 200,
+    orbSnare: 0.45,
+    orbSnareMs: 3200,
+    boltStagger: 5,
+    orbStagger: 35,
+  },
+  bomb: {
+    placeFloorMs: 200,
+    chargeRecoveryFloorMs: 220,
+    stagger: 10,
+    chargeStagger: 55,
+    // shortcut: root is client-predicted only, server movement tolerance not tightened
+    placeRootMs: 250,
+  },
+  shield: {
+    bumpDamage: 6,
+    bumpStagger: 12,
+    // Fraction of shield max HP spent per bump that hits; can break the shield
+    bumpShieldCostPct: 0.15,
+    breakRefill: 0.45,
+    // Perfect guard only arms if the shield was lowered at least this long ago (blocks toggle-spam parry)
+    perfectGuardRearmMs: 900,
+    // Lowering the shield locks attacks/charge this long (blocks shield-toggle attack loops)
+    lowerLagMs: 250,
+  },
+  dodge: {
+    cooldownMs: 1800,
+    iframeMs: 300,
+    distance: 92,
+  },
+  cancel: {
+    // Shield- and swap-cancel cut recovery down to this floor, never to 0 (blocks attack/cancel spam loops)
+    lockFloorMs: 250,
+    // Blocks swap spam (DB writes); the cancel exploit itself is covered by lockFloorMs
+    swapCooldownMs: 150,
+    chargeHoldMs: 220,
+    chargeMoveMult: 0.48,
+  },
+  scaling: {
+    powerDamage: 0.02,
+    powerHeal: 0.025,
+    hastePerPoint: 0.015,
+    hasteBuff: 0.3,
+    chargeHastePerPoint: 0.012,
+    partyHpDungeon: 0.6,
+    partyHpOverworld: 0.7,
+    knockbackMiniboss: 0.45,
+    knockbackBoss: 0.18,
+  },
+  enemy: {
+    parryStunCritterMs: 1500,
+    parryStunMinibossMs: 1200,
+    parryStunBossMs: 900,
+    // Poise: hits add stagger; at max the enemy breaks (telegraphs cleared, stunned, then immune)
+    poiseCritter: 30,
+    poiseMiniboss: 110,
+    poiseBoss: 260,
+    poiseRegenPerSec: 25,
+    poiseRegenDelayMs: 1500,
+    staggerMsCritter: 900,
+    staggerMsMiniboss: 700,
+    staggerMsBoss: 500,
+    staggerImmuneMs: 2500,
+    bossInterruptDelayMs: 600,
+    minTelegraphMs: 500,
+  },
+  global: {
+    playerDamageMult: 1,
+    enemyHpMult: 1,
+    enemyDamageMult: 1,
+    telegraphTimeMult: 1,
+    enemyCooldownMult: 1,
+    faintRecoverMs: 8500,
+    heartHeal: 26,
+    reviveHp: 0.6,
+    reviveShield: 0.5,
+  },
+};
+
+export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
+
+export interface TuningKnob {
+  path: string;
+  label: string;
+  group: string;
+  min: number;
+  max: number;
+  step: number;
+  unit?: TuningUnit;
+}
+
+const ROOTS: Record<string, unknown> = {
+  tuning: COMBAT_TUNING,
+  config: { SWORD_COMBO_STEPS, BLASTER_CONFIG, BOMB_CONFIG, SHIELD_CONFIG },
+  enemy: ENEMY_DEFS,
+  ability: COMBAT_ABILITIES,
+};
+
+function resolvePath(path: string): { obj: Record<string, number>; key: string } | null {
+  const parts = path.split('.');
+  let obj: unknown = ROOTS;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (typeof obj !== 'object' || obj === null) return null;
+    obj = (obj as Record<string, unknown>)[parts[i]!];
+  }
+  const key = parts[parts.length - 1]!;
+  if (typeof obj !== 'object' || obj === null) return null;
+  const rec = obj as Record<string, number>;
+  return typeof rec[key] === 'number' ? { obj: rec, key } : null;
+}
+
+function readPath(path: string): number {
+  const r = resolvePath(path);
+  if (!r) throw new Error(`combat tuning: bad knob path ${path}`);
+  return r.obj[r.key]!;
+}
+
+const STEP_BY_UNIT: Record<string, number> = { ms: 10, px: 1, hp: 1, '/s': 1, x: 0.01, '%': 0.01 };
+
+// [key, label, unit, max?] — min is 0; max defaults to 3x the default value
+type KnobRow = [string, string, TuningUnit | undefined, number?];
+
+function knobs(group: string, prefix: string, rows: KnobRow[]): TuningKnob[] {
+  return rows.map(([key, label, unit, max]) => {
+    const path = `${prefix}.${key}`;
+    const step = unit ? STEP_BY_UNIT[unit]! : 1;
+    const def = readPath(path);
+    return {
+      path,
+      label,
+      group,
+      min: 0,
+      max: max ?? Math.max(step * 10, Math.ceil((def * 3) / step) * step),
+      step,
+      ...(unit ? { unit } : {}),
+    };
+  });
+}
+
+const swordStepKnobs = SWORD_COMBO_STEPS.flatMap((s, i) =>
+  knobs('sword', `config.SWORD_COMBO_STEPS.${i}`, [
+    ['damage', `C${s.step} damage`, 'hp'],
+    ['radius', `C${s.step} radius`, 'px'],
+    ['halfAngleDeg', `C${s.step} arc°`, undefined, 180],
+    ['lungeDistance', `C${s.step} lunge`, 'px'],
+    ['recoveryMs', `C${s.step} recovery`, 'ms'],
+    ['knockback', `C${s.step} knockback`, 'px'],
+    ['stagger', `C${s.step} stagger`, undefined, 200],
+  ])
+);
+
+const enemyAbilityIds = new Set<string>();
+for (const def of Object.values(ENEMY_DEFS)) {
+  for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
+}
+for (const mod of Object.values(DIFFICULTY_MODIFIERS)) {
+  for (const id of mod.bonusPatterns) enemyAbilityIds.add(id);
+}
+
+export const TUNING_KNOBS: readonly TuningKnob[] = [
+  ...knobs('global', 'tuning.global', [
+    ['playerDamageMult', 'Player dmg', 'x', 5],
+    ['enemyHpMult', 'Enemy HP', 'x', 5],
+    ['enemyDamageMult', 'Enemy dmg', 'x', 5],
+    ['telegraphTimeMult', 'Telegraph time', 'x', 3],
+    ['enemyCooldownMult', 'Enemy cooldown', 'x', 3],
+    ['faintRecoverMs', 'Faint recover', 'ms'],
+    ['heartHeal', 'Heart heal', 'hp'],
+    ['reviveHp', 'Revive HP', 'x', 1],
+    ['reviveShield', 'Revive shield', 'x', 1],
+  ]),
+  ...swordStepKnobs,
+  ...knobs('sword', 'tuning.sword', [
+    ['comboWindowMs', 'Combo window', 'ms'],
+    ['recoveryFloorMs', 'Recovery floor', 'ms'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeDamage', 'Charge damage', 'hp'],
+    ['chargeRadius', 'Charge radius', 'px'],
+    ['chargeKnockback', 'Charge knockback', 'px'],
+    ['chargeLunge', 'Charge lunge', 'px'],
+    ['chargeWaveOffset', 'Wave offset', 'px'],
+    ['chargeWaveRadius', 'Wave radius', 'px'],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['swingMoveMult', 'Swing move', 'x', 1],
+  ]),
+  ...knobs('blaster', 'config.BLASTER_CONFIG', [
+    ['clipSize', 'Clip size', undefined, 12],
+    ['shotCooldownMs', 'Shot cooldown', 'ms'],
+    ['reloadMs', 'Reload', 'ms'],
+    ['boltSpeed', 'Bolt speed', '/s'],
+    ['boltRadius', 'Bolt radius', 'px'],
+    ['boltDamage', 'Bolt damage', 'hp'],
+    ['boltKnockback', 'Bolt knockback', 'px'],
+    ['boltLifetimeMs', 'Bolt lifetime', 'ms'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeSpeed', 'Orb speed', '/s'],
+    ['chargeRadius', 'Orb radius', 'px'],
+    ['chargeDamage', 'Orb damage', 'hp'],
+    ['chargeBlastRadius', 'Orb blast', 'px'],
+    ['chargeKnockback', 'Orb knockback', 'px'],
+    ['chargeLifetimeMs', 'Orb lifetime', 'ms'],
+  ]),
+  ...knobs('blaster', 'tuning.blaster', [
+    ['shotFloorMs', 'Shot floor', 'ms'],
+    ['reloadFloorMs', 'Reload floor', 'ms'],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['orbSnare', 'Orb snare', 'x', 0.85],
+    ['orbSnareMs', 'Orb snare time', 'ms'],
+    ['boltStagger', 'Bolt stagger', undefined, 100],
+    ['orbStagger', 'Orb stagger', undefined, 300],
+  ]),
+  ...knobs('bomb', 'config.BOMB_CONFIG', [
+    ['maxActive', 'Max active', undefined, 6],
+    ['placeCooldownMs', 'Place cooldown', 'ms'],
+    ['placeOffset', 'Place offset', 'px'],
+    ['fuseMs', 'Fuse', 'ms'],
+    ['radius', 'Radius', 'px'],
+    ['damage', 'Damage', 'hp'],
+    ['allyHeal', 'Ally heal', 'hp'],
+    ['knockback', 'Knockback', 'px'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeFuseMs', 'Charge fuse', 'ms'],
+    ['chargeRadius', 'Charge radius', 'px'],
+    ['chargeDamage', 'Charge damage', 'hp'],
+    ['chargeAllyHeal', 'Charge heal', 'hp'],
+    ['chargeKnockback', 'Charge knockback', 'px'],
+    ['chargePullRadius', 'Pull radius', 'px'],
+  ]),
+  ...knobs('bomb', 'tuning.bomb', [
+    ['placeFloorMs', 'Place floor', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['stagger', 'Bomb stagger', undefined, 100],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['placeRootMs', 'Place root', 'ms'],
+  ]),
+  ...knobs('shield', 'config.SHIELD_CONFIG', [
+    ['baseMaxHp', 'Base HP', 'hp'],
+    ['spiritScale', 'HP / spirit', 'hp'],
+    ['regenPerSec', 'Regen', '/s'],
+    ['regenDelayMs', 'Regen delay', 'ms'],
+    ['brokenDurationMs', 'Broken time', 'ms'],
+    ['perfectGuardWindowMs', 'Perfect guard', 'ms'],
+    ['bumpRadius', 'Bump radius', 'px'],
+    ['bumpKnockback', 'Bump knockback', 'px'],
+    ['bumpCooldownMs', 'Bump cooldown', 'ms'],
+    ['moveSpeedMult', 'Move speed', 'x', 1],
+  ]),
+  ...knobs('shield', 'tuning.shield', [
+    ['bumpDamage', 'Bump damage', 'hp'],
+    ['bumpStagger', 'Bump stagger', undefined, 100],
+    ['bumpShieldCostPct', 'Bump cost', 'x', 1],
+    ['breakRefill', 'Break refill', 'x', 1],
+    ['perfectGuardRearmMs', 'Guard rearm', 'ms'],
+    ['lowerLagMs', 'Lower lag', 'ms'],
+  ]),
+  ...knobs('dodge', 'tuning.dodge', [
+    ['cooldownMs', 'Cooldown', 'ms'],
+    ['iframeMs', 'I-frames', 'ms'],
+    ['distance', 'Distance', 'px'],
+  ]),
+  ...knobs('cancel', 'tuning.cancel', [
+    ['lockFloorMs', 'Cancel floor', 'ms'],
+    ['swapCooldownMs', 'Swap cooldown', 'ms'],
+    ['chargeHoldMs', 'Hold to charge', 'ms'],
+    ['chargeMoveMult', 'Charge move', 'x', 1],
+  ]),
+  ...knobs('scaling', 'tuning.scaling', [
+    ['powerDamage', 'Dmg / power', 'x', 0.2],
+    ['powerHeal', 'Heal / power', 'x', 0.2],
+    ['hastePerPoint', 'Speed / haste', 'x', 0.1],
+    ['hasteBuff', 'Haste buff', 'x', 1],
+    ['chargeHastePerPoint', 'Charge / haste', 'x', 0.1],
+    ['partyHpDungeon', 'Party HP dungeon', 'x', 2],
+    ['partyHpOverworld', 'Party HP boss', 'x', 2],
+    ['knockbackMiniboss', 'KB miniboss', 'x', 1],
+    ['knockbackBoss', 'KB boss', 'x', 1],
+  ]),
+  ...knobs('enemy', 'tuning.enemy', [
+    ['parryStunCritterMs', 'Parry stun critter', 'ms'],
+    ['parryStunMinibossMs', 'Parry stun miniboss', 'ms'],
+    ['parryStunBossMs', 'Parry stun boss', 'ms'],
+    ['poiseCritter', 'Poise critter', undefined, 300],
+    ['poiseMiniboss', 'Poise miniboss', undefined, 600],
+    ['poiseBoss', 'Poise boss', undefined, 1000],
+    ['poiseRegenPerSec', 'Poise regen', '/s'],
+    ['poiseRegenDelayMs', 'Poise regen delay', 'ms'],
+    ['staggerMsCritter', 'Stagger critter', 'ms'],
+    ['staggerMsMiniboss', 'Stagger miniboss', 'ms'],
+    ['staggerMsBoss', 'Stagger boss', 'ms'],
+    ['staggerImmuneMs', 'Stagger immune', 'ms'],
+    ['bossInterruptDelayMs', 'Boss recast', 'ms'],
+    ['minTelegraphMs', 'Min telegraph', 'ms'],
+  ]),
+  ...Object.values(ENEMY_DEFS).flatMap((def) =>
+    knobs('enemy', `enemy.${def.id}`, [
+      ['maxHp', `${def.name} HP`, 'hp'],
+      ['moveSpeed', `${def.name} speed`, '/s'],
+    ])
+  ),
+  ...[...enemyAbilityIds].flatMap((id) => {
+    const ability = COMBAT_ABILITIES[id];
+    if (!ability) return [];
+    const rows: KnobRow[] = [
+      ['telegraphMs', `${ability.name} tell`, 'ms'],
+      ['cooldownMs', `${ability.name} cd`, 'ms'],
+    ];
+    ability.effects.forEach((e, i) => {
+      if (e.kind === 'damage') rows.push([`effects.${i}.amount`, `${ability.name} dmg`, 'hp']);
+    });
+    return knobs('abilities', `ability.${id}`, rows);
+  }),
+];
+
+const KNOB_BY_PATH = new Map(TUNING_KNOBS.map((k) => [k.path, k]));
+const DEFAULTS = new Map(TUNING_KNOBS.map((k) => [k.path, readPath(k.path)]));
+
+export function getTuningKnob(path: string): TuningKnob | undefined {
+  return KNOB_BY_PATH.get(path);
+}
+
+export function getTuningDefault(path: string): number | undefined {
+  return DEFAULTS.get(path);
+}
+
+export function getTuningValue(path: string): number | undefined {
+  return KNOB_BY_PATH.has(path) ? readPath(path) : undefined;
+}
+
+/** Merges overrides into live values. Unknown paths and non-finite values are ignored; values clamp to knob range. */
+export function applyTuningOverrides(overrides: Record<string, unknown>): void {
+  for (const [path, value] of Object.entries(overrides)) {
+    const knob = KNOB_BY_PATH.get(path);
+    if (!knob || typeof value !== 'number' || !Number.isFinite(value)) continue;
+    const r = resolvePath(path)!;
+    r.obj[r.key] = Math.round(Math.min(knob.max, Math.max(knob.min, value)) * 1e4) / 1e4;
+  }
+}
+
+export function getTuningOverrides(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [path, def] of DEFAULTS) {
+    const cur = readPath(path);
+    if (cur !== def) out[path] = cur;
+  }
+  return out;
+}
+
+export function resetTuning(): void {
+  for (const [path, def] of DEFAULTS) {
+    const r = resolvePath(path)!;
+    r.obj[r.key] = def;
+  }
+}
+
+/** Shared server/client formulas so client prediction matches server recovery. */
+export function getHasteFactor(haste: number, hasteBuffActive: boolean): number {
+  const s = COMBAT_TUNING.scaling;
+  return 1 + haste * s.hastePerPoint + (hasteBuffActive ? s.hasteBuff : 0);
+}
+
+function scaleMs(baseMs: number, floorMs: number, hasteFactor: number): number {
+  return Math.max(floorMs, Math.round(baseMs / hasteFactor));
+}
+
+export function getSwordStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): number {
+  return scaleMs(
+    SWORD_COMBO_STEPS[step - 1]!.recoveryMs,
+    COMBAT_TUNING.sword.recoveryFloorMs,
+    hasteFactor
+  );
+}
+
+export function getShotCooldownMs(hasteFactor: number): number {
+  return scaleMs(BLASTER_CONFIG.shotCooldownMs, COMBAT_TUNING.blaster.shotFloorMs, hasteFactor);
+}
+
+export function getReloadMs(hasteFactor: number): number {
+  return scaleMs(BLASTER_CONFIG.reloadMs, COMBAT_TUNING.blaster.reloadFloorMs, hasteFactor);
+}
+
+export function getBombPlaceCooldownMs(hasteFactor: number): number {
+  return scaleMs(BOMB_CONFIG.placeCooldownMs, COMBAT_TUNING.bomb.placeFloorMs, hasteFactor);
+}
+
+export function getChargeRecoveryMs(archetype: WeaponArchetype, hasteFactor: number): number {
+  const t = COMBAT_TUNING;
+  if (archetype === 'blaster') {
+    return scaleMs(t.blaster.chargeRecoveryMs, t.blaster.chargeRecoveryFloorMs, hasteFactor);
+  }
+  if (archetype === 'bomb') {
+    return scaleMs(BOMB_CONFIG.placeCooldownMs, t.bomb.chargeRecoveryFloorMs, hasteFactor);
+  }
+  return scaleMs(t.sword.chargeRecoveryMs, t.sword.chargeRecoveryFloorMs, hasteFactor);
+}
+
+export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
+  const base =
+    stance === 'starbow'
+      ? BLASTER_CONFIG.chargeTimeMs
+      : stance === 'hearth-mender'
+        ? BOMB_CONFIG.chargeTimeMs
+        : COMBAT_TUNING.sword.chargeTimeMs;
+  return Math.max(
+    420,
+    Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint))
+  );
+}
+
+export function scalePlayerDamage(base: number, power: number): number {
+  return Math.max(1, Math.round(base * (1 + power * COMBAT_TUNING.scaling.powerDamage)));
+}
+
+export function getParryStunMs(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.parryStunBossMs : kind === 'miniboss' ? e.parryStunMinibossMs : e.parryStunCritterMs;
+}
+
+export function getPoiseMax(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.poiseBoss : kind === 'miniboss' ? e.poiseMiniboss : e.poiseCritter;
+}
+
+export function getStaggerMs(kind: EnemyDef['kind']): number {
+  const e = COMBAT_TUNING.enemy;
+  return kind === 'boss' ? e.staggerMsBoss : kind === 'miniboss' ? e.staggerMsMiniboss : e.staggerMsCritter;
+}
+
+export interface EnemyTtkRow {
+  id: string;
+  name: string;
+  hp: number;
+  /** Sword hits to kill, chaining C1-C2-C3 (solo, starter gear) */
+  hits: number;
+  /** Sword hits to stagger from 0 poise, chaining C1-C2-C3 */
+  swordHitsToStagger: number;
+  /** Normal bombs to stagger from 0 poise */
+  bombsToStagger: number;
+  /** Each ability's hit damage as % of starter max HP */
+  abilities: { name: string; pct: number }[];
+}
+
+/** Solo starter-gear time-to-kill readout from live knobs (normal difficulty). */
+export function computeEnemyTtk(): EnemyTtkRow[] {
+  const stats = computeCombatStats(DEFAULT_COMBAT_LOADOUT);
+  const g = COMBAT_TUNING.global;
+  const swing = SWORD_COMBO_STEPS.map((s) =>
+    Math.max(1, Math.round(scalePlayerDamage(s.damage, stats.power) * g.playerDamageMult))
+  );
+  return Object.values(ENEMY_DEFS).map((def) => {
+    const hp = Math.max(1, Math.round(def.maxHp * g.enemyHpMult));
+    let hits = 0;
+    for (let dealt = 0; dealt < hp; hits += 1) dealt += swing[hits % 3]!;
+    const ids = [...new Set(def.phases.flatMap((p) => p.pattern))];
+    const abilities = ids.flatMap((id) => {
+      const a = COMBAT_ABILITIES[id];
+      if (!a) return [];
+      const dmg = a.effects.reduce(
+        (sum, e) => (e.kind === 'damage' ? sum + Math.max(1, Math.round(e.amount * g.enemyDamageMult)) : sum),
+        0
+      );
+      return [{ name: a.name, pct: Math.round((dmg / stats.maxHp) * 100) }];
+    });
+    const poise = getPoiseMax(def.kind);
+    let swordHitsToStagger = 0;
+    for (let acc = 0; acc < poise && swordHitsToStagger < 999; swordHitsToStagger += 1) {
+      acc += SWORD_COMBO_STEPS[swordHitsToStagger % 3]!.stagger;
+    }
+    const bombStagger = COMBAT_TUNING.bomb.stagger;
+    const bombsToStagger = bombStagger > 0 ? Math.ceil(poise / bombStagger) : 999;
+    return { id: def.id, name: def.name, hp, hits, swordHitsToStagger, bombsToStagger, abilities };
+  });
+}
+
+export function scalePlayerHeal(base: number, power: number): number {
+  return Math.max(1, Math.round(base * (1 + power * COMBAT_TUNING.scaling.powerHeal)));
+}
+
+// Checked-in tuning ships with the build (server and client both load it here).
+applyTuningOverrides(tuningFile as Record<string, unknown>);

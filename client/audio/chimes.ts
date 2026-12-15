@@ -27,6 +27,7 @@ const TRACK_NOTES: Record<Exclude<JukeboxTrackId, 'off'>, { tempoMs: number; not
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted: boolean;
   private currentTrack: JukeboxTrackId = 'off';
   private loopTimer: number | null = null;
@@ -224,35 +225,312 @@ class SoundEngine {
   }
 
   playCombatHit(): void {
-    const ctx = this.readyContext();
-    if (!ctx) return;
-    // Crisp soft percussive chime (260 -> 160Hz triangle, 75ms)
-    this.sweepTone(ctx, 260, 160, ctx.currentTime, 0.075, 0.03, 'triangle');
+    this.playImpactCrunch(false);
   }
 
   playCombatHeal(): void {
     const ctx = this.readyContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Warm ascending fifth sine (C5 -> G5, 160ms)
-    this.tone(ctx, 523.25, now, 0.1, 0.026, 'sine');
-    this.tone(ctx, 783.99, now + 0.05, 0.16, 0.03, 'sine');
+    // Warm ascending fifth + soft radiant octave shimmer
+    this.tone(ctx, 523.25, now, 0.11, 0.045, 'sine');
+    this.tone(ctx, 783.99, now + 0.05, 0.16, 0.05, 'sine');
+    this.tone(ctx, 1046.5, now + 0.095, 0.18, 0.036, 'triangle');
   }
 
   playParryClang(): void {
     const ctx = this.readyContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Bright crystalline metallic shimmer (1046Hz + 1568Hz triangle, 180ms)
-    this.tone(ctx, 1046, now, 0.18, 0.038, 'triangle');
-    this.tone(ctx, 1568, now + 0.012, 0.18, 0.03, 'triangle');
+    // Bright crystalline metallic shimmer + crisp spark burst
+    this.tone(ctx, 1046.5, now, 0.2, 0.064, 'triangle');
+    this.tone(ctx, 1567.98, now + 0.01, 0.19, 0.052, 'triangle');
+    this.tone(ctx, 2093.0, now + 0.02, 0.16, 0.038, 'sine');
+    this.filteredNoise(ctx, now, 0.075, 'highpass', 3000, 4800, 1.4, 0.068);
   }
 
   playDodgeWhoosh(): void {
     const ctx = this.readyContext();
     if (!ctx) return;
-    // Quick gentle airy sine sweep (420 -> 220Hz, 90ms)
-    this.sweepTone(ctx, 420, 220, ctx.currentTime, 0.09, 0.024, 'sine');
+    const now = ctx.currentTime;
+    // Silky tactile air-dash sweep
+    this.filteredNoise(ctx, now, 0.11, 'bandpass', 650, 2150, 1.8, 0.072);
+    this.sweepTone(ctx, 440, 210, now, 0.095, 0.044, 'sine');
+  }
+
+  playSwordSlash(comboStep: 1 | 2 | 3): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const isHeavy = comboStep === 3;
+    const stepOffset = comboStep - 1;
+
+    // Bandpass noise whoosh widening & rising across combo steps
+    const noiseDur = isHeavy ? 0.17 : 0.11 + stepOffset * 0.012;
+    const noiseStart = isHeavy ? 850 : 900 + stepOffset * 140;
+    const noiseEnd = 2500 + stepOffset * 320;
+    this.filteredNoise(
+      ctx,
+      now,
+      noiseDur,
+      'bandpass',
+      noiseStart,
+      noiseEnd,
+      isHeavy ? 1.8 : 2.2,
+      isHeavy ? 0.105 : 0.076 + stepOffset * 0.01
+    );
+
+    // Metallic blade shimmer ascending cleanly across 1 -> 2 -> 3
+    const bladeStart = 760 + stepOffset * 180;
+    const bladeEnd = 1320 + stepOffset * 340;
+    this.sweepTone(
+      ctx,
+      bladeStart,
+      bladeEnd,
+      now,
+      isHeavy ? 0.13 : 0.09,
+      isHeavy ? 0.062 : 0.048 + stepOffset * 0.006,
+      'triangle'
+    );
+    this.sweepTone(
+      ctx,
+      bladeStart * 2,
+      bladeEnd * 1.5,
+      now + 0.01,
+      isHeavy ? 0.1 : 0.068,
+      isHeavy ? 0.036 : 0.026,
+      'sine'
+    );
+
+    // Deep sub-punch on Combo 3 heavy cleave
+    if (isHeavy) {
+      this.sweepTone(ctx, 160, 55, now, 0.14, 0.115, 'sine');
+    }
+  }
+
+  playChargeReady(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Radiant harmonic bell chime signaling armed charge attack
+    this.tone(ctx, 1046.5, now, 0.24, 0.068, 'sine');
+    this.tone(ctx, 2093.0, now + 0.012, 0.22, 0.052, 'triangle');
+    this.tone(ctx, 3136.0, now + 0.026, 0.19, 0.042, 'sine');
+    this.filteredNoise(ctx, now, 0.08, 'highpass', 3400, 5200, 1.3, 0.036);
+  }
+
+  playChargeRelease(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Wide sweeping noise blast + deep bass drop + bright harmonic chord release
+    this.filteredNoise(ctx, now, 0.28, 'bandpass', 520, 3200, 1.1, 0.11);
+    this.filteredNoise(ctx, now, 0.15, 'highpass', 1900, 900, 0.9, 0.062);
+    this.sweepTone(ctx, 185, 42, now, 0.24, 0.125, 'sine');
+    this.tone(ctx, 523.25, now + 0.01, 0.22, 0.054, 'triangle');
+    this.tone(ctx, 783.99, now + 0.025, 0.24, 0.052, 'triangle');
+    this.tone(ctx, 1046.5, now + 0.04, 0.26, 0.05, 'sine');
+    this.tone(ctx, 1567.98, now + 0.055, 0.24, 0.038, 'sine');
+  }
+
+  playImpactCrunch(heavy = false): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Punchy low sine thump + crisp lowpass noise crunch + transient click
+    this.sweepTone(
+      ctx,
+      heavy ? 170 : 150,
+      heavy ? 36 : 42,
+      now,
+      heavy ? 0.145 : 0.095,
+      heavy ? 0.125 : 0.095,
+      'sine'
+    );
+    this.filteredNoise(
+      ctx,
+      now,
+      heavy ? 0.12 : 0.075,
+      'lowpass',
+      heavy ? 2800 : 2200,
+      heavy ? 340 : 480,
+      1.3,
+      heavy ? 0.11 : 0.082
+    );
+    this.sweepTone(
+      ctx,
+      heavy ? 1240 : 960,
+      260,
+      now,
+      heavy ? 0.035 : 0.026,
+      heavy ? 0.068 : 0.052,
+      'triangle'
+    );
+  }
+
+  playShieldUp(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Fast energetic dome-raise hum (260 -> 520Hz, 75ms)
+    this.sweepTone(ctx, 260, 520, now, 0.075, 0.068, 'triangle');
+    this.sweepTone(ctx, 520, 1040, now, 0.075, 0.036, 'sine');
+    this.filteredNoise(ctx, now, 0.065, 'bandpass', 950, 2100, 2.4, 0.044);
+  }
+
+  playShieldClang(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Metallic ringing shield block + crisp highpass spark burst
+    this.tone(ctx, 880, now, 0.19, 0.068, 'triangle');
+    this.tone(ctx, 1318, now + 0.006, 0.18, 0.056, 'triangle');
+    this.tone(ctx, 1780, now + 0.012, 0.16, 0.044, 'sine');
+    this.filteredNoise(ctx, now, 0.08, 'highpass', 2800, 4600, 1.3, 0.082);
+    this.sweepTone(ctx, 310, 115, now, 0.05, 0.058, 'sine');
+  }
+
+  playShieldBump(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Kinetic bass thump + short upward pulse (140 -> 340Hz)
+    this.sweepTone(ctx, 130, 48, now, 0.1, 0.105, 'sine');
+    this.sweepTone(ctx, 140, 340, now + 0.008, 0.085, 0.068, 'triangle');
+    this.filteredNoise(ctx, now, 0.07, 'bandpass', 560, 1250, 1.5, 0.06);
+  }
+
+  playShieldShatter(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Crisp glass-like highpass noise burst + 4 descending crystalline shard pings
+    this.filteredNoise(ctx, now, 0.2, 'highpass', 3200, 900, 1.2, 0.105);
+    this.sweepTone(ctx, 220, 68, now, 0.12, 0.078, 'sine');
+    this.tone(ctx, 2637.02, now + 0.01, 0.11, 0.052, 'triangle');
+    this.tone(ctx, 2093.0, now + 0.045, 0.12, 0.048, 'sine');
+    this.tone(ctx, 1567.98, now + 0.082, 0.13, 0.044, 'triangle');
+    this.tone(ctx, 1174.66, now + 0.12, 0.15, 0.04, 'sine');
+  }
+
+  playBlasterPew(charged = false): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = charged ? 0.165 : 0.11;
+
+    // Lowpassed sci-fi/arcane blaster chirp (1350 -> 260Hz)
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(charged ? 1480 : 1350, now);
+    osc.frequency.exponentialRampToValueAtTime(charged ? 220 : 260, now + dur);
+
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(2.6, now);
+    filter.frequency.setValueAtTime(charged ? 3600 : 3000, now);
+    filter.frequency.exponentialRampToValueAtTime(520, now + dur);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(charged ? 0.085 : 0.068, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+
+    // Crisp transient snap noise
+    this.filteredNoise(
+      ctx,
+      now,
+      charged ? 0.065 : 0.042,
+      'highpass',
+      2400,
+      1100,
+      1.4,
+      charged ? 0.082 : 0.058
+    );
+
+    // Charged shot adds harmonic fifth chirp + heavier sub punch
+    if (charged) {
+      this.sweepTone(ctx, 2025, 390, now + 0.006, 0.145, 0.052, 'triangle');
+      this.sweepTone(ctx, 185, 52, now, 0.13, 0.105, 'sine');
+    }
+  }
+
+  playBombPlant(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Mechanical metallic clink + low thud
+    this.sweepTone(ctx, 155, 58, now, 0.085, 0.085, 'sine');
+    this.tone(ctx, 1180, now + 0.008, 0.06, 0.05, 'triangle');
+    this.tone(ctx, 1760, now + 0.022, 0.075, 0.044, 'sine');
+    this.filteredNoise(ctx, now, 0.036, 'bandpass', 1800, 1200, 2.4, 0.05);
+  }
+
+  playBombBoom(charged = false): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep sub-bass sine boom (110 -> 28Hz) + lowpass explosion roar (900 -> 110Hz) + crackle transient
+    this.sweepTone(
+      ctx,
+      110,
+      28,
+      now,
+      charged ? 0.38 : 0.28,
+      charged ? 0.13 : 0.115,
+      'sine'
+    );
+    this.filteredNoise(
+      ctx,
+      now,
+      charged ? 0.42 : 0.3,
+      'lowpass',
+      charged ? 1050 : 900,
+      110,
+      1.1,
+      charged ? 0.125 : 0.105
+    );
+    this.filteredNoise(
+      ctx,
+      now,
+      0.085,
+      'bandpass',
+      2600,
+      850,
+      1.3,
+      charged ? 0.095 : 0.075
+    );
+    if (charged) {
+      this.sweepTone(ctx, 230, 48, now + 0.018, 0.22, 0.068, 'triangle');
+    }
+  }
+
+  playHeartPickup(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Warm ascending triad (D5 -> G5 -> D6) sparkle
+    this.tone(ctx, 587.33, now, 0.12, 0.054, 'sine');
+    this.tone(ctx, 783.99, now + 0.055, 0.14, 0.058, 'sine');
+    this.tone(ctx, 1174.66, now + 0.11, 0.22, 0.062, 'triangle');
+    this.tone(ctx, 2349.32, now + 0.12, 0.14, 0.028, 'sine');
+  }
+
+  playCrystalPickup(): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Bright glassy coin/crystal double-chink (E6 -> A6)
+    this.tone(ctx, 1318.51, now, 0.09, 0.058, 'sine');
+    this.tone(ctx, 2637.02, now, 0.05, 0.026, 'triangle');
+    this.tone(ctx, 1760.0, now + 0.052, 0.16, 0.065, 'sine');
+    this.tone(ctx, 3520.0, now + 0.056, 0.09, 0.028, 'triangle');
   }
 
   playJamNote(instrument: JamInstrumentId, noteIndex: number): void {
@@ -301,6 +579,15 @@ class SoundEngine {
         return null;
       }
     }
+    if (!this.noiseBuffer && this.ctx) {
+      const length = Math.max(1, Math.floor(this.ctx.sampleRate * 0.6));
+      const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < length; i += 1) {
+        channel[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    }
     return this.ctx;
   }
 
@@ -309,6 +596,50 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return null;
     return ctx;
+  }
+
+  private filteredNoise(
+    ctx: AudioContext,
+    startTime: number,
+    duration: number,
+    filterType: BiquadFilterType,
+    startFreq: number,
+    endFreq: number,
+    Q: number,
+    peakGain: number
+  ): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    if (duration > this.noiseBuffer.duration) {
+      src.loop = true;
+    }
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(Q, startTime);
+    filter.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
+    if (endFreq !== startFreq) {
+      filter.frequency.exponentialRampToValueAtTime(
+        Math.max(20, endFreq),
+        startTime + duration
+      );
+    }
+
+    const gain = ctx.createGain();
+    const attack = Math.min(0.01, duration * 0.18);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(
+      Math.max(0.0002, peakGain),
+      startTime + attack
+    );
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(startTime);
+    src.stop(startTime + duration + 0.02);
   }
 
   private tone(
@@ -324,8 +655,9 @@ class SoundEngine {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, startTime);
 
+    const attack = Math.min(0.014, duration * 0.25);
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.014);
+    gain.gain.exponentialRampToValueAtTime(peakGain, startTime + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(gain);

@@ -18,6 +18,7 @@ import type {
   GearSlot,
   StanceId,
 } from '@shared/combat';
+import { applyTuningOverrides, resetTuning } from '@shared/combatTuning';
 import { TREAT_DEFS, type PlayerEconomyState, type PocketItemId, type PocketSlot } from '@shared/economy';
 import type {
   ArcadeGameId,
@@ -66,6 +67,39 @@ const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => 
   'synth-tap': [],
 });
 
+const COMBAT_HUD_SYNC_INTERVAL_MS = 100;
+
+function shouldFlushCombatHud(
+  prev: CombatSnapshotState | null,
+  next: CombatSnapshotState,
+  selfId: string | null
+): boolean {
+  if (!prev || prev.roomId !== next.roomId) return true;
+  if (!selfId) return false;
+  const prevSelf = prev.players.find((p) => p.connectionId === selfId) ?? null;
+  const nextSelf = next.players.find((p) => p.connectionId === selfId) ?? null;
+  if (!prevSelf || !nextSelf) return prevSelf !== nextSelf;
+  return (
+    prevSelf.hp !== nextSelf.hp ||
+    prevSelf.maxHp !== nextSelf.maxHp ||
+    prevSelf.shield !== nextSelf.shield ||
+    prevSelf.shieldHp !== nextSelf.shieldHp ||
+    prevSelf.shieldMaxHp !== nextSelf.shieldMaxHp ||
+    prevSelf.shieldActive !== nextSelf.shieldActive ||
+    prevSelf.shieldBrokenUntil !== nextSelf.shieldBrokenUntil ||
+    prevSelf.stance !== nextSelf.stance ||
+    prevSelf.fainted !== nextSelf.fainted ||
+    prevSelf.comboStep !== nextSelf.comboStep ||
+    prevSelf.ammo !== nextSelf.ammo ||
+    prevSelf.reloadingUntil !== nextSelf.reloadingUntil ||
+    prevSelf.chargingSince !== nextSelf.chargingSince ||
+    prevSelf.dodgeReadyAt !== nextSelf.dodgeReadyAt ||
+    prevSelf.loadout.weaponId !== nextSelf.loadout.weaponId ||
+    prevSelf.loadout.charmId !== nextSelf.loadout.charmId ||
+    prevSelf.loadout.cloakId !== nextSelf.loadout.cloakId
+  );
+}
+
 export interface PlazaSocketState {
   status: ConnectionStatus;
   roomId: string;
@@ -86,9 +120,12 @@ export interface PlazaSocketState {
   sketchSecret: string | null;
   tileFlip: TileFlipState | null;
   combatState: CombatSnapshotState | null;
+  combatStateRef: RefObject<CombatSnapshotState | null>;
   combatVfx: CombatVfxEvent[];
+  combatVfxRef: RefObject<CombatVfxEvent[]>;
   dungeon: DungeonRunState | null;
   combatProgress: CombatProgressionState | null;
+  combatTuningRev: number;
   clubLounge: ClubLoungeState | null;
   pendingTradeInvite: TradeInviteState | null;
   activeTrade: TradeSessionState | null;
@@ -138,7 +175,11 @@ export interface PlazaSocketState {
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   clearSketch: (propId: string) => void;
   startTileFlip: (propId: string) => void;
-  castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) => void;
+  attackPrimary: (aimX: number, aimY: number, castNonce?: string) => void;
+  startCharge: (aimX: number, aimY: number) => void;
+  releaseCharge: (aimX: number, aimY: number, castNonce?: string) => void;
+  cancelCharge: () => void;
+  setShield: (active: boolean, aimX?: number, aimY?: number) => void;
   dodgeRoll: (dirX: number, dirY: number) => void;
   cheerRevive: (targetId: string) => void;
   switchStance: (stance: StanceId) => void;
@@ -155,6 +196,8 @@ export interface PlazaSocketState {
   enterClubLounge: (clubId: string) => void;
   leaveClubLounge: () => void;
   setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
+  sendCombatTuning: (overrides: Record<string, number>, reset?: boolean) => void;
+  saveCombatTuning: () => void;
 }
 
 export function usePlazaSocket(
@@ -185,6 +228,7 @@ export function usePlazaSocket(
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
+  const [combatTuningRev, setCombatTuningRev] = useState(0);
   const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
@@ -198,6 +242,13 @@ export function usePlazaSocket(
   const currentRoomRef = useRef<string>(initialRoom);
   const dungeonStageRef = useRef<string | null>(null);
   const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
+  const combatStateRef = useRef<CombatSnapshotState | null>(null);
+  const combatVfxRef = useRef<CombatVfxEvent[]>([]);
+  const lastSyncedCombatRef = useRef<CombatSnapshotState | null>(null);
+  const lastCombatSyncAtRef = useRef(0);
+  const combatSyncTimerRef = useRef<number | null>(null);
+  const lastVfxSyncAtRef = useRef(0);
+  const vfxSyncTimerRef = useRef<number | null>(null);
   const reconcileCounterRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -227,6 +278,17 @@ export function usePlazaSocket(
       setSketch(null);
       setSketchSecret(null);
       setTileFlip(null);
+      if (combatSyncTimerRef.current !== null) {
+        window.clearTimeout(combatSyncTimerRef.current);
+        combatSyncTimerRef.current = null;
+      }
+      if (vfxSyncTimerRef.current !== null) {
+        window.clearTimeout(vfxSyncTimerRef.current);
+        vfxSyncTimerRef.current = null;
+      }
+      combatStateRef.current = null;
+      combatVfxRef.current = [];
+      lastSyncedCombatRef.current = null;
       setCombatState(null);
       setCombatVfx([]);
       setDungeon(null);
@@ -312,6 +374,18 @@ export function usePlazaSocket(
             setSketch(msg.sketch ?? null);
             setSketchSecret(null);
             setTileFlip(msg.tileFlip ?? null);
+            if (combatSyncTimerRef.current !== null) {
+              window.clearTimeout(combatSyncTimerRef.current);
+              combatSyncTimerRef.current = null;
+            }
+            if (vfxSyncTimerRef.current !== null) {
+              window.clearTimeout(vfxSyncTimerRef.current);
+              vfxSyncTimerRef.current = null;
+            }
+            combatStateRef.current = msg.combat ?? null;
+            combatVfxRef.current = [];
+            lastSyncedCombatRef.current = msg.combat ?? null;
+            lastCombatSyncAtRef.current = performance.now();
             setCombatState(msg.combat ?? null);
             setCombatVfx([]);
             dungeonStageRef.current = msg.dungeon?.stage ?? null;
@@ -465,48 +539,180 @@ export function usePlazaSocket(
               showToast(`⚡ Tile-Flip Winner: ${msg.tileFlip.winnerName}!`);
             }
             break;
-          case 'combat_state':
-            setCombatState(msg.state);
+          case 'combat_state': {
+            combatStateRef.current = msg.state;
+            const perfNow = performance.now();
+            const urgent = shouldFlushCombatHud(
+              lastSyncedCombatRef.current,
+              msg.state,
+              selfIdRef.current
+            );
+            const elapsed = perfNow - lastCombatSyncAtRef.current;
+            if (urgent || elapsed >= COMBAT_HUD_SYNC_INTERVAL_MS) {
+              if (combatSyncTimerRef.current !== null) {
+                window.clearTimeout(combatSyncTimerRef.current);
+                combatSyncTimerRef.current = null;
+              }
+              lastCombatSyncAtRef.current = perfNow;
+              lastSyncedCombatRef.current = msg.state;
+              setCombatState(msg.state);
+            } else if (combatSyncTimerRef.current === null) {
+              combatSyncTimerRef.current = window.setTimeout(() => {
+                combatSyncTimerRef.current = null;
+                if (cancelled) return;
+                const latest = combatStateRef.current;
+                lastCombatSyncAtRef.current = performance.now();
+                lastSyncedCombatRef.current = latest;
+                setCombatState(latest);
+              }, Math.max(16, COMBAT_HUD_SYNC_INTERVAL_MS - elapsed));
+            }
             break;
+          }
           case 'combat_vfx': {
             if (msg.events.length === 0) break;
             const now = Date.now();
             const cutoff = now - 1200;
-            let playedParry = false;
-            let playedDodge = false;
-            let playedHeal = false;
-            let playedHit = false;
+            let hasParry = false;
+            let hasShieldBreak = false;
+            let hasShieldBump = false;
+            let hasShieldBlock = false;
+            let hasExplosion = false;
+            let explosionCharged = false;
+            let hasDodge = false;
+            let hasHeal = false;
+            let hasHeartPickup = false;
+            let hasCrystalPickup = false;
+            let hasDamage = false;
+            let damageHeavy = false;
+            let castEvent: CombatVfxEvent | null = null;
+
             const incoming: CombatVfxEvent[] = [];
             for (const ev of msg.events) {
               incoming.push({ ...ev, timestamp: now });
-              if (ev.kind === 'parry' && !playedParry) {
-                playedParry = true;
-                soundEngine.playParryClang();
-              } else if (ev.kind === 'dodge' && !playedDodge) {
-                playedDodge = true;
-                soundEngine.playDodgeWhoosh();
-              } else if ((ev.kind === 'heal' || ev.kind === 'revive') && !playedHeal) {
-                playedHeal = true;
-                soundEngine.playCombatHeal();
-              } else if (ev.kind === 'damage' && !playedHit) {
-                playedHit = true;
-                soundEngine.playCombatHit();
+              if (ev.kind === 'parry') {
+                hasParry = true;
+              } else if (ev.kind === 'shield_break') {
+                hasShieldBreak = true;
+              } else if (ev.kind === 'shield_bump') {
+                hasShieldBump = true;
+              } else if (ev.kind === 'shield_block') {
+                hasShieldBlock = true;
+              } else if (ev.kind === 'explosion') {
+                hasExplosion = true;
+                if (ev.isCrit || (ev.radius ?? 0) >= 140 || ev.visual?.includes('charge')) {
+                  explosionCharged = true;
+                }
+              } else if (ev.kind === 'dodge') {
+                hasDodge = true;
+              } else if (ev.kind === 'heal' || ev.kind === 'revive') {
+                hasHeal = true;
+              } else if (ev.kind === 'pickup') {
+                if (
+                  ev.visual === 'heart' ||
+                  ev.label?.includes('♥') ||
+                  ev.color === '#fb7185' ||
+                  ev.color === '#f43f5e'
+                ) {
+                  hasHeartPickup = true;
+                } else {
+                  hasCrystalPickup = true;
+                }
+              } else if (ev.kind === 'damage') {
+                hasDamage = true;
+                if (ev.isCrit || ev.comboStep === 3 || (ev.value ?? 0) >= 38) {
+                  damageHeavy = true;
+                }
+              } else if (ev.kind === 'cast' && !castEvent) {
+                const isLocalCastEcho = Boolean(
+                  ev.castNonce && ev.casterId && ev.casterId === selfIdRef.current
+                );
+                if (!isLocalCastEcho) {
+                  castEvent = ev;
+                }
               }
             }
-            setCombatVfx((prev) =>
-              [...prev.filter((e) => e.timestamp > cutoff), ...incoming].slice(-36)
-            );
+
+            if (hasParry) soundEngine.playParryClang();
+            if (hasShieldBreak) soundEngine.playShieldShatter();
+            if (hasShieldBump) soundEngine.playShieldBump();
+            if (hasShieldBlock) soundEngine.playShieldClang();
+            if (hasExplosion) soundEngine.playBombBoom(explosionCharged);
+            if (hasDodge) soundEngine.playDodgeWhoosh();
+            if (hasHeal) soundEngine.playCombatHeal();
+            if (hasHeartPickup) soundEngine.playHeartPickup();
+            if (hasCrystalPickup) soundEngine.playCrystalPickup();
+            if (hasDamage) soundEngine.playImpactCrunch(damageHeavy);
+            if (castEvent) {
+              const vis = castEvent.visual ?? '';
+              if (vis.includes('charge')) {
+                soundEngine.playChargeRelease();
+              } else if (vis.includes('bomb')) {
+                soundEngine.playBombPlant();
+              } else if (
+                vis.includes('blaster') ||
+                vis.includes('bolt') ||
+                vis.includes('comet') ||
+                vis.includes('star')
+              ) {
+                soundEngine.playBlasterPew(Boolean(castEvent.isCrit));
+              } else if (vis.includes('sword') || vis.includes('slash') || castEvent.comboStep) {
+                soundEngine.playSwordSlash(castEvent.comboStep ?? 1);
+              } else if (vis.includes('shield') || vis.includes('parry')) {
+                soundEngine.playShieldClang();
+              }
+            }
+
+            const nextVfx = [
+              ...combatVfxRef.current.filter((e) => e.timestamp > cutoff),
+              ...incoming,
+            ].slice(-48);
+            combatVfxRef.current = nextVfx;
+
+            const perfNow = performance.now();
+            const vfxElapsed = perfNow - lastVfxSyncAtRef.current;
+            if (vfxElapsed >= COMBAT_HUD_SYNC_INTERVAL_MS) {
+              if (vfxSyncTimerRef.current !== null) {
+                window.clearTimeout(vfxSyncTimerRef.current);
+                vfxSyncTimerRef.current = null;
+              }
+              lastVfxSyncAtRef.current = perfNow;
+              setCombatVfx(nextVfx);
+            } else if (vfxSyncTimerRef.current === null) {
+              vfxSyncTimerRef.current = window.setTimeout(() => {
+                vfxSyncTimerRef.current = null;
+                if (cancelled) return;
+                lastVfxSyncAtRef.current = performance.now();
+                setCombatVfx(combatVfxRef.current);
+              }, Math.max(16, COMBAT_HUD_SYNC_INTERVAL_MS - vfxElapsed));
+            }
             break;
           }
-          case 'dungeon_state':
-            if (msg.dungeon.stage === 'cleared' && dungeonStageRef.current !== 'cleared') {
+          case 'dungeon_state': {
+            const stageChanged = dungeonStageRef.current !== msg.dungeon.stage;
+            if (msg.dungeon.stage === 'cleared' && stageChanged) {
               soundEngine.playCelebrationChime();
             }
             dungeonStageRef.current = msg.dungeon.stage;
             setDungeon(msg.dungeon);
+            if (stageChanged && combatStateRef.current) {
+              if (combatSyncTimerRef.current !== null) {
+                window.clearTimeout(combatSyncTimerRef.current);
+                combatSyncTimerRef.current = null;
+              }
+              lastCombatSyncAtRef.current = performance.now();
+              lastSyncedCombatRef.current = combatStateRef.current;
+              setCombatState(combatStateRef.current);
+            }
             break;
+          }
           case 'combat_progress':
             setCombatProgress(msg.progress);
+            break;
+          case 'combat_tuning':
+            // Server copy is authoritative: defaults + its overrides
+            resetTuning();
+            applyTuningOverrides(msg.overrides);
+            setCombatTuningRev((n) => n + 1);
             break;
           case 'club_lounge_state':
             setClubLounge(msg.lounge);
@@ -547,6 +753,14 @@ export function usePlazaSocket(
     return () => {
       cancelled = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      if (combatSyncTimerRef.current !== null) {
+        window.clearTimeout(combatSyncTimerRef.current);
+        combatSyncTimerRef.current = null;
+      }
+      if (vfxSyncTimerRef.current !== null) {
+        window.clearTimeout(vfxSyncTimerRef.current);
+        vfxSyncTimerRef.current = null;
+      }
       wsRef.current?.close();
       wsRef.current = null;
       soundEngine.setJukeboxTrack('off');
@@ -618,8 +832,20 @@ export function usePlazaSocket(
         send({ type: 'sketch_stroke', propId, ...stroke }),
       clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
       startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
-      castAbility: (slot: 0 | 1 | 2 | 3, aimX: number, aimY: number) =>
-        send({ type: 'combat_cast', slot, aimX, aimY }),
+      attackPrimary: (aimX: number, aimY: number, castNonce?: string) =>
+        send({ type: 'combat_attack', aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
+      startCharge: (aimX: number, aimY: number) =>
+        send({ type: 'combat_charge_start', aimX, aimY }),
+      releaseCharge: (aimX: number, aimY: number, castNonce?: string) =>
+        send({ type: 'combat_charge_release', aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
+      cancelCharge: () => send({ type: 'combat_charge_cancel' }),
+      setShield: (active: boolean, aimX?: number, aimY?: number) =>
+        send({
+          type: 'combat_shield',
+          active,
+          ...(aimX !== undefined ? { aimX } : {}),
+          ...(aimY !== undefined ? { aimY } : {}),
+        }),
       dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
       cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
@@ -647,6 +873,9 @@ export function usePlazaSocket(
       leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
       setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
         send({ type: 'club_set_decor', slotId, itemId }),
+      sendCombatTuning: (overrides: Record<string, number>, reset = false) =>
+        send({ type: 'dev_combat_tuning', overrides, ...(reset ? { reset } : {}) }),
+      saveCombatTuning: () => send({ type: 'dev_combat_tuning_save' }),
     };
   }, []);
 
@@ -670,9 +899,12 @@ export function usePlazaSocket(
     sketchSecret,
     tileFlip,
     combatState,
+    combatStateRef,
     combatVfx,
+    combatVfxRef,
     dungeon,
     combatProgress,
+    combatTuningRev,
     clubLounge,
     pendingTradeInvite,
     activeTrade,

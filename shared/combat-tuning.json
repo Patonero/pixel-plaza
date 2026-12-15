@@ -1,0 +1,11 @@
+{
+  "tuning.global.enemyDamageMult": 1.47,
+  "tuning.global.telegraphTimeMult": 0.9,
+  "tuning.global.heartHeal": 11,
+  "config.SWORD_COMBO_STEPS.0.recoveryMs": 420,
+  "config.SWORD_COMBO_STEPS.1.recoveryMs": 500,
+  "config.SWORD_COMBO_STEPS.2.recoveryMs": 690,
+  "tuning.dodge.cooldownMs": 2260,
+  "tuning.dodge.iframeMs": 230,
+  "tuning.dodge.distance": 85
+}

@@ -98,6 +98,7 @@ export function createPlazaServer(
   const ARCADE_REWARD_COOLDOWN_MS = 15_000;
   const roomManager = new RoomManager({
     enableNpcLoop: options?.enableNpcLoop ?? true,
+    isProduction: config.isProduction,
     initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
     initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
     onRecordArcadeScore: (username, score, gameId) =>
