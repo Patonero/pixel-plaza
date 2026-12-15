@@ -90,6 +90,15 @@ import {
   type DrawPlazaOptions,
 } from './drawPlaza';
 import type { LoftDrawView } from './drawLoft';
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  ZOOM_STORAGE_KEY,
+  cameraOffset,
+  clampCameraAxis,
+  clampZoom,
+  screenToWorldAxis,
+} from './camera';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
 export const NPC_INTERACT_RANGE = 76;
@@ -479,16 +488,43 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let hasMovedOnce = false;
     let animId = 0;
     let lastFrameTime = performance.now();
+    let zoomTarget = 1;
+    if (!previewMode) {
+      try {
+        zoomTarget = clampZoom(Number(window.localStorage.getItem(ZOOM_STORAGE_KEY) ?? 1));
+      } catch {
+        // storage blocked: keep default zoom
+      }
+    }
+    let zoom = zoomTarget;
+    // Unsnapped accumulator so small trackpad deltas can leave the 1x detent
+    let zoomRaw = zoomTarget;
+    let zoomSaveTimer = 0;
+    const scaleZoom = (factor: number) => {
+      zoomRaw = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomRaw * factor));
+      zoomTarget = clampZoom(zoomRaw);
+      window.clearTimeout(zoomSaveTimer);
+      zoomSaveTimer = window.setTimeout(() => {
+        try {
+          window.localStorage.setItem(ZOOM_STORAGE_KEY, String(zoomTarget));
+        } catch {
+          // storage blocked: zoom stays for this session only
+        }
+      }, 300);
+    };
 
     const getOffset = () => ({
-      offsetX: Math.round(viewW / 2 - camera.x),
-      offsetY: Math.round(viewH / 2 - camera.y),
+      offsetX: cameraOffset(viewW, camera.x, zoom),
+      offsetY: cameraOffset(viewH, camera.y, zoom),
     });
 
     const screenToWorld = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
       const { offsetX, offsetY } = getOffset();
-      return { x: clientX - rect.left - offsetX, y: clientY - rect.top - offsetY };
+      return {
+        x: screenToWorldAxis(clientX - rect.left, offsetX, zoom),
+        y: screenToWorldAxis(clientY - rect.top, offsetY, zoom),
+      };
     };
 
     const getActiveCombatState = (cur: PlazaCanvasProps): CombatSnapshotState | null =>
@@ -1422,6 +1458,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (previewMode || isTypingInField()) return;
       const cur = propsRef.current;
       const key = e.key.toLowerCase();
+      if (!e.ctrlKey && !e.metaKey && (key === '+' || key === '=' || key === '-' || key === '_')) {
+        e.preventDefault();
+        scaleZoom(key === '-' || key === '_' ? 1 / 1.1 : 1.1);
+        return;
+      }
       const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
 
       if (inCombat) {
@@ -1794,7 +1835,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     handleResize();
+    // Wheel over HUD panels never reaches the canvas, so they keep scrolling
+    const handleWheel = (e: WheelEvent) => {
+      if (previewMode) return;
+      e.preventDefault();
+      // ctrlKey = trackpad pinch (small deltas); deltaMode 1 = lines (Firefox)
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      scaleZoom(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)));
+    };
+
     window.addEventListener('resize', handleResize);
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleBlur);
@@ -2353,14 +2404,12 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ? WORLD_HEIGHT / 2 + Math.cos(now * 0.0002) * 55
         : (selfEntity?.y ?? WORLD_HEIGHT / 2);
 
-      camX =
-        viewW < WORLD_WIDTH
-          ? Math.max(viewW / 2, Math.min(WORLD_WIDTH - viewW / 2, camX))
-          : WORLD_WIDTH / 2;
-      camY =
-        viewH < WORLD_HEIGHT
-          ? Math.max(viewH / 2, Math.min(WORLD_HEIGHT - viewH / 2, camY))
-          : WORLD_HEIGHT / 2;
+      if (zoom !== zoomTarget) {
+        zoom += (zoomTarget - zoom) * (1 - Math.exp(-12 * dt));
+        if (Math.abs(zoomTarget - zoom) < 0.002) zoom = zoomTarget;
+      }
+      camX = clampCameraAxis(camX, viewW, WORLD_WIDTH, zoom);
+      camY = clampCameraAxis(camY, viewH, WORLD_HEIGHT, zoom);
 
       const camSmooth = 1 - Math.exp(-7 * dt);
       camera.x += (camX - camera.x) * camSmooth;
@@ -2544,6 +2593,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       ctx.save();
       ctx.translate(offsetX + shakeX, offsetY + shakeY);
+      ctx.scale(zoom, zoom);
 
       drawRoomGround(ctx, now, cur.roomId, drawOptions);
 
@@ -3065,6 +3115,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerCancel);
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('wheel', handleWheel);
+      window.clearTimeout(zoomSaveTimer);
       canvas.removeEventListener('contextmenu', handleContextMenu);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerleave', handlePointerLeave);

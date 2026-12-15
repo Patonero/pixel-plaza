@@ -418,6 +418,39 @@ async function main() {
       '[e2e] 3d. 2-Player Target Frame, Context Menu & P2.2 2-Step P2P Trade (BraveE2E 15 -> 20, SunnyPeer 35 -> 30 Sunbeams) OK'
     );
 
+    // 3d-2. #54 Scroll-to-zoom: wheel over the canvas, click-to-walk while zoomed, keys reset to 1x (persisted)
+    // BraveE2E stands at world (440, 400). At 1.5x the camera centers on it: screen = (-20, -200) + world * 1.5
+    await page.mouse.move(900, 300);
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(1200);
+    await saveShot(page, 'e2e-zoom-in.png');
+    assert(
+      (await page.evaluate(() => localStorage.getItem('pp_zoom'))) === '1.5',
+      'Wheel up should zoom to the 1.5x cap and persist it'
+    );
+    // Click world (380, 470) -> zoomed screen (550, 505); SunnyPeer (1x) must find BraveE2E there
+    await page.mouse.click(550, 505);
+    await page.waitForTimeout(1200);
+    const peerMenuWave = peerPage.getByRole('menuitem', { name: /^Wave$/i });
+    await waitUntil(async () => {
+      await peerPage.mouse.click(420, 464, { button: 'right' });
+      await peerPage.waitForTimeout(180);
+      return await peerMenuWave.isVisible();
+    }, 'Zoomed click-to-walk should land BraveE2E on world (380, 470)', 5000);
+    await peerPage.keyboard.press('Escape');
+    await page.mouse.move(900, 300);
+    await page.mouse.wheel(0, 800);
+    await page.waitForTimeout(1200);
+    await saveShot(page, 'e2e-zoom-out.png');
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press('Equal');
+    await waitUntil(
+      async () => (await page.evaluate(() => localStorage.getItem('pp_zoom'))) === '1',
+      'Three + presses from 0.75x should snap back to 1x',
+      3000
+    );
+    await page.waitForTimeout(900);
+    console.log('[e2e] 3d-2. Wheel zoom in/out, zoomed click-to-walk & +/- keys OK');
+
     // 3e. P2.4 Co-op Café Buff Brewing (BraveE2E + SunnyPeer) & Pentatonic Jam Circle
     const beforeBrewBrave = await getSunbeams(page);
     const beforeBrewPeer = await getSunbeams(peerPage);
