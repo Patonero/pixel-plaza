@@ -71,7 +71,7 @@ flyctl deploy --ha=false -a <app>
   ```bash
   flyctl logs -a <app>
   ```
-- **Metrics & Grafana:** `fly.toml` exposes `/metrics` on port `8080` to Fly's built-in Prometheus scraper. View dashboards and create alerts at [https://fly-metrics.net](https://fly-metrics.net).
+- **Metrics, dashboards, alerts:** see [OBSERVABILITY.md](OBSERVABILITY.md). Fly scrapes `/metrics` automatically; fly-metrics.net shows it but cannot alert.
 
 ## 5. Live SQLite Backups
 

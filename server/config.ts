@@ -15,6 +15,10 @@ export interface AppConfig {
   isProduction: boolean;
   metricsToken?: string;
   feedbackWebhookUrl?: string;
+  /** Discord webhook for new error fingerprints and crashes */
+  alertWebhookUrl?: string;
+  /** Release tag (APP_VERSION, set by the deploy workflow) */
+  appVersion?: string;
 }
 
 export function assertProductionConfig(config: AppConfig): void {
@@ -44,6 +48,8 @@ export function loadConfig(): AppConfig {
   ).trim();
   const metricsToken = (process.env.METRICS_TOKEN || '').trim();
   const feedbackWebhookUrl = (process.env.FEEDBACK_WEBHOOK_URL || '').trim();
+  const alertWebhookUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
+  const appVersion = (process.env.APP_VERSION || 'dev').trim();
 
   return {
     port,
@@ -58,5 +64,7 @@ export function loadConfig(): AppConfig {
     isProduction: process.env.NODE_ENV === 'production',
     metricsToken,
     feedbackWebhookUrl,
+    alertWebhookUrl,
+    appVersion,
   };
 }

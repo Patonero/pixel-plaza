@@ -20,7 +20,7 @@ import { createClubsRouter } from './clubs.js';
 import { createCodexRouter } from './codex.js';
 import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
-import { MetricsRegistry, logEvent } from './observability.js';
+import { MetricsRegistry, errorFingerprint, logEvent, postWebhook } from './observability.js';
 import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
@@ -37,6 +37,22 @@ const FeedbackSchema = z.object({
   roomId: z.string().trim().max(40).optional(),
   viewport: z.string().trim().max(32).optional(),
 });
+
+const ClientErrorSchema = z.object({
+  source: z.enum(['error', 'unhandledrejection', 'react']),
+  message: z.string().trim().min(1).max(2000),
+  stack: z.string().max(8000).optional(),
+});
+
+/** First 8 frames, each capped: enough to locate the bug, bounded log size. */
+function trimStack(stack: string | undefined): string | undefined {
+  if (!stack) return undefined;
+  return stack
+    .split('\n')
+    .slice(0, 9)
+    .map((line) => line.slice(0, 200))
+    .join('\n');
+}
 
 function getRemoteAddress(c: Context): string | undefined {
   const env = c.env as { incoming?: http.IncomingMessage } | undefined;
@@ -92,6 +108,38 @@ export function createPlazaServer(
     windowMs: 60_000,
     max: config.isProduction ? 5 : 100,
   });
+  const clientErrorLimiter = new SlidingWindowLimiter({
+    windowMs: 60_000,
+    max: config.isProduction ? 10 : 100,
+  });
+  const appVersion = config.appVersion || 'dev';
+
+  /** One path for every reported error: count, log, and alert on the first sighting since boot. */
+  const reportError = (
+    origin: 'client' | 'server',
+    message: string,
+    stack: string | undefined,
+    fields: Record<string, unknown>
+  ) => {
+    if (origin === 'client') metrics.clientErrorsTotal += 1;
+    else metrics.serverErrorsTotal += 1;
+    const fingerprint = errorFingerprint(message, stack);
+    const isNew = metrics.noteErrorFingerprint(fingerprint);
+    logEvent(config.isProduction, 'error', `${origin}_error`, {
+      fingerprint,
+      message,
+      stack,
+      release: appVersion,
+      ...fields,
+    });
+    if (isNew) {
+      const firstFrame = stack?.split('\n').find((line) => /^\s*at |@/.test(line))?.trim() ?? '';
+      void postWebhook(
+        config.alertWebhookUrl,
+        `**New ${origin} error** \`${fingerprint}\` (${appVersion})\n\`\`\`\n${message.replace(/`/g, "'").slice(0, 300)}\n${firstFrame.replace(/`/g, "'").slice(0, 200)}\n\`\`\``
+      );
+    }
+  };
   const maxWsPerIp = config.isProduction ? 8 : 50;
   const activeWsByIp = new Map<string, number>();
   const arcadeRewardCooldowns = new Map<string, number>();
@@ -299,6 +347,7 @@ export function createPlazaServer(
       sqliteBytes: profiles.getDatabaseSizeBytes(),
       uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
       rssBytes: process.memoryUsage().rss,
+      version: appVersion,
     });
     return c.text(body, 200, {
       'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -361,6 +410,22 @@ export function createPlazaServer(
     }
 
     return c.json({ ok: true, id: saved.id });
+  });
+
+  app.post('/api/client-error', async (c) => {
+    const ip = getClientIp(c.req.raw.headers, getRemoteAddress(c), config.isProduction);
+    if (!clientErrorLimiter.allow(`ip:${ip}`).ok) return c.body(null, 429);
+    const parsed = ClientErrorSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.body(null, 400);
+
+    const cookies = parseCookies(c.req.header('cookie'));
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    reportError('client', parsed.data.message.slice(0, 300), trimStack(parsed.data.stack), {
+      source: parsed.data.source,
+      userId: sessionUser?.id,
+      userAgent: c.req.header('user-agent')?.slice(0, 200),
+    });
+    return c.body(null, 204);
   });
 
   app.route('/api/auth', createAuthRouter(config, profiles));
@@ -472,7 +537,10 @@ export function createPlazaServer(
 
       const send = (payload: ServerMessage) => {
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify(payload));
+          const text = JSON.stringify(payload);
+          metrics.wsMessagesOut += 1;
+          metrics.wsBytesOut += text.length;
+          ws.send(text);
         }
       };
 
@@ -485,6 +553,8 @@ export function createPlazaServer(
 
       ws.on('message', (data) => {
         const text = typeof data === 'string' ? data : data.toString('utf8');
+        metrics.wsMessagesIn += 1;
+        metrics.wsBytesIn += text.length;
         if (
           text.includes('"chat"') ||
           text.includes('"trade_confirm"') ||
@@ -507,9 +577,10 @@ export function createPlazaServer(
           roomManager.handleClientRawMessage(connectionId, text);
         } catch (err) {
           metrics.wsErrorsTotal += 1;
-          logEvent(config.isProduction, 'error', 'ws_message_error', {
+          const error = err instanceof Error ? err : new Error(String(err));
+          reportError('server', error.message, trimStack(error.stack), {
+            where: 'ws_message',
             userId: user.id,
-            error: err instanceof Error ? err.message : String(err),
           });
           send({ type: 'error', message: 'Action failed.' });
         }
@@ -530,7 +601,10 @@ export function createPlazaServer(
         roomManager.removePlayer(connectionId);
       };
 
-      ws.on('close', cleanup);
+      ws.on('close', (code) => {
+        metrics.recordWsClose(code);
+        cleanup();
+      });
 
       ws.on('error', (err) => {
         metrics.wsErrorsTotal += 1;
