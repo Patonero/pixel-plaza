@@ -23,8 +23,8 @@ export interface AvatarCombatAnim {
   aimAngleRad: number;
   /** 0..1 progress through active swing/shot animation (0 = idle) */
   attackPhase: number;
-  /** 1 = L->R, 2 = R->L, 3 = heavy cleave, 4 = charge release */
-  comboStep: 0 | 1 | 2 | 3 | 4;
+  /** 1 = L->R, 2 = R->L, 3 = heavy cleave / glaive thrust, 4 = charge release, 5 = glaive dash lunge */
+  comboStep: 0 | 1 | 2 | 3 | 4 | 5;
   /** Forward step offset in px during swing/charge lunge */
   lungePx: number;
   /** 0..1 charge buildup */
@@ -515,9 +515,11 @@ export function drawAvatarSprite(
     ctx.translate(0, -10);
   }
 
-  const weaponBehind = combatAnim !== null && shouldDrawWeaponBehind(combatAnim);
-  if (combatAnim && weaponBehind) {
-    drawCombatWeapon(ctx, combatAnim, opts.weaponTrailColor ?? null, opts.time);
+  // The polearm is stowed while seated
+  const weaponAnim = combatAnim && !(opts.seated && combatAnim.weapon === 'glaive') ? combatAnim : null;
+  const weaponBehind = weaponAnim !== null && shouldDrawWeaponBehind(weaponAnim);
+  if (weaponAnim && weaponBehind) {
+    drawCombatWeapon(ctx, weaponAnim, opts.weaponTrailColor ?? null, opts.time);
   }
 
   // Prestige Weapon / Mantle animated orbiting shimmer trail behind avatar
@@ -629,8 +631,8 @@ export function drawAvatarSprite(
   drawAccessory(ctx, preset.headAccessory, opts.facing, opts.time);
 
   // Combat weapon-in-hand (suppresses social heldItemId in combat rooms)
-  if (combatAnim && !weaponBehind) {
-    drawCombatWeapon(ctx, combatAnim, opts.weaponTrailColor ?? null, opts.time);
+  if (weaponAnim && !weaponBehind) {
+    drawCombatWeapon(ctx, weaponAnim, opts.weaponTrailColor ?? null, opts.time);
   } else if (opts.heldItemId && !combatAnim) {
     const heldVisual = getPocketItemDef(opts.heldItemId).heldVisual;
     if (heldVisual) {
@@ -861,6 +863,8 @@ function drawDodgeRollAura(
 
 function shouldDrawWeaponBehind(anim: AvatarCombatAnim): boolean {
   if (anim.attackPhase > 0 || anim.weapon === 'bomb') return false;
+  // Glaive shoulder carry crosses the collar in front of the body in every facing
+  if (anim.weapon === 'glaive') return false;
   return Math.sin(anim.aimAngleRad) < -0.55;
 }
 
@@ -871,6 +875,9 @@ function drawCombatWeapon(
   time: number
 ): void {
   switch (anim.weapon) {
+    case 'glaive':
+      drawCombatGlaive(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#e2e8f0');
+      break;
     case 'sword':
       drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time, false);
       break;
@@ -1080,6 +1087,182 @@ function drawCombatSword(
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+const GLAIVE_HAFT = 44;
+
+/**
+ * Raven Glaive along +x from the butt at buttX: black haft, iron butt cap, 2 brass wraps, raven plate,
+ * single-edged steel blade (edge on +y) sweeping back to a hooked tip.
+ */
+function drawGlaiveBody(ctx: CanvasRenderingContext2D, buttX: number, glow: number, trailColor: string): void {
+  const b = buttX + GLAIVE_HAFT; // blade base
+  ctx.lineJoin = 'round';
+  // Haft
+  // Black haft with a pale rim so it reads on dark ground
+  ctx.fillStyle = '#1c1917';
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.6)';
+  ctx.lineWidth = 0.9;
+  roundRectPath(ctx, buttX, -1.5, GLAIVE_HAFT, 3, 1.2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#57534e';
+  ctx.fillRect(buttX + 3, -1.1, GLAIVE_HAFT - 6, 0.8);
+  // Iron butt cap
+  ctx.fillStyle = '#64748b';
+  roundRectPath(ctx, buttX - 1.5, -2.1, 4.5, 4.2, 1.4);
+  ctx.fill();
+  ctx.stroke();
+  // Brass rope wraps
+  ctx.fillStyle = '#d4a24c';
+  ctx.fillRect(buttX + 13, -2, 3, 4);
+  ctx.fillRect(b - 13, -2, 3, 4);
+  ctx.fillStyle = '#92400e';
+  ctx.fillRect(buttX + 14.4, -2, 0.7, 4);
+  ctx.fillRect(b - 11.6, -2, 0.7, 4);
+
+  // Edge glow (swing / charge)
+  if (glow > 0.02) {
+    ctx.globalAlpha = glow;
+    ctx.fillStyle = trailColor;
+    ctx.beginPath();
+    ctx.moveTo(b + 1, -4);
+    ctx.lineTo(b + 14, -5.5);
+    ctx.lineTo(b + 22, -10);
+    ctx.quadraticCurveTo(b + 21, 8, b + 1, 7.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // Blade: straight-ish spine on -y, bellied edge on +y, tip hooks back toward the spine
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(b + 2, -2.4);
+  ctx.lineTo(b + 13, -3);
+  ctx.quadraticCurveTo(b + 17.5, -4.2, b + 20, -8.5);
+  ctx.quadraticCurveTo(b + 19.5, 4.5, b + 2, 4.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Bright cutting edge
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(b + 19.6, -7);
+  ctx.quadraticCurveTo(b + 18.6, 3.4, b + 4, 3.4);
+  ctx.stroke();
+  // Diamond lattice hint along the spine
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (let k = 0; k < 3; k++) {
+    const x = b + 4.5 + k * 3;
+    ctx.moveTo(x, -1.2);
+    ctx.lineTo(x + 1.5, 0.2);
+    ctx.lineTo(x, 1.6);
+    ctx.lineTo(x - 1.5, 0.2);
+    ctx.closePath();
+  }
+  ctx.stroke();
+
+  // Square ricasso plate with a raven mark
+  ctx.fillStyle = '#94a3b8';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+  ctx.lineWidth = 0.9;
+  ctx.fillRect(b - 1, -3.2, 3.6, 6.4);
+  ctx.strokeRect(b - 1, -3.2, 3.6, 6.4);
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(b - 0.2, 1.4);
+  ctx.lineTo(b + 0.8, -1.6);
+  ctx.lineTo(b + 1.9, -0.6);
+  ctx.lineTo(b + 1.6, 1.8);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * Raven Glaive poses. Idle: shoulder carry. 1/2: sweeps following sweepDir, 3: snap thrust,
+ * 4: butt-end shove (butt forward, blade back), 5: low dash lunge. Charge: coiled shove windup.
+ */
+function drawCombatGlaive(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim, trailColor: string): void {
+  const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
+  const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
+  const aim = anim.aimAngleRad;
+  const cos = Math.cos(aim);
+  const side = cos < -0.15 ? -1 : 1;
+  let angle: number;
+  let gripX: number;
+  let gripY: number;
+  let buttX: number;
+  let flip = 1; // -1 puts the edge on the other side so it leads the swing
+  let glow = 0;
+
+  if (phase > 0 && anim.comboStep !== 0) {
+    const inv = 1 - phase;
+    const ease = 1 - inv * inv * inv;
+    // Out fast, recover slowly
+    const ext = phase < 0.25 ? phase / 0.25 : 1 - (phase - 0.25) / 0.75;
+    glow = (1 - phase) * 0.45;
+    switch (anim.comboStep) {
+      case 1:
+      case 2: {
+        const dir = anim.comboStep === 1 ? 1 : -1;
+        angle = aim + dir * (-1.45 + 2.9 * ease);
+        gripX = Math.cos(angle) * 9;
+        gripY = 2 + Math.sin(angle) * 7;
+        buttX = -16;
+        flip = dir;
+        break;
+      }
+      case 3:
+      case 5: {
+        const low = anim.comboStep === 5;
+        angle = aim;
+        const reach = (low ? 6 : 4) + ext * (low ? 16 : 14);
+        gripX = Math.cos(aim) * reach;
+        gripY = (low ? 6 : 2) + Math.sin(aim) * reach * 0.85;
+        buttX = -22;
+        flip = side;
+        break;
+      }
+      default: {
+        // Butt-End Shove
+        angle = aim + Math.PI;
+        const reach = 2 + ext * 12;
+        gripX = Math.cos(aim) * reach;
+        gripY = 2 + Math.sin(aim) * reach * 0.85;
+        buttX = -14;
+        flip = -side;
+        glow = 0;
+      }
+    }
+  } else if (charge > 0) {
+    // Shove windup: haft level, butt toward the aim, pulled back
+    angle = aim + Math.PI;
+    gripX = -Math.cos(aim) * (2 + charge * 5);
+    gripY = 2 - Math.sin(aim) * (2 + charge * 5) * 0.85;
+    buttX = -14;
+    flip = -side;
+    glow = charge * 0.3;
+  } else {
+    // Shoulder carry: butt low at the hand, haft across the collar, blade beside the head
+    angle = side > 0 ? -2.62 : -0.52;
+    gripX = side * 11;
+    gripY = 4;
+    buttX = -8;
+    flip = side > 0 ? -1 : 1; // blade hooks away from the head (playtest feedback)
+  }
+
+  ctx.save();
+  ctx.translate(gripX, gripY);
+  ctx.rotate(angle);
+  if (flip < 0) ctx.scale(1, -1);
+  drawGlaiveBody(ctx, buttX, glow, trailColor);
   ctx.restore();
 }
 

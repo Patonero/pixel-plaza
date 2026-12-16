@@ -10,7 +10,8 @@ import type {
   CombatZoneState,
   StanceId,
 } from '@shared/combat';
-import { WEAPON_ABILITIES } from '@shared/combat';
+import { GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
 
@@ -34,6 +35,8 @@ export function getChargeAccent(stance: StanceId): string {
       return '#67e8f9';
     case 'ember-axe':
       return '#f97316';
+    case 'raven-glaive':
+      return '#cbd5e1';
     default:
       return '#fbbf24';
   }
@@ -157,6 +160,10 @@ function drawZone(
     drawIcePatch(ctx, zone.x, zone.y, r, seed, time, fade);
     return;
   }
+  if (zone.abilityId === 'raven-call') {
+    drawRavenZone(ctx, zone.x, zone.y, r, seed, time, fade);
+    return;
+  }
   const mist = zone.abilityId === 'healing-mist';
   const main = mist ? '#34d399' : '#a855f7';
   const light = mist ? '#a7f3d0' : '#e9d5ff';
@@ -230,6 +237,105 @@ function drawZone(
   }
 
   ctx.restore();
+}
+
+/** Raven silhouette (gull-wing "M" with a beak toward dir) centered at (x, y); flap in -1..1. */
+function drawRaven(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, dir: number, flap: number): void {
+  const wy = flap * s * 0.6;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 1.3, y - wy);
+  ctx.quadraticCurveTo(x - s * 0.55, y - s * 0.7 - wy * 0.3, x, y);
+  ctx.quadraticCurveTo(x + s * 0.55, y - s * 0.7 - wy * 0.3, x + s * 1.3, y - wy);
+  ctx.quadraticCurveTo(x + s * 0.5, y - s * 0.2, x, y + s * 0.3);
+  ctx.quadraticCurveTo(x - s * 0.5, y - s * 0.2, x - s * 1.3, y - wy);
+  ctx.moveTo(x + dir * s * 0.1, y - s * 0.05);
+  ctx.lineTo(x + dir * s * 0.45, y + s * 0.12);
+  ctx.lineTo(x + dir * s * 0.1, y + s * 0.3);
+  ctx.fill();
+}
+
+/** Raven Call: dark ground circle, ravens circling overhead, feathers drifting down. */
+function drawRavenZone(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  seed: number,
+  time: number,
+  fade: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const pulse = 0.85 + 0.15 * Math.sin(time * 0.008);
+  ctx.globalAlpha = fade * 0.2 * pulse;
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r, r * 0.75, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.6;
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Feather motes falling and wrapping
+  ctx.fillStyle = '#334155';
+  for (let k = 0; k < 8; k++) {
+    const life = (time * 0.0005 + k * 0.29) % 1;
+    const a = (k / 8) * Math.PI * 2 + seed;
+    const d = r * (0.2 + 0.7 * ((k * 0.618) % 1));
+    ctx.globalAlpha = fade * 0.8 * Math.sin(life * Math.PI);
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a) * d + Math.sin(life * 6 + k) * 4, Math.sin(a) * d * 0.7 - 30 + life * 30, 3, 1.1, life * 4 + k, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Ravens circling (clockwise), shadow on the ground under each
+  for (let k = 0; k < 3; k++) {
+    const a = time * 0.0022 + (k * Math.PI * 2) / 3 + seed;
+    const cx = Math.cos(a) * r * 0.62;
+    const cy = Math.sin(a) * r * 0.45;
+    const dir = -Math.sin(a) >= 0 ? 1 : -1;
+    ctx.globalAlpha = fade * 0.25;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 7, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = '#0f172a';
+    drawRaven(ctx, cx, cy - 26, 9, dir, Math.sin(time * 0.02 + k * 2));
+  }
+  ctx.restore();
+}
+
+// Pip layout per die face, in units of the half-size (x, y pairs)
+const DIE_PIPS: readonly (readonly number[])[] = [
+  [0, 0],
+  [-0.5, -0.5, 0.5, 0.5],
+  [-0.5, -0.5, 0, 0, 0.5, 0.5],
+  [-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+  [-0.5, -0.5, 0.5, -0.5, 0, 0, -0.5, 0.5, 0.5, 0.5],
+  [-0.5, -0.55, 0.5, -0.55, -0.5, 0, 0.5, 0, -0.5, 0.55, 0.5, 0.55],
+];
+
+/** Ivory die showing face 1-6, centered at (x, y). */
+function drawDie(ctx: CanvasRenderingContext2D, x: number, y: number, half: number, face: number): void {
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = Math.max(1, half * 0.18);
+  roundRectPath(ctx, x - half, y - half, half * 2, half * 2, half * 0.35);
+  ctx.fill();
+  ctx.stroke();
+  const pips = DIE_PIPS[Math.min(6, Math.max(1, face)) - 1]!;
+  ctx.fillStyle = face === 1 ? '#dc2626' : '#0f172a';
+  const pr = Math.max(0.8, half * (face === 1 ? 0.3 : 0.18));
+  ctx.beginPath();
+  for (let i = 0; i < pips.length; i += 2) {
+    const px = x + pips[i]! * half * 1.1;
+    const py = y + pips[i + 1]! * half * 1.1;
+    ctx.moveTo(px + pr, py);
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+  }
+  ctx.fill();
 }
 
 /** Glacial Path: flattened icy ground patch with frost cracks and glints (drawn under avatars). */
@@ -2554,6 +2660,20 @@ function drawPlayerCombatOverlay(
     ctx.stroke();
   }
 
+  // Fortune's Roll: rolled die left of the HP bar, remaining-hit pips right of it
+  if (player.fortuneHits > 0 && player.fortuneFace > 0) {
+    drawDie(ctx, barX - 7, barY + barH / 2, 4.5, player.fortuneFace);
+    for (let k = 0; k < player.fortuneHits && k < 5; k++) {
+      ctx.fillStyle = '#fde68a';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(barX + barW + 5 + k * 5, barY + barH / 2, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
   // Fainted swirling dizzy stars (★) + Dizzy micro-tag
   if (player.fainted) {
     const orbitY = -31;
@@ -2665,6 +2785,113 @@ function drawSweepingCrescent(
   const rimStart = tailA + (headA - tailA) * 0.35;
   ctx.beginPath();
   ctx.arc(0, 0, radius, Math.min(rimStart, headA), Math.max(rimStart, headA));
+  ctx.stroke();
+}
+
+/** Annular sector path between radii r0..r1 over angles a..b (either order). */
+function traceBand(ctx: CanvasRenderingContext2D, r0: number, r1: number, a: number, b: number): void {
+  const lo = a < b ? a : b;
+  const hi = a < b ? b : a;
+  ctx.beginPath();
+  ctx.arc(0, 0, r1, lo, hi);
+  ctx.arc(0, 0, r0, hi, lo, true);
+  ctx.closePath();
+}
+
+const GLAIVE_HALF_ARC = GLAIVE_COMBO_STEPS[0].halfAngleDeg * DEG_TO_RAD;
+const GLAIVE_THRUST_HALF = GLAIVE_COMBO_STEPS[2].halfAngleDeg * DEG_TO_RAD;
+
+/**
+ * Raven Glaive sweep: bright sharp trail only on the outer blade band (sweetspot), faint haft band inside it.
+ * dir 1 = aim-half to aim+half (clockwise on screen). Drawn in the rotated aim frame.
+ */
+function drawGlaiveSweep(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  dir: number,
+  st: number,
+  accent: string | null
+): void {
+  const ease = 1 - (1 - st) * (1 - st) * (1 - st);
+  const headU = Math.min(1, 0.12 + ease * 1.0);
+  const tailU = Math.max(0, (st - 0.22) * 1.3);
+  if (headU <= tailU + 0.02) return;
+  const start = -dir * GLAIVE_HALF_ARC;
+  const span = dir * 2 * GLAIVE_HALF_ARC;
+  const tailA = start + span * tailU;
+  const headA = start + span * headU;
+  const alpha = 1 - st * st;
+  const r0 = radius * (1 - COMBAT_TUNING.glaive.bladeFrac);
+
+  // Haft band: faint, dull
+  ctx.globalAlpha = alpha * 0.16;
+  ctx.fillStyle = '#d6d3d1';
+  traceBand(ctx, 14, r0, tailA, headA);
+  ctx.fill();
+
+  // Blade band: steel body, white core near the rim, razor edge at full reach
+  if (accent) {
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.fillStyle = accent;
+    traceBand(ctx, radius - 2, radius + 4, tailA, headA);
+    ctx.fill();
+  }
+  ctx.globalAlpha = alpha * 0.55;
+  ctx.fillStyle = '#94a3b8';
+  traceBand(ctx, r0, radius, tailA, headA);
+  ctx.fill();
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.fillStyle = '#f1f5f9';
+  traceBand(ctx, radius - (radius - r0) * 0.45, radius, tailA + (headA - tailA) * 0.3, headA);
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  const rimA = tailA + (headA - tailA) * 0.4;
+  ctx.arc(0, 0, radius, Math.min(rimA, headA), Math.max(rimA, headA));
+  ctx.stroke();
+  // Thin seam where the blade band starts
+  ctx.globalAlpha = alpha * 0.5;
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, r0, Math.min(tailA, headA), Math.max(tailA, headA));
+  ctx.stroke();
+}
+
+/** Long narrow bright thrust streak from `from` to `len` along +x (rotated aim frame). */
+function drawGlaiveThrust(ctx: CanvasRenderingContext2D, from: number, len: number, st: number): void {
+  const ext = Math.min(1, st * 3.2);
+  const alpha = 1 - st * st;
+  const tip = from + (len - from) * ext;
+  const halfW = Math.min(14, len * Math.tan(GLAIVE_THRUST_HALF) * 0.45);
+  // Faint full hit cone
+  ctx.globalAlpha = alpha * 0.1;
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.moveTo(from, 0);
+  ctx.arc(0, 0, tip, -GLAIVE_THRUST_HALF, GLAIVE_THRUST_HALF);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = alpha * 0.6;
+  ctx.fillStyle = '#94a3b8';
+  ctx.beginPath();
+  ctx.moveTo(from, -halfW * 0.4);
+  ctx.lineTo(tip - 10, -halfW);
+  ctx.lineTo(tip + 6, 0);
+  ctx.lineTo(tip - 10, halfW);
+  ctx.lineTo(from, halfW * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(from + (tip - from) * 0.3, 0);
+  ctx.lineTo(tip + 4, 0);
   ctx.stroke();
 }
 
@@ -2808,6 +3035,66 @@ function drawCastVfx(
         ctx.arc(-burstR * 0.45, 0, burstR, -0.82, 0.82);
         ctx.stroke();
         ctx.restore();
+      }
+    }
+  } else if (visual === 'glaive-c1' || visual === 'glaive-c2') {
+    if (t < 0.36) {
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      drawGlaiveSweep(ctx, radius, visual === 'glaive-c1' ? 1 : -1, t / 0.36, prestigeTrail);
+    }
+  } else if (visual === 'glaive-c3') {
+    if (t < 0.32) {
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      drawGlaiveThrust(ctx, 16, radius, t / 0.32);
+    }
+  } else if (visual === 'glaive-dash') {
+    // Low slide streak behind the end point, then the thrust from it
+    if (t < 0.4) {
+      const st = t / 0.4;
+      const back = COMBAT_TUNING.glaive.dashLungeDistance;
+      ctx.translate(ev.x, ev.y + 6);
+      ctx.rotate(angle);
+      ctx.globalAlpha = (1 - st) * 0.35;
+      ctx.fillStyle = '#d6d3d1';
+      roundRectPath(ctx, -back, -5, back, 10, 5);
+      ctx.fill();
+      ctx.translate(0, -6);
+      drawGlaiveThrust(ctx, 4, radius, st);
+    }
+  } else if (visual === 'glaive-shove') {
+    // Short wide haft-coloured arc + outward push chevrons
+    if (t < 0.34) {
+      const st = t / 0.34;
+      const ease = 1 - (1 - st) * (1 - st);
+      const alpha = 1 - st;
+      const half = COMBAT_TUNING.glaive.chargeHalfAngleDeg * DEG_TO_RAD;
+      const r = radius * (0.55 + 0.45 * ease);
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = alpha * 0.32;
+      ctx.fillStyle = '#a3b18a';
+      traceBand(ctx, 12, r, -half, half);
+      ctx.fill();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = '#d9e4c4';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -half, half);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let k = -1; k <= 1; k++) {
+        const a = k * half * 0.6;
+        const d = r + 6 + ease * 10;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(c * (d - 5) - sn * 4, sn * (d - 5) + c * 4);
+        ctx.lineTo(c * d, sn * d);
+        ctx.lineTo(c * (d - 5) + sn * 4, sn * (d - 5) - c * 4);
+        ctx.stroke();
       }
     }
   } else if (visual === 'axe-c1' || visual === 'axe-c2') {
@@ -3528,6 +3815,66 @@ function drawAbilityCastVfx(
         ctx.beginPath();
         ctx.arc(0, 0, 14 + st * 8, 0, Math.PI * 2);
         ctx.stroke();
+      }
+      break;
+    }
+    case 'pole-vault': {
+      // Vault arc trailing back from the landing + landing dust ring
+      if (t < 0.5) {
+        const st = t / 0.5;
+        const alpha = 1 - st;
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = alpha * 0.7;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let k = 0; k <= 10; k++) {
+          const f = k / 10;
+          const d = 110 * (1 - f);
+          const h = Math.sin(f * Math.PI) * 40;
+          const px = -cos * d;
+          const py = -sin * d - h;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        const ease = 1 - (1 - st) * (1 - st);
+        ctx.globalAlpha = alpha * 0.8;
+        ctx.strokeStyle = '#d6d3d1';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 8, 10 + 24 * ease, (10 + 24 * ease) * 0.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'raven-call': {
+      // Summon flash: ring + a raven bursting up from the center
+      if (t < 0.45) {
+        const st = t / 0.45;
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.8;
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3 * (1 - st * 0.6);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius * (0.3 + 0.7 * st), radius * 0.75 * (0.3 + 0.7 * st), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        drawRaven(ctx, 0, -10 - st * 40, 10, 1, Math.sin(st * 20));
+      }
+      break;
+    }
+    case 'fortunes-roll': {
+      // Die pops above the caster; the local echo (no value yet) tumbles until the server face arrives
+      if (t < 0.85) {
+        const at = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+        const pop = t < 0.12 ? t / 0.12 : 1;
+        const scale = pop < 1 ? 0.5 + pop * 0.8 : 1.3 - Math.min(0.3, (t - 0.12) * 2);
+        const face = ev.value ? ev.value : 1 + (Math.floor(time / 70) % 6);
+        ctx.translate(at ? at.x : ev.x, (at ? at.y : ev.y) - 46);
+        ctx.globalAlpha = t > 0.7 ? (0.85 - t) / 0.15 : 1;
+        if (!ev.value) ctx.rotate(Math.sin(time * 0.03) * 0.4);
+        drawDie(ctx, 0, 0, 8 * scale, face);
       }
       break;
     }

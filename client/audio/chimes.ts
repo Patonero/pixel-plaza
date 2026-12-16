@@ -484,6 +484,41 @@ class SoundEngine {
     if (step === 3) this.filteredNoise(ctx, now + 0.03, 0.3, 'lowpass', 900, 120, 1.1, 0.1);
   }
 
+  /** Raven Glaive swing: long airy whoosh; thrust/dash = thin fast hiss, shove = short low push. */
+  playGlaiveSwing(kind: 1 | 2 | 3 | 'shove' | 'dash'): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (kind === 'shove') {
+      this.filteredNoise(ctx, now, 0.1, 'lowpass', 900, 300, 1.2, 0.08);
+      this.sweepTone(ctx, 180, 90, now, 0.1, 0.07, 'sine');
+    } else if (kind === 3 || kind === 'dash') {
+      if (kind === 'dash') this.filteredNoise(ctx, now, 0.16, 'bandpass', 500, 1800, 1.6, 0.06);
+      this.filteredNoise(ctx, now, 0.08, 'bandpass', 2600, 5200, 3, 0.06);
+      this.sweepTone(ctx, 1500, 2600, now, 0.06, 0.025, 'sine');
+    } else {
+      this.filteredNoise(ctx, now, 0.17, 'bandpass', kind === 1 ? 700 : 900, kind === 1 ? 2400 : 1900, 1.8, 0.07);
+      this.sweepTone(ctx, 620, 380, now, 0.12, 0.025, 'triangle');
+    }
+  }
+
+  /** Raven Glaive hit by zone: blade = metallic slice, haft = dull wooden thwack (shove adds a thud). */
+  playGlaiveHit(zone: 'blade' | 'haft', heavy: boolean): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (zone === 'blade') {
+      this.filteredNoise(ctx, now, 0.07, 'highpass', 5200, 2600, 1.4, 0.07);
+      this.tone(ctx, 2637, now, 0.14, 0.045, 'triangle');
+      this.tone(ctx, 3951, now + 0.008, 0.1, 0.025, 'sine');
+      this.sweepTone(ctx, 160, 50, now, 0.09, heavy ? 0.1 : 0.07, 'sine');
+    } else {
+      this.tone(ctx, 330, now, 0.06, 0.07, 'triangle');
+      this.filteredNoise(ctx, now, 0.06, 'bandpass', 700, 400, 2.5, 0.09);
+      this.sweepTone(ctx, heavy ? 130 : 200, 60, now, heavy ? 0.16 : 0.08, heavy ? 0.12 : 0.07, 'sine');
+    }
+  }
+
   /** Freeze / Blizzard Orb burst: ice shatter (bright glass noise + falling crystal pings). */
   playFreezeShatter(): void {
     const ctx = this.readyContext();
@@ -601,6 +636,30 @@ class SoundEngine {
         if (abilityId === 'war-cry') this.sweepTone(ctx, 196, 247, now, 0.35, 0.05, 'sawtooth');
         else if (abilityId === 'bloodthirst') this.sweepTone(ctx, 220, 110, now, 0.25, 0.05, 'triangle');
         else this.filteredNoise(ctx, now, 0.22, 'lowpass', 1100, 140, 1.1, 0.1);
+        break;
+      }
+      case 'pole-vault': {
+        // Glaive: airy rising whoosh
+        this.filteredNoise(ctx, now, 0.24, 'bandpass', 600, 2400, 1.6, 0.07);
+        this.sweepTone(ctx, 330, 660, now, 0.2, 0.035, 'triangle');
+        break;
+      }
+      case 'raven-call': {
+        // Two raspy caws
+        for (let k = 0; k < 2; k++) {
+          const t = now + k * 0.17;
+          this.sweepTone(ctx, 760, 520, t, 0.12, 0.05, 'sawtooth');
+          this.sweepTone(ctx, 1150, 800, t, 0.12, 0.025, 'square');
+          this.filteredNoise(ctx, t, 0.1, 'bandpass', 1500, 1100, 2.5, 0.04);
+        }
+        break;
+      }
+      case 'fortunes-roll': {
+        // Dice rattle, then a settle tick
+        for (let k = 0; k < 5; k++) {
+          this.filteredNoise(ctx, now + k * 0.045 + (k % 2) * 0.01, 0.025, 'bandpass', 2400 - k * 150, 1800, 4, 0.07);
+        }
+        this.tone(ctx, 1318.5, now + 0.26, 0.12, 0.04, 'triangle');
         break;
       }
     }

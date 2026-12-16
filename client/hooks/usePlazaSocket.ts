@@ -627,6 +627,7 @@ export function usePlazaSocket(
             let hasCrystalPickup = false;
             let hasDamage = false;
             let damageHeavy = false;
+            let glaiveZone: 'blade' | 'haft' | null = null;
             let castEvent: CombatVfxEvent | null = null;
 
             const incoming: CombatVfxEvent[] = [];
@@ -664,6 +665,7 @@ export function usePlazaSocket(
                 }
               } else if (ev.kind === 'damage') {
                 hasDamage = true;
+                if (ev.zone && glaiveZone !== 'blade') glaiveZone = ev.zone;
                 if (ev.isCrit || ev.comboStep === 3 || (ev.value ?? 0) >= 38) {
                   damageHeavy = true;
                 }
@@ -687,11 +689,16 @@ export function usePlazaSocket(
             if (hasHeal) soundEngine.playCombatHeal();
             if (hasHeartPickup) soundEngine.playHeartPickup();
             if (hasCrystalPickup) soundEngine.playCrystalPickup();
-            if (hasDamage) soundEngine.playImpactCrunch(damageHeavy);
+            if (glaiveZone) soundEngine.playGlaiveHit(glaiveZone, damageHeavy);
+            else if (hasDamage) soundEngine.playImpactCrunch(damageHeavy);
             if (castEvent) {
               const vis = castEvent.visual ?? '';
               if (WEAPON_ABILITIES[vis]) {
                 // weapon ability chimes are played by combatJuice
+              } else if (vis.startsWith('glaive-')) {
+                soundEngine.playGlaiveSwing(
+                  vis === 'glaive-shove' ? 'shove' : vis === 'glaive-dash' ? 'dash' : ((castEvent.comboStep ?? 1) as 1 | 2 | 3)
+                );
               } else if (vis.startsWith('axe-')) {
                 soundEngine.playAxeCleave(vis === 'axe-charge' ? 3 : castEvent.comboStep === 2 ? 2 : 1);
               } else if (vis === 'frost-bolt' || vis === 'staff-charge') {
