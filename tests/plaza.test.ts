@@ -144,6 +144,8 @@ import {
   getWeaponChargeTimeMs,
   getAxeStepRecoveryMs,
   getGlaiveStepRecoveryMs,
+  getGlaiveDashAttackWindowMs,
+  getGlaiveDashRecoveryMs,
   getStaffShotCooldownMs,
   resetTuning,
   scalePlayerDamage,
@@ -5236,51 +5238,111 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     return { ...b, ext, vfx, grt, dmgOf, next };
   }
 
-  it('Raven Glaive: 3-step combo wraps, out-reaches the sword, tip bonus only in the outer band and not on the spin', () => {
+  it('Raven Glaive: Sweep / Reverse Sweep / Snap Thrust, blade vs haft zones, overlap is blade, thrust always blade', () => {
     const { engine, conn, rt, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf, next } = bootGlaiveGrove();
     const g = COMBAT_TUNING.glaive;
-    expect(GLAIVE_COMBO_STEPS[0].radius).toBeGreaterThan(SWORD_COMBO_STEPS[0].radius);
+    const [sweep, reverse, thrust] = GLAIVE_COMBO_STEPS;
+    expect(GLAIVE_COMBO_STEPS.map((s) => [s.name, s.sweepDir])).toEqual([
+      ['Sweep', 1],
+      ['Reverse Sweep', -1],
+      ['Snap Thrust', undefined],
+    ]);
+    expect(sweep.halfAngleDeg * 2).toBe(140);
+    expect(thrust.radius).toBeCloseTo(sweep.radius * 1.2, 0);
+    expect(sweep.radius).toBeGreaterThan(SWORD_COMBO_STEPS[2].radius);
     place(130, 310);
     equip('raven-glaive');
     ready();
-    const lastDamage = () => vfx.filter((v) => v.kind === 'damage' && v.targetId === wisp.id).at(-1);
+    const r = wisp.def.radius;
+    const lastDamage = () => vfx.filter((v) => v.kind === 'damage' && v.targetId === wisp.id).at(-1)!;
+    const originX = (step: (typeof GLAIVE_COMBO_STEPS)[number]) => 130 + step.lungeDistance * 0.65;
+    const hit = (x: number, y = 310) => {
+      next();
+      freshWisp(x, y);
+      wisp.hp = 10_000;
+      expect(engine.attackPrimary(conn, 600, 310, Date.now())).toBe(true);
+      return 10_000 - wisp.hp;
+    };
 
-    // Thrust at 140px: past sword reach, inside the tip band
-    freshWisp(270, 310);
-    wisp.hp = 10_000;
+    // Sweep, blade band: full damage, step knockback along the hit line
     const t0 = Date.now();
-    expect(engine.attackPrimary(conn, 400, 310, t0)).toBe(true);
+    expect(hit(originX(sweep) + sweep.radius * 0.85)).toBe(dmgOf(sweep.damage));
     expect(rt().comboStep).toBe(1);
     expect(rt().actionLockUntil).toBe(t0 + getGlaiveStepRecoveryMs(1, hf()));
-    expect(10_000 - wisp.hp).toBe(dmgOf(GLAIVE_COMBO_STEPS[0].damage, g.tipDamageMult));
-    expect(wisp.poise).toBeCloseTo(GLAIVE_COMBO_STEPS[0].stagger * g.tipStaggerMult, 5);
-    expect(lastDamage()!.tip).toBe(true);
+    expect(lastDamage().zone).toBe('blade');
+    expect(wisp.poise).toBeCloseTo(sweep.stagger, 5);
+    const bladeSpeed = Math.hypot(wisp.vx, wisp.vy);
+    expect(bladeSpeed).toBeGreaterThan(0);
 
-    // Crescent Sweep at 60px: inner band, no tip
-    next();
-    freshWisp(190, 310);
-    wisp.hp = 10_000;
-    expect(engine.attackPrimary(conn, 400, 310, Date.now())).toBe(true);
+    // Reverse Sweep, haft band off-axis: weak hit, stronger push radially outward from the player
+    const a = (50 * Math.PI) / 180;
+    const hx = 130 + Math.cos(a) * 40;
+    const hy = 310 + Math.sin(a) * 40;
+    expect(hit(hx, hy)).toBe(dmgOf(reverse.damage, g.haftDamageMult));
     expect(rt().comboStep).toBe(2);
-    expect(10_000 - wisp.hp).toBe(dmgOf(GLAIVE_COMBO_STEPS[1].damage));
-    expect(lastDamage()!.tip).toBeUndefined();
+    expect(lastDamage().zone).toBe('haft');
+    expect(wisp.poise).toBeCloseTo(reverse.stagger * g.haftStaggerMult, 5);
+    expect(lastDamage().dx).toBeCloseTo(Math.cos(a), 1);
+    expect(lastDamage().dy).toBeCloseTo(Math.sin(a), 1);
+    expect(Math.atan2(wisp.vy, wisp.vx)).toBeCloseTo(a, 5);
+    expect(Math.hypot(wisp.vx, wisp.vy)).toBeGreaterThan(bladeSpeed);
 
-    // Haft Spin hits behind and never tips, even past tipStartFrac of its reach
-    next();
-    freshWisp(130 - GLAIVE_COMBO_STEPS[2].radius * 0.9, 310);
-    wisp.hp = 10_000;
-    expect(engine.attackPrimary(conn, 400, 310, Date.now())).toBe(true);
+    // Snap Thrust past the sweep reach: blade
+    expect(hit(originX(thrust) + sweep.radius + r + 10)).toBe(dmgOf(thrust.damage));
     expect(rt().comboStep).toBe(3);
-    expect(10_000 - wisp.hp).toBe(dmgOf(GLAIVE_COMBO_STEPS[2].damage));
-    expect(lastDamage()!.tip).toBeUndefined();
+    expect(lastDamage().zone).toBe('blade');
 
-    next();
-    expect(engine.attackPrimary(conn, 400, 310, Date.now())).toBe(true);
-    expect(rt().comboStep).toBe(1); // 3-step combo wraps
+    // Wraps to Sweep; a circle that straddles the inner edge resolves as blade
+    const innerEdge = (1 - g.bladeFrac) * sweep.radius;
+    expect(hit(originX(sweep) + innerEdge - r / 2)).toBe(dmgOf(sweep.damage));
+    expect(rt().comboStep).toBe(1);
+    expect(lastDamage().zone).toBe('blade');
+    // Just inside the inner edge: haft
+    hit(originX(reverse) + innerEdge - r - 2);
+    expect(lastDamage().zone).toBe('haft');
+
+    // Snap Thrust point-blank: still blade
+    expect(hit(originX(thrust) + 20)).toBe(dmgOf(thrust.damage));
+    expect(lastDamage().zone).toBe('blade');
   });
 
-  it('Raven Glaive: Reaping Arc covers 270° (behind-flank hit, directly behind safe)', () => {
-    const { engine, conn, rt, wisp, place, freshWisp, equip, ready, hf } = bootGlaiveGrove();
+  it('Raven Glaive: Sliding-Grip Lunge fires inside the dodge window only, moves the player and resets the combo', () => {
+    const { engine, conn, rt, pos, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf } = bootGlaiveGrove();
+    const g = COMBAT_TUNING.glaive;
+    const dodge = (engine as unknown as { dodgeRoll: (c: string, x: number, y: number, now?: number) => boolean }).dodgeRoll;
+    place(130, 310);
+    equip('raven-glaive');
+    ready();
+    expect(dodge.call(engine, conn, 1, 0, Date.now())).toBe(true);
+    const afterDodge = pos().x;
+    vi.advanceTimersByTime(getGlaiveDashAttackWindowMs());
+    freshWisp(afterDodge + g.dashLungeDistance + 100, 310);
+    const t0 = Date.now();
+    expect(engine.attackPrimary(conn, 900, 310, t0)).toBe(true);
+    expect(pos().x).toBeCloseTo(afterDodge + g.dashLungeDistance, 0);
+    expect(vfx.some((v) => v.visual === 'glaive-dash')).toBe(true);
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(g.dashDamage));
+    expect(vfx.filter((v) => v.kind === 'damage').at(-1)!.zone).toBe('blade');
+    expect(rt().comboStep).toBe(0);
+    expect(rt().actionLockUntil).toBe(t0 + getGlaiveDashRecoveryMs(hf()));
+
+    // One lunge per dodge; after the window the attack is a plain Sweep with no move
+    ready();
+    place(130, 310);
+    expect(dodge.call(engine, conn, 1, 0, Date.now())).toBe(true);
+    const x0 = pos().x;
+    vi.advanceTimersByTime(getGlaiveDashAttackWindowMs() + 1);
+    expect(engine.attackPrimary(conn, 900, 310, Date.now())).toBe(true);
+    expect(pos().x).toBe(x0);
+    expect(rt().comboStep).toBe(1);
+  });
+
+  it('Raven Glaive: Butt-End Shove has a short charge, pushes, stuns and interrupts (bosses: stun only)', () => {
+    const { engine, conn, rt, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf } = bootGlaiveGrove();
+    const g = COMBAT_TUNING.glaive;
+    expect(getWeaponChargeTimeMs('raven-glaive', 0)).toBe(g.chargeTimeMs);
+    expect(getWeaponChargeTimeMs('raven-glaive', 0)).toBeLessThan(420);
+    expect(getWeaponChargeTimeMs('lantern-blade', 1000)).toBe(420); // other weapons keep the 420ms floor
     place(300, 310);
     equip('raven-glaive');
     const release = () => {
@@ -5289,14 +5351,34 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       vi.advanceTimersByTime(getWeaponChargeTimeMs('raven-glaive', computeCombatStats(rt().loadout).haste));
       expect(engine.releaseCharge(conn, 400, 310, Date.now())).toBe(true);
     };
-    const flank = (120 * Math.PI) / 180;
-    freshWisp(300 + Math.cos(flank) * 100, 310 + Math.sin(flank) * 100);
+    freshWisp(360, 310);
+    engine.telegraphs.push({ casterIsEnemy: true, casterId: wisp.id });
     release();
-    expect(rt().actionLockUntil).toBe(Date.now() + getChargeRecoveryMs('glaive', hf()));
-    expect(wisp.hp).toBeLessThan(wisp.maxHp);
-    freshWisp(200, 310);
+    const t = Date.now();
+    expect(rt().actionLockUntil).toBe(t + getChargeRecoveryMs('glaive', hf()));
+    expect(vfx.some((v) => v.visual === 'glaive-shove')).toBe(true);
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(g.chargeDamage));
+    expect(wisp.vx).toBeGreaterThan(0);
+    expect(wisp.stunUntil).toBe(t + Math.round(getParryStunMs('critter') * g.shoveStunMult));
+    expect(engine.telegraphs.some((x) => x.casterId === wisp.id)).toBe(false);
+
+    // Out of the short radius: untouched
+    freshWisp(300 + g.chargeRadius + wisp.def.radius + 10, 310);
     release();
     expect(wisp.hp).toBe(wisp.maxHp);
+
+    const critterDef = wisp.def;
+    try {
+      freshWisp(360, 310);
+      wisp.def = { ...critterDef, kind: 'boss' };
+      engine.telegraphs.push({ casterIsEnemy: true, casterId: wisp.id });
+      release();
+      expect(wisp.stunUntil).toBe(Date.now() + Math.round(getParryStunMs('boss') * g.shoveStunMult));
+      expect(engine.telegraphs.some((x) => x.casterId === wisp.id)).toBe(true);
+    } finally {
+      wisp.def = critterDef;
+      engine.telegraphs.length = 0;
+    }
   });
 
   it('Raven Glaive abilities: Pole Vault moves, caps and grants i-frames; Raven Call ticks and marks', () => {
@@ -5359,7 +5441,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const mult = COMBAT_TUNING.glaive.fortuneMults[5]!;
     for (let i = 0; i < 4; i += 1) {
       next();
-      freshWisp(305, 310); // inner band: no tip
+      freshWisp(375, 310); // blade band for all 3 steps
       wisp.hp = 10_000;
       engine.attackPrimary(conn, 400, 310, Date.now());
       expect(10_000 - wisp.hp).toBe(dmgOf(GLAIVE_COMBO_STEPS[i % 3]!.damage, i < 3 ? mult : 1));

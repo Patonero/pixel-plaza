@@ -900,7 +900,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else if (archetype === 'glaive') {
-        // shortcut: Phase A stub, combo + lock only (sword swing art, no glaive VFX/sound), replace with full prediction in the client pass
+        // shortcut: Phase A stub, combo + lock only (sword swing art, no glaive VFX/sound, no Sliding-Grip Lunge prediction), replace in the client pass
         const nextStep: 1 | 2 | 3 =
           localCombat.comboStep > 0 && now <= localCombat.comboExpiresAt && localCombat.comboStep < 3
             ? ((localCombat.comboStep + 1) as 2 | 3)
@@ -1083,7 +1083,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else if (archetype === 'glaive') {
-        // shortcut: Phase A stub, lock only (no Reaping Arc VFX), replace in the client pass
+        // shortcut: Phase A stub, lock only (no Butt-End Shove VFX), replace in the client pass
         localCombat.actionLockUntil = now + getChargeRecoveryMs('glaive', hasteFactor);
         localCombat.swingStartedAt = now;
         localCombat.swingDurationMs = 360;

@@ -336,6 +336,8 @@ export interface SwordComboStepDef {
   visual: 'sword-c1' | 'sword-c2' | 'sword-c3' | 'axe-c1' | 'axe-c2' | 'glaive-c1' | 'glaive-c2' | 'glaive-c3';
   hitstopMs: number;
   shake: number;
+  /** Glaive sweeps: 1 = clockwise on screen (aim-half to aim+half), -1 = counter-clockwise */
+  sweepDir?: 1 | -1;
 }
 
 export const SWORD_COMBO_STEPS: readonly [
@@ -420,51 +422,55 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
 ] as const;
 
 /**
- * Raven Glaive 3-step reach combo. radius = reach. Thrust and Crescent Sweep get the tip bonus
- * (COMBAT_TUNING.glaive.tip*) on enemies at >= tipStartFrac of the reach; Haft Spin (360°) does not.
+ * Raven Glaive 3-step spacing combo. radius = reach, measured from the lunge-offset origin.
+ * Sweeps are dual-zone: blade band = outer COMBAT_TUNING.glaive.bladeFrac of the reach, haft = inside it.
+ * sweepDir: 1 = arc runs from aim-halfAngle to aim+halfAngle (canvas angles, clockwise on screen), -1 = reverse.
+ * Snap Thrust has no sweepDir and always hits as blade.
  */
 export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef, SwordComboStepDef] = [
   {
     step: 1,
-    name: 'Thrust',
+    name: 'Sweep',
     damage: 22,
-    radius: 150,
-    halfAngleDeg: 14,
+    radius: 140,
+    halfAngleDeg: 70,
     lungeDistance: 14,
-    recoveryMs: 420,
+    recoveryMs: 440,
     knockback: 30,
     stagger: 9,
     visual: 'glaive-c1',
-    hitstopMs: 12,
-    shake: 2.0,
+    hitstopMs: 24,
+    shake: 2.4,
+    sweepDir: 1,
   },
   {
     step: 2,
-    name: 'Crescent Sweep',
-    damage: 26,
-    radius: 150,
+    name: 'Reverse Sweep',
+    damage: 24,
+    radius: 140,
     halfAngleDeg: 70,
-    lungeDistance: 10,
-    recoveryMs: 500,
-    knockback: 40,
-    stagger: 11,
+    lungeDistance: 14,
+    recoveryMs: 480,
+    knockback: 34,
+    stagger: 10,
     visual: 'glaive-c2',
-    hitstopMs: 20,
-    shake: 2.8,
+    hitstopMs: 26,
+    shake: 2.6,
+    sweepDir: -1,
   },
   {
     step: 3,
-    name: 'Haft Spin',
-    damage: 34,
-    radius: 110,
-    halfAngleDeg: 180,
-    lungeDistance: 0,
-    recoveryMs: 640,
-    knockback: 90,
+    name: 'Snap Thrust',
+    damage: 36,
+    radius: 168,
+    halfAngleDeg: 12,
+    lungeDistance: 6,
+    recoveryMs: 600,
+    knockback: 60,
     stagger: 16,
     visual: 'glaive-c3',
-    hitstopMs: 30,
-    shake: 4.2,
+    hitstopMs: 34,
+    shake: 3.4,
   },
 ] as const;
 
@@ -1709,8 +1715,8 @@ export interface CombatVfxEvent {
   dx?: number;
   dy?: number;
   castNonce?: string;
-  /** Raven Glaive damage VFX: the hit landed in the tip band (bonus damage + stagger) */
-  tip?: boolean;
+  /** Raven Glaive damage VFX: blade = outer band (full damage), haft = inner band / butt-end (weak hit, big push) */
+  zone?: 'blade' | 'haft';
   timestamp: number;
 }
 

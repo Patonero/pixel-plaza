@@ -206,7 +206,7 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 | Bomb | Support, control | Fused bomb / Supernova | **Healing Mist**: 4s zone that heals allies (not self) · **Sticky Bomb**: sticks to an enemy, short fuse, high stagger · **Gravity Well**: pulls enemies to a point for 1.5s, no damage |
 | Frost Staff | Control | Frost Bolt (no clip, +15 Chill) / Blizzard Orb (slow piercing orb, +45 Chill on contact and on burst) | **Frost Nova**: circle around self, +40 Chill · **Glacial Path**: 5s zone at the aim point (≤160px), enemies inside slowed 50% · **Shatter**: frozen enemies take 2.5×, others a small hit |
 | Ember Axe | Heavy hitter | 2-step heavy cleave with Steadfast (−40% damage taken during the swing recovery) / Earthsplitter 280px line shockwave | **Leap Slam**: leap to the aim point (≤160px), AoE on landing · **War Cry**: taunt enemies within 200px for 4s, −20% damage taken · **Bloodthirst**: next 3 enemy hits heal 25% of damage dealt |
-| Raven Glaive | Reach, spacing | 3-step combo (Thrust 150px narrow → Crescent Sweep 150px 140° → Haft Spin 110px 360°); Thrust/Sweep hits at ≥66% reach deal ×1.3 damage, ×1.5 stagger / Reaping Arc: 270° at 150px, heavy knockback | **Pole Vault**: vault toward the aim point (≤170px), 350ms i-frames · **Raven Call**: 4s zone at the aim point (≤180px), damage every 500ms, marks enemies inside (Hunter's Mark bonus) · **Fortune's Roll**: roll 1–6, next 3 glaive hits ×0.5/0.75/1/1.25/1.5/2 |
+| Raven Glaive | Reach, spacing | 3-step combo (Sweep 140px 140° → Reverse Sweep → Snap Thrust 168px narrow). Sweeps are dual-zone: blade (outer 40% of reach, overlap counts) ×1 damage; haft (inner) ×0.45 damage, ×2.2 knockback outward from the player. Snap Thrust is always blade. Dash attack within 250ms after a dodge: Sliding-Grip Lunge (60px lunge + blade thrust, resets the combo) / Butt-End Shove: 300ms charge, 80px ±60°, low damage, heavy knockback, stun = parry stun ×0.4 (no telegraph interrupt on bosses) | **Pole Vault**: vault toward the aim point (≤170px), 350ms i-frames · **Raven Call**: 4s zone at the aim point (≤180px), damage every 500ms, marks enemies inside (Hunter's Mark bonus) · **Fortune's Roll**: roll 1–6, next 3 glaive hits ×0.5/0.75/1/1.25/1.5/2 |
 
 **Data and protocol**
 - `CombatLoadout.build: { weapons: [StanceId, StanceId]; abilities: Record<StanceId, [id | null, id | null]> }`. `weaponId` is the active weapon and is always a build weapon. Saves without `build` load the default.
@@ -216,7 +216,7 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 
 **Chill** (Frost Staff): enemy status 0–100. It drains 20/s after 1.5s without new Chill and slows movement up to 35%. At 100 the enemy is Frozen (stunned 1.2s, telegraphs cleared; bosses are slowed 50% instead), then freeze-immune for 5s. Knobs: `tuning.enemy.chill*`, `freeze*`, `bossChillSlow`, `tuning.staff.*`, `tuning.axe.*`.
 
-**Raven Glaive** knobs: `config.GLAIVE_COMBO_STEPS.*`, `tuning.glaive.*` (tip band, Reaping Arc, `fortuneMults.0-5`). Raven Call ticks and the shield bump do not spend Fortune's Roll hits. Each enemy hit spends 1.
+**Raven Glaive** knobs: `config.GLAIVE_COMBO_STEPS.*`, `tuning.glaive.*` (blade/haft zones, `dash*`, shove `charge*` + `shoveStunMult`, `fortuneMults.0-5`). Sustained tap DPS: blade 82.5, haft sweeps 56.7 (sword 83.2). Raven Call ticks and the shield bump do not spend Fortune's Roll hits. Each enemy hit spends 1.
 
 **Steadfast** has no knockback part: enemy hits do not knock players back.
 

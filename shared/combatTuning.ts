@@ -81,19 +81,33 @@ export const COMBAT_TUNING = {
   glaive: {
     comboWindowMs: 820,
     recoveryFloorMs: 140,
-    // Tip band: hits at >= tipStartFrac of the step's reach (from the player) get the tip mults; Thrust/Sweep only
-    tipStartFrac: 0.66,
-    tipDamageMult: 1.2,
-    tipStaggerMult: 1.5,
-    // Reaping Arc: 270° sweep at full reach
-    chargeTimeMs: 950,
-    chargeDamage: 64,
-    chargeRadius: 150,
-    chargeHalfAngleDeg: 135,
-    chargeKnockback: 130,
-    chargeStagger: 70,
-    chargeRecoveryMs: 520,
-    chargeRecoveryFloorMs: 280,
+    // Sweeps: an enemy whose circle reaches the outer bladeFrac of the reach is a blade hit, else haft
+    bladeFrac: 0.4,
+    bladeKnockbackMult: 1,
+    haftDamageMult: 0.45,
+    haftKnockbackMult: 2.2,
+    haftStaggerMult: 0.6,
+    // Sliding-Grip Lunge: primary attack during a dodge (iframeMs) or up to dashAttackWindowMs after it
+    dashAttackWindowMs: 250,
+    dashLungeDistance: 60,
+    dashDamage: 30,
+    dashRadius: 150,
+    dashHalfAngleDeg: 14,
+    dashKnockback: 50,
+    dashStagger: 14,
+    dashRecoveryMs: 460,
+    dashRecoveryFloorMs: 200,
+    // Butt-End Shove (charge): short arc, heavy push, stun = parry stun x shoveStunMult (per enemy kind)
+    chargeTimeMs: 120, // client tap/hold threshold (cancel.chargeHoldMs) adds ~220ms before this starts
+    chargeTimeFloorMs: 100,
+    chargeDamage: 12,
+    chargeRadius: 80,
+    chargeHalfAngleDeg: 60,
+    chargeKnockback: 140,
+    chargeStagger: 20,
+    shoveStunMult: 0.4,
+    chargeRecoveryMs: 260,
+    chargeRecoveryFloorMs: 160,
     // Fortune's Roll damage mult per face 1..6
     fortuneMults: [0.5, 0.75, 1, 1.25, 1.5, 2],
   },
@@ -410,15 +424,28 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('glaive', 'tuning.glaive', [
     ['comboWindowMs', 'Combo window', 'ms'],
     ['recoveryFloorMs', 'Recovery floor', 'ms'],
-    ['tipStartFrac', 'Tip start', 'x', 1],
-    ['tipDamageMult', 'Tip dmg', 'x', 4],
-    ['tipStaggerMult', 'Tip stagger', 'x', 4],
+    ['bladeFrac', 'Blade band', 'x', 1],
+    ['bladeKnockbackMult', 'Blade knockback', 'x', 4],
+    ['haftDamageMult', 'Haft dmg', 'x', 2],
+    ['haftKnockbackMult', 'Haft knockback', 'x', 6],
+    ['haftStaggerMult', 'Haft stagger', 'x', 4],
+    ['dashAttackWindowMs', 'Dash atk window', 'ms'],
+    ['dashLungeDistance', 'Dash lunge', 'px'],
+    ['dashDamage', 'Dash damage', 'hp'],
+    ['dashRadius', 'Dash reach', 'px'],
+    ['dashHalfAngleDeg', 'Dash arc°', undefined, 180],
+    ['dashKnockback', 'Dash knockback', 'px'],
+    ['dashStagger', 'Dash stagger', undefined, 200],
+    ['dashRecoveryMs', 'Dash recovery', 'ms'],
+    ['dashRecoveryFloorMs', 'Dash rec. floor', 'ms'],
     ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeTimeFloorMs', 'Charge time floor', 'ms'],
     ['chargeDamage', 'Charge damage', 'hp'],
     ['chargeRadius', 'Charge radius', 'px'],
     ['chargeHalfAngleDeg', 'Charge arc°', undefined, 180],
     ['chargeKnockback', 'Charge knockback', 'px'],
     ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['shoveStunMult', 'Shove stun', 'x', 2],
     ['chargeRecoveryMs', 'Charge recovery', 'ms'],
     ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
   ]),
@@ -603,6 +630,16 @@ export function getGlaiveStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): n
   return scaleMs(GLAIVE_COMBO_STEPS[step - 1]!.recoveryMs, COMBAT_TUNING.glaive.recoveryFloorMs, hasteFactor);
 }
 
+export function getGlaiveDashRecoveryMs(hasteFactor: number): number {
+  const g = COMBAT_TUNING.glaive;
+  return scaleMs(g.dashRecoveryMs, g.dashRecoveryFloorMs, hasteFactor);
+}
+
+/** A glaive primary attack within this many ms of the dodge start is a Sliding-Grip Lunge */
+export function getGlaiveDashAttackWindowMs(): number {
+  return COMBAT_TUNING.dodge.iframeMs + COMBAT_TUNING.glaive.dashAttackWindowMs;
+}
+
 /** Frost Bolt lock (no clip, no reload) */
 export function getStaffShotCooldownMs(hasteFactor: number): number {
   return scaleMs(STAFF_CONFIG.shotCooldownMs, COMBAT_TUNING.staff.shotFloorMs, hasteFactor);
@@ -650,9 +687,10 @@ const CHARGE_TIME_MS: Record<WeaponArchetype, () => number> = {
 };
 
 export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
-  const base = CHARGE_TIME_MS[getWeaponArchetype(stance)]();
+  const archetype = getWeaponArchetype(stance);
+  const base = CHARGE_TIME_MS[archetype]();
   return Math.max(
-    420,
+    archetype === 'glaive' ? COMBAT_TUNING.glaive.chargeTimeFloorMs : 420,
     Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint))
   );
 }

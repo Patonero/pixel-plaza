@@ -57,6 +57,8 @@ import {
   getStaggerMs,
   getChargeRecoveryMs,
   getGlaiveStepRecoveryMs,
+  getGlaiveDashRecoveryMs,
+  getGlaiveDashAttackWindowMs,
   getHasteFactor,
   getParryStunMs,
   getReloadMs,
@@ -176,6 +178,8 @@ interface CombatPlayerRuntime {
   fortuneHits: number;
   fortuneMult: number;
   fortuneFace: number;
+  /** Glaive: a primary attack before this time is a Sliding-Grip Lunge (set by dodgeRoll) */
+  dashAttackUntil: number;
 }
 
 interface CombatEnemyRuntime {
@@ -613,6 +617,7 @@ export class CombatEngine {
       fortuneHits: 0,
       fortuneMult: 1,
       fortuneFace: 0,
+      dashAttackUntil: 0,
     });
     this.rescaleIdleEnemies();
   }
@@ -647,6 +652,65 @@ export class CombatEngine {
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
+
+    if (archetype === 'glaive' && now <= player.dashAttackUntil) {
+      // Sliding-Grip Lunge: server move (moveHuman reconciles the client), blade thrust from the end point; resets the combo
+      const g = COMBAT_TUNING.glaive;
+      const cos = Math.cos(aimAngleRad);
+      const sin = Math.sin(aimAngleRad);
+      player.dashAttackUntil = 0;
+      player.aimAngleRad = aimAngleRad;
+      player.comboStep = 0;
+      player.comboExpiresAt = 0;
+      player.actionLockUntil = now + getGlaiveDashRecoveryMs(hasteFactor);
+      const end = resolveCollisions(
+        pos.x + cos * g.dashLungeDistance,
+        pos.y + sin * g.dashLungeDistance,
+        PLAYER_RADIUS,
+        this.roomId
+      );
+      this.moveHuman(connectionId, end.x, end.y, vectorToDirection(cos, sin, pos.facing));
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: end.x,
+          y: end.y,
+          visual: 'glaive-dash',
+          aimAngleRad,
+          radius: g.dashRadius,
+          label: 'Sliding-Grip Lunge',
+          color: COMBAT_STANCES[stance].accentColor,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const dmg = scalePlayerDamage(g.dashDamage, stats.power);
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (!isPointInArc(end.x, end.y, aimAngleRad, g.dashRadius, g.dashHalfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) {
+          continue;
+        }
+        this.applyEnemyHit(
+          enemy,
+          player.userId,
+          connectionId,
+          stance,
+          dmg,
+          end.x,
+          end.y,
+          aimAngleRad,
+          g.dashKnockback,
+          g.dashStagger,
+          true,
+          now,
+          true,
+          'blade'
+        );
+      }
+      this.flushBroadcasts(now, true);
+      return true;
+    }
 
     if (archetype === 'sword' || archetype === 'axe' || archetype === 'glaive') {
       const axe = archetype === 'axe';
@@ -692,8 +756,9 @@ export class CombatEngine {
 
       const dmg = scalePlayerDamage(stepDef.damage, stats.power);
       const g = COMBAT_TUNING.glaive;
-      // Glaive tip band: Thrust and Crescent Sweep only, measured from the player
-      const tipFromSq = glaive && nextStep < 3 ? (g.tipStartFrac * stepDef.radius) ** 2 : Infinity;
+      // Glaive sweeps are dual-zone; Snap Thrust (no sweepDir) is always blade
+      const dualZone = glaive && stepDef.sweepDir !== undefined;
+      const innerEdge = (1 - g.bladeFrac) * stepDef.radius;
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         if (
@@ -708,22 +773,26 @@ export class CombatEngine {
             enemy.def.radius
           )
         ) {
-          const tip = (enemy.x - pos.x) ** 2 + (enemy.y - pos.y) ** 2 >= tipFromSq;
+          // Overlap with the blade band resolves as blade
+          const haft =
+            dualZone && Math.hypot(enemy.x - originX, enemy.y - originY) + enemy.def.radius < innerEdge;
+          const zone = glaive ? (haft ? 'haft' : 'blade') : undefined;
           this.applyEnemyHit(
             enemy,
             player.userId,
             connectionId,
             stance,
-            tip ? dmg * g.tipDamageMult : dmg,
-            originX,
-            originY,
+            haft ? dmg * g.haftDamageMult : dmg,
+            // Haft pushes radially outward from the player, toward the blade band
+            haft ? pos.x : originX,
+            haft ? pos.y : originY,
             aimAngleRad,
-            stepDef.knockback,
-            tip ? stepDef.stagger * g.tipStaggerMult : stepDef.stagger,
+            stepDef.knockback * (haft ? g.haftKnockbackMult : glaive ? g.bladeKnockbackMult : 1),
+            haft ? stepDef.stagger * g.haftStaggerMult : stepDef.stagger,
             nextStep === steps.length,
             now,
             true,
-            tip
+            zone
           );
         }
       }
@@ -1120,7 +1189,7 @@ export class CombatEngine {
     }
 
     if (archetype === 'glaive') {
-      // Reaping Arc: 270° sweep at full reach
+      // Butt-End Shove: short arc, heavy outward push, brief stun (interrupts non-boss telegraphs)
       const t = COMBAT_TUNING.glaive;
       player.actionLockUntil = now + getChargeRecoveryMs('glaive', hasteFactor);
       this.pushVfx(
@@ -1128,10 +1197,10 @@ export class CombatEngine {
           kind: 'cast',
           x: pos.x,
           y: pos.y,
-          visual: 'glaive-charge',
+          visual: 'glaive-shove',
           aimAngleRad,
           radius: t.chargeRadius,
-          label: 'Reaping Arc',
+          label: 'Butt-End Shove',
           color: COMBAT_STANCES[stance].accentColor,
           isCrit: true,
           casterId: connectionId,
@@ -1159,8 +1228,13 @@ export class CombatEngine {
           t.chargeKnockback,
           t.chargeStagger,
           true,
-          now
+          now,
+          true,
+          'haft'
         );
+        if (!enemy.alive) continue;
+        enemy.stunUntil = Math.max(enemy.stunUntil, now + Math.round(getParryStunMs(enemy.def.kind) * t.shoveStunMult));
+        if (enemy.def.kind !== 'boss') this.interruptEnemy(enemy, now);
       }
       this.flushBroadcasts(now, true);
       return true;
@@ -1664,6 +1738,7 @@ export class CombatEngine {
     player.actionLockUntil = 0;
     player.dodgeIframeUntil = now + COMBAT_TUNING.dodge.iframeMs;
     player.dodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs;
+    player.dashAttackUntil = now + getGlaiveDashAttackWindowMs();
     player.aimAngleRad = Math.atan2(ny, nx);
 
     const resolved = resolveCollisions(
@@ -2886,7 +2961,7 @@ export class CombatEngine {
     isCrit: boolean,
     now: number,
     weaponHit = true, // false for shield bump and Raven Call ticks: they do not feed Bloodthirst / Fortune's Roll
-    tip = false
+    zone?: 'blade' | 'haft' // Raven Glaive hit zone, echoed on the damage VFX
   ): void {
     // Single choke point for every player-to-enemy hit
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
@@ -2947,7 +3022,7 @@ export class CombatEngine {
         targetId: enemy.id,
         dx: Math.round(Math.cos(kbAngle) * 100) / 100,
         dy: Math.round(Math.sin(kbAngle) * 100) / 100,
-        ...(tip ? { tip: true } : {}),
+        ...(zone ? { zone } : {}),
       },
       now
     );
