@@ -15,6 +15,7 @@ import { DUNGEON_DEFS, getCombatGearDef } from '../shared/combat.js';
 import { getPocketItemDef } from '../shared/economy.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
+import { createAdminRouter } from './admin.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { createClubsRouter } from './clubs.js';
 import { createCodexRouter } from './codex.js';
@@ -124,7 +125,7 @@ export function createPlazaServer(
     if (origin === 'client') metrics.clientErrorsTotal += 1;
     else metrics.serverErrorsTotal += 1;
     const fingerprint = errorFingerprint(message, stack);
-    const isNew = metrics.noteErrorFingerprint(fingerprint);
+    const isNew = metrics.noteErrorFingerprint(fingerprint, origin, message);
     logEvent(config.isProduction, 'error', `${origin}_error`, {
       fingerprint,
       message,
@@ -428,6 +429,7 @@ export function createPlazaServer(
     return c.body(null, 204);
   });
 
+  app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt));
   app.route('/api/auth', createAuthRouter(config, profiles));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager));
   app.route('/api/clubs', createClubsRouter(config, profiles, roomManager));
@@ -550,6 +552,7 @@ export function createPlazaServer(
         requestedRoom && isValidRoomId(requestedRoom) ? requestedRoom : 'sunbeam-plaza';
 
       const connectionId = roomManager.addPlayer(user, send, initialRoom);
+      profiles.touchLastSeen(user.id);
 
       ws.on('message', (data) => {
         const text = typeof data === 'string' ? data : data.toString('utf8');
@@ -599,6 +602,7 @@ export function createPlazaServer(
         }
         wsAlive.delete(ws);
         roomManager.removePlayer(connectionId);
+        profiles.touchLastSeen(user.id);
       };
 
       ws.on('close', (code) => {
