@@ -3,7 +3,12 @@ import {
   resolveAvatarAppearance,
   type AvatarCustomization,
   type AvatarId,
+  type AvatarPreset,
+  type BackItem,
+  type FaceAccessory,
+  type HeadAccessory,
   type NameColorId,
+  type TopStyle,
 } from '@shared/avatars';
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
 import { getPocketItemDef, type HeldVisualId, type PocketItemId } from '@shared/economy';
@@ -532,6 +537,9 @@ export function drawAvatarSprite(
     drawCloakCape(ctx, opts.cloakColor, opts.facing, opts.isMoving && !opts.seated, opts.time, opts.x);
   }
 
+  // Paper-doll back item: behind the torso unless facing away
+  drawBackItem(ctx, preset, opts.facing, false, opts.isMoving && !opts.seated, opts.time, opts.x);
+
   // Outfit torso
   ctx.fillStyle = preset.bodyColor;
   roundRectPath(ctx, -11.5, -6, 23, 17, 7);
@@ -544,6 +552,9 @@ export function drawAvatarSprite(
   ctx.fillStyle = preset.accentColor;
   roundRectPath(ctx, -9.5, -5.5, 19, 5, 3);
   ctx.fill();
+
+  drawTopStyle(ctx, preset.topStyle, preset, opts.facing);
+  drawBackItem(ctx, preset, opts.facing, true, opts.isMoving && !opts.seated, opts.time, opts.x);
 
   // Fluttering Cloak cape over back when facing up
   if (opts.cloakColor && opts.facing === 'up') {
@@ -613,8 +624,9 @@ export function drawAvatarSprite(
     ctx.stroke();
   }
 
-  // Unique seeded accessory
-  drawAccessory(ctx, preset.accessory, opts.facing, opts.time);
+  // Face slot under head slot (beanie brim / headphones sit over goggles & visors)
+  drawAccessory(ctx, preset.faceAccessory, opts.facing, opts.time);
+  drawAccessory(ctx, preset.headAccessory, opts.facing, opts.time);
 
   // Combat weapon-in-hand (suppresses social heldItemId in combat rooms)
   if (combatAnim && !weaponBehind) {
@@ -1486,6 +1498,211 @@ function drawCloakCape(
   ctx.restore();
 }
 
+const DENIM = 'rgba(30, 64, 175, 0.9)';
+const SHADE = 'rgba(15, 23, 42, 0.22)';
+
+/** Torso overlay drawn over the base outfit and collar, clipped to the torso shape. */
+function drawTopStyle(
+  ctx: CanvasRenderingContext2D,
+  style: TopStyle,
+  preset: AvatarPreset,
+  facing: Direction
+): void {
+  if (style === 'tee') return;
+  const front = facing !== 'up';
+  ctx.save();
+  roundRectPath(ctx, -11.5, -6, 23, 17, 7);
+  ctx.clip();
+  switch (style) {
+    case 'hoodie': {
+      // Hood rim replaces the collar; bunched hood on the back
+      ctx.fillStyle = preset.bodyColor;
+      roundRectPath(ctx, -10, -6.5, 20, front ? 5 : 8, 3);
+      ctx.fill();
+      ctx.fillStyle = SHADE;
+      ctx.fill();
+      if (front) {
+        ctx.strokeStyle = preset.accentColor;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-2.5, -2);
+        ctx.lineTo(-2.5, 2.5);
+        ctx.moveTo(2.5, -2);
+        ctx.lineTo(2.5, 2.5);
+        ctx.stroke();
+        ctx.fillStyle = SHADE;
+        roundRectPath(ctx, -6.5, 4, 13, 5, 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'stripes': {
+      ctx.fillStyle = preset.accentColor;
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(-12, 1, 24, 2);
+      ctx.fillRect(-12, 5.5, 24, 2);
+      break;
+    }
+    case 'overalls': {
+      ctx.fillStyle = DENIM;
+      ctx.fillRect(-12, 5, 24, 7);
+      if (front) {
+        roundRectPath(ctx, -6, -2.5, 12, 9, 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = DENIM;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (front) {
+        ctx.moveTo(-5, -1);
+        ctx.lineTo(-7, -6);
+        ctx.moveTo(5, -1);
+        ctx.lineTo(7, -6);
+      } else {
+        ctx.moveTo(-7, -6);
+        ctx.lineTo(6, 6);
+        ctx.moveTo(7, -6);
+        ctx.lineTo(-6, 6);
+      }
+      ctx.stroke();
+      if (front) {
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(-4.5, -0.5, 0.9, 0, Math.PI * 2);
+        ctx.arc(4.5, -0.5, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'vest': {
+      ctx.fillStyle = SHADE;
+      if (front) {
+        ctx.fillRect(-12, -6, 7.5, 18);
+        ctx.fillRect(4.5, -6, 7.5, 18);
+        ctx.fillStyle = preset.accentColor;
+        ctx.beginPath();
+        ctx.arc(-5.8, 3, 0.9, 0, Math.PI * 2);
+        ctx.arc(-5.8, 7, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(-12, -6, 24, 18);
+      }
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Back slot, called twice: `front=false` before the torso, `front=true` after it.
+ * Back-mounted items go in the front pass only when facing away (up).
+ */
+function drawBackItem(
+  ctx: CanvasRenderingContext2D,
+  preset: AvatarPreset,
+  facing: Direction,
+  front: boolean,
+  isWalking: boolean,
+  time: number,
+  seedX: number
+): void {
+  const item: BackItem = preset.backItem;
+  if (item === 'none') return;
+  const away = facing === 'up';
+  // Profile views: the back is on the side opposite the facing
+  const backX = facing === 'left' ? 7 : facing === 'right' ? -7 : 0;
+
+  switch (item) {
+    case 'cape': {
+      if (front === away) drawCloakCape(ctx, preset.shoeColor, facing, isWalking, time, seedX);
+      break;
+    }
+    case 'wings': {
+      if (front !== away) break;
+      const flap = Math.sin(time * (isWalking ? 0.018 : 0.005) + seedX * 0.05) * 0.16;
+      const narrow = backX !== 0 ? 0.6 : 1;
+      ctx.save();
+      ctx.fillStyle = preset.accentColor;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.3)';
+      ctx.lineWidth = 1.1;
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.save();
+        ctx.translate(side * 4 * narrow + backX, -2);
+        ctx.rotate(side * (0.45 + flap));
+        ctx.beginPath();
+        ctx.ellipse(side * 8 * narrow, -5, 9 * narrow, 5, 0, 0, Math.PI * 2);
+        ctx.ellipse(side * 6 * narrow, 1, 6 * narrow, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'satchel': {
+      // Cross-body bag: always over the torso
+      if (!front) break;
+      const mirror = away ? -1 : 1;
+      const bagX = facing === 'left' ? -9 : facing === 'right' ? 9 : 8 * mirror;
+      ctx.save();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-7 * mirror, -5);
+      ctx.lineTo(bagX, 5);
+      ctx.stroke();
+      ctx.fillStyle = '#92400e';
+      roundRectPath(ctx, bagX - 4, 4, 8, 7, 2);
+      ctx.fill();
+      ctx.fillStyle = preset.accentColor;
+      roundRectPath(ctx, bagX - 4, 4, 8, 3, 1.5);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'backpack': {
+      ctx.save();
+      ctx.fillStyle = preset.shoeColor;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.3)';
+      ctx.lineWidth = 1.1;
+      if (away) {
+        if (front) {
+          roundRectPath(ctx, -8, -4, 16, 14, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = preset.accentColor;
+          roundRectPath(ctx, -5, 3, 10, 5, 2);
+          ctx.fill();
+        }
+      } else if (!front) {
+        if (backX !== 0) {
+          roundRectPath(ctx, backX * 1.6 - 5, -5, 10, 14, 3.5);
+        } else {
+          roundRectPath(ctx, -9, -9, 18, 8, 3);
+        }
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = preset.shoeColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (backX !== 0) {
+          ctx.moveTo(backX * 0.4, -5);
+          ctx.lineTo(backX * 0.4, 6);
+        } else {
+          ctx.moveTo(-6, -5);
+          ctx.lineTo(-6, 6);
+          ctx.moveTo(6, -5);
+          ctx.lineTo(6, 6);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+  }
+}
+
 function drawPrestigeShimmerTrail(
   ctx: CanvasRenderingContext2D,
   color: string,
@@ -1586,7 +1803,7 @@ function drawPrestigeShimmerTrail(
 
 function drawAccessory(
   ctx: CanvasRenderingContext2D,
-  accessory: ReturnType<typeof resolveAvatarAppearance>['accessory'],
+  accessory: HeadAccessory | FaceAccessory,
   facing: Direction,
   time: number
 ): void {
@@ -1680,6 +1897,21 @@ function drawAccessory(
       ctx.moveTo(-0.8 + shiftX, -12.5);
       ctx.lineTo(0.8 + shiftX, -12.5);
       ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'shades': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.fillStyle = '#0f172a';
+      roundRectPath(ctx, -8.2 + shiftX, -14.6, 7, 4.4, 1.6);
+      ctx.fill();
+      roundRectPath(ctx, 1.2 + shiftX, -14.6, 7, 4.4, 1.6);
+      ctx.fill();
+      ctx.fillRect(-1.4 + shiftX, -13.6, 2.8, 1.1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(-7 + shiftX, -13.8, 2.2, 1);
+      ctx.fillRect(2.4 + shiftX, -13.8, 2.2, 1);
       ctx.restore();
       break;
     }

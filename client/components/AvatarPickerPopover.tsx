@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  ACCESSORY_OPTIONS,
   AVATAR_PRESETS,
+  BACK_ITEM_OPTIONS,
+  FACE_ACCESSORY_OPTIONS,
   HAIR_COLORS,
+  HEAD_ACCESSORY_OPTIONS,
   NAME_COLORS,
   OUTFIT_COLORS,
+  TOP_STYLE_OPTIONS,
+  randomAvatarCustom,
   resolveAvatarAppearance,
   type AvatarCustomization,
   type AvatarId,
   type NameColorId,
 } from '@shared/avatars';
 import type { AuthUser } from '@shared/protocol';
-import { Check, House, LogOut, RotateCcw } from 'lucide-react';
+import { Check, Dices, House, LogOut, RotateCcw } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 
@@ -57,6 +61,42 @@ function ColorSwatchRow<T extends SwatchOption>({
                 : 'border-slate-800 hover:scale-105'
             }`}
           />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function OptionChipRow<T extends string>({
+  label,
+  options,
+  value,
+  onSelect,
+}: {
+  label: string;
+  options: readonly { readonly id: T; readonly label: string }[];
+  value: T;
+  onSelect: (id: T) => void;
+}) {
+  return (
+    <div>
+      <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">{label}</span>
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            aria-label={`${label} ${opt.label}`}
+            aria-pressed={value === opt.id}
+            onClick={() => onSelect(opt.id)}
+            className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+              value === opt.id
+                ? 'border-amber-300 bg-amber-300/20 text-amber-100'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            {opt.label}
+          </button>
         ))}
       </div>
     </div>
@@ -180,17 +220,27 @@ export function AvatarPickerPopover({
                 size={48}
               />
             </div>
-            {user.avatarCustom && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onUpdateProfile({ avatarCustom: null })}
-                title="Reset to preset"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-white/20"
+                onClick={() => onUpdateProfile({ avatarCustom: randomAvatarCustom() })}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
               >
-                <RotateCcw className="h-3 w-3" />
-                Reset
+                <Dices className="h-3 w-3" />
+                Surprise Me
               </button>
-            )}
+              {user.avatarCustom && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateProfile({ avatarCustom: null })}
+                  title="Reset to preset"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-white/20"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
 
           <ColorSwatchRow
@@ -208,27 +258,30 @@ export function AvatarPickerPopover({
             onSelect={(s) => updateCustom({ hairColor: s.id })}
           />
 
-          <div>
-            <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
-              Accessory
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {ACCESSORY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => updateCustom({ accessory: opt.id })}
-                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                    resolved.accessory === opt.id
-                      ? 'border-amber-300 bg-amber-300/20 text-amber-100'
-                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <OptionChipRow
+            label="Top"
+            options={TOP_STYLE_OPTIONS}
+            value={resolved.topStyle}
+            onSelect={(id) => updateCustom({ topStyle: id })}
+          />
+          <OptionChipRow
+            label="Back"
+            options={BACK_ITEM_OPTIONS}
+            value={resolved.backItem}
+            onSelect={(id) => updateCustom({ backItem: id })}
+          />
+          <OptionChipRow
+            label="Head"
+            options={HEAD_ACCESSORY_OPTIONS}
+            value={resolved.headAccessory}
+            onSelect={(id) => updateCustom({ headAccessory: id })}
+          />
+          <OptionChipRow
+            label="Face"
+            options={FACE_ACCESSORY_OPTIONS}
+            value={resolved.faceAccessory}
+            onSelect={(id) => updateCustom({ faceAccessory: id })}
+          />
         </div>
       )}
 

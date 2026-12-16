@@ -26,6 +26,7 @@ import {
   type DungeonId,
   type StanceId,
 } from '../shared/combat.js';
+import { sanitizeAvatarCustom } from '../shared/avatars.js';
 import { applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
@@ -1464,8 +1465,9 @@ export class PlazaRoom {
           client.user.nameColor = msg.nameColor;
         }
         if (msg.avatarCustom !== undefined) {
-          client.player.avatarCustom = msg.avatarCustom;
-          client.user.avatarCustom = msg.avatarCustom;
+          const custom = sanitizeAvatarCustom(msg.avatarCustom);
+          client.player.avatarCustom = custom;
+          client.user.avatarCustom = custom;
         }
         this.broadcast({
           type: 'player_profile',

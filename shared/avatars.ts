@@ -9,29 +9,61 @@ export const AVATAR_IDS = [
 
 export type AvatarId = (typeof AVATAR_IDS)[number];
 
-export type AvatarAccessory =
-  | 'none'
-  | 'sprout-leaf'
-  | 'star-visor'
-  | 'cat-beanie'
-  | 'goggles'
-  | 'glasses'
-  | 'headphones';
-
-export const ACCESSORY_OPTIONS = [
+export const HEAD_ACCESSORY_OPTIONS = [
   { id: 'none', label: 'None' },
   { id: 'sprout-leaf', label: 'Sprout' },
-  { id: 'star-visor', label: 'Visor' },
   { id: 'cat-beanie', label: 'Beanie' },
-  { id: 'goggles', label: 'Goggles' },
-  { id: 'glasses', label: 'Glasses' },
   { id: 'headphones', label: 'Audio' },
 ] as const;
-
-export const ACCESSORY_IDS = ACCESSORY_OPTIONS.map((a) => a.id) as [
-  AvatarAccessory,
-  ...AvatarAccessory[],
+export type HeadAccessory = (typeof HEAD_ACCESSORY_OPTIONS)[number]['id'];
+export const HEAD_ACCESSORY_IDS = HEAD_ACCESSORY_OPTIONS.map((a) => a.id) as [
+  HeadAccessory,
+  ...HeadAccessory[],
 ];
+
+export const FACE_ACCESSORY_OPTIONS = [
+  { id: 'none', label: 'None' },
+  { id: 'glasses', label: 'Glasses' },
+  { id: 'goggles', label: 'Goggles' },
+  { id: 'star-visor', label: 'Visor' },
+  { id: 'shades', label: 'Shades' },
+] as const;
+export type FaceAccessory = (typeof FACE_ACCESSORY_OPTIONS)[number]['id'];
+export const FACE_ACCESSORY_IDS = FACE_ACCESSORY_OPTIONS.map((a) => a.id) as [
+  FaceAccessory,
+  ...FaceAccessory[],
+];
+
+/** Pre-P4.2 single accessory slot; accepted on input and migrated by sanitizeAvatarCustom. */
+export const LEGACY_ACCESSORY_IDS = [
+  'none',
+  'sprout-leaf',
+  'star-visor',
+  'cat-beanie',
+  'goggles',
+  'glasses',
+  'headphones',
+] as const;
+
+export const TOP_STYLE_OPTIONS = [
+  { id: 'tee', label: 'Tee' },
+  { id: 'hoodie', label: 'Hoodie' },
+  { id: 'stripes', label: 'Stripes' },
+  { id: 'overalls', label: 'Overalls' },
+  { id: 'vest', label: 'Vest' },
+] as const;
+export type TopStyle = (typeof TOP_STYLE_OPTIONS)[number]['id'];
+export const TOP_STYLE_IDS = TOP_STYLE_OPTIONS.map((a) => a.id) as [TopStyle, ...TopStyle[]];
+
+export const BACK_ITEM_OPTIONS = [
+  { id: 'none', label: 'None' },
+  { id: 'cape', label: 'Cape' },
+  { id: 'wings', label: 'Wings' },
+  { id: 'satchel', label: 'Satchel' },
+  { id: 'backpack', label: 'Pack' },
+] as const;
+export type BackItem = (typeof BACK_ITEM_OPTIONS)[number]['id'];
+export const BACK_ITEM_IDS = BACK_ITEM_OPTIONS.map((a) => a.id) as [BackItem, ...BackItem[]];
 
 export const OUTFIT_COLORS = [
   { id: 'emerald', label: 'Sage', hex: '#4ade80' },
@@ -68,7 +100,10 @@ export const HAIR_COLOR_IDS = HAIR_COLORS.map((c) => c.id) as [
 export interface AvatarCustomization {
   outfitColor?: OutfitColorId;
   hairColor?: HairColorId;
-  accessory?: AvatarAccessory;
+  topStyle?: TopStyle;
+  backItem?: BackItem;
+  headAccessory?: HeadAccessory;
+  faceAccessory?: FaceAccessory;
 }
 
 export interface AvatarPreset {
@@ -80,7 +115,10 @@ export interface AvatarPreset {
   skinColor: string;
   hairColor: string;
   shoeColor: string;
-  accessory: AvatarAccessory;
+  topStyle: TopStyle;
+  backItem: BackItem;
+  headAccessory: HeadAccessory;
+  faceAccessory: FaceAccessory;
 }
 
 export const AVATAR_PRESETS: readonly AvatarPreset[] = [
@@ -93,7 +131,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#fde6c4',
     hairColor: '#5c4033',
     shoeColor: '#3f6212',
-    accessory: 'sprout-leaf',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'sprout-leaf',
+    faceAccessory: 'none',
   },
   {
     id: 'cosmo',
@@ -104,7 +145,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#f1d2b6',
     hairColor: '#1e1b4b',
     shoeColor: '#0ea5e9',
-    accessory: 'star-visor',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'none',
+    faceAccessory: 'star-visor',
   },
   {
     id: 'mochi',
@@ -115,7 +159,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#ffedd5',
     hairColor: '#7c2d12',
     shoeColor: '#9f1239',
-    accessory: 'cat-beanie',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'cat-beanie',
+    faceAccessory: 'none',
   },
   {
     id: 'cinder',
@@ -126,7 +173,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#e5b887',
     hairColor: '#451a03',
     shoeColor: '#78350f',
-    accessory: 'goggles',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'none',
+    faceAccessory: 'goggles',
   },
   {
     id: 'breeze',
@@ -137,7 +187,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#d9a477',
     hairColor: '#1e293b',
     shoeColor: '#0369a1',
-    accessory: 'glasses',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'none',
+    faceAccessory: 'glasses',
   },
   {
     id: 'pixel',
@@ -148,7 +201,10 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     skinColor: '#f5d0b5',
     hairColor: '#312e81',
     shoeColor: '#ec4899',
-    accessory: 'headphones',
+    topStyle: 'tee',
+    backItem: 'none',
+    headAccessory: 'headphones',
+    faceAccessory: 'none',
   },
 ] as const;
 
@@ -176,7 +232,10 @@ export function resolveAvatarAppearance(
     ...base,
     bodyColor: outfitHex ?? base.bodyColor,
     hairColor: hairHex ?? base.hairColor,
-    accessory: custom.accessory ?? base.accessory,
+    topStyle: custom.topStyle ?? base.topStyle,
+    backItem: custom.backItem ?? base.backItem,
+    headAccessory: custom.headAccessory ?? base.headAccessory,
+    faceAccessory: custom.faceAccessory ?? base.faceAccessory,
   };
 }
 
@@ -196,13 +255,38 @@ export function sanitizeAvatarCustom(raw: unknown): AvatarCustomization | null {
   ) {
     out.hairColor = obj.hairColor as HairColorId;
   }
-  if (
-    typeof obj.accessory === 'string' &&
-    (ACCESSORY_IDS as readonly string[]).includes(obj.accessory)
-  ) {
-    out.accessory = obj.accessory as AvatarAccessory;
+  if (isOneOf(obj.topStyle, TOP_STYLE_IDS)) out.topStyle = obj.topStyle;
+  if (isOneOf(obj.backItem, BACK_ITEM_IDS)) out.backItem = obj.backItem;
+  if (isOneOf(obj.headAccessory, HEAD_ACCESSORY_IDS)) out.headAccessory = obj.headAccessory;
+  if (isOneOf(obj.faceAccessory, FACE_ACCESSORY_IDS)) out.faceAccessory = obj.faceAccessory;
+  // Legacy single slot: 'none' cleared both slots; otherwise fill whichever slot owns the id.
+  const legacy = obj.accessory;
+  if (legacy === 'none') {
+    out.headAccessory ??= 'none';
+    out.faceAccessory ??= 'none';
+  } else if (isOneOf(legacy, HEAD_ACCESSORY_IDS)) {
+    out.headAccessory ??= legacy;
+  } else if (isOneOf(legacy, FACE_ACCESSORY_IDS)) {
+    out.faceAccessory ??= legacy;
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+function isOneOf<T extends string>(value: unknown, ids: readonly T[]): value is T {
+  return typeof value === 'string' && (ids as readonly string[]).includes(value);
+}
+
+/** Randomizes every cosmetic slot; the base avatar id stays with the caller. */
+export function randomAvatarCustom(rng: () => number = Math.random): AvatarCustomization {
+  const pick = <T>(ids: readonly T[]): T => ids[Math.floor(rng() * ids.length) % ids.length]!;
+  return {
+    outfitColor: pick(OUTFIT_COLOR_IDS),
+    hairColor: pick(HAIR_COLOR_IDS),
+    topStyle: pick(TOP_STYLE_IDS),
+    backItem: pick(BACK_ITEM_IDS),
+    headAccessory: pick(HEAD_ACCESSORY_IDS),
+    faceAccessory: pick(FACE_ACCESSORY_IDS),
+  };
 }
 
 export function pickRandomAvatarId(): AvatarId {

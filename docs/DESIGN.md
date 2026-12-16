@@ -349,5 +349,5 @@ flowchart LR
 
 ### Phase 4 — Personal Housing, Layered Fashion & Horizontal Scale
 - [x] **P4.1: Grid-Snapped Personal Lofts & Open-House Directory** (`home:<userId>` dynamic rooms, 48px furniture grid, Starter Catalog, 1-click Layout Share Codes)
-- [ ] **P4.2: Layered Paper-Doll Cosmetics** (`topStyle`, `backItem`, split `head`/`face` slots + "Surprise Me" randomizer)
+- [x] **P4.2: Layered Paper-Doll Cosmetics** (`topStyle`, `backItem`, split `head`/`face` slots + "Surprise Me" randomizer)
 - [ ] **P4.3: Horizontal Scaling Seam** (Auto-sharding busy city hubs, Postgres + pub/sub adapter swap when exceeding single-node limits)

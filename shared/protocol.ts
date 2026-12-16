@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import {
-  ACCESSORY_IDS,
   AVATAR_IDS,
+  BACK_ITEM_IDS,
+  FACE_ACCESSORY_IDS,
+  HEAD_ACCESSORY_IDS,
+  LEGACY_ACCESSORY_IDS,
+  TOP_STYLE_IDS,
   HAIR_COLOR_IDS,
   NAME_COLOR_IDS,
   OUTFIT_COLOR_IDS,
@@ -64,7 +68,12 @@ export const AvatarCustomSchema = z
   .object({
     outfitColor: z.enum(OUTFIT_COLOR_IDS).optional(),
     hairColor: z.enum(HAIR_COLOR_IDS).optional(),
-    accessory: z.enum(ACCESSORY_IDS).optional(),
+    topStyle: z.enum(TOP_STYLE_IDS).optional(),
+    backItem: z.enum(BACK_ITEM_IDS).optional(),
+    headAccessory: z.enum(HEAD_ACCESSORY_IDS).optional(),
+    faceAccessory: z.enum(FACE_ACCESSORY_IDS).optional(),
+    /** Legacy pre-P4.2 slot from older clients; sanitizeAvatarCustom migrates it. */
+    accessory: z.enum(LEGACY_ACCESSORY_IDS).optional(),
   })
   .nullable();
 
