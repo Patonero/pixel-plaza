@@ -123,6 +123,9 @@ export interface RoomDefinition {
   outdoor?: boolean;
   combatEnabled?: boolean;
   instancedOnly?: boolean;
+  /** World size in px; defaults to WORLD_WIDTH x WORLD_HEIGHT */
+  width?: number;
+  height?: number;
   defaultSpawn: { x: number; y: number };
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
@@ -932,18 +935,25 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
     mapPos: { col: 3, row: 2 },
     outdoor: true,
     combatEnabled: true,
+    width: 2400,
     defaultSpawn: { x: 600, y: 155 },
     zones: [
       { id: 'grove-entry', label: 'Lantern Trail', x: 460, y: 90, width: 280, height: 120, accent: '#34d399' },
       { id: 'grove-west', label: 'Wisp Hollow', x: 150, y: 215, width: 310, height: 220, accent: '#38bdf8' },
       { id: 'grove-east', label: 'Bramble Patch', x: 740, y: 215, width: 310, height: 220, accent: '#4ade80' },
       { id: 'grove-shrine', label: 'Stag Clearing', x: 410, y: 420, width: 380, height: 260, accent: '#fbbf24' },
+      { id: 'grove-glowcap', label: 'Glowcap Hollow', x: 1330, y: 170, width: 360, height: 240, accent: '#a78bfa' },
+      { id: 'grove-thicket', label: 'Elder Thicket', x: 1820, y: 400, width: 420, height: 260, accent: '#f472b6' },
     ],
     obstacles: [
       { kind: 'circle', id: 'grove-pillar-nw', x: 420, y: 265, radius: 26 },
       { kind: 'circle', id: 'grove-pillar-ne', x: 780, y: 265, radius: 26 },
       { kind: 'circle', id: 'grove-pillar-sw', x: 350, y: 580, radius: 28 },
       { kind: 'circle', id: 'grove-pillar-se', x: 850, y: 580, radius: 28 },
+      { kind: 'circle', id: 'grove-pillar-glow-w', x: 1360, y: 470, radius: 26 },
+      { kind: 'circle', id: 'grove-pillar-glow-e', x: 1700, y: 250, radius: 26 },
+      { kind: 'circle', id: 'grove-pillar-thicket-n', x: 1960, y: 300, radius: 28 },
+      { kind: 'circle', id: 'grove-pillar-thicket-s', x: 2180, y: 690, radius: 28 },
     ],
     portals: [
       {
@@ -969,6 +979,15 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         y: 145,
         radius: 64,
         loreLine: 'One-hit tag shares 100% rewards with every helper.',
+      },
+      {
+        id: 'grove-elder-stone',
+        kind: 'landmark',
+        label: 'Elder Waystone',
+        x: 2240,
+        y: 200,
+        radius: 64,
+        loreLine: 'The oldest lantern still burns where the trail ends.',
       },
       {
         id: 'grove-dungeon-gate',
@@ -1269,10 +1288,33 @@ export function getRoomDefinition(roomId: string): RoomDefinition {
   return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
 }
 
-export function clampToWorld(x: number, y: number): { x: number; y: number } {
+export interface RoomSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+// One size object per definition, so per-frame callers do not allocate
+const roomSizeCache = new WeakMap<RoomDefinition, RoomSize>();
+
+export function getRoomSize(roomId: string): RoomSize {
+  const def = getRoomDefinition(roomId);
+  let size = roomSizeCache.get(def);
+  if (!size) {
+    size = { width: def.width ?? WORLD_WIDTH, height: def.height ?? WORLD_HEIGHT };
+    roomSizeCache.set(def, size);
+  }
+  return size;
+}
+
+export function clampToWorld(
+  x: number,
+  y: number,
+  roomId: string = 'sunbeam-plaza'
+): { x: number; y: number } {
+  const { width, height } = getRoomSize(roomId);
   return {
-    x: Math.max(WORLD_PADDING, Math.min(WORLD_WIDTH - WORLD_PADDING, x)),
-    y: Math.max(WORLD_PADDING, Math.min(WORLD_HEIGHT - WORLD_PADDING, y)),
+    x: Math.max(WORLD_PADDING, Math.min(width - WORLD_PADDING, x)),
+    y: Math.max(WORLD_PADDING, Math.min(height - WORLD_PADDING, y)),
   };
 }
 
@@ -1283,7 +1325,7 @@ export function resolveCollisions(
   roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
-  let { x, y } = clampToWorld(targetX, targetY);
+  let { x, y } = clampToWorld(targetX, targetY, roomId);
 
   for (let pass = 0; pass < 2; pass++) {
     for (const obs of obstacles) {
@@ -1324,7 +1366,7 @@ export function resolveCollisions(
         }
       }
     }
-    const clamped = clampToWorld(x, y);
+    const clamped = clampToWorld(x, y, roomId);
     x = clamped.x;
     y = clamped.y;
   }
@@ -1406,8 +1448,6 @@ export interface WorldPoint {
 }
 
 const NAV_CELL = 20;
-const NAV_COLS = Math.floor(WORLD_WIDTH / NAV_CELL);
-const NAV_ROWS = Math.floor(WORLD_HEIGHT / NAV_CELL);
 const NAV_DIRS: readonly [number, number, number][] = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -1419,7 +1459,13 @@ const NAV_DIRS: readonly [number, number, number][] = [
   [-1, -1, Math.SQRT2],
 ];
 
-const walkGridCache = new Map<string, Uint8Array>();
+interface WalkGrid {
+  cells: Uint8Array;
+  cols: number;
+  rows: number;
+}
+
+const walkGridCache = new Map<string, WalkGrid>();
 
 function isPointBlocked(
   x: number,
@@ -1427,11 +1473,12 @@ function isPointBlocked(
   roomId: string,
   radius: number = PLAYER_RADIUS + 2
 ): boolean {
+  const { width, height } = getRoomSize(roomId);
   if (
     x < WORLD_PADDING ||
-    x > WORLD_WIDTH - WORLD_PADDING ||
+    x > width - WORLD_PADDING ||
     y < WORLD_PADDING ||
-    y > WORLD_HEIGHT - WORLD_PADDING
+    y > height - WORLD_PADDING
   ) {
     return true;
   }
@@ -1475,15 +1522,18 @@ export function hasLineOfSight(
   return true;
 }
 
-function getWalkGrid(roomId: string): Uint8Array {
+function getWalkGrid(roomId: string): WalkGrid {
   // Lofts differ per instance, so they cache per room id
   const key = roomId.startsWith('home:') ? roomId : resolveRoomTemplateId(roomId);
   const cached = walkGridCache.get(key);
   if (cached) return cached;
-  const grid = new Uint8Array(NAV_COLS * NAV_ROWS);
-  for (let r = 0; r < NAV_ROWS; r++) {
-    for (let c = 0; c < NAV_COLS; c++) {
-      grid[r * NAV_COLS + c] = isPointBlocked(
+  const { width, height } = getRoomSize(key);
+  const cols = Math.floor(width / NAV_CELL);
+  const rows = Math.floor(height / NAV_CELL);
+  const cells = new Uint8Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      cells[r * cols + c] = isPointBlocked(
         c * NAV_CELL + NAV_CELL / 2,
         r * NAV_CELL + NAV_CELL / 2,
         key
@@ -1492,11 +1542,13 @@ function getWalkGrid(roomId: string): Uint8Array {
         : 0;
     }
   }
+  const grid = { cells, cols, rows };
   walkGridCache.set(key, grid);
   return grid;
 }
 
-function snapWalkable(grid: Uint8Array, col: number, row: number): [number, number] | null {
+function snapWalkable(walk: WalkGrid, col: number, row: number): [number, number] | null {
+  const { cells: grid, cols: NAV_COLS, rows: NAV_ROWS } = walk;
   const cc = Math.max(0, Math.min(NAV_COLS - 1, col));
   const cr = Math.max(0, Math.min(NAV_ROWS - 1, row));
   if (grid[cr * NAV_COLS + cc] === 0) return [cc, cr];
@@ -1557,9 +1609,10 @@ export function findPath(
   if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return [];
   if (hasLineOfSight(roomId, from, goal)) return [goal];
 
-  const grid = getWalkGrid(roomId);
-  const startCell = snapWalkable(grid, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
-  const goalCell = snapWalkable(grid, Math.floor(goal.x / NAV_CELL), Math.floor(goal.y / NAV_CELL));
+  const walk = getWalkGrid(roomId);
+  const { cells: grid, cols: NAV_COLS, rows: NAV_ROWS } = walk;
+  const startCell = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
+  const goalCell = snapWalkable(walk, Math.floor(goal.x / NAV_CELL), Math.floor(goal.y / NAV_CELL));
   if (!startCell || !goalCell) return [goal];
 
   const total = NAV_COLS * NAV_ROWS;

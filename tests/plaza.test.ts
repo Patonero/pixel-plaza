@@ -3848,7 +3848,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(pState?.maxHp).toBe(withBreezeAndTwilight.maxHp);
   });
 
-  it('keeps peaceful rooms combat-free and initializes CombatEngine with 3 enemies in lantern-grove', () => {
+  it('keeps peaceful rooms combat-free and initializes CombatEngine with 5 enemies in lantern-grove', () => {
     const srv = bootCombatServer();
     const inbox: ServerMessage[] = [];
     const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
@@ -3873,11 +3873,13 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     }
     expect(groveWelcome.roomId).toBe('lantern-grove');
     expect(groveWelcome.combat).not.toBeNull();
-    expect(groveWelcome.combat?.enemies).toHaveLength(3);
+    expect(groveWelcome.combat?.enemies).toHaveLength(5);
     expect(groveWelcome.combat?.enemies.map((e) => e.enemyId)).toEqual([
       'grove-wisp',
       'moss-bramble',
       'lantern-stag',
+      'grove-wisp',
+      'moss-bramble',
     ]);
     expect(groveWelcome.combat?.enemies.every((e) => e.alive)).toBe(true);
 
