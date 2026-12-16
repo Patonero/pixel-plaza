@@ -13,6 +13,25 @@ Decisions and research: https://claude.ai/artifact/PV7nbXStFQH5e1pnUvWcNP
 | Error alerts | Discord, via `ALERT_WEBHOOK_URL` | — |
 | Metric alerts | Grafana Cloud only (fly-metrics.net has no alerting) | — |
 
+## Admin page (`/admin`)
+
+Support view inside the game server: live status, recent error types, the feedback queue, and player lookup.
+
+1. Sign in to the game, then open `https://pixel-plaza.fly.dev/admin`. It shows "No access" and your user id.
+2. Allowlist that id (comma-separate several):
+   ```bash
+   fly secrets set ADMIN_USER_IDS="discord-1234567890"
+   ```
+3. Optional: `fly secrets set GRAFANA_URL="https://<stack>.grafana.net/d/pixel-plaza-ops"` adds a Grafana link to the Status tab.
+
+| Tab | Shows |
+| --- | --- |
+| Status | Online, release, uptime, memory, loop lag, DB size, rooms with players, ticks since boot, error types since boot (refreshes every 10 s) |
+| Feedback | Player feedback, newest first; Resolve / Reopen; click a name to open the player |
+| Players | Search by name or id; online room, last seen, economy, combat build, feedback, and a copyable Loki query for their logs |
+
+Every player record view and feedback resolve writes an `admin_player_view` / `admin_feedback_resolved` log line with the admin's id. Since-boot numbers reset on deploy; use Grafana for history.
+
 ## Look at metrics today (no setup)
 
 1. Open https://fly-metrics.net, sign in with Fly, pick the org (lower-left menu).

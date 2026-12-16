@@ -76,6 +76,35 @@ const CLOSE_CODE_LABELS: Record<number, string> = {
 
 const MAX_ERROR_FINGERPRINTS = 500;
 
+export interface ErrorFingerprintStats {
+  fingerprint: string;
+  origin: 'client' | 'server';
+  message: string;
+  count: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+}
+
+export interface TickSummary {
+  kind: TickKind;
+  count: number;
+  meanMs: number;
+  overruns: number;
+}
+
+/** Since-boot tick totals for the admin status view. */
+export function getTickSummary(): TickSummary[] {
+  return TICK_KINDS.map((kind) => {
+    const h = tickHistograms[kind];
+    return {
+      kind,
+      count: h.count,
+      meanMs: h.count ? Math.round((h.sumMs / h.count) * 100) / 100 : 0,
+      overruns: h.overruns,
+    };
+  });
+}
+
 /** Stable id for "the same bug": message + top stack frame, numbers masked. */
 export function errorFingerprint(message: string, stack?: string): string {
   const topFrame =
@@ -178,7 +207,7 @@ export class MetricsRegistry {
   private httpRequests = new Map<string, HttpMetricBucket>();
   private activityCounts = new Map<ActivityMetricKind, number>();
   private wsCloses = new Map<string, number>();
-  private errorFingerprints = new Map<string, number>();
+  private errorFingerprints = new Map<string, ErrorFingerprintStats>();
   private lagTimer: ReturnType<typeof setInterval> | null = null;
   private lastProbeAt = performance.now();
   private lagWindowMaxMs = 0;
@@ -207,16 +236,36 @@ export class MetricsRegistry {
   }
 
   /** Counts an error occurrence; true the first time this fingerprint is seen since boot. */
-  noteErrorFingerprint(fingerprint: string): boolean {
+  noteErrorFingerprint(
+    fingerprint: string,
+    origin: 'client' | 'server' = 'server',
+    message = '',
+    now = Date.now()
+  ): boolean {
     const seen = this.errorFingerprints.get(fingerprint);
-    if (seen !== undefined) {
-      this.errorFingerprints.set(fingerprint, seen + 1);
+    if (seen) {
+      seen.count += 1;
+      seen.lastSeenAt = now;
       return false;
     }
     // Cap memory; past the cap new fingerprints are not tracked or alerted.
     if (this.errorFingerprints.size >= MAX_ERROR_FINGERPRINTS) return false;
-    this.errorFingerprints.set(fingerprint, 1);
+    this.errorFingerprints.set(fingerprint, {
+      fingerprint,
+      origin,
+      message: message.slice(0, 200),
+      count: 1,
+      firstSeenAt: now,
+      lastSeenAt: now,
+    });
     return true;
+  }
+
+  /** Most recently seen error types first. */
+  getRecentErrors(limit = 20): ErrorFingerprintStats[] {
+    return [...this.errorFingerprints.values()]
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+      .slice(0, limit);
   }
 
   recordHttpRequest(pathname: string, status: number, durationMs: number): void {

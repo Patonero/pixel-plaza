@@ -19,6 +19,10 @@ export interface AppConfig {
   alertWebhookUrl?: string;
   /** Release tag (APP_VERSION, set by the deploy workflow) */
   appVersion?: string;
+  /** Internal user ids allowed into /admin (ADMIN_USER_IDS, comma-separated) */
+  adminUserIds?: string[];
+  /** Optional Grafana dashboard link shown on /admin */
+  grafanaUrl?: string;
 }
 
 export function assertProductionConfig(config: AppConfig): void {
@@ -50,6 +54,11 @@ export function loadConfig(): AppConfig {
   const feedbackWebhookUrl = (process.env.FEEDBACK_WEBHOOK_URL || '').trim();
   const alertWebhookUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
   const appVersion = (process.env.APP_VERSION || 'dev').trim();
+  const adminUserIds = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const grafanaUrl = (process.env.GRAFANA_URL || '').trim();
 
   return {
     port,
@@ -66,5 +75,7 @@ export function loadConfig(): AppConfig {
     feedbackWebhookUrl,
     alertWebhookUrl,
     appVersion,
+    adminUserIds,
+    grafanaUrl,
   };
 }

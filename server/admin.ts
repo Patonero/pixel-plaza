@@ -1,0 +1,119 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AuthUser } from '../shared/protocol.js';
+import type { AppConfig } from './config.js';
+import type { ProfileStore } from './db.js';
+import { getTickSummary, logEvent, type MetricsRegistry } from './observability.js';
+import type { RoomManager } from './room.js';
+import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
+
+const ResolveSchema = z.object({ resolved: z.boolean() });
+
+/** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS. */
+export function createAdminRouter(
+  config: AppConfig,
+  profiles: ProfileStore,
+  roomManager: RoomManager,
+  metrics: MetricsRegistry,
+  startedAt: number
+): Hono<{ Variables: { admin: AuthUser } }> {
+  const admin = new Hono<{ Variables: { admin: AuthUser } }>();
+  const allowlist = new Set(config.adminUserIds ?? []);
+
+  const sessionUser = (cookieHeader: string | undefined) =>
+    verifySession(parseCookies(cookieHeader)[SESSION_COOKIE_NAME], config.sessionSecret);
+
+  // Gate check for the page: tells a signed-in user their own id so the owner can allowlist it.
+  admin.get('/me', (c) => {
+    const user = sessionUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+    return c.json({ userId: user.id, username: user.username, admin: allowlist.has(user.id) });
+  });
+
+  admin.use('*', async (c, next) => {
+    const user = sessionUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+    if (!allowlist.has(user.id)) return c.json({ error: 'Forbidden' }, 403);
+    c.set('admin', user);
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
+  admin.get('/status', (c) => {
+    const memory = process.memoryUsage();
+    return c.json({
+      version: config.appVersion || 'dev',
+      uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+      online: roomManager.getTotalOnline(),
+      rooms: roomManager.getRoomSummaries().filter((room) => room.onlineCount > 0),
+      memoryMb: Math.round((memory.rss / (1024 * 1024)) * 10) / 10,
+      eventLoopLagMs: metrics.eventLoopLagMs,
+      ticks: getTickSummary(),
+      errors: {
+        client: metrics.clientErrorsTotal,
+        server: metrics.serverErrorsTotal,
+        recent: metrics.getRecentErrors(20),
+      },
+      sqliteMb: Math.round((profiles.getDatabaseSizeBytes() / (1024 * 1024)) * 10) / 10,
+      grafanaUrl: config.grafanaUrl || null,
+    });
+  });
+
+  admin.get('/feedback', (c) => {
+    const limit = Number(c.req.query('limit') ?? 100);
+    return c.json({ feedback: profiles.getRecentFeedback(Number.isFinite(limit) ? limit : 100) });
+  });
+
+  admin.post('/feedback/:id/resolve', async (c) => {
+    const parsed = ResolveSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid payload' }, 400);
+    const id = c.req.param('id');
+    if (!profiles.setFeedbackResolved(id, parsed.data.resolved)) {
+      return c.json({ error: 'Not found' }, 404);
+    }
+    logEvent(config.isProduction, 'info', 'admin_feedback_resolved', {
+      adminId: c.get('admin').id,
+      feedbackId: id,
+      resolved: parsed.data.resolved,
+    });
+    return c.json({ ok: true });
+  });
+
+  admin.get('/players', (c) => {
+    return c.json({ players: profiles.searchProfiles(c.req.query('q') ?? '') });
+  });
+
+  admin.get('/players/:id', (c) => {
+    const userId = c.req.param('id');
+    const profile = profiles.getProfile(userId);
+    if (!profile) return c.json({ error: 'Not found' }, 404);
+    // Audit trail: who looked at whose record.
+    logEvent(config.isProduction, 'info', 'admin_player_view', {
+      adminId: c.get('admin').id,
+      targetUserId: userId,
+    });
+    const economy = profiles.getEconomy(userId);
+    const combat = profiles.getCombatProgress(userId);
+    return c.json({
+      profile,
+      lastSeenAt: profiles.getLastSeen(userId),
+      onlineRoom: roomManager.getUserRoomId(userId),
+      economy: {
+        sunbeams: economy.sunbeams,
+        dailyEarned: economy.dailyEarned,
+        pocketItems: economy.pocket.length,
+        activeErrand: economy.activeErrand,
+        completedErrands: economy.completedErrandIds.length,
+      },
+      combat: {
+        weapons: combat.loadout,
+        masteryXp: combat.masteryXp,
+        clears: combat.clears,
+        titles: combat.titles,
+      },
+      feedback: profiles.getFeedbackByUser(userId),
+    });
+  });
+
+  return admin;
+}

@@ -483,6 +483,16 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE beta_feedback ADD COLUMN resolved_at INTEGER;');
+    } catch {
+      // Column already exists
+    }
+    try {
+      this.db.exec('ALTER TABLE user_profiles ADD COLUMN last_seen_at INTEGER;');
+    } catch {
+      // Column already exists
+    }
 
     this.getProfileStmt = this.db.prepare(
       'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
@@ -584,7 +594,7 @@ export class ProfileStore {
       'INSERT INTO beta_feedback (id, user_id, username, room_id, category, message, viewport, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     this.recentFeedbackStmt = this.db.prepare(
-      'SELECT id, user_id, username, room_id, category, message, viewport, created_at FROM beta_feedback ORDER BY created_at DESC LIMIT ?'
+      'SELECT id, user_id, username, room_id, category, message, viewport, created_at, resolved_at FROM beta_feedback ORDER BY created_at DESC LIMIT ?'
     );
     this.getCombatProgressStmt = this.db.prepare(
       'SELECT user_id, loadout_json, unlocked_gear_json, titles_json, active_title, mastery_json, clears_json, updated_at FROM player_combat_progress WHERE user_id = ?'
@@ -1553,6 +1563,82 @@ export class ProfileStore {
     return { id, createdAt };
   }
 
+  /** Admin: mark a feedback row handled (or reopen it). False when the id is unknown. */
+  setFeedbackResolved(id: string, resolved: boolean, now = Date.now()): boolean {
+    const res = this.db
+      .prepare('UPDATE beta_feedback SET resolved_at = ? WHERE id = ?')
+      .run(resolved ? now : null, id);
+    return Number(res.changes) > 0;
+  }
+
+  touchLastSeen(userId: string, now = Date.now()): void {
+    this.db.prepare('UPDATE user_profiles SET last_seen_at = ? WHERE user_id = ?').run(now, userId);
+  }
+
+  /** Admin player lookup: exact id or username substring, most recently seen first. */
+  searchProfiles(query: string, limit = 20): Array<{
+    userId: string;
+    username: string;
+    provider: string;
+    lastSeenAt: number | null;
+  }> {
+    const q = query.trim().slice(0, 64);
+    if (!q) return [];
+    const like = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, username, provider, last_seen_at FROM user_profiles
+         WHERE user_id = ? OR username LIKE ? ESCAPE '\\'
+         ORDER BY COALESCE(last_seen_at, updated_at) DESC LIMIT ?`
+      )
+      .all(q, like, Math.max(1, Math.min(50, limit))) as Array<{
+      user_id: string;
+      username: string;
+      provider: string;
+      last_seen_at: number | null;
+    }>;
+    return rows.map((r) => ({
+      userId: r.user_id,
+      username: r.username,
+      provider: r.provider,
+      lastSeenAt: r.last_seen_at,
+    }));
+  }
+
+  getLastSeen(userId: string): number | null {
+    const row = this.db.prepare('SELECT last_seen_at FROM user_profiles WHERE user_id = ?').get(userId) as
+      | { last_seen_at: number | null }
+      | undefined;
+    return row?.last_seen_at ?? null;
+  }
+
+  getFeedbackByUser(userId: string, limit = 20): Array<{
+    id: string;
+    category: string;
+    message: string;
+    createdAt: number;
+    resolvedAt: number | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        'SELECT id, category, message, created_at, resolved_at FROM beta_feedback WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
+      )
+      .all(userId, Math.max(1, Math.min(50, limit))) as Array<{
+      id: string;
+      category: string;
+      message: string;
+      created_at: number;
+      resolved_at: number | null;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      category: r.category,
+      message: r.message,
+      createdAt: r.created_at,
+      resolvedAt: r.resolved_at,
+    }));
+  }
+
   getRecentFeedback(limit = 50): Array<{
     id: string;
     userId: string;
@@ -1562,6 +1648,7 @@ export class ProfileStore {
     message: string;
     viewport: string | null;
     createdAt: number;
+    resolvedAt: number | null;
   }> {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
     const rows = this.recentFeedbackStmt.all(safeLimit) as Array<{
@@ -1573,6 +1660,7 @@ export class ProfileStore {
       message: string;
       viewport: string | null;
       created_at: number;
+      resolved_at: number | null;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -1583,6 +1671,7 @@ export class ProfileStore {
       message: r.message,
       viewport: r.viewport ?? null,
       createdAt: Number(r.created_at),
+      resolvedAt: r.resolved_at === null ? null : Number(r.resolved_at),
     }));
   }
 

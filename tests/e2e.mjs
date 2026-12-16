@@ -1243,6 +1243,20 @@ async function main() {
     assert(errorsAfter === errorsBefore + 1, `client error not reported (${errorsBefore} -> ${errorsAfter})`);
     console.log('[e2e] 16. Client error reporting reaches /api/client-error OK');
 
+    // 17. /admin for a non-admin: denied screen shows the player's own id (to allowlist)
+    const adminPage = await context.newPage();
+    adminPage.on('pageerror', (err) => pageErrors.push(`[admin] ${err.message}`));
+    adminPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[admin] ${msg.text()}`);
+    });
+    await adminPage.goto(`${BASE_URL}/admin`, { waitUntil: 'networkidle' });
+    await adminPage.locator('[data-admin-denied]').waitFor({ timeout: 5000 });
+    const deniedText = await adminPage.locator('[data-admin-denied]').innerText();
+    assert(/No access/.test(deniedText) && /guest-|discord-/.test(deniedText), `admin denied screen: ${deniedText}`);
+    await saveShot(adminPage, 'e2e-admin-denied.png');
+    await adminPage.close();
+    console.log('[e2e] 17. /admin denies non-admins and shows their id OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
