@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
+import { recordTick } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
 import type { StoredLoft } from './db.js';
 import {
@@ -942,6 +944,7 @@ export class PlazaRoom {
   }
 
   flushMovementTick(): void {
+    const startedAt = performance.now();
     const now = Date.now();
     const dtMs = Math.min(100, Math.max(8, now - this.lastTickAt));
     this.lastTickAt = now;
@@ -949,6 +952,10 @@ export class PlazaRoom {
     if (this.clients.size > 0 && this.combat) {
       this.combat.tick(dtMs, now);
       this.flushDirtyMoves();
+    }
+    if (this.clients.size > 0) {
+      if (this.combat) recordTick('combat', performance.now() - startedAt, COMBAT_ROOM_TICK_MS);
+      else recordTick('social', performance.now() - startedAt, ROOM_TICK_MS);
     }
   }
 

@@ -1,5 +1,6 @@
 import { assertProductionConfig, loadConfig } from './config.js';
 import { createPlazaServer } from './app.js';
+import { logEvent, postWebhook } from './observability.js';
 
 const config = loadConfig();
 assertProductionConfig(config);
@@ -100,6 +101,28 @@ const shutdown = async (signal: NodeJS.Signals) => {
     process.exit(1);
   }
 };
+
+// Log the crash as one JSON line, alert, then exit so Fly restarts the machine.
+let crashing = false;
+const crash = (kind: 'uncaught_exception' | 'unhandled_rejection', err: unknown) => {
+  if (crashing) return;
+  crashing = true;
+  const error = err instanceof Error ? err : new Error(String(err));
+  logEvent(config.isProduction, 'error', 'server_crash', {
+    kind,
+    message: error.message,
+    stack: error.stack?.split('\n').slice(0, 9).join('\n'),
+    release: config.appVersion || 'dev',
+  });
+  const exitTimer = setTimeout(() => process.exit(1), 3_000);
+  exitTimer.unref();
+  void postWebhook(
+    config.alertWebhookUrl,
+    `**Server crash** (${kind}, ${config.appVersion || 'dev'}): ${error.message.replace(/`/g, "'").slice(0, 300)}`
+  ).finally(() => process.exit(1));
+};
+process.on('uncaughtException', (err) => crash('uncaught_exception', err));
+process.on('unhandledRejection', (reason) => crash('unhandled_rejection', reason));
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

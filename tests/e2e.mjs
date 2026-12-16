@@ -1226,6 +1226,23 @@ async function main() {
     await atlasHeading.waitFor({ state: 'hidden', timeout: 4000 });
     console.log('[e2e] 15. P4.1 Personal Loft edit, rotate, door Open, sit, share, door exit & Open Lofts OK');
 
+    // 16. Client error reporting reaches the server (synthetic event: no real throw, no console error)
+    const clientErrorCount = async () => {
+      const text = await (await fetch(`${BASE_URL}/metrics`)).text();
+      return Number(/pixelplaza_errors_total\{origin="client"\} (\d+)/.exec(text)?.[1] ?? 'NaN');
+    };
+    const errorsBefore = await clientErrorCount();
+    await page.evaluate(() => {
+      window.dispatchEvent(new ErrorEvent('error', { error: new Error('e2e probe error'), message: 'e2e probe error' }));
+    });
+    let errorsAfter = errorsBefore;
+    for (let i = 0; i < 20 && errorsAfter === errorsBefore; i += 1) {
+      await page.waitForTimeout(150);
+      errorsAfter = await clientErrorCount();
+    }
+    assert(errorsAfter === errorsBefore + 1, `client error not reported (${errorsBefore} -> ${errorsAfter})`);
+    console.log('[e2e] 16. Client error reporting reaches /api/client-error OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
