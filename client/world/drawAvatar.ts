@@ -1255,7 +1255,7 @@ function drawCombatGlaive(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim,
     gripX = side * 11;
     gripY = 4;
     buttX = -8;
-    flip = side > 0 ? 1 : -1;
+    flip = side > 0 ? -1 : 1; // blade hooks away from the head (playtest feedback)
   }
 
   ctx.save();
