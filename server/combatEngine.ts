@@ -1857,6 +1857,17 @@ export class CombatEngine {
     return true;
   }
 
+  /** Armory build change inside a combat room. Cooldowns carry over; a weapon change counts as a swap. */
+  setBuild(connId: string, loadout: CombatLoadout, now: number = Date.now()): boolean {
+    const player = this.players.get(connId);
+    if (!player || player.fainted) return false;
+    const weaponChanged = loadout.weaponId !== player.loadout.weaponId;
+    this.applyLoadoutUpdate(player, loadout);
+    if (weaponChanged) this.applySwapCancel(player, now);
+    this.flushBroadcasts(now, true);
+    return true;
+  }
+
   activateSwitch(connId: string, propId: string, now: number = Date.now()): boolean {
     if (!this.dungeonConfig || !this.dungeonState || this.dungeonState.stage !== 'puzzle') {
       return false;

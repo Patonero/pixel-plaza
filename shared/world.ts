@@ -981,6 +981,15 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         loreLine: 'One-hit tag shares 100% rewards with every helper.',
       },
       {
+        // shortcut: alpha test convenience near spawn; move or remove before launch
+        id: 'grove-armory',
+        kind: 'armory',
+        label: 'Armory',
+        x: 720,
+        y: 150,
+        radius: 64,
+      },
+      {
         id: 'grove-elder-stone',
         kind: 'landmark',
         label: 'Elder Waystone',

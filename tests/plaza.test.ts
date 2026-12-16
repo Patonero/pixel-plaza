@@ -4634,6 +4634,21 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(lastError()).toBe('Build is locked in combat');
     expect(lastProgress()).toBeUndefined();
 
+    // ...except at the grove Armory: the live combat player gets the new build too
+    vi.advanceTimersByTime(1000);
+    send({ type: 'move', x: 700, y: 155, facing: 'right' });
+    inbox.length = 0;
+    send({ type: 'combat_set_build', ...createDefaultCombatBuild() });
+    expect(lastError()).toBeUndefined();
+    expect(lastProgress()!.progress.loadout.build).toEqual(createDefaultCombatBuild());
+    vi.advanceTimersByTime(500);
+    send({ type: 'combat_stance', stance: 'lantern-blade' }); // only in the new build
+    vi.advanceTimersByTime(100);
+    expect(latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!.stance).toBe('lantern-blade');
+    vi.advanceTimersByTime(500);
+    send({ type: 'combat_set_build', ...build });
+    expect(lastProgress()!.progress.loadout.build).toEqual(build);
+
     // Swap only between the 2 build weapons
     const self = () => latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
     vi.advanceTimersByTime(1000);

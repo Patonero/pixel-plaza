@@ -886,6 +886,8 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
 
 /** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
 export interface WeaponAbilityDef extends AbilityDef {
+  /** One line for the hover tooltip: what it does + when to use it */
+  description: string;
   weapon: StanceId;
   /** Weapon mastery rank needed to equip (0 = always) */
   unlockRank: 0 | 2 | 4;
@@ -927,6 +929,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'lunge-strike': {
     id: 'lunge-strike',
     name: 'Lunge Strike',
+    description: 'Dash forward and slash. Close gaps or chase a fleeing target.',
     emoji: '💨',
     weapon: 'lantern-blade',
     unlockRank: 0,
@@ -946,6 +949,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'guard-breaker': {
     id: 'guard-breaker',
     name: 'Guard Breaker',
+    description: 'Low-damage thrust with heavy stagger. Use it to break poise fast.',
     emoji: '🔨',
     weapon: 'lantern-blade',
     unlockRank: 2,
@@ -964,6 +968,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'riposte-spin': {
     id: 'riposte-spin',
     name: 'Riposte Spin',
+    description: '360° spin. Double damage right after a Perfect Guard.',
     emoji: '🌪️',
     weapon: 'lantern-blade',
     unlockRank: 4,
@@ -984,6 +989,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'roll-reload': {
     id: 'roll-reload',
     name: 'Roll Reload',
+    description: 'Short roll that refills your clip. Reposition without losing tempo.',
     emoji: '🔄',
     weapon: 'starbow',
     unlockRank: 0,
@@ -1002,6 +1008,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'scatter-shot': {
     id: 'scatter-shot',
     name: 'Scatter Shot',
+    description: '5-bolt cone with knockback. Clears enemies that crowd you.',
     emoji: '🎆',
     weapon: 'starbow',
     unlockRank: 2,
@@ -1020,6 +1027,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'hunters-mark': {
     id: 'hunters-mark',
     name: "Hunter's Mark",
+    description: 'Marked enemy takes +25% damage from everyone. Open a boss fight with it.',
     emoji: '🎯',
     weapon: 'starbow',
     unlockRank: 4,
@@ -1041,6 +1049,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'healing-mist': {
     id: 'healing-mist',
     name: 'Healing Mist',
+    description: 'Zone that heals allies (not you). Drop it where your team fights.',
     emoji: '🌫️',
     weapon: 'hearth-mender',
     unlockRank: 0,
@@ -1060,6 +1069,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'sticky-bomb': {
     id: 'sticky-bomb',
     name: 'Sticky Bomb',
+    description: 'Sticks to an enemy. Short fuse, heavy stagger.',
     emoji: '🧲',
     weapon: 'hearth-mender',
     unlockRank: 2,
@@ -1080,6 +1090,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'gravity-well': {
     id: 'gravity-well',
     name: 'Gravity Well',
+    description: 'Pulls enemies to one point. No damage: follow up with a bomb.',
     emoji: '🌀',
     weapon: 'hearth-mender',
     unlockRank: 4,
@@ -1100,6 +1111,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'frost-nova': {
     id: 'frost-nova',
     name: 'Frost Nova',
+    description: 'Cold burst around you that builds Chill. Freeze crowds at close range.',
     emoji: '❄️',
     weapon: 'frost-staff',
     unlockRank: 0,
@@ -1118,6 +1130,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'glacial-path': {
     id: 'glacial-path',
     name: 'Glacial Path',
+    description: 'Icy zone that slows enemies inside. Cover a chokepoint or your retreat.',
     emoji: '🧊',
     weapon: 'frost-staff',
     unlockRank: 2,
@@ -1137,6 +1150,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   shatter: {
     id: 'shatter',
     name: 'Shatter',
+    description: 'Frozen enemies take 2.5× damage. Freeze them first.',
     emoji: '💎',
     weapon: 'frost-staff',
     unlockRank: 4,
@@ -1156,6 +1170,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'leap-slam': {
     id: 'leap-slam',
     name: 'Leap Slam',
+    description: 'Leap to the aim point and hit everything where you land.',
     emoji: '💥',
     weapon: 'ember-axe',
     unlockRank: 0,
@@ -1174,6 +1189,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'war-cry': {
     id: 'war-cry',
     name: 'War Cry',
+    description: 'Taunt nearby enemies onto you and take less damage. Protect allies.',
     emoji: '📯',
     weapon: 'ember-axe',
     unlockRank: 2,
@@ -1193,6 +1209,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   bloodthirst: {
     id: 'bloodthirst',
     name: 'Bloodthirst',
+    description: 'Your next 3 axe hits heal you for part of the damage dealt.',
     emoji: '🩸',
     weapon: 'ember-axe',
     unlockRank: 4,
@@ -1213,6 +1230,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'pole-vault': {
     id: 'pole-vault',
     name: 'Pole Vault',
+    description: 'Vault toward the aim point, untouchable mid-air. Escape or re-space.',
     emoji: '🤸',
     weapon: 'raven-glaive',
     unlockRank: 0,
@@ -1232,6 +1250,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'raven-call': {
     id: 'raven-call',
     name: 'Raven Call',
+    description: 'Ravens strike an area and mark enemies inside. Mark, then sweep them.',
     emoji: '🪶',
     weapon: 'raven-glaive',
     unlockRank: 2,
@@ -1252,6 +1271,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'fortunes-roll': {
     id: 'fortunes-roll',
     name: "Fortune's Roll",
+    description: 'Roll a die: your next 3 hits deal ×0.5 to ×2. Gamble before a big combo.',
     emoji: '🎲',
     weapon: 'raven-glaive',
     unlockRank: 4,

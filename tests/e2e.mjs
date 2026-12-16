@@ -886,6 +886,9 @@ async function main() {
     await armoryDialog.waitFor({ timeout: 8000 });
     await armoryDialog.locator('[data-armory-slot="1"]').getByRole('button', { name: /Bomb/i }).click();
     await armoryDialog.getByRole('button', { name: 'Healing Mist Q' }).waitFor({ timeout: 2000 });
+    // Ability tooltip on hover (what it does + cooldown)
+    await armoryDialog.locator('[data-ability-id="healing-mist"]').hover();
+    await armoryDialog.locator('#armory-tip-healing-mist').waitFor({ state: 'visible', timeout: 2000 });
     await page.waitForTimeout(150);
     await saveShot(page, 'e2e-p34-armory.png');
     await armoryDialog.getByRole('button', { name: /^Save$/ }).click();
@@ -919,6 +922,15 @@ async function main() {
     await swordBtn.first().getByText('1', { exact: true }).waitFor({ timeout: 2000 });
     await bombBtn.first().getByText('2', { exact: true }).waitFor({ timeout: 2000 });
     await page.getByRole('button', { name: 'Lunge Strike' }).waitFor({ timeout: 2000 });
+    await page.waitForTimeout(1200); // room-entry fade
+    await page.getByRole('button', { name: 'Lunge Strike' }).hover();
+    await page.locator('#ability-tip-Q').waitFor({ state: 'visible', timeout: 2000 });
+    assert(
+      (await page.locator('#ability-tip-Q').innerText()).includes('Dash forward'),
+      'Combat bar Q tooltip shows the Lunge Strike description'
+    );
+    await saveShot(page, 'e2e-ability-tooltip.png');
+    await page.mouse.move(680, 400);
 
     // Perform a 3-hit Sword Combo (rhythmic LMB clicks aimed toward center-east)
     await page.mouse.click(680, 400);
