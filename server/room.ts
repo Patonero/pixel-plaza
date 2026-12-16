@@ -1772,7 +1772,15 @@ export class PlazaRoom {
         break;
       }
       case 'combat_set_build': {
-        if (this.combat) {
+        // In combat rooms the build only changes at an Armory, never mid-fight
+        if (
+          this.combat &&
+          !getRoomDefinition(this.roomId).props.some(
+            (p) =>
+              p.kind === 'armory' &&
+              Math.hypot(client.player.x - p.x, client.player.y - p.y) <= p.radius + 48
+          )
+        ) {
           client.send({ type: 'error', message: 'Build is locked in combat' });
           break;
         }
@@ -1784,7 +1792,12 @@ export class PlazaRoom {
           client.send({ type: 'error', message: error });
           break;
         }
-        this.onCombatLoadoutChanged(client.user.id, applyCombatBuild(progress.loadout, build));
+        const nextLoadout = applyCombatBuild(progress.loadout, build);
+        if (this.combat && !this.combat.setBuild(connectionId, nextLoadout)) {
+          client.send({ type: 'error', message: 'Build is locked in combat' });
+          break;
+        }
+        this.onCombatLoadoutChanged(client.user.id, nextLoadout);
         break;
       }
       case 'combat_stance': {

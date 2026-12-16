@@ -220,7 +220,7 @@ const MOVE_KEYS = new Set([
 ]);
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
-const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_switch', 'dungeon_campfire']);
+const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_switch', 'dungeon_campfire', 'armory']);
 const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
 const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;

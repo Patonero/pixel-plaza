@@ -13,6 +13,7 @@ import {
   type StanceId,
 } from '@shared/combat';
 import { Lock, X } from 'lucide-react';
+import { AbilityTooltip } from './AbilityTooltip';
 
 export interface ArmoryModalProps {
   combatProgress: CombatProgressionState | null;
@@ -170,14 +171,20 @@ export function ArmoryModal({ combatProgress, onSave, onClose }: ArmoryModalProp
                 </div>
 
                 <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                  {getWeaponAbilityOptions(stance).map((ability) => {
+                  {getWeaponAbilityOptions(stance).map((ability, col) => {
                     const unlocked = isAbilityUnlocked(ability, masteryXp);
                     const keyIdx = abilitySlots.indexOf(ability.id);
                     return (
-                      <div
+                      <AbilityTooltip
                         key={ability.id}
+                        ability={ability}
+                        id={`armory-tip-${ability.id}`}
+                        align={col === 0 ? 'start' : col === 2 ? 'end' : 'center'}
+                        footer={`${ability.cooldownMs / 1000}s cooldown${unlocked ? '' : ` · Rank ${ability.unlockRank}`}`}
+                      >
+                      <div
                         data-ability-id={ability.id}
-                        className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center ${
+                        className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 text-center ${
                           keyIdx >= 0
                             ? 'border-amber-300/50 bg-amber-400/10'
                             : 'border-white/10 bg-white/5'
@@ -200,6 +207,7 @@ export function ArmoryModal({ combatProgress, onSave, onClose }: ArmoryModalProp
                                   type="button"
                                   aria-pressed={on}
                                   aria-label={`${ability.name} ${label}`}
+                                  aria-describedby={`armory-tip-${ability.id}`}
                                   onClick={() => toggleKey(stance, ability.id, k as 0 | 1)}
                                   className={`h-6 w-6 cursor-pointer rounded-md border text-[11px] font-extrabold transition ${
                                     on
@@ -219,6 +227,7 @@ export function ArmoryModal({ combatProgress, onSave, onClose }: ArmoryModalProp
                           </span>
                         )}
                       </div>
+                      </AbilityTooltip>
                     );
                   })}
                 </div>

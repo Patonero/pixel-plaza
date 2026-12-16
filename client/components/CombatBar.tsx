@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { serverNow } from '../serverClock';
+import { AbilityTooltip } from './AbilityTooltip';
 import {
   BOMB_CONFIG,
   COMBAT_GEAR,
@@ -616,13 +617,18 @@ export function CombatBar({
           const cdSweepPct = onCd ? Math.min(100, (cdRemMs / Math.max(1, cdTotalMs)) * 100) : 0;
           const disabled = !ability || onCd || combatPlayer.fainted;
           return (
-            <button
+            <AbilityTooltip
               key={keycap}
+              ability={ability}
+              id={`ability-tip-${keycap}`}
+              footer={ability ? `${keycap} · ${Math.round(cdTotalMs / 100) / 10}s cooldown` : undefined}
+            >
+            <button
               type="button"
               disabled={disabled}
               onClick={() => onCastAbility(slot)}
               aria-label={ability?.name ?? `${keycap} Empty`}
-              title={ability?.name}
+              aria-describedby={ability ? `ability-tip-${keycap}` : undefined}
               className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
                 !ability
                   ? 'cursor-not-allowed border-dashed border-white/20 bg-slate-950/50 text-slate-600'
@@ -656,6 +662,7 @@ export function CombatBar({
                 </>
               )}
             </button>
+            </AbilityTooltip>
           );
         })}
 
