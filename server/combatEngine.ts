@@ -10,6 +10,7 @@ import {
   DIFFICULTY_MODIFIERS,
   DUNGEON_DEFS,
   ENEMY_DEFS,
+  GLAIVE_COMBO_STEPS,
   PICKUP_COLLECT_RADIUS,
   PICKUP_LIFETIME_MS,
   PICKUP_MAGNET_RADIUS,
@@ -55,6 +56,7 @@ import {
   getPoiseMax,
   getStaggerMs,
   getChargeRecoveryMs,
+  getGlaiveStepRecoveryMs,
   getHasteFactor,
   getParryStunMs,
   getReloadMs,
@@ -112,6 +114,8 @@ export interface CombatEngineOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
+  /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
+  random?: () => number;
 }
 
 const STARTER_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
@@ -169,6 +173,9 @@ interface CombatPlayerRuntime {
   steadfastUntil: number;
   warCryUntil: number;
   bloodthirstHits: number;
+  fortuneHits: number;
+  fortuneMult: number;
+  fortuneFace: number;
 }
 
 interface CombatEnemyRuntime {
@@ -265,6 +272,7 @@ interface InternalBomb {
 
 interface InternalZone extends CombatZoneState {
   healPerTick: number;
+  damagePerTick: number;
   nextTickAt: number;
 }
 
@@ -331,6 +339,7 @@ export class CombatEngine {
   private getInitialCombatLoadout?: CombatEngineOptions['getInitialCombatLoadout'];
   private onLoadoutChanged?: CombatEngineOptions['onLoadoutChanged'];
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
+  private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
   private enemies = new Map<string, CombatEnemyRuntime>();
@@ -358,6 +367,7 @@ export class CombatEngine {
     this.getInitialCombatLoadout = options.getInitialCombatLoadout;
     this.onLoadoutChanged = options.onLoadoutChanged;
     this.onDungeonCleared = options.onDungeonCleared;
+    this.random = options.random ?? Math.random;
 
     if (this.dungeonConfig) {
       const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
@@ -594,11 +604,15 @@ export class CombatEngine {
         'hearth-mender': [0, 0],
         'frost-staff': [0, 0],
         'ember-axe': [0, 0],
+        'raven-glaive': [0, 0],
       },
       lastPerfectGuardAt: Number.NEGATIVE_INFINITY,
       steadfastUntil: 0,
       warCryUntil: 0,
       bloodthirstHits: 0,
+      fortuneHits: 0,
+      fortuneMult: 1,
+      fortuneFace: 0,
     });
     this.rescaleIdleEnemies();
   }
@@ -634,9 +648,10 @@ export class CombatEngine {
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
 
-    if (archetype === 'sword' || archetype === 'axe') {
+    if (archetype === 'sword' || archetype === 'axe' || archetype === 'glaive') {
       const axe = archetype === 'axe';
-      const steps = axe ? AXE_COMBO_STEPS : SWORD_COMBO_STEPS;
+      const glaive = archetype === 'glaive';
+      const steps = axe ? AXE_COMBO_STEPS : glaive ? GLAIVE_COMBO_STEPS : SWORD_COMBO_STEPS;
       const nextStep: 1 | 2 | 3 =
         now <= player.comboExpiresAt && player.comboStep > 0 && player.comboStep < steps.length
           ? ((player.comboStep + 1) as 2 | 3)
@@ -644,11 +659,13 @@ export class CombatEngine {
       const stepDef = steps[nextStep - 1]!;
       const scaledRecovery = axe
         ? getAxeStepRecoveryMs(nextStep as 1 | 2, hasteFactor)
-        : getSwordStepRecoveryMs(nextStep, hasteFactor);
+        : glaive
+          ? getGlaiveStepRecoveryMs(nextStep, hasteFactor)
+          : getSwordStepRecoveryMs(nextStep, hasteFactor);
 
       player.aimAngleRad = aimAngleRad;
       player.comboStep = nextStep;
-      player.comboExpiresAt = now + (axe ? COMBAT_TUNING.axe.comboWindowMs : COMBAT_TUNING.sword.comboWindowMs);
+      player.comboExpiresAt = now + COMBAT_TUNING[archetype].comboWindowMs;
       player.actionLockUntil = now + scaledRecovery;
       if (axe) player.steadfastUntil = player.actionLockUntil;
 
@@ -674,6 +691,9 @@ export class CombatEngine {
       );
 
       const dmg = scalePlayerDamage(stepDef.damage, stats.power);
+      const g = COMBAT_TUNING.glaive;
+      // Glaive tip band: Thrust and Crescent Sweep only, measured from the player
+      const tipFromSq = glaive && nextStep < 3 ? (g.tipStartFrac * stepDef.radius) ** 2 : Infinity;
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         if (
@@ -688,19 +708,22 @@ export class CombatEngine {
             enemy.def.radius
           )
         ) {
+          const tip = (enemy.x - pos.x) ** 2 + (enemy.y - pos.y) ** 2 >= tipFromSq;
           this.applyEnemyHit(
             enemy,
             player.userId,
             connectionId,
             stance,
-            dmg,
+            tip ? dmg * g.tipDamageMult : dmg,
             originX,
             originY,
             aimAngleRad,
             stepDef.knockback,
-            stepDef.stagger,
+            tip ? stepDef.stagger * g.tipStaggerMult : stepDef.stagger,
             nextStep === steps.length,
-            now
+            now,
+            true,
+            tip
           );
         }
       }
@@ -1096,6 +1119,53 @@ export class CombatEngine {
       return true;
     }
 
+    if (archetype === 'glaive') {
+      // Reaping Arc: 270° sweep at full reach
+      const t = COMBAT_TUNING.glaive;
+      player.actionLockUntil = now + getChargeRecoveryMs('glaive', hasteFactor);
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: pos.x,
+          y: pos.y,
+          visual: 'glaive-charge',
+          aimAngleRad,
+          radius: t.chargeRadius,
+          label: 'Reaping Arc',
+          color: COMBAT_STANCES[stance].accentColor,
+          isCrit: true,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const dmg = scalePlayerDamage(t.chargeDamage, stats.power);
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (
+          !isPointInArc(pos.x, pos.y, aimAngleRad, t.chargeRadius, t.chargeHalfAngleDeg, enemy.x, enemy.y, enemy.def.radius)
+        ) {
+          continue;
+        }
+        this.applyEnemyHit(
+          enemy,
+          player.userId,
+          connectionId,
+          stance,
+          dmg,
+          pos.x,
+          pos.y,
+          aimAngleRad,
+          t.chargeKnockback,
+          t.chargeStagger,
+          true,
+          now
+        );
+      }
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
     if (archetype === 'axe') {
       // Earthsplitter: forward line shockwave
       const t = COMBAT_TUNING.axe;
@@ -1315,6 +1385,39 @@ export class CombatEngine {
         castVfx(pos.x, pos.y, ability.radius);
         break;
       }
+      case 'pole-vault': {
+        // Instant server move like Leap Slam (moveHuman reconciles the client); i-frames cover the vault
+        const max = ability.dashDistance ?? 0;
+        const end = dash(Math.min(max, Math.hypot(aimX - pos.x, aimY - pos.y) || max));
+        player.dodgeIframeUntil = Math.max(player.dodgeIframeUntil, now + (ability.durationMs ?? 0));
+        castVfx(end.x, end.y, ability.radius);
+        break;
+      }
+      case 'fortunes-roll': {
+        const mults = COMBAT_TUNING.glaive.fortuneMults;
+        const face = Math.min(6, Math.floor(this.random() * 6) + 1);
+        player.fortuneFace = face;
+        player.fortuneMult = mults[face - 1] ?? 1;
+        player.fortuneHits = ability.charges ?? 0;
+        // value = rolled face 1-6
+        this.pushVfx(
+          {
+            kind: 'cast',
+            x: pos.x,
+            y: pos.y,
+            visual: ability.visual,
+            aimAngleRad,
+            radius: ability.radius,
+            label: ability.name,
+            value: face,
+            color: COMBAT_STANCES[stance].accentColor,
+            casterId: connectionId,
+            ...(castNonce ? { castNonce } : {}),
+          },
+          now
+        );
+        break;
+      }
       case 'riposte-spin': {
         const riposte = now - player.lastPerfectGuardAt <= (ability.riposteWindowMs ?? 0);
         const mult = riposte ? (ability.riposteMult ?? 1) : 1;
@@ -1360,7 +1463,8 @@ export class CombatEngine {
       }
       case 'healing-mist':
       case 'gravity-well':
-      case 'glacial-path': {
+      case 'glacial-path':
+      case 'raven-call': {
         const reach = Math.min(ability.range, Math.hypot(aimX - pos.x, aimY - pos.y) || ability.range);
         const center = resolveCollisions(pos.x + cos * reach, pos.y + sin * reach, 8, this.roomId);
         this.zones.push({
@@ -1373,6 +1477,7 @@ export class CombatEngine {
           startedAt: now,
           endsAt: now + (ability.durationMs ?? 0),
           healPerTick: scalePlayerHeal(this.getEffectAmount(ability, 'heal'), stats.power),
+          damagePerTick: scalePlayerDamage(this.getEffectAmount(ability, 'damage'), stats.power),
           nextTickAt: now,
         });
         castVfx(center.x, center.y, ability.radius);
@@ -2151,6 +2256,35 @@ export class CombatEngine {
           }
           continue;
         }
+        if (zone.abilityId === 'raven-call') {
+          const raven = WEAPON_ABILITIES['raven-call'];
+          const owner = this.players.get(zone.ownerId);
+          for (; zone.nextTickAt < zone.endsAt && now >= zone.nextTickAt; zone.nextTickAt += Math.max(50, raven?.tickMs ?? 500)) {
+            if (!owner) continue;
+            for (const enemy of this.enemies.values()) {
+              if (!enemy.alive) continue;
+              if (Math.hypot(enemy.x - zone.x, enemy.y - zone.y) > zone.radius + enemy.def.radius) continue;
+              // weaponHit=false: ticks do not spend Fortune's Roll hits
+              this.applyEnemyHit(
+                enemy,
+                owner.userId,
+                owner.connectionId,
+                'raven-glaive',
+                zone.damagePerTick,
+                zone.x,
+                zone.y,
+                0,
+                raven?.knockback ?? 0,
+                raven?.stagger ?? 0,
+                false,
+                now,
+                false
+              );
+              if (enemy.alive) enemy.markedUntil = Math.max(enemy.markedUntil, now + (raven?.markMs ?? 0));
+            }
+          }
+          continue;
+        }
         for (; zone.nextTickAt < zone.endsAt && now >= zone.nextTickAt; zone.nextTickAt += Math.max(50, mist?.tickMs ?? 500)) {
           for (const h of humans) {
             if (h.connectionId === zone.ownerId) continue;
@@ -2616,6 +2750,8 @@ export class CombatEngine {
         steadfastUntil: Math.min(p.steadfastUntil, p.actionLockUntil),
         warCryUntil: p.warCryUntil,
         bloodthirstHits: p.bloodthirstHits,
+        fortuneHits: p.fortuneHits,
+        fortuneFace: p.fortuneFace,
       });
     }
 
@@ -2749,11 +2885,20 @@ export class CombatEngine {
     stagger: number,
     isCrit: boolean,
     now: number,
-    feedsBloodthirst = true // shield bump uses the active stance but is not an axe hit
+    weaponHit = true, // false for shield bump and Raven Call ticks: they do not feed Bloodthirst / Fortune's Roll
+    tip = false
   ): void {
     // Single choke point for every player-to-enemy hit
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
-    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult));
+    let fortuneMult = 1;
+    if (stance === 'raven-glaive' && weaponHit) {
+      const attacker = this.players.get(attackerConnId);
+      if (attacker && attacker.fortuneHits > 0) {
+        attacker.fortuneHits -= 1;
+        fortuneMult = attacker.fortuneMult;
+      }
+    }
+    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult));
     enemy.taggedUsers.set(attackerUserId, stance);
     enemy.hp = Math.max(0, enemy.hp - dmg);
     enemy.poise = this.currentPoise(enemy, now);
@@ -2788,7 +2933,7 @@ export class CombatEngine {
       if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
     }
 
-    if (stance === 'ember-axe' && feedsBloodthirst) this.applyBloodthirst(attackerConnId, dmg, now);
+    if (stance === 'ember-axe' && weaponHit) this.applyBloodthirst(attackerConnId, dmg, now);
 
     this.pushVfx(
       {
@@ -2802,6 +2947,7 @@ export class CombatEngine {
         targetId: enemy.id,
         dx: Math.round(Math.cos(kbAngle) * 100) / 100,
         dy: Math.round(Math.sin(kbAngle) * 100) / 100,
+        ...(tip ? { tip: true } : {}),
       },
       now
     );
@@ -3554,7 +3700,7 @@ export class CombatEngine {
           break;
         }
       }
-      if (anyWounded || Math.random() < 0.5) {
+      if (anyWounded || this.random() < 0.5) {
         this.spawnPickup('heart', enemy.x, enemy.y, -0.7, 24, COMBAT_TUNING.global.heartHeal, now);
       }
       this.spawnPickup('crystal', enemy.x, enemy.y, 1.9, 26, 2, now);

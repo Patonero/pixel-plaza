@@ -872,6 +872,7 @@ function drawCombatWeapon(
 ): void {
   switch (anim.weapon) {
     case 'sword':
+    case 'glaive': // shortcut: glaive uses sword art until the client pass adds the polearm
       drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time, false);
       break;
     case 'axe':

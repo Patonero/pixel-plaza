@@ -32,9 +32,16 @@ export interface AbilityDef {
   chill?: number;
 }
 
-export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender' | 'frost-staff' | 'ember-axe';
+export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender' | 'frost-staff' | 'ember-axe' | 'raven-glaive';
 
-export const STANCE_IDS = ['lantern-blade', 'starbow', 'hearth-mender', 'frost-staff', 'ember-axe'] as const;
+export const STANCE_IDS = [
+  'lantern-blade',
+  'starbow',
+  'hearth-mender',
+  'frost-staff',
+  'ember-axe',
+  'raven-glaive',
+] as const;
 
 export interface StanceDef {
   id: StanceId;
@@ -223,6 +230,16 @@ export const COMBAT_GEAR: readonly CombatGearDef[] = [
     haste: 1,
     spirit: 4,
   },
+  {
+    id: 'raven-glaive-starter',
+    name: 'Raven Glaive',
+    emoji: '🌙',
+    slot: 'weapon',
+    stance: 'raven-glaive',
+    power: 12,
+    haste: 3,
+    spirit: 5,
+  },
 ] as const;
 
 const GEAR_MAP = new Map<string, CombatGearDef>(COMBAT_GEAR.map((g) => [g.id, g]));
@@ -246,6 +263,7 @@ export function createDefaultCombatBuild(): CombatBuild {
       'hearth-mender': ['healing-mist', null],
       'frost-staff': ['frost-nova', null],
       'ember-axe': ['leap-slam', null],
+      'raven-glaive': ['pole-vault', null],
     },
   };
 }
@@ -292,17 +310,18 @@ export function getLoadoutStance(loadout: Pick<CombatLoadout, 'weaponId'>): Stan
 export const CHEER_REVIVE_RANGE = 96;
 
 /** Spiral Knights Action Combat Archetypes & Feel Constants */
-export type WeaponArchetype = 'sword' | 'blaster' | 'bomb' | 'staff' | 'axe';
+export type WeaponArchetype = 'sword' | 'blaster' | 'bomb' | 'staff' | 'axe' | 'glaive';
 
 export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
   if (stance === 'starbow') return 'blaster';
   if (stance === 'hearth-mender') return 'bomb';
   if (stance === 'frost-staff') return 'staff';
   if (stance === 'ember-axe') return 'axe';
+  if (stance === 'raven-glaive') return 'glaive';
   return 'sword';
 }
 
-/** One melee combo step (sword 3 steps, axe 2 steps) */
+/** One melee combo step (sword 3 steps, axe 2 steps, glaive 3 steps) */
 export interface SwordComboStepDef {
   step: 1 | 2 | 3;
   name: string;
@@ -314,7 +333,7 @@ export interface SwordComboStepDef {
   knockback: number;
   /** Poise damage dealt per hit (see enemy poise in combatTuning) */
   stagger: number;
-  visual: 'sword-c1' | 'sword-c2' | 'sword-c3' | 'axe-c1' | 'axe-c2';
+  visual: 'sword-c1' | 'sword-c2' | 'sword-c3' | 'axe-c1' | 'axe-c2' | 'glaive-c1' | 'glaive-c2' | 'glaive-c3';
   hitstopMs: number;
   shake: number;
 }
@@ -397,6 +416,55 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
     visual: 'axe-c2',
     hitstopMs: 48,
     shake: 6.0,
+  },
+] as const;
+
+/**
+ * Raven Glaive 3-step reach combo. radius = reach. Thrust and Crescent Sweep get the tip bonus
+ * (COMBAT_TUNING.glaive.tip*) on enemies at >= tipStartFrac of the reach; Haft Spin (360°) does not.
+ */
+export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef, SwordComboStepDef] = [
+  {
+    step: 1,
+    name: 'Thrust',
+    damage: 22,
+    radius: 150,
+    halfAngleDeg: 14,
+    lungeDistance: 14,
+    recoveryMs: 420,
+    knockback: 30,
+    stagger: 9,
+    visual: 'glaive-c1',
+    hitstopMs: 12,
+    shake: 2.0,
+  },
+  {
+    step: 2,
+    name: 'Crescent Sweep',
+    damage: 26,
+    radius: 150,
+    halfAngleDeg: 70,
+    lungeDistance: 10,
+    recoveryMs: 500,
+    knockback: 40,
+    stagger: 11,
+    visual: 'glaive-c2',
+    hitstopMs: 20,
+    shake: 2.8,
+  },
+  {
+    step: 3,
+    name: 'Haft Spin',
+    damage: 34,
+    radius: 110,
+    halfAngleDeg: 180,
+    lungeDistance: 0,
+    recoveryMs: 640,
+    knockback: 90,
+    stagger: 16,
+    visual: 'glaive-c3',
+    hitstopMs: 30,
+    shake: 4.2,
   },
 ] as const;
 
@@ -800,6 +868,14 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     accentColor: '#f97316',
     abilityIds: [],
   },
+  'raven-glaive': {
+    id: 'raven-glaive',
+    name: 'Raven Glaive',
+    shortName: 'Glaive',
+    emoji: '🌙',
+    accentColor: '#cbd5e1',
+    abilityIds: [],
+  },
 };
 
 /** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
@@ -833,9 +909,11 @@ export interface WeaponAbilityDef extends AbilityDef {
   shatterMult?: number;
   /** War Cry: caster damage-taken reduction while active (0.2 = -20%) */
   damageReduction?: number;
-  /** Bloodthirst: next `charges` axe hits heal healPct of damage dealt */
+  /** Bloodthirst: next `charges` axe hits heal healPct of damage dealt. Fortune's Roll: next `charges` glaive hits use the rolled mult */
   charges?: number;
   healPct?: number;
+  /** Raven Call: each tick marks enemies inside (Hunter's Mark bonus) for this long (ms) */
+  markMs?: number;
 }
 
 export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
@@ -1124,6 +1202,64 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     healPct: 0.25,
     effects: [],
     visual: 'bloodthirst',
+  },
+  // --- Raven Glaive ---
+  'pole-vault': {
+    id: 'pole-vault',
+    name: 'Pole Vault',
+    emoji: '🤸',
+    weapon: 'raven-glaive',
+    unlockRank: 0,
+    shape: 'self', // no hit; moves toward the aim point (<= dashDistance) with i-frames for durationMs
+    range: 0,
+    radius: 24,
+    telegraphMs: 0,
+    cooldownMs: 7000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    dashDistance: 170,
+    durationMs: 350,
+    effects: [],
+    visual: 'pole-vault',
+  },
+  'raven-call': {
+    id: 'raven-call',
+    name: 'Raven Call',
+    emoji: '🪶',
+    weapon: 'raven-glaive',
+    unlockRank: 2,
+    shape: 'circle', // zone at the aim point, at most `range` away
+    range: 180,
+    radius: 85,
+    telegraphMs: 0,
+    cooldownMs: 10000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 3,
+    durationMs: 4000,
+    tickMs: 500,
+    markMs: 1500,
+    effects: [{ kind: 'damage', amount: 6, target: 'enemy' }], // per tick
+    visual: 'raven-call',
+  },
+  'fortunes-roll': {
+    id: 'fortunes-roll',
+    name: "Fortune's Roll",
+    emoji: '🎲',
+    weapon: 'raven-glaive',
+    unlockRank: 4,
+    shape: 'self', // rolls 1-6; next `charges` glaive hits x COMBAT_TUNING.glaive.fortuneMults[face - 1]
+    range: 0,
+    radius: 30,
+    telegraphMs: 0,
+    cooldownMs: 12000,
+    lockMs: 250,
+    knockback: 0,
+    stagger: 0,
+    charges: 3,
+    effects: [],
+    visual: 'fortunes-roll',
   },
 };
 
@@ -1426,6 +1562,9 @@ export interface CombatPlayerState {
   warCryUntil: number;
   /** Bloodthirst: healing axe hits left */
   bloodthirstHits: number;
+  /** Fortune's Roll: boosted glaive hits left, and the rolled face 1-6 (0 = never rolled; stale once hits are 0) */
+  fortuneHits: number;
+  fortuneFace: number;
 }
 
 export interface CombatEnemyState {
@@ -1496,11 +1635,11 @@ export interface CombatBombState {
   attachedTo?: string;
 }
 
-/** Ground zone from a weapon ability (Healing Mist, Gravity Well, Glacial Path) */
+/** Ground zone from a weapon ability (Healing Mist, Gravity Well, Glacial Path, Raven Call) */
 export interface CombatZoneState {
   id: string;
   ownerId: string;
-  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path';
+  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path' | 'raven-call';
   x: number;
   y: number;
   radius: number;
@@ -1570,6 +1709,8 @@ export interface CombatVfxEvent {
   dx?: number;
   dy?: number;
   castNonce?: string;
+  /** Raven Glaive damage VFX: the hit landed in the tip band (bonus damage + stagger) */
+  tip?: boolean;
   timestamp: number;
 }
 

@@ -286,6 +286,7 @@ export const CombatBuildSchema = z
         // Saves from before these weapons existed have no entry
         'frost-staff': abilitySlotsSchema.default([null, null]),
         'ember-axe': abilitySlotsSchema.default([null, null]),
+        'raven-glaive': abilitySlotsSchema.default([null, null]),
       })
       .strict(),
   })

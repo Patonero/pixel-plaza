@@ -33,6 +33,7 @@ import {
 import {
   COMBAT_TUNING,
   getAxeStepRecoveryMs,
+  getGlaiveStepRecoveryMs,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
@@ -898,6 +899,20 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           castNonce,
           timestamp: wallNow,
         });
+      } else if (archetype === 'glaive') {
+        // shortcut: Phase A stub, combo + lock only (sword swing art, no glaive VFX/sound), replace with full prediction in the client pass
+        const nextStep: 1 | 2 | 3 =
+          localCombat.comboStep > 0 && now <= localCombat.comboExpiresAt && localCombat.comboStep < 3
+            ? ((localCombat.comboStep + 1) as 2 | 3)
+            : 1;
+        localCombat.comboStep = nextStep;
+        localCombat.comboExpiresAt = now + COMBAT_TUNING.glaive.comboWindowMs;
+        localCombat.actionLockUntil = now + getGlaiveStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = SWORD_COMBO_STEPS[nextStep - 1]!.recoveryMs + 75;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = nextStep;
+        localCombat.swingLungePx = 0;
       } else if (archetype === 'staff') {
         // Frost Bolt: no clip, fixed shot cooldown
         localCombat.comboStep = 0;
@@ -1067,6 +1082,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           castNonce,
           timestamp: wallNow,
         });
+      } else if (archetype === 'glaive') {
+        // shortcut: Phase A stub, lock only (no Reaping Arc VFX), replace in the client pass
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('glaive', hasteFactor);
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 360;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = 0;
       } else if (archetype === 'staff') {
         localCombat.actionLockUntil = now + getChargeRecoveryMs('staff', hasteFactor);
         localCombat.impulseVx = -Math.cos(aimAngle) * 6 * IMPULSE_DECAY_RATE;

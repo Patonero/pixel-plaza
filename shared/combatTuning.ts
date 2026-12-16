@@ -6,6 +6,7 @@ import {
   DEFAULT_COMBAT_LOADOUT,
   DIFFICULTY_MODIFIERS,
   ENEMY_DEFS,
+  GLAIVE_COMBO_STEPS,
   computeCombatStats,
   type EnemyDef,
   SHIELD_CONFIG,
@@ -76,6 +77,25 @@ export const COMBAT_TUNING = {
     chargeRecoveryFloorMs: 300,
     // Steadfast: damage taken is cut by this fraction during an axe swing's recovery
     steadfastReduction: 0.4,
+  },
+  glaive: {
+    comboWindowMs: 820,
+    recoveryFloorMs: 140,
+    // Tip band: hits at >= tipStartFrac of the step's reach (from the player) get the tip mults; Thrust/Sweep only
+    tipStartFrac: 0.66,
+    tipDamageMult: 1.2,
+    tipStaggerMult: 1.5,
+    // Reaping Arc: 270° sweep at full reach
+    chargeTimeMs: 950,
+    chargeDamage: 64,
+    chargeRadius: 150,
+    chargeHalfAngleDeg: 135,
+    chargeKnockback: 130,
+    chargeStagger: 70,
+    chargeRecoveryMs: 520,
+    chargeRecoveryFloorMs: 280,
+    // Fortune's Roll damage mult per face 1..6
+    fortuneMults: [0.5, 0.75, 1, 1.25, 1.5, 2],
   },
   shield: {
     bumpDamage: 6,
@@ -167,7 +187,15 @@ export interface TuningKnob {
 
 const ROOTS: Record<string, unknown> = {
   tuning: COMBAT_TUNING,
-  config: { SWORD_COMBO_STEPS, AXE_COMBO_STEPS, BLASTER_CONFIG, BOMB_CONFIG, STAFF_CONFIG, SHIELD_CONFIG },
+  config: {
+    SWORD_COMBO_STEPS,
+    AXE_COMBO_STEPS,
+    GLAIVE_COMBO_STEPS,
+    BLASTER_CONFIG,
+    BOMB_CONFIG,
+    STAFF_CONFIG,
+    SHIELD_CONFIG,
+  },
   enemy: ENEMY_DEFS,
   ability: COMBAT_ABILITIES,
   weaponAbility: WEAPON_ABILITIES,
@@ -250,6 +278,7 @@ const WEAPON_ABILITY_KNOB_ROWS: [keyof WeaponAbilityDef, string, TuningUnit | un
   ['damageReduction', 'dmg taken -', 'x', 0.9],
   ['charges', 'hits', undefined, 10],
   ['healPct', 'heal %', 'x', 1],
+  ['markMs', 'mark', 'ms'],
 ];
 
 const enemyAbilityIds = new Set<string>();
@@ -377,6 +406,27 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
     ['steadfastReduction', 'Steadfast dmg -', 'x', 0.9],
   ]),
+  ...stepKnobs('glaive', 'GLAIVE_COMBO_STEPS', GLAIVE_COMBO_STEPS),
+  ...knobs('glaive', 'tuning.glaive', [
+    ['comboWindowMs', 'Combo window', 'ms'],
+    ['recoveryFloorMs', 'Recovery floor', 'ms'],
+    ['tipStartFrac', 'Tip start', 'x', 1],
+    ['tipDamageMult', 'Tip dmg', 'x', 4],
+    ['tipStaggerMult', 'Tip stagger', 'x', 4],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeDamage', 'Charge damage', 'hp'],
+    ['chargeRadius', 'Charge radius', 'px'],
+    ['chargeHalfAngleDeg', 'Charge arc°', undefined, 180],
+    ['chargeKnockback', 'Charge knockback', 'px'],
+    ['chargeStagger', 'Charge stagger', undefined, 300],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+  ]),
+  ...knobs(
+    'glaive',
+    'tuning.glaive.fortuneMults',
+    [1, 2, 3, 4, 5, 6].map((face): KnobRow => [String(face - 1), `Fortune ${face}`, 'x', 5])
+  ),
   ...knobs('shield', 'config.SHIELD_CONFIG', [
     ['baseMaxHp', 'Base HP', 'hp'],
     ['spiritScale', 'HP / spirit', 'hp'],
@@ -549,6 +599,10 @@ export function getAxeStepRecoveryMs(step: 1 | 2, hasteFactor: number): number {
   return scaleMs(AXE_COMBO_STEPS[step - 1]!.recoveryMs, COMBAT_TUNING.axe.recoveryFloorMs, hasteFactor);
 }
 
+export function getGlaiveStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): number {
+  return scaleMs(GLAIVE_COMBO_STEPS[step - 1]!.recoveryMs, COMBAT_TUNING.glaive.recoveryFloorMs, hasteFactor);
+}
+
 /** Frost Bolt lock (no clip, no reload) */
 export function getStaffShotCooldownMs(hasteFactor: number): number {
   return scaleMs(STAFF_CONFIG.shotCooldownMs, COMBAT_TUNING.staff.shotFloorMs, hasteFactor);
@@ -580,6 +634,9 @@ export function getChargeRecoveryMs(archetype: WeaponArchetype, hasteFactor: num
   if (archetype === 'axe') {
     return scaleMs(t.axe.chargeRecoveryMs, t.axe.chargeRecoveryFloorMs, hasteFactor);
   }
+  if (archetype === 'glaive') {
+    return scaleMs(t.glaive.chargeRecoveryMs, t.glaive.chargeRecoveryFloorMs, hasteFactor);
+  }
   return scaleMs(t.sword.chargeRecoveryMs, t.sword.chargeRecoveryFloorMs, hasteFactor);
 }
 
@@ -589,6 +646,7 @@ const CHARGE_TIME_MS: Record<WeaponArchetype, () => number> = {
   bomb: () => BOMB_CONFIG.chargeTimeMs,
   staff: () => STAFF_CONFIG.chargeTimeMs,
   axe: () => COMBAT_TUNING.axe.chargeTimeMs,
+  glaive: () => COMBAT_TUNING.glaive.chargeTimeMs,
 };
 
 export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {

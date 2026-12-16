@@ -107,6 +107,15 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
     rankClasses: 'text-orange-200/90',
     pipActive: 'bg-orange-300 shadow-[0_0_5px_rgba(249,115,22,0.85)]',
   },
+  'raven-glaive': {
+    emoji: '🌙',
+    label: 'Glaive',
+    actionLabel: 'Thrust',
+    activeClasses:
+      'border-slate-300/65 bg-slate-400/20 text-white ring-1 ring-slate-300/45 shadow-[0_0_12px_rgba(203,213,225,0.25)]',
+    rankClasses: 'text-slate-200/90',
+    pipActive: 'bg-slate-200 shadow-[0_0_5px_rgba(203,213,225,0.85)]',
+  },
 };
 
 export function CombatBar({
