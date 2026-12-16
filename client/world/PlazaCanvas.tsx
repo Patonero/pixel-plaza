@@ -12,6 +12,7 @@ import {
   AXE_COMBO_STEPS,
   BOMB_CONFIG,
   COMBAT_STANCES,
+  GLAIVE_COMBO_STEPS,
   SHIELD_CONFIG,
   STAFF_CONFIG,
   SWORD_COMBO_STEPS,
@@ -34,6 +35,8 @@ import {
   COMBAT_TUNING,
   getAxeStepRecoveryMs,
   getGlaiveStepRecoveryMs,
+  getGlaiveDashAttackWindowMs,
+  getGlaiveDashRecoveryMs,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
@@ -107,6 +110,10 @@ export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 const LEAP_SLAM_DIST = WEAPON_ABILITIES['leap-slam']?.dashDistance ?? 160;
 const LEAP_ANIM_MS = 250;
 const LEAP_HOP_PX = 26;
+const VAULT_ANIM_MS = WEAPON_ABILITIES['pole-vault']?.durationMs ?? 350;
+const VAULT_HOP_PX = 40;
+// Forced server reconcile after a leap/vault may move the player this far
+const LEAP_SMOOTH_DIST = Math.max(LEAP_SLAM_DIST, WEAPON_ABILITIES['pole-vault']?.dashDistance ?? 170);
 
 export interface LocalCombatHudState {
   chargeProgress: number;
@@ -430,10 +437,12 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       swingStartedAt: 0,
       swingDurationMs: 0,
       swingAimAngle: 0,
-      swingComboStep: 0 as 0 | 1 | 2 | 3 | 4,
+      swingComboStep: 0 as 0 | 1 | 2 | 3 | 4 | 5,
       swingLungePx: 0,
       localDodgeReadyAt: 0,
       dodgeUntil: 0,
+      // Glaive: a primary attack within getGlaiveDashAttackWindowMs() of this is a Sliding-Grip Lunge
+      dodgeStartedAt: Number.NEGATIVE_INFINITY,
       impulseVx: 0,
       impulseVy: 0,
       predictedStance: null as StanceId | null,
@@ -441,6 +450,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       lastSwapAt: Number.NEGATIVE_INFINITY,
       abilityDashUntil: 0,
       leapStartedAt: Number.NEGATIVE_INFINITY,
+      leapAnimMs: LEAP_ANIM_MS,
+      leapHopPx: LEAP_HOP_PX,
       nonceSeq: 0,
       lastHudChargePct: -1,
       lastHudChargeReady: false,
@@ -745,6 +756,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.swingComboStep = 0;
       localCombat.swingLungePx = 0;
       localCombat.dodgeUntil = 0;
+      localCombat.dodgeStartedAt = Number.NEGATIVE_INFINITY;
       localCombat.abilityDashUntil = 0;
       localCombat.leapStartedAt = Number.NEGATIVE_INFINITY;
       localCombat.impulseVx = 0;
@@ -899,20 +911,73 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           castNonce,
           timestamp: wallNow,
         });
+      } else if (archetype === 'glaive' && now - localCombat.dodgeStartedAt <= getGlaiveDashAttackWindowMs()) {
+        // Sliding-Grip Lunge: mirrors server (one per dodge, resets the combo); moveHuman reconciles the endpoint
+        const g = COMBAT_TUNING.glaive;
+        localCombat.dodgeStartedAt = Number.NEGATIVE_INFINITY;
+        localCombat.comboStep = 0;
+        localCombat.comboExpiresAt = 0;
+        localCombat.actionLockUntil = now + getGlaiveDashRecoveryMs(hasteFactor);
+        localCombat.impulseVx = Math.cos(aimAngle) * g.dashLungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * g.dashLungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.abilityDashUntil = now + 320;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 320;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 5;
+        localCombat.swingLungePx = 0;
+
+        soundEngine.playGlaiveSwing('dash');
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x + Math.cos(aimAngle) * g.dashLungeDistance,
+          y: selfEnt.y + Math.sin(aimAngle) * g.dashLungeDistance,
+          visual: 'glaive-dash',
+          aimAngleRad: aimAngle,
+          radius: g.dashRadius,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnGlaiveJuice(ev);
       } else if (archetype === 'glaive') {
-        // shortcut: Phase A stub, combo + lock only (sword swing art, no glaive VFX/sound, no Sliding-Grip Lunge prediction), replace in the client pass
+        // Mirrors server: Sweep -> Reverse Sweep -> Snap Thrust
         const nextStep: 1 | 2 | 3 =
           localCombat.comboStep > 0 && now <= localCombat.comboExpiresAt && localCombat.comboStep < 3
             ? ((localCombat.comboStep + 1) as 2 | 3)
             : 1;
+        const stepDef = GLAIVE_COMBO_STEPS[nextStep - 1]!;
         localCombat.comboStep = nextStep;
         localCombat.comboExpiresAt = now + COMBAT_TUNING.glaive.comboWindowMs;
         localCombat.actionLockUntil = now + getGlaiveStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
         localCombat.swingStartedAt = now;
-        localCombat.swingDurationMs = SWORD_COMBO_STEPS[nextStep - 1]!.recoveryMs + 75;
+        localCombat.swingDurationMs = stepDef.recoveryMs * 0.8;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = nextStep;
-        localCombat.swingLungePx = 0;
+        localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
+
+        soundEngine.playGlaiveSwing(nextStep);
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: stepDef.visual,
+          aimAngleRad: aimAngle,
+          radius: stepDef.radius,
+          comboStep: nextStep,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnGlaiveJuice(ev);
       } else if (archetype === 'staff') {
         // Frost Bolt: no clip, fixed shot cooldown
         localCombat.comboStep = 0;
@@ -1083,13 +1148,30 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           timestamp: wallNow,
         });
       } else if (archetype === 'glaive') {
-        // shortcut: Phase A stub, lock only (no Butt-End Shove VFX), replace in the client pass
+        // Butt-End Shove: short arc from the player, no lunge on the server
+        soundEngine.playGlaiveSwing('shove');
         localCombat.actionLockUntil = now + getChargeRecoveryMs('glaive', hasteFactor);
         localCombat.swingStartedAt = now;
-        localCombat.swingDurationMs = 360;
+        localCombat.swingDurationMs = 300;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = 4;
-        localCombat.swingLungePx = 0;
+        localCombat.swingLungePx = 6;
+
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: 'glaive-shove',
+          aimAngleRad: aimAngle,
+          radius: COMBAT_TUNING.glaive.chargeRadius,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnGlaiveJuice(ev);
       } else if (archetype === 'staff') {
         localCombat.actionLockUntil = now + getChargeRecoveryMs('staff', hasteFactor);
         localCombat.impulseVx = -Math.cos(aimAngle) * 6 * IMPULSE_DECAY_RATE;
@@ -1224,9 +1306,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.comboExpiresAt = 0;
       getAbilityCd(abilityCdLocal, stance)[slot] =
         wallNow + Math.min(timings.cooldownMs, LOCAL_ABILITY_CD_GRACE_MS);
-      const leap = ability.id === 'leap-slam';
+      const vault = ability.id === 'pole-vault';
+      const leap = vault || ability.id === 'leap-slam';
       const aimDist = Math.hypot(dx, dy);
-      // Mirrors server: Leap Slam lands at the aim point (capped); zones sit at the aim point (capped)
+      // Mirrors server: Leap Slam / Pole Vault land at the aim point (capped); zones sit at the aim point (capped)
       const reach = leap
         ? Math.min(ability.dashDistance ?? 0, aimDist || (ability.dashDistance ?? 0))
         : ability.durationMs && ability.range > 0
@@ -1238,7 +1321,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         localCombat.impulseVy = Math.sin(aimAngle) * dist * IMPULSE_DECAY_RATE;
         // Leap keeps the smoothing window open long enough for the server's forced reconcile
         localCombat.abilityDashUntil = now + (leap ? 600 : 220);
-        if (leap) localCombat.leapStartedAt = now;
+        if (leap) {
+          localCombat.leapStartedAt = now;
+          localCombat.leapAnimMs = vault ? VAULT_ANIM_MS : LEAP_ANIM_MS;
+          localCombat.leapHopPx = vault ? VAULT_HOP_PX : LEAP_HOP_PX;
+        }
       }
 
       const castNonce = `a${++localCombat.nonceSeq}-${wallNow & 0xffff}`;
@@ -1254,8 +1341,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         color: COMBAT_STANCES[stance].accentColor,
         casterId: cur.selfId ?? undefined,
         castNonce,
-        // Leap Slam impact plays on landing
-        timestamp: leap ? wallNow + LEAP_ANIM_MS : wallNow,
+        // Leap Slam / Pole Vault impact plays on landing
+        timestamp: leap ? wallNow + localCombat.leapAnimMs : wallNow,
       });
       soundEngine.playWeaponAbility(ability.id);
 
@@ -1585,6 +1672,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           localCombat.impulseVx = ndx * COMBAT_TUNING.dodge.distance * IMPULSE_DECAY_RATE;
           localCombat.impulseVy = ndy * COMBAT_TUNING.dodge.distance * IMPULSE_DECAY_RATE;
           localCombat.dodgeUntil = now + 180;
+          localCombat.dodgeStartedAt = now;
           localCombat.localDodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs - 80;
 
           soundEngine.playDodgeWhoosh();
@@ -1982,7 +2070,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const rdx = live.x - existing.x;
           const rdy = live.y - existing.y;
           const maxSmoothDist =
-            (now - localCombat.leapStartedAt < 600 ? LEAP_SLAM_DIST : COMBAT_TUNING.dodge.distance) + 36;
+            (now - localCombat.leapStartedAt < 600 ? LEAP_SMOOTH_DIST : COMBAT_TUNING.dodge.distance) + 36;
           if (
             inCombat &&
             now < Math.max(localCombat.dodgeUntil, localCombat.abilityDashUntil) &&
@@ -2857,10 +2945,10 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
-        const leapT = isSelf ? (now - localCombat.leapStartedAt) / LEAP_ANIM_MS : 1;
+        const leapT = isSelf ? (now - localCombat.leapStartedAt) / localCombat.leapAnimMs : 1;
         drawAvatarSprite(ctx, {
           x: ent.x,
-          y: leapT >= 0 && leapT < 1 ? ent.y - Math.sin(leapT * Math.PI) * LEAP_HOP_PX : ent.y,
+          y: leapT >= 0 && leapT < 1 ? ent.y - Math.sin(leapT * Math.PI) * localCombat.leapHopPx : ent.y,
           avatarId: p.avatarId,
           avatarCustom: p.avatarCustom,
           facing: ent.facing,

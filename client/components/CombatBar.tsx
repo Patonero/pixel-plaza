@@ -110,7 +110,7 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
   'raven-glaive': {
     emoji: '🌙',
     label: 'Glaive',
-    actionLabel: 'Thrust',
+    actionLabel: 'Sweep',
     activeClasses:
       'border-slate-300/65 bg-slate-400/20 text-white ring-1 ring-slate-300/45 shadow-[0_0_12px_rgba(203,213,225,0.25)]',
     rankClasses: 'text-slate-200/90',
@@ -561,6 +561,25 @@ export function CombatBar({
                         <span
                           key={`bt${idx}`}
                           className="h-1 w-1 shrink-0 rounded-full bg-rose-400 shadow-[0_0_4px_rgba(251,113,133,0.9)]"
+                        />
+                      ))}
+                    </>
+                  )}
+
+                  {id === 'raven-glaive' && (
+                    <>
+                      {[1, 2, 3].map((pip) => (
+                        <span
+                          key={pip}
+                          className={`h-1 flex-1 rounded-full transition-all ${
+                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
+                          }`}
+                        />
+                      ))}
+                      {Array.from({ length: combatPlayer.fortuneHits }, (_, idx) => (
+                        <span
+                          key={`fr${idx}`}
+                          className="h-1 w-1 shrink-0 rounded-full bg-amber-200 shadow-[0_0_4px_rgba(253,230,138,0.9)]"
                         />
                       ))}
                     </>

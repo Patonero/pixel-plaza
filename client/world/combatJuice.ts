@@ -1,11 +1,13 @@
 import { serverNow } from '../serverClock';
 import {
   BOMB_CONFIG,
+  GLAIVE_COMBO_STEPS,
   WEAPON_ABILITIES,
   type CombatEnemyState,
   type CombatVfxEvent,
 } from '@shared/combat';
 import { soundEngine } from '../audio/chimes';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 
 const RIPOSTE_WINDOW_MS = WEAPON_ABILITIES['riposte-spin']!.riposteWindowMs ?? 600;
 
@@ -35,6 +37,7 @@ const PK_SHARD = 2;
 const PK_RING = 3;
 const PK_SMOKE = 4;
 const PK_STAR = 5;
+const PK_FEATHER = 6;
 
 const SHARD_COLORS = ['#38bdf8', '#7dd3fc', '#fb7185', '#fda4af'] as const;
 const FIRE_COLORS = ['#fb923c', '#fbbf24', '#fde047', '#fff7ed'] as const;
@@ -43,6 +46,8 @@ const HEART_COLORS = ['#fb7185', '#fda4af', '#fff1f2', '#f43f5e'] as const;
 const CRYSTAL_COLORS = ['#fde047', '#fbbf24', '#fef9c3', '#ffffff'] as const;
 const ICE_COLORS = ['#67e8f9', '#a5f3fc', '#e0f2fe', '#ffffff'] as const;
 const EMBER_COLORS = ['#f97316', '#fb923c', '#fdba74', '#fef3c7'] as const;
+const FEATHER_COLORS = ['#0f172a', '#1e293b', '#334155', '#475569'] as const;
+const HAFT_DUST = '#a8a29e';
 
 export interface CombatJuiceStepResult {
   shakeX: number;
@@ -271,6 +276,10 @@ export class CombatJuiceController {
         } else if (kind === PK_SMOKE) {
           vx *= smokeDrag;
           vy = vy * smokeDrag - 38 * dtSec;
+        } else if (kind === PK_FEATHER) {
+          // Heavy drag, then a slow drift down
+          vx *= dustDrag;
+          vy = vy * dustDrag + 22 * dtSec;
         } else {
           // PK_STAR
           vx *= starDrag;
@@ -311,6 +320,10 @@ export class CombatJuiceController {
       switch (ev.kind) {
         case 'damage': {
           this.recordEnemyHit(ev.targetId, ev.x, ev.y, ev.dx, ev.dy, wallNow);
+          if (ev.zone) {
+            this.spawnGlaiveHit(ev, selfId !== null && ev.casterId === selfId);
+            break;
+          }
           const isHeavy = Boolean(ev.isCrit) || (ev.value ?? 0) >= 35;
           const baseAngle =
             ev.dx !== undefined && ev.dy !== undefined && (ev.dx !== 0 || ev.dy !== 0)
@@ -494,6 +507,9 @@ export class CombatJuiceController {
               );
             }
             this.addShake(isC2 ? 1.8 : 1.2);
+          } else if (visual.startsWith('glaive-')) {
+            // The local caster spawned these on input
+            if (!(ev.castNonce && selfId !== null && ev.casterId === selfId)) this.spawnGlaiveJuice(ev);
           } else if (visual === 'axe-c1' || visual === 'axe-c2') {
             const isC2 = visual === 'axe-c2';
             const r = ev.radius ?? 104;
@@ -948,6 +964,32 @@ export class CombatJuiceController {
         }
         break;
       }
+      case 'pole-vault': {
+        // Landing dust skid
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          const spd = this.randRange(50, 110);
+          this.spawnParticle(PK_DUST, x + Math.cos(a) * 10, y + 8 + Math.sin(a) * 5, Math.cos(a) * spd, Math.sin(a) * spd * 0.5, this.randRange(280, 420), this.randRange(5, 7.5), '#d6d3d1');
+        }
+        this.addShake(1.5);
+        break;
+      }
+      case 'raven-call': {
+        const r = ev.radius ?? 85;
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+          const d = r * this.randRange(0.3, 0.9);
+          this.spawnParticle(PK_FEATHER, x + Math.cos(a) * d, y + Math.sin(a) * d * 0.7 - 10, Math.cos(a) * 40, -40, this.randRange(600, 900), this.randRange(4.5, 6.5), FEATHER_COLORS[k % FEATHER_COLORS.length]!);
+        }
+        break;
+      }
+      case 'fortunes-roll': {
+        for (let k = 0; k < 5; k++) {
+          const a = -Math.PI / 2 + (k - 2) * 0.5;
+          this.spawnParticle(PK_STAR, x, y - 34, Math.cos(a) * 90, Math.sin(a) * 90, this.randRange(260, 380), 4.5, k % 2 === 0 ? '#fde68a' : '#ffffff');
+        }
+        break;
+      }
       case 'gravity-well': {
         const r = ev.radius ?? 120;
         // Particles start at the rim and fly to the center (implosion)
@@ -959,6 +1001,83 @@ export class CombatJuiceController {
         }
         this.spawnParticle(PK_STAR, x, y, 0, 0, 300, 10, '#e9d5ff');
         this.addShake(3);
+        break;
+      }
+    }
+  }
+
+  /** Raven Glaive hit by zone: blade = sparks + slash flash + hitstop; haft = dust puff, no hitstop. */
+  private spawnGlaiveHit(ev: CombatVfxEvent, byLocal: boolean): void {
+    const base =
+      ev.dx !== undefined && ev.dy !== undefined && (ev.dx !== 0 || ev.dy !== 0)
+        ? Math.atan2(ev.dy, ev.dx)
+        : this.randRange(0, Math.PI * 2);
+    if (ev.zone === 'haft') {
+      for (let d = 0; d < 5; d++) {
+        const a = base + this.randRange(-1.1, 1.1);
+        const spd = this.randRange(40, 110);
+        this.spawnParticle(PK_DUST, ev.x + this.randRange(-4, 4), ev.y + 4, Math.cos(a) * spd, Math.sin(a) * spd, this.randRange(260, 380), this.randRange(5, 8), HAFT_DUST);
+      }
+      this.spawnParticle(PK_RING, ev.x, ev.y, 0, 0, 180, 18, '#d6d3d1');
+      this.addShake(1.2);
+      return;
+    }
+    const heavy = Boolean(ev.isCrit);
+    for (let s = 0; s < (heavy ? 10 : 7); s++) {
+      const a = base + this.randRange(-0.6, 0.6);
+      const spd = this.randRange(150, heavy ? 330 : 270);
+      this.spawnParticle(PK_SPARK, ev.x, ev.y, Math.cos(a) * spd, Math.sin(a) * spd, this.randRange(180, 300), this.randRange(2.8, 4), s % 2 === 0 ? '#ffffff' : '#e2e8f0');
+    }
+    this.spawnParticle(PK_STAR, ev.x, ev.y - 2, 0, -10, 220, heavy ? 10 : 8, '#ffffff');
+    this.spawnParticle(PK_RING, ev.x, ev.y, 0, 0, 220, heavy ? 30 : 24, '#f8fafc');
+    this.addShake(heavy ? 4.5 : 3);
+    // Damage VFX carry no step: isCrit marks the finisher (Snap Thrust)
+    if (byLocal) this.triggerHitstop(GLAIVE_COMBO_STEPS[heavy ? 2 : 0].hitstopMs);
+  }
+
+  /** Raven Glaive swing particles (glaive-c1/c2/c3/shove/dash); also used by local prediction. */
+  spawnGlaiveJuice(ev: CombatVfxEvent): void {
+    const aim = ev.aimAngleRad ?? 0;
+    const r = ev.radius ?? 140;
+    const cos = Math.cos(aim);
+    const sin = Math.sin(aim);
+    switch (ev.visual) {
+      case 'glaive-c1':
+      case 'glaive-c2': {
+        // Glints off the blade band only
+        const dir = ev.visual === 'glaive-c1' ? 1 : -1;
+        for (let s = 0; s < 5; s++) {
+          const a = aim + dir * (s / 4 - 0.5) * 2.2;
+          const d = r * this.randRange(0.7, 0.95);
+          const spd = this.randRange(90, 170);
+          this.spawnParticle(PK_SPARK, ev.x + Math.cos(a) * d, ev.y + Math.sin(a) * d, -Math.sin(a) * spd * dir, Math.cos(a) * spd * dir, this.randRange(140, 220), 2.4, s % 2 === 0 ? '#ffffff' : '#cbd5e1');
+        }
+        this.addShake(1.2);
+        break;
+      }
+      case 'glaive-c3':
+      case 'glaive-dash': {
+        for (let s = 0; s < 4; s++) {
+          const a = aim + this.randRange(-0.25, 0.25);
+          const spd = this.randRange(140, 240);
+          this.spawnParticle(PK_SPARK, ev.x + cos * r * 0.9, ev.y + sin * r * 0.9, Math.cos(a) * spd, Math.sin(a) * spd, this.randRange(140, 220), 2.6, s === 0 ? '#ffffff' : '#e2e8f0');
+        }
+        if (ev.visual === 'glaive-dash') {
+          // Dust kicked up behind the slide
+          for (let d = 0; d < 5; d++) {
+            this.spawnParticle(PK_DUST, ev.x - cos * (10 + d * 9), ev.y + 8 - sin * (10 + d * 9), -cos * 40 + this.randRange(-20, 20), this.randRange(-25, 0), this.randRange(260, 380), this.randRange(5, 7.5), '#d6d3d1');
+          }
+        }
+        this.addShake(1.6);
+        break;
+      }
+      case 'glaive-shove': {
+        const half = COMBAT_TUNING.glaive.chargeHalfAngleDeg * (Math.PI / 180);
+        for (let k = 0; k < 5; k++) {
+          const a = aim - half + (k / 4) * half * 2;
+          this.spawnParticle(PK_DUST, ev.x + Math.cos(a) * r * 0.6, ev.y + Math.sin(a) * r * 0.6, Math.cos(a) * 90, Math.sin(a) * 90, this.randRange(240, 340), this.randRange(5, 7), HAFT_DUST);
+        }
+        this.addShake(2.4);
         break;
       }
     }
@@ -1250,6 +1369,23 @@ export class CombatJuiceController {
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
+      } else if (kind === PK_FEATHER) {
+        // Tumbling feather: dark vane + pale quill
+        const a = (i % 5) + t * 5;
+        const len = size * (1 - t * 0.3);
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        ctx.globalAlpha = inv * 0.9;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(x, y, len, len * 0.32, a, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x - c * len, y - sn * len);
+        ctx.lineTo(x + c * len, y + sn * len);
+        ctx.stroke();
       } else {
         // PK_STAR (crisp 4-point star)
         const scale = t < 0.2 ? 0.45 + (t / 0.2) * 0.75 : inv * 1.25;
