@@ -14,6 +14,7 @@ import {
   type AvatarId,
   type NameColorId,
 } from '@shared/avatars';
+import { USERNAME_MAX, normalizeUsername, usernameError } from '@shared/names';
 import type { AuthUser } from '@shared/protocol';
 import { Check, Dices, House, LogOut, RotateCcw } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
@@ -111,6 +112,7 @@ interface AvatarPickerPopoverProps {
     nameColor?: NameColorId;
     avatarCustom?: AvatarCustomization | null;
   }) => void;
+  onRename: (username: string) => Promise<string | null>;
   onLogout: () => void;
   onOpenMyLoft?: () => void;
   onClose: () => void;
@@ -120,6 +122,7 @@ export function AvatarPickerPopover({
   user,
   onSelectAvatar,
   onUpdateProfile,
+  onRename,
   onLogout,
   onOpenMyLoft,
   onClose,
@@ -129,7 +132,30 @@ export function AvatarPickerPopover({
   const [statusDraft, setStatusDraft] = useState(user.statusText ?? '');
   const [savedPing, setSavedPing] = useState(false);
 
+  const [nameDraft, setNameDraft] = useState(user.username);
+  const [nameStatus, setNameStatus] = useState<string | null>(null);
+
   useEffect(() => setStatusDraft(user.statusText ?? ''), [user.statusText]);
+  useEffect(() => setNameDraft(user.username), [user.username]);
+
+  const renamingRef = useRef(false);
+  const commitName = async () => {
+    const next = normalizeUsername(nameDraft);
+    if (next === user.username || renamingRef.current) {
+      if (next === user.username) setNameStatus(null);
+      return;
+    }
+    renamingRef.current = true;
+    const error = usernameError(next) ?? (await onRename(next));
+    renamingRef.current = false;
+    setNameStatus(error ?? 'Saved!');
+    if (!error) window.setTimeout(() => setNameStatus(null), 1200);
+  };
+
+  const handleNameSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void commitName();
+  };
   useDismissible(containerRef, true, onClose);
 
   const commitStatus = () => {
@@ -154,7 +180,7 @@ export function AvatarPickerPopover({
   return (
     <div
       ref={containerRef}
-      className="mt-2 w-80 rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
+      className="mt-2 max-h-[calc(100vh-5rem)] w-80 overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-xs font-semibold">
@@ -295,6 +321,34 @@ export function AvatarPickerPopover({
           onSelect={(s) => onUpdateProfile({ nameColor: s.id })}
         />
       </div>
+
+      <form onSubmit={handleNameSubmit} className="mt-3 border-t border-white/10 pt-2.5">
+        <div className="mb-1 flex items-center justify-between">
+          <label htmlFor="pp-name-input" className="text-[11px] font-semibold text-slate-300">
+            Name
+          </label>
+          <span
+            className={`text-[10px] ${
+              nameStatus && nameStatus !== 'Saved!' ? 'text-rose-300' : 'text-emerald-300'
+            }`}
+          >
+            {nameStatus ?? `${nameDraft.length}/${USERNAME_MAX}`}
+          </span>
+        </div>
+        <input
+          id="pp-name-input"
+          type="text"
+          value={nameDraft}
+          onChange={(e) => {
+            setNameDraft(e.target.value);
+            setNameStatus(null);
+          }}
+          onBlur={() => void commitName()}
+          maxLength={USERNAME_MAX}
+          aria-invalid={Boolean(nameStatus && nameStatus !== 'Saved!')}
+          className="w-full rounded-xl border border-white/12 bg-slate-950/75 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+        />
+      </form>
 
       <form onSubmit={handleStatusSubmit} className="mt-3 border-t border-white/10 pt-2.5">
         <div className="mb-1 flex items-center justify-between">

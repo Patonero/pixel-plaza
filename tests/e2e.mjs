@@ -628,6 +628,14 @@ async function main() {
     const statusInput = page.locator('#pp-status-input');
     await statusInput.fill('Brave E2E verified!');
     await statusInput.press('Enter');
+    // #72 rename: reserved name shows a field error; a valid name updates the own chip
+    const nameInput = page.locator('#pp-name-input');
+    await nameInput.fill('Milo');
+    await nameInput.press('Enter');
+    await page.getByText('Name reserved').waitFor({ timeout: 3000 });
+    await nameInput.fill('BraveE2E Prime');
+    await nameInput.press('Enter');
+    await page.getByRole('button', { name: /BraveE2E Prime/i }).first().waitFor({ timeout: 5000 });
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-3-profile-popover.png');
 
@@ -651,6 +659,8 @@ async function main() {
     await expectSunbeams(page, afterP25Brave);
     await questChip.waitFor({ timeout: 6000 });
     await page.getByRole('button', { name: /BraveE2E/i }).click();
+    const persistedName = await page.locator('#pp-name-input').inputValue();
+    assert(persistedName === 'BraveE2E Prime', `Expected persisted name, got "${persistedName}"`);
     const persistedStatus = await page.locator('#pp-status-input').inputValue();
     assert(
       persistedStatus === 'Brave E2E verified!',
@@ -832,7 +842,7 @@ async function main() {
     await page.mouse.move(640, 472);
     await page.waitForTimeout(150);
     await page.mouse.click(640, 472);
-    await page.getByText(/BraveE2E's Wish/i).waitFor({ timeout: 6000 });
+    await page.getByText(/BraveE2E Prime's Wish/i).waitFor({ timeout: 6000 });
     await expectSunbeams(page, beforeWish - 25);
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p2-fountain-wish.png');
@@ -1139,7 +1149,7 @@ async function main() {
     // World -> screen offset is (+40, 0) at 1280x800
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     await page.getByRole('button', { name: /^My Loft$/ }).click();
-    const loftPill = page.getByRole('button', { name: /BraveE2E's Loft/ });
+    const loftPill = page.getByRole('button', { name: /BraveE2E Prime's Loft/ });
     await loftPill.waitFor({ timeout: 8000 });
     await page.waitForTimeout(400);
 

@@ -110,6 +110,7 @@ interface ChatHudProps {
     nameColor?: NameColorId;
     avatarCustom?: AvatarCustomization | null;
   }) => void;
+  onRename: (username: string) => Promise<string | null>;
   onSwitchRoom: (roomId: RoomId) => void;
   onLogout: () => void;
   onOpenMyLoft?: () => void;
@@ -170,6 +171,7 @@ export function ChatHud({
   onSendEmote,
   onSelectAvatar,
   onUpdateProfile,
+  onRename,
   onSwitchRoom,
   onLogout,
   onOpenMyLoft,
@@ -729,6 +731,7 @@ export function ChatHud({
                 onSelectAvatar(id);
               }}
               onUpdateProfile={onUpdateProfile}
+              onRename={onRename}
               onLogout={onLogout}
               onOpenMyLoft={onOpenMyLoft}
               onClose={() => setPickerOpen(false)}

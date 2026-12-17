@@ -150,8 +150,8 @@ export function createPlazaServer(
     isProduction: config.isProduction,
     initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
     initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
-    onRecordArcadeScore: (username, score, gameId) =>
-      profiles.recordArcadeScore(username, score, gameId),
+    onRecordArcadeScore: (userId, username, score, gameId) =>
+      profiles.recordArcadeScore(userId, username, score, gameId),
     getInitialHeldItem: (userId) => profiles.getEconomy(userId).equippedItemId,
     onPlayerAction: (userId, action) => {
       if (action.kind === 'arcade_score') {

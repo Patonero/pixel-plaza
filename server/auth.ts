@@ -13,6 +13,9 @@ import {
 import { AvatarCustomSchema, type AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
+import { logEvent } from './observability.js';
+import { SlidingWindowLimiter } from './rateLimit.js';
+import { normalizeUsername, usernameError } from '../shared/names.js';
 import {
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -37,7 +40,10 @@ const ProfileUpdateSchema = z.object({
   avatarCustom: AvatarCustomSchema.optional(),
   statusText: z.string().trim().max(40).nullable().optional(),
   nameColor: z.enum(NAME_COLOR_IDS).optional(),
+  username: z.string().max(64).optional(),
 });
+
+export const RENAME_WINDOW_MS = 10 * 60_000;
 
 const GUEST_ADJECTIVES = ['Sunny', 'Cozy', 'Breezy', 'Pixel', 'Starry', 'Mellow', 'Lucky'];
 const GUEST_NOUNS = ['Fox', 'Sprout', 'Cloud', 'Mochi', 'Otter', 'Panda', 'Spark'];
@@ -61,6 +67,7 @@ export function hydrateUserFromStore(user: AuthUser, profiles: ProfileStore): Au
   if (!saved) return user;
   return {
     ...user,
+    username: saved.username,
     avatarId: saved.avatarId,
     avatarCustom: saved.avatarCustom,
     statusText: saved.statusText,
@@ -81,6 +88,7 @@ interface DiscordUserResponse {
 
 export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hono {
   const auth = new Hono();
+  const renameLimiter = new SlidingWindowLimiter({ windowMs: RENAME_WINDOW_MS, max: 1 });
 
   const getSessionUser = (c: Context): AuthUser | null => {
     const cookies = parseCookies(c.req.header('cookie'));
@@ -103,11 +111,13 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       avatarCustom?: AvatarCustomization | null;
       statusText?: string | null;
       nameColor?: NameColorId;
+      username?: string;
     }
   ) => {
     const stored = profiles.updatePreferences(user.id, user, patch);
     const updated: AuthUser = {
       ...user,
+      username: stored.username,
       avatarId: stored.avatarId,
       avatarCustom: stored.avatarCustom,
       statusText: stored.statusText,
@@ -131,9 +141,8 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
     const desiredName = parsed.success ? parsed.data.username : undefined;
     const desiredAvatar = parsed.success ? parsed.data.avatarId : undefined;
 
-    const cleanName = desiredName
-      ? desiredName.replace(/[^\w\s-]/g, '').trim().slice(0, 20) || generateGuestName()
-      : generateGuestName();
+    const typedName = desiredName ? normalizeUsername(desiredName) : '';
+    const cleanName = typedName && !usernameError(typedName) ? typedName : generateGuestName();
 
     const user: AuthUser = {
       id: `guest-${crypto.randomUUID().slice(0, 8)}`,
@@ -189,6 +198,23 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
     const parsed = ProfileUpdateSchema.safeParse(rawBody);
     if (!parsed.success) return c.json({ error: 'Invalid profile update' }, 400);
 
+    let username: string | undefined;
+    if (parsed.data.username !== undefined) {
+      const next = normalizeUsername(parsed.data.username);
+      const current = profiles.getProfile(user.id)?.username ?? user.username;
+      if (next !== current) {
+        const error = usernameError(next);
+        if (error) return c.json({ error }, 400);
+        if (!renameLimiter.allow(user.id).ok) return c.json({ error: 'Try later' }, 429);
+        username = next;
+        logEvent(config.isProduction, 'info', 'profile_renamed', {
+          userId: user.id,
+          from: current,
+          to: next,
+        });
+      }
+    }
+
     const normalizedStatus =
       parsed.data.statusText === undefined
         ? undefined
@@ -201,6 +227,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       avatarCustom: parsed.data.avatarCustom,
       statusText: normalizedStatus,
       nameColor: parsed.data.nameColor,
+      username,
     });
   });
 
@@ -275,7 +302,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
 
       const user: AuthUser = {
         id: discordUserId,
-        username: displayName,
+        username: saved?.username ?? displayName,
         provider: 'discord',
         discordAvatarUrl: discordUser.avatar
           ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=64`

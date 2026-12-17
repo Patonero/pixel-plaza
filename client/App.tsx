@@ -269,6 +269,26 @@ export function App() {
     [socket]
   );
 
+  /** Resolves to an error label, or null on success. */
+  const handleRename = useCallback(
+    async (username: string): Promise<string | null> => {
+      const res = await fetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as
+        | { user?: AuthUser; error?: string }
+        | null;
+      if (!res?.ok || !data?.user) return data?.error ?? 'Try later';
+      const saved = data.user.username;
+      setUser((prev) => (prev ? { ...prev, username: saved } : prev));
+      socket.sendProfile({ username: saved });
+      return null;
+    },
+    [socket]
+  );
+
   const handleSwitchRoom = useCallback(
     (targetRoomId: RoomId, spawn?: { x: number; y: number }) => {
       if (targetRoomId === socket.roomId) return;
@@ -1316,6 +1336,7 @@ export function App() {
           onSendEmote={socket.sendEmote}
           onSelectAvatar={handleSelectAvatar}
           onUpdateProfile={handleUpdateProfile}
+          onRename={handleRename}
           onSwitchRoom={handleSwitchRoom}
           onLogout={handleLogout}
           onOpenMyLoft={handleOpenMyLoft}

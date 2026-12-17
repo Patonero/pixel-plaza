@@ -382,6 +382,18 @@ export class ProfileStore {
       );
       INSERT OR IGNORE INTO arcade_game_scores (game_id, username, score, updated_at)
         SELECT 'star-catch', username, score, updated_at FROM arcade_scores;
+      -- Keyed by player, not name: a rename keeps the score, and a new owner of a name does not get it.
+      -- Legacy rows have no user id; they keep a 'name:' key and their old name.
+      CREATE TABLE IF NOT EXISTS arcade_player_scores (
+        game_id TEXT NOT NULL,
+        player_key TEXT NOT NULL,
+        username TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (game_id, player_key)
+      );
+      INSERT OR IGNORE INTO arcade_player_scores (game_id, player_key, username, score, updated_at)
+        SELECT game_id, 'name:' || username, username, score, updated_at FROM arcade_game_scores;
       CREATE TABLE IF NOT EXISTS friendships (
         user_id TEXT NOT NULL,
         friend_id TEXT NOT NULL,
@@ -509,17 +521,23 @@ export class ProfileStore {
         updated_at = excluded.updated_at
     `);
     this.topScoresStmt = this.db.prepare(
-      'SELECT game_id, username, score, updated_at FROM arcade_game_scores WHERE game_id = ? ORDER BY score DESC, updated_at ASC LIMIT ?'
+      `SELECT s.game_id, COALESCE(up.username, s.username) AS username, s.score, s.updated_at
+       FROM arcade_player_scores s LEFT JOIN user_profiles up ON up.user_id = s.player_key
+       WHERE s.game_id = ? ORDER BY s.score DESC, s.updated_at ASC LIMIT ?`
     );
     this.recordScoreStmt = this.db.prepare(`
-      INSERT INTO arcade_game_scores (game_id, username, score, updated_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(game_id, username) DO UPDATE SET
-        score = MAX(arcade_game_scores.score, excluded.score),
-        updated_at = CASE WHEN excluded.score > arcade_game_scores.score THEN excluded.updated_at ELSE arcade_game_scores.updated_at END
+      INSERT INTO arcade_player_scores (game_id, player_key, username, score, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(game_id, player_key) DO UPDATE SET
+        username = excluded.username,
+        score = MAX(arcade_player_scores.score, excluded.score),
+        updated_at = CASE WHEN excluded.score > arcade_player_scores.score THEN excluded.updated_at ELSE arcade_player_scores.updated_at END
     `);
     this.listFriendsStmt = this.db.prepare(
-      'SELECT friend_id, friend_name, friend_avatar, created_at FROM friendships WHERE user_id = ? ORDER BY created_at DESC'
+      `SELECT f.friend_id, COALESCE(up.username, f.friend_name) AS friend_name,
+              COALESCE(up.avatar_id, f.friend_avatar) AS friend_avatar, f.created_at
+       FROM friendships f LEFT JOIN user_profiles up ON up.user_id = f.friend_id
+       WHERE f.user_id = ? ORDER BY f.created_at DESC`
     );
     this.addFriendStmt = this.db.prepare(`
       INSERT INTO friendships (user_id, friend_id, friend_name, friend_avatar, created_at)
@@ -850,13 +868,14 @@ export class ProfileStore {
   }
 
   recordArcadeScore(
+    userId: string,
     username: string,
     score: number,
     gameId: ArcadeGameId = 'star-catch',
     limit = 5
   ): ArcadeScoreEntry[] {
     const clamped = Math.max(0, Math.min(999, Math.floor(score)));
-    this.recordScoreStmt.run(gameId, username.slice(0, 24), clamped, Date.now());
+    this.recordScoreStmt.run(gameId, userId, username.slice(0, 24), clamped, Date.now());
     return this.getArcadeHighScores(limit, gameId);
   }
 
@@ -908,13 +927,15 @@ export class ProfileStore {
       avatarCustom?: AvatarCustomization | null;
       statusText?: string | null;
       nameColor?: NameColorId;
+      username?: string;
     }
   ): StoredProfile {
     const existing = this.getProfile(userId);
     return this.upsertProfile({
       userId,
       provider: existing?.provider ?? fallback.provider,
-      username: fallback.username,
+      // The stored name wins over the cookie's copy, so a stale cookie cannot undo a rename.
+      username: patch.username ?? existing?.username ?? fallback.username,
       avatarId: patch.avatarId ?? existing?.avatarId ?? fallback.avatarId,
       avatarCustom:
         patch.avatarCustom !== undefined

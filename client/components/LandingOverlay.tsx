@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { AVATAR_PRESETS, type AvatarId } from '@shared/avatars';
+import { normalizeUsername, usernameError } from '@shared/names';
 import { ArrowRight } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 
@@ -25,6 +26,9 @@ export function LandingOverlay({
   const [guestName, setGuestName] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>('sprout');
   const [submitting, setSubmitting] = useState(false);
+  const typedName = normalizeUsername(guestName);
+  // Empty is fine: the server picks a random name.
+  const nameError = typedName ? usernameError(typedName) : null;
 
   const handleDiscordClick = () => {
     if (discordConfigured) {
@@ -34,10 +38,10 @@ export function LandingOverlay({
 
   const handleGuestSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || nameError) return;
     setSubmitting(true);
     try {
-      await onGuestLogin(guestName.trim(), selectedAvatar);
+      await onGuestLogin(typedName, selectedAvatar);
     } finally {
       setSubmitting(false);
     }
@@ -111,17 +115,20 @@ export function LandingOverlay({
               onChange={(e) => setGuestName(e.target.value)}
               maxLength={20}
               placeholder="Nickname"
-              className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              aria-invalid={Boolean(nameError)}
+              title={nameError ?? undefined}
+              className="w-full rounded-xl border border-white/15 aria-[invalid=true]:border-rose-400 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
             />
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || Boolean(nameError)}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
             >
               <span>{submitting ? 'Joining…' : 'Enter'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
+          {nameError && <p className="mt-1.5 text-xs text-rose-300">{nameError}</p>}
         </form>
       </div>
     </div>

@@ -1,16 +1,6 @@
-export const MAX_HUMANS_PER_ROOM = 40;
+import { BLOCKED_TERMS } from '../shared/names.js';
 
-const BLOCKED_TERMS = [
-  'fuck',
-  'shit',
-  'bitch',
-  'asshole',
-  'bastard',
-  'cunt',
-  'dickhead',
-  'slut',
-  'whore',
-];
+export const MAX_HUMANS_PER_ROOM = 40;
 
 const PROFANITY_REGEX = new RegExp(`\\b(${BLOCKED_TERMS.join('|')})\\b`, 'gi');
 
