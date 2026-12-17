@@ -549,8 +549,6 @@ function drawPlazaStatic(ctx: CanvasRenderingContext2D): void {
   ctx.moveTo(260, 610);
   ctx.lineTo(600, 400);
   ctx.lineTo(940, 610);
-  ctx.moveTo(600, 240);
-  ctx.lineTo(600, 66);
   ctx.moveTo(600, 560);
   ctx.lineTo(600, 716);
   ctx.moveTo(52, 400);
