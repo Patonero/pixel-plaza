@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
+import { utcDay, type Analytics } from './analytics.js';
 import type { ProfileStore } from './db.js';
 import { getTickSummary, logEvent, type MetricsRegistry } from './observability.js';
 import type { RoomManager } from './room.js';
@@ -15,7 +16,8 @@ export function createAdminRouter(
   profiles: ProfileStore,
   roomManager: RoomManager,
   metrics: MetricsRegistry,
-  startedAt: number
+  startedAt: number,
+  analytics: Analytics
 ): Hono<{ Variables: { admin: AuthUser } }> {
   const admin = new Hono<{ Variables: { admin: AuthUser } }>();
   const allowlist = new Set(config.adminUserIds ?? []);
@@ -38,6 +40,11 @@ export function createAdminRouter(
     c.header('Cache-Control', 'no-store');
     await next();
   });
+
+  // Finished days come from the nightly rollup; today is computed live.
+  admin.get('/stats', (c) =>
+    c.json({ today: analytics.computeDay(utcDay(Date.now())), days: analytics.listDays(30) })
+  );
 
   admin.get('/status', (c) => {
     const memory = process.memoryUsage();

@@ -120,6 +120,7 @@ export interface CombatEngineOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -352,6 +353,7 @@ export class CombatEngine {
   private getInitialCombatLoadout?: CombatEngineOptions['getInitialCombatLoadout'];
   private onLoadoutChanged?: CombatEngineOptions['onLoadoutChanged'];
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
+  private onDungeonWiped?: CombatEngineOptions['onDungeonWiped'];
   private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
@@ -380,6 +382,7 @@ export class CombatEngine {
     this.getInitialCombatLoadout = options.getInitialCombatLoadout;
     this.onLoadoutChanged = options.onLoadoutChanged;
     this.onDungeonCleared = options.onDungeonCleared;
+    this.onDungeonWiped = options.onDungeonWiped;
     this.random = options.random ?? Math.random;
 
     if (this.dungeonConfig) {
@@ -2220,6 +2223,11 @@ export class CombatEngine {
         }
       }
       if (allFainted) {
+        this.onDungeonWiped?.(
+          Array.from(new Set(Array.from(this.players.values(), (p) => p.userId))),
+          this.dungeonConfig.dungeonId,
+          this.dungeonConfig.difficulty
+        );
         const spawn = getRoomDefinition(this.roomId).defaultSpawn;
         for (const player of this.players.values()) {
           player.fainted = false;

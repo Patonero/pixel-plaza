@@ -33,7 +33,8 @@ function baseUserId(id: string): string {
 export function createSocialRouter(
   config: AppConfig,
   profiles: ProfileStore,
-  roomManager: RoomManager
+  roomManager: RoomManager,
+  onQuestDone?: (userId: string) => void
 ): Hono {
   const social = new Hono();
 
@@ -135,6 +136,7 @@ export function createSocialRouter(
     });
 
     const errandRes = profiles.advanceErrand(user.id, { kind: 'guestbook' });
+    if (errandRes.completed) onQuestDone?.(user.id);
     if (errandRes.updated && errandRes.economy) {
       const toast = errandRes.completed
         ? `Errand complete: ${errandRes.completed.errandTitle} (+${errandRes.completed.granted} ☀ ${getPocketItemDef(errandRes.completed.rewardItemId).emoji})`

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Activity, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Users } from 'lucide-react';
+import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Users } from 'lucide-react';
+import type { DailyStats } from '@shared/analytics';
 
 interface Me {
   userId: string;
@@ -52,7 +53,7 @@ interface PlayerDetail {
   feedback: Array<{ id: string; category: string; message: string; createdAt: number; resolvedAt: number | null }>;
 }
 
-type Tab = 'status' | 'feedback' | 'players';
+type Tab = 'status' | 'stats' | 'feedback' | 'players';
 
 const getJson = async <T,>(url: string): Promise<T> => {
   const res = await fetch(url, { credentials: 'same-origin' });
@@ -234,6 +235,198 @@ function StatusTab() {
           </table>
         )}
       </Panel>
+    </div>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** "3/8 · 38%", or a dash with no sample. */
+function ratio(part: number, whole: number): string {
+  return whole > 0 ? `${part}/${whole} · ${Math.round((part / whole) * 100)}%` : '—';
+}
+
+function sumRecords(records: Array<Record<string, number>>): Array<[string, number]> {
+  const totals = new Map<string, number>();
+  for (const rec of records) for (const [k, v] of Object.entries(rec)) totals.set(k, (totals.get(k) ?? 0) + v);
+  return [...totals].sort((a, b) => b[1] - a[1]);
+}
+
+function sessionLength(sec: number | null): string {
+  return sec === null ? '—' : sec < 60 ? `${sec}s` : duration(sec);
+}
+
+function Bar({ value, max }: { value: number; max: number }) {
+  return (
+    <div className="h-1.5 w-full rounded-full bg-white/5">
+      <div className="h-1.5 rounded-full bg-emerald-400/70" style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
+    </div>
+  );
+}
+
+function StatsTab() {
+  const [data, setData] = useState<{ today: DailyStats; days: DailyStats[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getJson<{ today: DailyStats; days: DailyStats[] }>('/api/admin/stats')
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  if (error) return <p className="text-sm text-rose-300">Stats failed ({error})</p>;
+  if (!data) return <p className="text-sm text-slate-400">Loading…</p>;
+
+  const { today } = data;
+  const week = [today, ...data.days.slice(0, 6)];
+  const todayStart = Date.parse(`${today.day}T00:00:00Z`);
+  // Cohort cells fill in once the return day has ended.
+  const pending = (day: string, offset: number) => Date.parse(`${day}T00:00:00Z`) + (offset + 1) * DAY_MS > todayStart;
+
+  const funnel = week.reduce(
+    (acc, d) => ({
+      created: acc.created + d.funnel.created,
+      moved: acc.moved + d.funnel.moved,
+      npcTalk: acc.npcTalk + d.funnel.npcTalk,
+      questDone: acc.questDone + d.funnel.questDone,
+      dungeonEnter: acc.dungeonEnter + d.funnel.dungeonEnter,
+    }),
+    { created: 0, moved: 0, npcTalk: 0, questDone: 0, dungeonEnter: 0 }
+  );
+  const funnelSteps: Array<[string, number]> = [
+    ['Created', funnel.created],
+    ['Moved', funnel.moved],
+    ['NPC talk', funnel.npcTalk],
+    ['Quest done', funnel.questDone],
+    ['Dungeon', funnel.dungeonEnter],
+  ];
+
+  const dungeons = new Map<string, { enter: number; clear: number; wipe: number }>();
+  for (const d of week) {
+    for (const [id, v] of Object.entries(d.dungeons)) {
+      const acc = dungeons.get(id) ?? { enter: 0, clear: 0, wipe: 0 };
+      dungeons.set(id, { enter: acc.enter + v.enter, clear: acc.clear + v.clear, wipe: acc.wipe + v.wipe });
+    }
+  }
+  const weapons = sumRecords(week.map((d) => d.weapons));
+  const activity = sumRecords(week.map((d) => d.activity));
+
+  return (
+    <div className="flex flex-col gap-4" data-admin-stats>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <Card label="DAU" value={today.dau} />
+        <Card label="WAU" value={today.wau} />
+        <Card label="New today" value={today.newPlayers} />
+        <Card label="Sessions" value={today.sessions} />
+        <Card label="Median session" value={sessionLength(today.medianSessionSec)} />
+      </div>
+
+      <Panel title="Daily (UTC)">
+        <table className="w-full text-sm text-slate-200">
+          <thead className="text-left text-[11px] uppercase text-slate-400">
+            <tr>
+              <th className="py-1">Day</th>
+              <th>DAU</th>
+              <th>WAU</th>
+              <th>New</th>
+              <th>Sessions</th>
+              <th>Median</th>
+              <th>D1</th>
+              <th>D7</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[today, ...data.days].map((d) => (
+              <tr key={d.day} className="border-t border-white/5">
+                <td className="py-1.5 font-mono text-xs">{d.day === today.day ? 'Today' : d.day}</td>
+                <td>{d.dau}</td>
+                <td>{d.wau}</td>
+                <td>{d.newPlayers}</td>
+                <td>{d.sessions}</td>
+                <td>{sessionLength(d.medianSessionSec)}</td>
+                <td>{pending(d.day, 1) ? '…' : ratio(d.d1.retained, d.d1.size)}</td>
+                <td>{pending(d.day, 7) ? '…' : ratio(d.d7.retained, d.d7.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="First-session funnel · 7 days">
+          <ul className="flex flex-col gap-2 text-sm text-slate-200">
+            {funnelSteps.map(([label, n]) => (
+              <li key={label}>
+                <div className="flex justify-between">
+                  <span>{label}</span>
+                  <span className="text-slate-400">{ratio(n, funnel.created)}</span>
+                </div>
+                <Bar value={n} max={funnel.created} />
+              </li>
+            ))}
+          </ul>
+        </Panel>
+
+        <Panel title="Dungeons · 7 days">
+          {dungeons.size === 0 ? (
+            <p className="text-sm text-slate-400">None</p>
+          ) : (
+            <table className="w-full text-sm text-slate-200">
+              <thead className="text-left text-[11px] uppercase text-slate-400">
+                <tr>
+                  <th className="py-1">Dungeon</th>
+                  <th>Entries</th>
+                  <th>Clear</th>
+                  <th>Wipe</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...dungeons].map(([id, v]) => (
+                  <tr key={id} className="border-t border-white/5">
+                    <td className="py-1.5">{id}</td>
+                    <td>{v.enter}</td>
+                    <td>{ratio(v.clear, v.enter)}</td>
+                    <td>{ratio(v.wipe, v.enter)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+
+        <Panel title="Weapon picks · 7 days (player-days)">
+          {weapons.length === 0 ? (
+            <p className="text-sm text-slate-400">None</p>
+          ) : (
+            <ul className="flex flex-col gap-2 text-sm text-slate-200">
+              {weapons.map(([id, n]) => (
+                <li key={id}>
+                  <div className="flex justify-between">
+                    <span>{id}</span>
+                    <span className="text-slate-400">{n}</span>
+                  </div>
+                  <Bar value={n} max={weapons[0][1]} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="Activity · 7 days">
+          {activity.length === 0 ? (
+            <p className="text-sm text-slate-400">None</p>
+          ) : (
+            <ul className="divide-y divide-white/5 text-sm">
+              {activity.map(([kind, n]) => (
+                <li key={kind} className="flex justify-between py-1.5 text-slate-200">
+                  <span className="capitalize">{kind.replace('_', ' ')}</span>
+                  <span className="font-bold">{n.toLocaleString()}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -438,6 +631,7 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Activity }> = [
   { id: 'status', label: 'Status', icon: Activity },
+  { id: 'stats', label: 'Stats', icon: BarChart3 },
   { id: 'feedback', label: 'Feedback', icon: MessageSquare },
   { id: 'players', label: 'Players', icon: Users },
 ];
@@ -509,6 +703,7 @@ export default function AdminPage() {
         <span className="text-xs text-slate-400">{me.username}</span>
       </header>
       {tab === 'status' && <StatusTab />}
+      {tab === 'stats' && <StatsTab />}
       {tab === 'feedback' && (
         <FeedbackTab
           onOpenPlayer={(id) => {

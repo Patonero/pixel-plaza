@@ -21,10 +21,17 @@ import { createClubsRouter } from './clubs.js';
 import { createCodexRouter } from './codex.js';
 import { ProfileStore } from './db.js';
 import { createEconomyRouter } from './economy.js';
-import { MetricsRegistry, errorFingerprint, logEvent, postWebhook } from './observability.js';
+import {
+  MetricsRegistry,
+  errorFingerprint,
+  logEvent,
+  postWebhook,
+  type ActivityMetricKind,
+} from './observability.js';
 import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
+import { Analytics } from './analytics.js';
 import { TradingManager } from './trading.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
@@ -90,6 +97,7 @@ export interface PlazaServerInstance {
   roomManager: RoomManager;
   profiles: ProfileStore;
   metrics: MetricsRegistry;
+  analytics: Analytics;
   close: () => Promise<void>;
 }
 
@@ -101,6 +109,12 @@ export function createPlazaServer(
   const startedAt = Date.now();
   const metrics = new MetricsRegistry();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  const analytics = new Analytics(profiles.sqlite);
+  analytics.start();
+  const recordActivity = (kind: ActivityMetricKind) => {
+    metrics.recordActivity(kind);
+    analytics.track(null, 'activity', { kind });
+  };
   const guestLimiter = new SlidingWindowLimiter({
     windowMs: 60_000,
     max: config.isProduction ? 20 : 1000,
@@ -154,8 +168,23 @@ export function createPlazaServer(
       profiles.recordArcadeScore(username, score, gameId),
     getInitialHeldItem: (userId) => profiles.getEconomy(userId).equippedItemId,
     onPlayerAction: (userId, action) => {
+      switch (action.kind) {
+        case 'move':
+        case 'npc_talk':
+          analytics.track(userId, action.kind);
+          return;
+        case 'build_change':
+          analytics.track(userId, 'build_change', { weapons: action.weapons });
+          return;
+        case 'dungeon_enter':
+          analytics.track(userId, 'dungeon_enter', {
+            dungeonId: action.dungeonId,
+            difficulty: action.difficulty,
+          });
+          return;
+      }
       if (action.kind === 'arcade_score') {
-        metrics.recordActivity('minigame');
+        recordActivity('minigame');
         if (action.score >= 5) {
           const now = Date.now();
           const lastAward = arcadeRewardCooldowns.get(userId) ?? 0;
@@ -176,7 +205,8 @@ export function createPlazaServer(
       const res = profiles.advanceErrand(userId, action);
       if (res.updated && res.economy) {
         if (res.completed) {
-          metrics.recordActivity('errand');
+          recordActivity('errand');
+          analytics.track(userId, 'quest_done');
           const item = getPocketItemDef(res.completed.rewardItemId);
           roomManager.pushEconomyUpdate(
             userId,
@@ -189,7 +219,7 @@ export function createPlazaServer(
       }
     },
     onBrewComplete: (info) => {
-      metrics.recordActivity('brew');
+      recordActivity('brew');
       const recipe = getBrewRecipeDef(info.recipeId);
       const hostRes = profiles.awardSunbeams(info.hostUserId, BREW_HOST_SUNBEAM_BONUS, {
         bonusItemId: recipe.itemId,
@@ -215,13 +245,13 @@ export function createPlazaServer(
       }
     },
     onMinigameReward: (userId, baseSunbeams, toast) => {
-      metrics.recordActivity('minigame');
+      recordActivity('minigame');
       const res = profiles.awardSunbeams(userId, baseSunbeams);
       const formattedToast = res.granted > 0 ? `${toast} +${res.granted} ☀` : toast;
       roomManager.pushEconomyUpdate(userId, res.economy, formattedToast);
     },
     onCombatReward: (userId, sunbeams, enemyName, masteryXp, stance) => {
-      metrics.recordActivity('minigame');
+      recordActivity('minigame');
       const res = profiles.awardSunbeams(userId, sunbeams);
       const toast =
         res.granted > 0 ? `⚔️ ${enemyName} (+${res.granted} ☀)` : `⚔️ ${enemyName}`;
@@ -240,8 +270,16 @@ export function createPlazaServer(
       const progress = profiles.setCombatActiveTitle(userId, title);
       roomManager.pushCombatProgress(userId, progress);
     },
+    onDungeonWiped: (userIds, dungeonId, difficulty) => {
+      for (const userId of userIds) {
+        analytics.track(userId, 'dungeon_wipe', { dungeonId, difficulty });
+      }
+    },
     onDungeonCleared: (userIds, dungeonId, difficulty) => {
-      metrics.recordActivity('minigame');
+      for (const userId of userIds) {
+        analytics.track(userId, 'dungeon_clear', { dungeonId, difficulty });
+      }
+      recordActivity('minigame');
       const def = DUNGEON_DEFS[dungeonId];
       for (const userId of userIds) {
         const clear = profiles.recordDungeonClear(userId, dungeonId, difficulty);
@@ -289,9 +327,9 @@ export function createPlazaServer(
       metrics.recordHttpRequest(pathname, c.res.status, performance.now() - start);
       if (c.req.method === 'POST' && c.res.status >= 200 && c.res.status < 300) {
         if (pathname === '/api/codex/fish/complete') {
-          metrics.recordActivity('fish_catch');
+          recordActivity('fish_catch');
         } else if (pathname === '/api/codex/forage') {
-          metrics.recordActivity('forage');
+          recordActivity('forage');
         }
       }
     }
@@ -389,7 +427,7 @@ export function createPlazaServer(
       userAgent: c.req.header('user-agent'),
     });
 
-    metrics.recordActivity('feedback');
+    recordActivity('feedback');
     logEvent(config.isProduction, 'info', 'feedback_submitted', {
       id: saved.id,
       userId: sessionUser.id,
@@ -429,9 +467,13 @@ export function createPlazaServer(
     return c.body(null, 204);
   });
 
-  app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt));
-  app.route('/api/auth', createAuthRouter(config, profiles));
-  app.route('/api/social', createSocialRouter(config, profiles, roomManager));
+  app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt, analytics));
+  app.route('/api/auth', createAuthRouter(config, profiles, (userId, provider) =>
+      analytics.track(userId, 'account_created', { provider })
+    ));
+  app.route('/api/social', createSocialRouter(config, profiles, roomManager, (userId) =>
+      analytics.track(userId, 'quest_done')
+    ));
   app.route('/api/clubs', createClubsRouter(config, profiles, roomManager));
   app.route('/api/economy', createEconomyRouter(config, profiles, roomManager));
   app.route('/api/codex', createCodexRouter(config, profiles, roomManager));
@@ -553,6 +595,8 @@ export function createPlazaServer(
 
       const connectionId = roomManager.addPlayer(user, send, initialRoom);
       profiles.touchLastSeen(user.id);
+      const sessionStartedAt = Date.now();
+      analytics.track(user.id, 'session_start', { provider: user.provider });
 
       ws.on('message', (data) => {
         const text = typeof data === 'string' ? data : data.toString('utf8');
@@ -566,11 +610,11 @@ export function createPlazaServer(
           try {
             const parsed = JSON.parse(text) as { type?: unknown };
             if (parsed.type === 'chat') {
-              metrics.recordActivity('chat');
+              recordActivity('chat');
             } else if (parsed.type === 'trade_confirm') {
-              metrics.recordActivity('trade');
+              recordActivity('trade');
             } else if (parsed.type === 'stall_buy') {
-              metrics.recordActivity('stall_sale');
+              recordActivity('stall_sale');
             }
           } catch {
             // Room handler reports invalid JSON
@@ -603,6 +647,7 @@ export function createPlazaServer(
         wsAlive.delete(ws);
         roomManager.removePlayer(connectionId);
         profiles.touchLastSeen(user.id);
+        analytics.track(user.id, 'session_end', { durationMs: Date.now() - sessionStartedAt });
       };
 
       ws.on('close', (code) => {
@@ -629,6 +674,7 @@ export function createPlazaServer(
     roomManager,
     profiles,
     metrics,
+    analytics,
     close: async () => {
       clearInterval(heartbeatTimer);
       metrics.stop();
@@ -638,6 +684,7 @@ export function createPlazaServer(
       }
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      analytics.close();
       profiles.close();
     },
   };
