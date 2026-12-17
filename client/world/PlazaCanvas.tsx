@@ -2674,7 +2674,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           if (lv.castNonce) {
             let matched = false;
             for (let j = 0; j < serverVfx.length; j++) {
-              if (serverVfx[j]!.castNonce === lv.castNonce) {
+              const sv = serverVfx[j]!;
+              if (sv.castNonce === lv.castNonce) {
+                // The echo is stamped ~RTT/2 after the prediction. Keep the earlier time so the
+                // animation continues instead of restarting (Fortune's Roll die popped twice).
+                if (lv.timestamp < sv.timestamp) sv.timestamp = lv.timestamp;
                 matched = true;
                 break;
               }

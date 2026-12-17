@@ -70,6 +70,10 @@ import { AvatarPickerPopover } from './AvatarPickerPopover';
 import { ClubEmblemIcon } from './ClubEmblemIcon';
 import { PocketPopover } from './PocketPopover';
 
+
+// [E] prompts hide while an ability tooltip is open: both sit just above the combat bar (#68)
+const PROMPT_CLASS =
+  'pointer-events-auto mx-auto mb-1 [body:has(.ability-tip:hover,.ability-tip:focus-within)_&]:invisible';
 interface ChatHudProps {
   user: AuthUser;
   roomId: RoomId;
@@ -909,7 +913,7 @@ export function ChatHud({
 
       {/* Contextual [E] Prompt (Interactive Prop or Nearby NPC) */}
       {visibleNearbyProp ? (
-        <div className="pointer-events-auto mx-auto mb-1">
+        <div className={PROMPT_CLASS}>
           <button
             type="button"
             onClick={() => onPropInteract(visibleNearbyProp)}
@@ -1066,7 +1070,7 @@ export function ChatHud({
           </button>
         </div>
       ) : nearbyNpc ? (
-        <div className="pointer-events-auto mx-auto mb-1">
+        <div className={PROMPT_CLASS}>
           <button
             type="button"
             onClick={() => onInteractNpc?.(nearbyNpc)}
