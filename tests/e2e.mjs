@@ -1278,6 +1278,15 @@ async function main() {
     await twinPage.close();
     console.log('[e2e] 17b. Second tab replaces the first (Play here) OK');
 
+    // 18. #67 public privacy policy page
+    const privacyPage = await context.newPage();
+    await privacyPage.goto(`${BASE_URL}/privacy`, { waitUntil: 'networkidle' });
+    await privacyPage.locator('[data-privacy-page]').waitFor({ timeout: 5000 });
+    await privacyPage.getByRole('heading', { name: 'Privacy Policy' }).waitFor({ timeout: 3000 });
+    await saveShot(privacyPage, 'e2e-privacy.png');
+    await privacyPage.close();
+    console.log('[e2e] 18. /privacy page renders OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
