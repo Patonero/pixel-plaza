@@ -177,6 +177,9 @@ Following game design best practices and Ponytail minimalism, **all player skill
 - Edits apply live on the server. The server broadcasts them to all clients in all rooms.
 - `Save` writes the changed values to `shared/combat-tuning.json`. Commit that file to ship the tuning.
 - Server and client load `shared/combat-tuning.json` at startup. Production uses the same file.
+- Tests ignore saved tuning: `tests/setup.ts` resets every knob to its code default before each test. A bench save cannot break a test.
+- `tests/combatTuningFile.test.ts` checks the saved file: every key is a live knob and inside its range. It fails when a knob is renamed or removed.
+- Tests read tuning numbers from the config (`COMBAT_TUNING`, `*_COMBO_STEPS`, helpers), not literals. Use the same rule in new tests.
 - The server accepts tuning messages only when `NODE_ENV` is not `production`.
 - Some values apply on the next spawn, join, or cast: enemy max HP (next respawn or idle rescale), projectile and bomb stats (next shot or bomb), and shield max HP (next join or gear change).
 
