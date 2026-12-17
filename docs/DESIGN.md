@@ -221,7 +221,7 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 
 **Raven Glaive** knobs: `config.GLAIVE_COMBO_STEPS.*`, `tuning.glaive.*` (blade/haft zones, `dash*`, shove `charge*` + `shoveStunMult`, `fortuneMults.0-5`). Sustained tap DPS: blade 82.5, haft sweeps 56.7 (sword 83.2). Raven Call ticks and the shield bump do not spend Fortune's Roll hits. Each enemy hit spends 1.
 
-**Cindermaw** knobs: `config.HAMMER_COMBO_STEPS.*`, `tuning.hammer.*` (slam core/ring, Heat + breath, `ram*`, fissure `charge*`, burn pits, `braceReduction`). Sustained DPS landing every swing: ~55 without Heat, ~70 with the Heat cycle (Cleave, Slam, Cleave, Slam + breath per ~3s). Shockwave ring, breath, burn ticks and ability hits add no Heat.
+**Cindermaw** knobs: `config.HAMMER_COMBO_STEPS.*`, `tuning.hammer.*` (slam core/ring, Heat + breath, `ram*`, fissure `charge*`, burn pits, `braceReduction`). Sustained DPS landing every swing: ~44 without Heat, ~56 with the Heat cycle (Cleave, Slam, Cleave, Slam + breath per ~3.8s). Saved tuning: windup 270/430, recovery 540/640. Shockwave ring, breath, burn ticks and ability hits add no Heat.
 
 **Steadfast** has no knockback part: enemy hits do not knock players back.
 

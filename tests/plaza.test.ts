@@ -6709,6 +6709,9 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
 describe('Combat tuning', () => {
   let manager: RoomManager | null = null;
 
+  // Earlier suites may leave saved combat-tuning.json values applied
+  beforeEach(() => resetTuning());
+
   afterEach(() => {
     vi.useRealTimers();
     manager?.stopAll();
