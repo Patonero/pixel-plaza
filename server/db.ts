@@ -350,6 +350,11 @@ export class ProfileStore {
   private listOpenLoftsStmt: StatementSync;
   private isFriendStmt: StatementSync;
 
+  /** Shared connection for modules with their own tables (analytics). */
+  get sqlite(): DatabaseSync {
+    return this.db;
+  }
+
   constructor(databasePath: string) {
     this.dbPath = databasePath;
     if (databasePath !== ':memory:') {

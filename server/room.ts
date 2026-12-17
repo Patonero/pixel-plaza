@@ -105,7 +105,12 @@ export type PlayerActionEvent =
   | { kind: 'visit_room'; roomId: RoomId }
   | { kind: 'emote' }
   | { kind: 'jukebox' }
-  | { kind: 'arcade_score'; score: number };
+  | { kind: 'arcade_score'; score: number }
+  // Analytics only (#65)
+  | { kind: 'move' }
+  | { kind: 'npc_talk' }
+  | { kind: 'build_change'; weapons: readonly string[] }
+  | { kind: 'dungeon_enter'; dungeonId: DungeonId; difficulty: DifficultyId };
 
 export interface BrewCompleteInfo {
   hostUserId: string;
@@ -132,6 +137,7 @@ interface ConnectedClient {
   jamTimestamps: number[];
   combatTimestamps: number[];
   lastMoveAt: number;
+  movedInRoom: boolean;
 }
 
 interface SeededNpc {
@@ -689,6 +695,7 @@ export interface PlazaRoomOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
 }
 
 export class PlazaRoom {
@@ -820,6 +827,7 @@ export class PlazaRoom {
             : undefined,
           onLoadoutChanged: options?.onCombatLoadoutChanged,
           onDungeonCleared: options?.onDungeonCleared,
+          onDungeonWiped: options?.onDungeonWiped,
         })
       : null;
     const seedChat = createInitialSeedChat(this.roomId);
@@ -1048,6 +1056,7 @@ export class PlazaRoom {
       jamTimestamps: [],
       combatTimestamps: [],
       lastMoveAt: Date.now(),
+      movedInRoom: false,
     };
     this.clients.set(connectionId, client);
     this.combat?.addPlayer(connectionId, user.id);
@@ -1304,6 +1313,10 @@ export class PlazaRoom {
     switch (msg.type) {
       case 'move': {
         const now = Date.now();
+        if (!client.movedInRoom) {
+          client.movedInRoom = true;
+          this.onPlayerAction?.(client.user.id, { kind: 'move' });
+        }
         const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
         client.lastMoveAt = now;
 
@@ -1588,6 +1601,7 @@ export class PlazaRoom {
         const npc = this.npcs.find((n) => n.player.id === msg.npcId);
         if (!npc) break;
         npc.talkingClients.add(connectionId);
+        this.onPlayerAction?.(client.user.id, { kind: 'npc_talk' });
         const faceTowardPlayer = facingBetween(
           npc.player.x,
           npc.player.y,
@@ -1829,6 +1843,7 @@ export class PlazaRoom {
           break;
         }
         this.onCombatLoadoutChanged(client.user.id, nextLoadout);
+        this.onPlayerAction?.(client.user.id, { kind: 'build_change', weapons: msg.weapons });
         break;
       }
       case 'combat_stance': {
@@ -2048,6 +2063,7 @@ export interface RoomManagerOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
   getInitialClubBadge?: (userId: string) => ClubBadge | null;
   getClubLoungeSnapshot?: (
     clubId: string,
@@ -2095,6 +2111,7 @@ export class RoomManager {
           onCombatLoadoutChanged: options?.onCombatLoadoutChanged,
           onCombatSelectTitle: options?.onCombatSelectTitle,
           onDungeonCleared: options?.onDungeonCleared,
+          onDungeonWiped: options?.onDungeonWiped,
         })
       );
     }
@@ -2313,11 +2330,19 @@ export class RoomManager {
       onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
       onCombatSelectTitle: this.options.onCombatSelectTitle,
       onDungeonCleared: this.options.onDungeonCleared,
+      onDungeonWiped: this.options.onDungeonWiped,
     });
     this.rooms.set(instanceId, instance);
 
     for (const memberId of memberIds) {
-      this.switchRoom(memberId, instanceId);
+      const userId = currentRoom.getClient(memberId)?.user.id;
+      if (this.switchRoom(memberId, instanceId) && userId) {
+        this.onPlayerAction?.(userId, {
+          kind: 'dungeon_enter',
+          dungeonId,
+          difficulty: resolvedDifficulty,
+        });
+      }
     }
 
     if (instance.getHumanCount() === 0) {

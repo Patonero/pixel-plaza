@@ -71,7 +71,7 @@ describe('Obs-B: admin API', () => {
 
   it('blocks signed-out and non-admin users from every admin route', async () => {
     const srv = boot();
-    const routes = ['/api/admin/status', '/api/admin/feedback', '/api/admin/players?q=a', `/api/admin/players/${PLAYER.id}`];
+    const routes = ['/api/admin/status', '/api/admin/stats', '/api/admin/feedback', '/api/admin/players?q=a', `/api/admin/players/${PLAYER.id}`];
     for (const route of routes) {
       expect((await get(srv, route, null)).status).toBe(401);
       expect((await get(srv, route, PLAYER)).status).toBe(403);
@@ -173,5 +173,22 @@ describe('Obs-B: admin API', () => {
     expect(detail.feedback.map((f) => f.message)).toEqual(['More lanterns']);
 
     expect((await get(srv, '/api/admin/players/discord-nobody', ADMIN)).status).toBe(404);
+  });
+
+  it('stats tab: a guest login and a session show up in today\'s live numbers', async () => {
+    const srv = boot();
+    const res = await srv.app.request('/api/auth/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'Statty' }),
+    });
+    const guest = ((await res.json()) as { user: AuthUser }).user;
+    srv.analytics.track(guest.id, 'session_start');
+    const stats = (await (await get(srv, '/api/admin/stats', ADMIN)).json()) as {
+      today: { dau: number; newPlayers: number };
+      days: unknown[];
+    };
+    expect(stats.today).toMatchObject({ dau: 1, newPlayers: 1 });
+    expect(Array.isArray(stats.days)).toBe(true);
   });
 });

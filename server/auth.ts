@@ -86,7 +86,11 @@ interface DiscordUserResponse {
   avatar?: string | null;
 }
 
-export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hono {
+export function createAuthRouter(
+  config: AppConfig,
+  profiles: ProfileStore,
+  onAccountCreated?: (userId: string, provider: 'guest' | 'discord') => void
+): Hono {
   const auth = new Hono();
   const renameLimiter = new SlidingWindowLimiter({ windowMs: RENAME_WINDOW_MS, max: 1 });
 
@@ -167,6 +171,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
       statusText: null,
       nameColor: 'default',
     });
+    onAccountCreated?.(user.id, 'guest');
 
     commitSession(c, user);
     return c.json({ user });
@@ -322,6 +327,7 @@ export function createAuthRouter(config: AppConfig, profiles: ProfileStore): Hon
         statusText: user.statusText ?? null,
         nameColor: user.nameColor ?? 'default',
       });
+      if (!saved) onAccountCreated?.(user.id, 'discord');
 
       c.header(
         'Set-Cookie',
