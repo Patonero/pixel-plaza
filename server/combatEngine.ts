@@ -63,6 +63,7 @@ import {
   getHammerDashAttackWindowMs,
   getHammerRamRecoveryMs,
   getHammerStepRecoveryMs,
+  getStepWindupMs,
   getHasteFactor,
   getParryStunMs,
   getReloadMs,
@@ -190,6 +191,15 @@ interface CombatPlayerRuntime {
   heatUntil: number;
   /** Stoke the Furnace: damage taken cut by COMBAT_TUNING.hammer.braceReduction until this time */
   braceUntil: number;
+  /** Melee combo hit waiting for its windup to end; shield, swap, dodge and faint drop it */
+  pendingStrike: PendingStrike | null;
+  /** When the current or last melee strike lands; remote clients draw the raise from it */
+  strikeAt: number;
+}
+
+interface PendingStrike {
+  at: number;
+  run: (now: number, pos: HumanCombatPosition) => void;
 }
 
 interface CombatEnemyRuntime {
@@ -634,6 +644,8 @@ export class CombatEngine {
       heat: 0,
       heatUntil: 0,
       braceUntil: 0,
+      pendingStrike: null,
+      strikeAt: 0,
     });
     this.rescaleIdleEnemies();
   }
@@ -641,6 +653,23 @@ export class CombatEngine {
   removePlayer(connectionId: string): void {
     this.players.delete(connectionId);
     this.rescaleIdleEnemies();
+  }
+
+  /** Runs a melee strike now, or queues it until its windup ends (resolved in tick). */
+  private queueStrike(
+    player: CombatPlayerRuntime,
+    at: number,
+    now: number,
+    pos: HumanCombatPosition,
+    run: PendingStrike['run']
+  ): void {
+    player.strikeAt = Math.max(at, now);
+    if (at <= now) {
+      run(now, pos);
+    } else {
+      player.pendingStrike = { at, run };
+    }
+    this.flushBroadcasts(now, true);
   }
 
   attackPrimary(
@@ -779,54 +808,56 @@ export class CombatEngine {
       const sin = Math.sin(aimAngleRad);
       player.aimAngleRad = aimAngleRad;
       player.comboStep = nextStep;
-      player.comboExpiresAt = now + h.comboWindowMs;
-      player.actionLockUntil = now + getHammerStepRecoveryMs(nextStep, hasteFactor);
-      const originX = pos.x + cos * stepDef.lungeDistance * 0.65;
-      const originY = pos.y + sin * stepDef.lungeDistance * 0.65;
-      const slam = nextStep === 2;
-      // Slam impact point: the core circle's far edge sits at the step's reach
-      const impactX = slam ? originX + cos * (stepDef.radius - h.slamCoreRadius) : originX;
-      const impactY = slam ? originY + sin * (stepDef.radius - h.slamCoreRadius) : originY;
-      this.pushVfx(
-        {
-          kind: 'cast',
-          x: impactX,
-          y: impactY,
-          visual: stepDef.visual,
-          comboStep: stepDef.step,
-          aimAngleRad,
-          radius: slam ? h.slamRingRadius : stepDef.radius,
-          label: stepDef.name,
-          color: COMBAT_STANCES[stance].accentColor,
-          casterId: connectionId,
-          ...(castNonce ? { castNonce } : {}),
-        },
-        now
-      );
-      const heated = slam && this.spendHeat(player, now);
-      const dmg = scalePlayerDamage(stepDef.damage, stats.power);
-      const ringDmg = scalePlayerDamage(h.ringDamage, stats.power);
-      let landed = false;
-      for (const enemy of this.enemies.values()) {
-        if (!enemy.alive) continue;
-        if (!slam) {
-          if (!isPointInArc(originX, originY, aimAngleRad, stepDef.radius, stepDef.halfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) continue;
-          landed = true;
-          this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, originX, originY, aimAngleRad, stepDef.knockback, stepDef.stagger, false, now);
-          continue;
+      const windupMs = getStepWindupMs(stepDef, hasteFactor);
+      player.comboExpiresAt = now + windupMs + h.comboWindowMs;
+      player.actionLockUntil = now + windupMs + getHammerStepRecoveryMs(nextStep, hasteFactor);
+      this.queueStrike(player, now + windupMs, now, pos, (at, pos) => {
+        const originX = pos.x + cos * stepDef.lungeDistance * 0.65;
+        const originY = pos.y + sin * stepDef.lungeDistance * 0.65;
+        const slam = nextStep === 2;
+        // Slam impact point: the core circle's far edge sits at the step's reach
+        const impactX = slam ? originX + cos * (stepDef.radius - h.slamCoreRadius) : originX;
+        const impactY = slam ? originY + sin * (stepDef.radius - h.slamCoreRadius) : originY;
+        this.pushVfx(
+          {
+            kind: 'cast',
+            x: impactX,
+            y: impactY,
+            visual: stepDef.visual,
+            comboStep: stepDef.step,
+            aimAngleRad,
+            radius: slam ? h.slamRingRadius : stepDef.radius,
+            label: stepDef.name,
+            color: COMBAT_STANCES[stance].accentColor,
+            casterId: connectionId,
+            ...(castNonce ? { castNonce } : {}),
+          },
+          at
+        );
+        const heated = slam && this.spendHeat(player, at);
+        const dmg = scalePlayerDamage(stepDef.damage, stats.power);
+        const ringDmg = scalePlayerDamage(h.ringDamage, stats.power);
+        let landed = false;
+        for (const enemy of this.enemies.values()) {
+          if (!enemy.alive) continue;
+          if (!slam) {
+            if (!isPointInArc(originX, originY, aimAngleRad, stepDef.radius, stepDef.halfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) continue;
+            landed = true;
+            this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, originX, originY, aimAngleRad, stepDef.knockback, stepDef.stagger, false, at);
+            continue;
+          }
+          const d = Math.hypot(enemy.x - impactX, enemy.y - impactY);
+          if (d <= h.slamCoreRadius + enemy.def.radius) {
+            landed = true;
+            this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, impactX, impactY, aimAngleRad, stepDef.knockback, stepDef.stagger, true, at);
+          } else if (d <= h.slamRingRadius + enemy.def.radius) {
+            // Shockwave ring: outward push, no Heat
+            this.applyEnemyHit(enemy, player.userId, connectionId, stance, ringDmg, impactX, impactY, aimAngleRad, h.ringKnockback, h.ringStagger, false, at);
+          }
         }
-        const d = Math.hypot(enemy.x - impactX, enemy.y - impactY);
-        if (d <= h.slamCoreRadius + enemy.def.radius) {
-          landed = true;
-          this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, impactX, impactY, aimAngleRad, stepDef.knockback, stepDef.stagger, true, now);
-        } else if (d <= h.slamRingRadius + enemy.def.radius) {
-          // Shockwave ring: outward push, no Heat
-          this.applyEnemyHit(enemy, player.userId, connectionId, stance, ringDmg, impactX, impactY, aimAngleRad, h.ringKnockback, h.ringStagger, false, now);
-        }
-      }
-      if (heated) this.fieryBreath(player, connectionId, stance, impactX, impactY, aimAngleRad, stats.power, now);
-      else if (landed) this.gainHeat(player, now);
-      this.flushBroadcasts(now, true);
+        if (heated) this.fieryBreath(player, connectionId, stance, impactX, impactY, aimAngleRad, stats.power, at);
+        else if (landed) this.gainHeat(player, at);
+      });
       return true;
     }
 
@@ -847,75 +878,76 @@ export class CombatEngine {
 
       player.aimAngleRad = aimAngleRad;
       player.comboStep = nextStep;
-      player.comboExpiresAt = now + COMBAT_TUNING[archetype].comboWindowMs;
-      player.actionLockUntil = now + scaledRecovery;
+      const windupMs = getStepWindupMs(stepDef, hasteFactor);
+      player.comboExpiresAt = now + windupMs + COMBAT_TUNING[archetype].comboWindowMs;
+      player.actionLockUntil = now + windupMs + scaledRecovery;
       if (axe) player.steadfastUntil = player.actionLockUntil;
 
-      // Evaluate hit arc from forward lunge offset without snapping client position
-      const originX = pos.x + Math.cos(aimAngleRad) * stepDef.lungeDistance * 0.65;
-      const originY = pos.y + Math.sin(aimAngleRad) * stepDef.lungeDistance * 0.65;
+      this.queueStrike(player, now + windupMs, now, pos, (at, pos) => {
+        // Evaluate hit arc from forward lunge offset without snapping client position
+        const originX = pos.x + Math.cos(aimAngleRad) * stepDef.lungeDistance * 0.65;
+        const originY = pos.y + Math.sin(aimAngleRad) * stepDef.lungeDistance * 0.65;
 
-      this.pushVfx(
-        {
-          kind: 'cast',
-          x: originX,
-          y: originY,
-          visual: stepDef.visual,
-          comboStep: stepDef.step,
-          aimAngleRad,
-          radius: stepDef.radius,
-          label: stepDef.name,
-          color: COMBAT_STANCES[stance].accentColor,
-          casterId: connectionId,
-          ...(castNonce ? { castNonce } : {}),
-        },
-        now
-      );
+        this.pushVfx(
+          {
+            kind: 'cast',
+            x: originX,
+            y: originY,
+            visual: stepDef.visual,
+            comboStep: stepDef.step,
+            aimAngleRad,
+            radius: stepDef.radius,
+            label: stepDef.name,
+            color: COMBAT_STANCES[stance].accentColor,
+            casterId: connectionId,
+            ...(castNonce ? { castNonce } : {}),
+          },
+          at
+        );
 
-      const dmg = scalePlayerDamage(stepDef.damage, stats.power);
-      const g = COMBAT_TUNING.glaive;
-      // Glaive sweeps are dual-zone; Snap Thrust (no sweepDir) is always blade
-      const dualZone = glaive && stepDef.sweepDir !== undefined;
-      const innerEdge = (1 - g.bladeFrac) * stepDef.radius;
-      for (const enemy of this.enemies.values()) {
-        if (!enemy.alive) continue;
-        if (
-          isPointInArc(
-            originX,
-            originY,
-            aimAngleRad,
-            stepDef.radius,
-            stepDef.halfAngleDeg,
-            enemy.x,
-            enemy.y,
-            enemy.def.radius
-          )
-        ) {
-          // Overlap with the blade band resolves as blade
-          const haft =
-            dualZone && Math.hypot(enemy.x - originX, enemy.y - originY) + enemy.def.radius < innerEdge;
-          const zone = glaive ? (haft ? 'haft' : 'blade') : undefined;
-          this.applyEnemyHit(
-            enemy,
-            player.userId,
-            connectionId,
-            stance,
-            haft ? dmg * g.haftDamageMult : dmg,
-            // Haft pushes radially outward from the player, toward the blade band
-            haft ? pos.x : originX,
-            haft ? pos.y : originY,
-            aimAngleRad,
-            stepDef.knockback * (haft ? g.haftKnockbackMult : glaive ? g.bladeKnockbackMult : 1),
-            haft ? stepDef.stagger * g.haftStaggerMult : stepDef.stagger,
-            nextStep === steps.length,
-            now,
-            true,
-            zone
-          );
+        const dmg = scalePlayerDamage(stepDef.damage, stats.power);
+        const g = COMBAT_TUNING.glaive;
+        // Glaive sweeps are dual-zone; Snap Thrust (no sweepDir) is always blade
+        const dualZone = glaive && stepDef.sweepDir !== undefined;
+        const innerEdge = (1 - g.bladeFrac) * stepDef.radius;
+        for (const enemy of this.enemies.values()) {
+          if (!enemy.alive) continue;
+          if (
+            isPointInArc(
+              originX,
+              originY,
+              aimAngleRad,
+              stepDef.radius,
+              stepDef.halfAngleDeg,
+              enemy.x,
+              enemy.y,
+              enemy.def.radius
+            )
+          ) {
+            // Overlap with the blade band resolves as blade
+            const haft =
+              dualZone && Math.hypot(enemy.x - originX, enemy.y - originY) + enemy.def.radius < innerEdge;
+            const zone = glaive ? (haft ? 'haft' : 'blade') : undefined;
+            this.applyEnemyHit(
+              enemy,
+              player.userId,
+              connectionId,
+              stance,
+              haft ? dmg * g.haftDamageMult : dmg,
+              // Haft pushes radially outward from the player, toward the blade band
+              haft ? pos.x : originX,
+              haft ? pos.y : originY,
+              aimAngleRad,
+              stepDef.knockback * (haft ? g.haftKnockbackMult : glaive ? g.bladeKnockbackMult : 1),
+              haft ? stepDef.stagger * g.haftStaggerMult : stepDef.stagger,
+              nextStep === steps.length,
+              at,
+              true,
+              zone
+            );
+          }
         }
-      }
-
-      this.flushBroadcasts(now, true);
+      });
       return true;
     }
 
@@ -1845,7 +1877,8 @@ export class CombatEngine {
       return true;
     }
 
-    // Spiral Knights Shield-Cancel: cuts recovery/charge/combo, down to a floor
+    // Spiral Knights Shield-Cancel: cuts recovery/charge/combo, down to a floor; a raised swing is dropped
+    player.pendingStrike = null;
     player.actionLockUntil = Math.min(player.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
     player.chargingSince = null;
     player.chargeReadyAt = null;
@@ -1940,6 +1973,7 @@ export class CombatEngine {
     }
 
     player.shieldActive = false;
+    player.pendingStrike = null;
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
@@ -2035,6 +2069,7 @@ export class CombatEngine {
   private applySwapCancel(player: CombatPlayerRuntime, now: number): void {
     player.lastSwapAt = now;
     player.steadfastUntil = 0;
+    player.pendingStrike = null;
     player.chargingSince = null;
     player.chargeReadyAt = null;
     player.chargeReadyNotified = false;
@@ -2212,6 +2247,17 @@ export class CombatEngine {
   tick(dtMs: number, now: number = Date.now()): void {
     const dtSec = Math.max(0, Math.min(1.0, dtMs / 1000));
     let stateChanged = false;
+
+    // 0. Melee strikes whose windup ended; the swing lands where the player stands now
+    for (const player of this.players.values()) {
+      const strike = player.pendingStrike;
+      if (!strike || now < strike.at) continue;
+      player.pendingStrike = null;
+      const pos = this.getHumanPositions().find((h) => h.connectionId === player.connectionId);
+      if (player.fainted || !pos) continue;
+      strike.run(now, pos);
+      stateChanged = true;
+    }
 
     // 1. Player upkeep: dungeon wipe reset, buffs, shield regen, reloads, charge ready, & faint recovery
     if (this.dungeonConfig && this.players.size > 0) {
@@ -3077,6 +3123,7 @@ export class CombatEngine {
         fortuneHits: p.fortuneHits,
         fortuneFace: p.fortuneFace,
         heat: this.currentHeat(p, now),
+        strikeAt: p.strikeAt,
       });
     }
 
@@ -3715,6 +3762,7 @@ export class CombatEngine {
     if (target.hp <= 0) {
       target.hp = 0;
       target.fainted = true;
+      target.pendingStrike = null;
       target.faintRecoverAt = now + COMBAT_TUNING.global.faintRecoverMs;
       target.shield = 0;
       target.shieldUntil = 0;

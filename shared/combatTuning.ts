@@ -15,6 +15,7 @@ import {
   SWORD_COMBO_STEPS,
   getWeaponArchetype,
   type StanceId,
+  type SwordComboStepDef,
   type WeaponAbilityDef,
   type WeaponArchetype,
   WEAPON_ABILITIES,
@@ -309,6 +310,7 @@ const stepKnobs = (group: string, name: string, steps: readonly { step: number }
       ['radius', `C${s.step} radius`, 'px'],
       ['halfAngleDeg', `C${s.step} arc°`, undefined, 180],
       ['lungeDistance', `C${s.step} lunge`, 'px'],
+      ['windupMs', `C${s.step} windup`, 'ms', 600],
       ['recoveryMs', `C${s.step} recovery`, 'ms'],
       ['knockback', `C${s.step} knockback`, 'px'],
       ['stagger', `C${s.step} stagger`, undefined, 200],
@@ -700,6 +702,11 @@ export function getWeaponAbilityTimings(
     lockMs: scaleMs(ability.lockMs, floor, hasteFactor),
     cooldownMs: scaleMs(ability.cooldownMs, floor, hasteFactor),
   };
+}
+
+/** Haste-scaled windup of a melee combo step; no floor, so 0 stays 0 */
+export function getStepWindupMs(step: Pick<SwordComboStepDef, 'windupMs'>, hasteFactor: number): number {
+  return Math.round(step.windupMs / hasteFactor);
 }
 
 export function getSwordStepRecoveryMs(step: 1 | 2 | 3, hasteFactor: number): number {
