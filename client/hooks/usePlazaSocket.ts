@@ -59,10 +59,11 @@ import type {
   TradeSessionState,
   TreatGiftEvent,
 } from '@shared/protocol';
+import { WS_CLOSE_REPLACED } from '@shared/protocol';
 import { clearLoftRoomDefinition, setLoftRoomDefinition, type RoomId } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
 
-export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'replaced';
 
 export interface LiveEntityCoord {
   x: number;
@@ -817,9 +818,14 @@ export function usePlazaSocket(
         }
       });
 
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', (ev) => {
         if (cancelled) return;
         wsRef.current = null;
+        // Another tab took over this account: reconnecting would kick it back
+        if (ev.code === WS_CLOSE_REPLACED) {
+          setStatus('replaced');
+          return;
+        }
         setStatus('reconnecting');
         reconnectTimerRef.current = window.setTimeout(() => connect(true), 1800);
       });

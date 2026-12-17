@@ -617,6 +617,21 @@ export function ChatHud({
               <span>Reconnecting…</span>
             </div>
           )}
+          {status === 'replaced' && (
+            <div
+              role="status"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-300/40 bg-slate-950/90 py-1 pl-3.5 pr-1 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
+            >
+              <span>Open in another tab</span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="cursor-pointer rounded-full bg-amber-400 px-2.5 py-0.5 font-bold text-slate-950 transition hover:bg-amber-300"
+              >
+                Play here
+              </button>
+            </div>
+          )}
           {celebrationVisible && celebration && (
             <div className="rounded-full border border-amber-300/45 bg-amber-950/85 px-3.5 py-1.5 text-xs font-semibold text-amber-100 shadow-lg shadow-amber-500/15 backdrop-blur-md">
               ✨ {celebration.wishedBy}&apos;s Wish

@@ -13,7 +13,7 @@ import {
 } from '../shared/activities.js';
 import { DUNGEON_DEFS, getCombatGearDef } from '../shared/combat.js';
 import { getPocketItemDef } from '../shared/economy.js';
-import type { AuthUser, ServerMessage } from '../shared/protocol.js';
+import { WS_CLOSE_REPLACED, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAdminRouter } from './admin.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
@@ -157,6 +157,8 @@ export function createPlazaServer(
   };
   const maxWsPerIp = config.isProduction ? 8 : 50;
   const activeWsByIp = new Map<string, number>();
+  // One live socket per account (#80): a new connection replaces the old one
+  const liveSocketByUser = new Map<string, { ws: WebSocket; cleanup: () => void }>();
   const arcadeRewardCooldowns = new Map<string, number>();
   const ARCADE_REWARD_COOLDOWN_MS = 15_000;
   const roomManager = new RoomManager({
@@ -435,18 +437,11 @@ export function createPlazaServer(
       category: parsed.data.category,
     });
 
-    if (config.feedbackWebhookUrl) {
-      void fetch(config.feedbackWebhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: `**[${parsed.data.category.toUpperCase()}]** \`${sessionUser.username}\` in \`${roomId}\`${parsed.data.viewport ? ` (${parsed.data.viewport})` : ''}\n${parsed.data.message}`,
-        }),
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => {
-        // Ignore webhook delivery failures
-      });
-    }
+    // postWebhook blocks @everyone / role / user pings in player text (#86)
+    void postWebhook(
+      config.feedbackWebhookUrl,
+      `**[${parsed.data.category.toUpperCase()}]** \`${sessionUser.username}\` in \`${roomId}\`${parsed.data.viewport ? ` (${parsed.data.viewport})` : ''}\n${parsed.data.message}`
+    );
 
     return c.json({ ok: true, id: saved.id });
   });
@@ -593,12 +588,20 @@ export function createPlazaServer(
       const initialRoom: RoomId =
         requestedRoom && isValidRoomId(requestedRoom) ? requestedRoom : 'sunbeam-plaza';
 
+      const previous = liveSocketByUser.get(user.id);
+      if (previous) {
+        // Remove the old player first, so this connection gets the plain user id
+        previous.cleanup();
+        previous.ws.close(WS_CLOSE_REPLACED, 'Logged in elsewhere');
+      }
       const connectionId = roomManager.addPlayer(user, send, initialRoom);
       profiles.touchLastSeen(user.id);
       const sessionStartedAt = Date.now();
       analytics.track(user.id, 'session_start', { provider: user.provider });
 
       ws.on('message', (data) => {
+        // A replaced socket shares the plain user id with its successor: drop its late messages
+        if (cleanedUp) return;
         const text = typeof data === 'string' ? data : data.toString('utf8');
         metrics.wsMessagesIn += 1;
         metrics.wsBytesIn += text.length;
@@ -645,10 +648,13 @@ export function createPlazaServer(
           activeWsByIp.set(clientIp, count - 1);
         }
         wsAlive.delete(ws);
+        if (liveSocketByUser.get(user.id)?.ws === ws) liveSocketByUser.delete(user.id);
         roomManager.removePlayer(connectionId);
         profiles.touchLastSeen(user.id);
         analytics.track(user.id, 'session_end', { durationMs: Date.now() - sessionStartedAt });
       };
+
+      liveSocketByUser.set(user.id, { ws, cleanup });
 
       ws.on('close', (code) => {
         metrics.recordWsClose(code);

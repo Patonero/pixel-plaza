@@ -149,7 +149,8 @@ export function createAuthRouter(
     const cleanName = typedName && !usernameError(typedName) ? typedName : generateGuestName();
 
     const user: AuthUser = {
-      id: `guest-${crypto.randomUUID().slice(0, 8)}`,
+      // Full UUID: 32-bit ids could collide and share an account (#83)
+      id: `guest-${crypto.randomUUID()}`,
       username: cleanName,
       provider: 'guest',
       discordAvatarUrl: null,
