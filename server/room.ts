@@ -474,7 +474,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
       talkingClients: new Set(),
       lines: [
         'Fresh oat lattes at the Café Terrace!',
-        'Try walking north to the Rooftop Lounge or east to the Library!',
+        'Head east to the Library. The Rooftop Lounge is upstairs!',
         'Love the vibe in Sunbeam Plaza today.',
       ],
       emotes: ['wave', 'heart', 'sparkle'],

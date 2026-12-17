@@ -436,8 +436,9 @@ describe('PlazaRoom realtime logic', () => {
   });
 
   it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
-    const northPortal = findTriggeredPortal('sunbeam-plaza', 600, 66);
-    expect(northPortal?.targetRoomId).toBe('rooftop-lounge');
+    expect(findTriggeredPortal('sunbeam-plaza', 600, 66)).toBeFalsy();
+    expect(findTriggeredPortal('cozy-library', 600, 66)?.targetRoomId).toBe('rooftop-lounge');
+    expect(findTriggeredPortal('rooftop-lounge', 600, 716)?.targetRoomId).toBe('cozy-library');
 
     const eastPortal = findTriggeredPortal('sunbeam-plaza', 1148, 400);
     expect(eastPortal?.targetRoomId).toBe('cozy-library');
