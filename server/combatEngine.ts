@@ -11,6 +11,7 @@ import {
   DUNGEON_DEFS,
   ENEMY_DEFS,
   GLAIVE_COMBO_STEPS,
+  HAMMER_COMBO_STEPS,
   PICKUP_COLLECT_RADIUS,
   PICKUP_LIFETIME_MS,
   PICKUP_MAGNET_RADIUS,
@@ -59,6 +60,9 @@ import {
   getGlaiveStepRecoveryMs,
   getGlaiveDashRecoveryMs,
   getGlaiveDashAttackWindowMs,
+  getHammerDashAttackWindowMs,
+  getHammerRamRecoveryMs,
+  getHammerStepRecoveryMs,
   getHasteFactor,
   getParryStunMs,
   getReloadMs,
@@ -180,6 +184,11 @@ interface CombatPlayerRuntime {
   fortuneFace: number;
   /** Glaive: a primary attack before this time is a Sliding-Grip Lunge (set by dodgeRoll) */
   dashAttackUntil: number;
+  /** Cindermaw Furnace Maw Heat; counts only while now < heatUntil */
+  heat: number;
+  heatUntil: number;
+  /** Stoke the Furnace: damage taken cut by COMBAT_TUNING.hammer.braceReduction until this time */
+  braceUntil: number;
 }
 
 interface CombatEnemyRuntime {
@@ -609,6 +618,7 @@ export class CombatEngine {
         'frost-staff': [0, 0],
         'ember-axe': [0, 0],
         'raven-glaive': [0, 0],
+        cindermaw: [0, 0],
       },
       lastPerfectGuardAt: Number.NEGATIVE_INFINITY,
       steadfastUntil: 0,
@@ -618,6 +628,9 @@ export class CombatEngine {
       fortuneMult: 1,
       fortuneFace: 0,
       dashAttackUntil: 0,
+      heat: 0,
+      heatUntil: 0,
+      braceUntil: 0,
     });
     this.rescaleIdleEnemies();
   }
@@ -708,6 +721,108 @@ export class CombatEngine {
           'blade'
         );
       }
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
+    if (archetype === 'hammer' && now <= player.dashAttackUntil) {
+      // Siege Ram: server move (moveHuman reconciles the client), plows enemies along the path; resets the combo
+      const h = COMBAT_TUNING.hammer;
+      const cos = Math.cos(aimAngleRad);
+      const sin = Math.sin(aimAngleRad);
+      player.dashAttackUntil = 0;
+      player.aimAngleRad = aimAngleRad;
+      player.comboStep = 0;
+      player.comboExpiresAt = 0;
+      player.actionLockUntil = now + getHammerRamRecoveryMs(hasteFactor);
+      const end = resolveCollisions(pos.x + cos * h.ramDistance, pos.y + sin * h.ramDistance, PLAYER_RADIUS, this.roomId);
+      this.moveHuman(connectionId, end.x, end.y, vectorToDirection(cos, sin, pos.facing));
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: end.x,
+          y: end.y,
+          visual: 'hammer-ram',
+          aimAngleRad,
+          radius: h.ramDistance,
+          label: 'Siege Ram',
+          color: COMBAT_STANCES[stance].accentColor,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const path = { shape: 'line', range: 0, radius: Math.hypot(end.x - pos.x, end.y - pos.y) + 30, width: h.ramHalfWidth } as const;
+      const dmg = scalePlayerDamage(h.ramDamage, stats.power);
+      let landed = false;
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (!isPointInAbilityShape(path, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+        landed = true;
+        // Origin just behind the enemy: knockback runs along the ram, not away from the player
+        this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, enemy.x - cos * 10, enemy.y - sin * 10, aimAngleRad, h.ramKnockback, h.ramStagger, true, now);
+      }
+      if (landed) this.gainHeat(player, now);
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
+    if (archetype === 'hammer') {
+      // Drag Cleave -> Overhead Slam
+      const h = COMBAT_TUNING.hammer;
+      const nextStep: 1 | 2 = player.comboStep === 1 && now <= player.comboExpiresAt ? 2 : 1;
+      const stepDef = HAMMER_COMBO_STEPS[nextStep - 1]!;
+      const cos = Math.cos(aimAngleRad);
+      const sin = Math.sin(aimAngleRad);
+      player.aimAngleRad = aimAngleRad;
+      player.comboStep = nextStep;
+      player.comboExpiresAt = now + h.comboWindowMs;
+      player.actionLockUntil = now + getHammerStepRecoveryMs(nextStep, hasteFactor);
+      const originX = pos.x + cos * stepDef.lungeDistance * 0.65;
+      const originY = pos.y + sin * stepDef.lungeDistance * 0.65;
+      const slam = nextStep === 2;
+      // Slam impact point: the core circle's far edge sits at the step's reach
+      const impactX = slam ? originX + cos * (stepDef.radius - h.slamCoreRadius) : originX;
+      const impactY = slam ? originY + sin * (stepDef.radius - h.slamCoreRadius) : originY;
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: impactX,
+          y: impactY,
+          visual: stepDef.visual,
+          comboStep: stepDef.step,
+          aimAngleRad,
+          radius: slam ? h.slamRingRadius : stepDef.radius,
+          label: stepDef.name,
+          color: COMBAT_STANCES[stance].accentColor,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const heated = slam && this.spendHeat(player, now);
+      const dmg = scalePlayerDamage(stepDef.damage, stats.power);
+      const ringDmg = scalePlayerDamage(h.ringDamage, stats.power);
+      let landed = false;
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (!slam) {
+          if (!isPointInArc(originX, originY, aimAngleRad, stepDef.radius, stepDef.halfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) continue;
+          landed = true;
+          this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, originX, originY, aimAngleRad, stepDef.knockback, stepDef.stagger, false, now);
+          continue;
+        }
+        const d = Math.hypot(enemy.x - impactX, enemy.y - impactY);
+        if (d <= h.slamCoreRadius + enemy.def.radius) {
+          landed = true;
+          this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, impactX, impactY, aimAngleRad, stepDef.knockback, stepDef.stagger, true, now);
+        } else if (d <= h.slamRingRadius + enemy.def.radius) {
+          // Shockwave ring: outward push, no Heat
+          this.applyEnemyHit(enemy, player.userId, connectionId, stance, ringDmg, impactX, impactY, aimAngleRad, h.ringKnockback, h.ringStagger, false, now);
+        }
+      }
+      if (heated) this.fieryBreath(player, connectionId, stance, impactX, impactY, aimAngleRad, stats.power, now);
+      else if (landed) this.gainHeat(player, now);
       this.flushBroadcasts(now, true);
       return true;
     }
@@ -1240,6 +1355,56 @@ export class CombatEngine {
       return true;
     }
 
+    if (archetype === 'hammer') {
+      // Underworld Fissure: line crack; full Heat erupts wider and leaves burning pits, else it snares
+      const h = COMBAT_TUNING.hammer;
+      player.actionLockUntil = now + getChargeRecoveryMs('hammer', hasteFactor);
+      const heated = this.spendHeat(player, now);
+      const width = h.chargeWidth * (heated ? h.heatedWidthMult : 1);
+      this.pushVfx(
+        {
+          kind: 'cast',
+          x: pos.x,
+          y: pos.y,
+          visual: heated ? 'hammer-charge-heated' : 'hammer-charge',
+          aimAngleRad,
+          radius: h.chargeRange,
+          label: 'Underworld Fissure',
+          color: COMBAT_STANCES[stance].accentColor,
+          isCrit: true,
+          casterId: connectionId,
+          ...(castNonce ? { castNonce } : {}),
+        },
+        now
+      );
+      const line = { shape: 'line', range: 0, radius: h.chargeRange, width } as const;
+      const dmg = scalePlayerDamage(h.chargeDamage, stats.power);
+      let landed = false;
+      for (const enemy of this.enemies.values()) {
+        if (!enemy.alive) continue;
+        if (!isPointInAbilityShape(line, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+        landed = true;
+        // Push outward from the nearest point on the crack
+        const along = Math.max(0, (enemy.x - pos.x) * cos + (enemy.y - pos.y) * sin);
+        this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, pos.x + cos * along, pos.y + sin * along, aimAngleRad, h.chargeKnockback, h.chargeStagger, true, now);
+        if (enemy.alive && !heated) {
+          enemy.snareAmount = enemy.snareUntil > now ? Math.max(enemy.snareAmount, h.fissureSnare) : h.fissureSnare;
+          enemy.snareUntil = Math.max(enemy.snareUntil, now + h.fissureSnareMs);
+        }
+      }
+      if (heated) {
+        const burn = scalePlayerDamage(WEAPON_ABILITIES['crater-of-doom']?.burnDamage ?? 0, stats.power);
+        for (const f of [0.25, 0.55, 0.85]) {
+          const c = resolveCollisions(pos.x + cos * h.chargeRange * f, pos.y + sin * h.chargeRange * f, 8, this.roomId);
+          this.pushBurnZone(connectionId, c.x, c.y, h.burnPitRadius, h.burnPitMs, burn, now);
+        }
+      } else if (landed) {
+        this.gainHeat(player, now);
+      }
+      this.flushBroadcasts(now, true);
+      return true;
+    }
+
     if (archetype === 'axe') {
       // Earthsplitter: forward line shockwave
       const t = COMBAT_TUNING.axe;
@@ -1492,6 +1657,46 @@ export class CombatEngine {
         );
         break;
       }
+      case 'battering-charge': {
+        // Plow along the path; an enemy with a wall right behind it takes extra poise damage
+        const start = { x: pos.x, y: pos.y };
+        const end = dash(ability.dashDistance ?? 0);
+        const path = { shape: 'line', range: 0, radius: Math.hypot(end.x - start.x, end.y - start.y) + 30, width: ability.width } as const;
+        const dmg = scalePlayerDamage(this.getEffectAmount(ability, 'damage'), stats.power);
+        for (const enemy of this.enemies.values()) {
+          if (!enemy.alive) continue;
+          if (!isPointInAbilityShape(path, start.x, start.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+          const probe = resolveCollisions(enemy.x + cos * 48, enemy.y + sin * 48, enemy.def.radius, this.roomId);
+          const pinned = Math.hypot(probe.x - enemy.x, probe.y - enemy.y) < 36;
+          const stagger = ability.stagger * (pinned ? (ability.wallStaggerMult ?? 1) : 1);
+          this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, enemy.x - cos * 10, enemy.y - sin * 10, aimAngleRad, ability.knockback, stagger, pinned, now, false);
+        }
+        castVfx(end.x, end.y, ability.radius);
+        break;
+      }
+      case 'stoke-the-furnace': {
+        player.heat = COMBAT_TUNING.hammer.heatMax;
+        player.heatUntil = now + COMBAT_TUNING.hammer.heatDecayMs;
+        player.braceUntil = now + (ability.durationMs ?? 0);
+        castVfx(pos.x, pos.y, ability.radius);
+        break;
+      }
+      case 'crater-of-doom': {
+        // Leap like Leap Slam, impact at the landing point, then a burning pit there
+        const max = ability.dashDistance ?? 0;
+        const end = dash(Math.min(max, Math.hypot(aimX - pos.x, aimY - pos.y) || max));
+        this.applyAbilityEffects(ability, connectionId, false, end.x, end.y, aimAngleRad, now, humans, castNonce);
+        this.pushBurnZone(
+          connectionId,
+          end.x,
+          end.y,
+          ability.radius,
+          ability.durationMs ?? 0,
+          scalePlayerDamage(ability.burnDamage ?? 0, stats.power),
+          now
+        );
+        break;
+      }
       case 'riposte-spin': {
         const riposte = now - player.lastPerfectGuardAt <= (ability.riposteWindowMs ?? 0);
         const mult = riposte ? (ability.riposteMult ?? 1) : 1;
@@ -1738,7 +1943,11 @@ export class CombatEngine {
     player.actionLockUntil = 0;
     player.dodgeIframeUntil = now + COMBAT_TUNING.dodge.iframeMs;
     player.dodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs;
-    player.dashAttackUntil = now + getGlaiveDashAttackWindowMs();
+    player.dashAttackUntil =
+      now +
+      (getWeaponArchetype(getLoadoutStance(player.loadout)) === 'hammer'
+        ? getHammerDashAttackWindowMs()
+        : getGlaiveDashAttackWindowMs());
     player.aimAngleRad = Math.atan2(ny, nx);
 
     const resolved = resolveCollisions(
@@ -2342,6 +2551,27 @@ export class CombatEngine {
           }
           continue;
         }
+        if (zone.abilityId === 'crater-of-doom') {
+          // Burning pit (Crater of Doom, heated Fissure): burn ticks + rolling snare like Glacial Path
+          const crater = WEAPON_ABILITIES['crater-of-doom'];
+          const owner = this.players.get(zone.ownerId);
+          const slow = crater?.slowAmount ?? 0;
+          for (const enemy of this.enemies.values()) {
+            if (!enemy.alive) continue;
+            if (Math.hypot(enemy.x - zone.x, enemy.y - zone.y) > zone.radius + enemy.def.radius) continue;
+            enemy.snareAmount = enemy.snareUntil > now ? Math.max(enemy.snareAmount, slow) : slow;
+            enemy.snareUntil = Math.max(enemy.snareUntil, now + 200);
+          }
+          for (; zone.nextTickAt < zone.endsAt && now >= zone.nextTickAt; zone.nextTickAt += Math.max(50, crater?.tickMs ?? 500)) {
+            if (!owner) continue;
+            for (const enemy of this.enemies.values()) {
+              if (!enemy.alive) continue;
+              if (Math.hypot(enemy.x - zone.x, enemy.y - zone.y) > zone.radius + enemy.def.radius) continue;
+              this.applyEnemyHit(enemy, owner.userId, owner.connectionId, 'cindermaw', zone.damagePerTick, zone.x, zone.y, 0, 0, 2, false, now, false);
+            }
+          }
+          continue;
+        }
         if (zone.abilityId === 'raven-call') {
           const raven = WEAPON_ABILITIES['raven-call'];
           const owner = this.players.get(zone.ownerId);
@@ -2838,6 +3068,7 @@ export class CombatEngine {
         bloodthirstHits: p.bloodthirstHits,
         fortuneHits: p.fortuneHits,
         fortuneFace: p.fortuneFace,
+        heat: this.currentHeat(p, now),
       });
     }
 
@@ -2956,6 +3187,72 @@ export class CombatEngine {
     } else {
       player.shieldHp = Math.min(nextShieldMaxHp, player.shieldHp);
     }
+  }
+
+  private currentHeat(player: CombatPlayerRuntime, now: number): number {
+    return now < player.heatUntil ? player.heat : 0;
+  }
+
+  private gainHeat(player: CombatPlayerRuntime, now: number): void {
+    const h = COMBAT_TUNING.hammer;
+    player.heat = Math.min(h.heatMax, this.currentHeat(player, now) + 1);
+    player.heatUntil = now + h.heatDecayMs;
+  }
+
+  /** Spends all Heat if it is full; true when it was */
+  private spendHeat(player: CombatPlayerRuntime, now: number): boolean {
+    if (this.currentHeat(player, now) < COMBAT_TUNING.hammer.heatMax) return false;
+    player.heat = 0;
+    player.heatUntil = 0;
+    return true;
+  }
+
+  /** Stoke the Furnace, or the second half of a Cindermaw charge */
+  private isBraced(player: CombatPlayerRuntime, now: number): boolean {
+    if (now < player.braceUntil) return true;
+    if (player.chargingSince === null || player.chargeReadyAt === null) return false;
+    if (getWeaponArchetype(getLoadoutStance(player.loadout)) !== 'hammer') return false;
+    return now >= (player.chargingSince + player.chargeReadyAt) / 2;
+  }
+
+  /** Furnace Maw payoff: flame cone forward from the slam's impact point */
+  private fieryBreath(
+    player: CombatPlayerRuntime,
+    connectionId: string,
+    stance: StanceId,
+    x: number,
+    y: number,
+    aimAngleRad: number,
+    power: number,
+    now: number
+  ): void {
+    const h = COMBAT_TUNING.hammer;
+    this.pushVfx(
+      { kind: 'cast', x, y, visual: 'cindermaw-breath', aimAngleRad, radius: h.breathRange, label: 'Fiery Breath', color: '#f97316', isCrit: true, casterId: connectionId },
+      now
+    );
+    const dmg = scalePlayerDamage(h.breathDamage, power);
+    for (const enemy of this.enemies.values()) {
+      if (!enemy.alive) continue;
+      if (!isPointInArc(x, y, aimAngleRad, h.breathRange, h.breathHalfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) continue;
+      this.applyEnemyHit(enemy, player.userId, connectionId, stance, dmg, x, y, aimAngleRad, h.breathKnockback, h.breathStagger, true, now, false);
+    }
+  }
+
+  private pushBurnZone(ownerId: string, x: number, y: number, radius: number, durationMs: number, damagePerTick: number, now: number): void {
+    this.zones.push({
+      id: `zone-${++this.zoneSeq}`,
+      ownerId,
+      abilityId: 'crater-of-doom',
+      x,
+      y,
+      radius,
+      startedAt: now,
+      endsAt: now + durationMs,
+      healPerTick: 0,
+      damagePerTick,
+      nextTickAt: now,
+    });
   }
 
   private applyEnemyHit(
@@ -3312,6 +3609,7 @@ export class CombatEngine {
     let taken = COMBAT_TUNING.global.enemyDamageMult;
     if (now < target.steadfastUntil && now < target.actionLockUntil) taken *= 1 - COMBAT_TUNING.axe.steadfastReduction;
     if (now < target.warCryUntil) taken *= 1 - (WEAPON_ABILITIES['war-cry']?.damageReduction ?? 0);
+    if (this.isBraced(target, now)) taken *= 1 - COMBAT_TUNING.hammer.braceReduction;
     dmg = Math.max(1, Math.round(dmg * taken));
     if (target.dodgeIframeUntil > now) {
       this.pushVfx(
@@ -3419,6 +3717,8 @@ export class CombatEngine {
       target.comboStep = 0;
       target.actionLockUntil = 0;
       target.parryUntil = 0;
+      target.heat = 0;
+      target.braceUntil = 0;
     }
 
     return false;

@@ -2,6 +2,7 @@ import { serverNow } from '../serverClock';
 import {
   BOMB_CONFIG,
   GLAIVE_COMBO_STEPS,
+  HAMMER_COMBO_STEPS,
   WEAPON_ABILITIES,
   type CombatEnemyState,
   type CombatVfxEvent,
@@ -510,6 +511,9 @@ export class CombatJuiceController {
           } else if (visual.startsWith('glaive-')) {
             // The local caster spawned these on input
             if (!(ev.castNonce && selfId !== null && ev.casterId === selfId)) this.spawnGlaiveJuice(ev);
+          } else if (visual.startsWith('hammer-') || visual === 'cindermaw-breath') {
+            // The local caster spawned hammer swings on input; the breath is server-only
+            if (!(ev.castNonce && selfId !== null && ev.casterId === selfId)) this.spawnHammerJuice(ev);
           } else if (visual === 'axe-c1' || visual === 'axe-c2') {
             const isC2 = visual === 'axe-c2';
             const r = ev.radius ?? 104;
@@ -950,6 +954,42 @@ export class CombatJuiceController {
         this.triggerHitstop(38);
         break;
       }
+      case 'battering-charge': {
+        // Dust plume along the charge, sparks off the maw
+        for (let k = 0; k < 7; k++) {
+          const d = (k / 6) * (ev.radius ?? 190);
+          this.spawnParticle(PK_DUST, x - cos * d, y + 8 - sin * d, -cos * 30 + this.randRange(-20, 20), this.randRange(-30, 0), this.randRange(300, 420), this.randRange(6, 9), '#d6d3d1');
+        }
+        for (let k = 0; k < 6; k++) {
+          const a = aim + this.randRange(-0.7, 0.7);
+          this.spawnParticle(PK_SPARK, x, y, Math.cos(a) * 180, Math.sin(a) * 180, this.randRange(180, 280), 3.2, EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        this.addShake(4.5);
+        break;
+      }
+      case 'stoke-the-furnace': {
+        // Embers rush up from the haft
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          this.spawnParticle(PK_SPARK, x + Math.cos(a) * 14, y + 6 + Math.sin(a) * 6, Math.cos(a) * 30, this.randRange(-160, -90), this.randRange(380, 560), 3, EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        this.spawnParticle(PK_RING, x, y, 0, 0, 320, 34, '#f97316');
+        this.addShake(2.4);
+        break;
+      }
+      case 'crater-of-doom': {
+        const r = ev.radius ?? 95;
+        for (let k = 0; k < 14; k++) {
+          const a = (k / 14) * Math.PI * 2 + this.randRange(-0.2, 0.2);
+          const spd = this.randRange(80, 170);
+          this.spawnParticle(PK_DUST, x + Math.cos(a) * 16, y + 6 + Math.sin(a) * 8, Math.cos(a) * spd, Math.sin(a) * spd * 0.6, this.randRange(340, 520), this.randRange(7, 10), '#a8a29e');
+          this.spawnParticle(PK_SPARK, x, y, Math.cos(a) * spd * 1.7, Math.sin(a) * spd * 1.2 - 50, this.randRange(240, 380), 3.4, EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        this.spawnParticle(PK_RING, x, y, 0, 0, 380, r, '#ef4444');
+        this.addShake(8);
+        this.triggerHitstop(50);
+        break;
+      }
       case 'war-cry': {
         for (let k = 0; k < 8; k++) {
           const a = (k / 8) * Math.PI * 2;
@@ -1033,6 +1073,81 @@ export class CombatJuiceController {
     this.addShake(heavy ? 4.5 : 3);
     // Damage VFX carry no step: isCrit marks the finisher (Snap Thrust)
     if (byLocal) this.triggerHitstop(GLAIVE_COMBO_STEPS[heavy ? 2 : 0].hitstopMs);
+  }
+
+  /** Cindermaw particles (hammer-c1/c2/charge/ram, cindermaw-breath); also used by local prediction. */
+  spawnHammerJuice(ev: CombatVfxEvent): void {
+    const aim = ev.aimAngleRad ?? 0;
+    const r = ev.radius ?? 110;
+    const cos = Math.cos(aim);
+    const sin = Math.sin(aim);
+    switch (ev.visual) {
+      case 'hammer-c1': {
+        // Heavy drag: dust thrown wide plus a few embers
+        for (let s = 0; s < 6; s++) {
+          const a = aim + (s / 5 - 0.5) * 2.6;
+          this.spawnParticle(PK_DUST, ev.x + Math.cos(a) * r * 0.7, ev.y + 6 + Math.sin(a) * r * 0.5, Math.cos(a) * 70, Math.sin(a) * 50 - 10, this.randRange(280, 420), this.randRange(6, 9), '#a8a29e');
+          this.spawnParticle(PK_SPARK, ev.x + Math.cos(a) * r * 0.8, ev.y + Math.sin(a) * r * 0.8, Math.cos(a) * 120, Math.sin(a) * 120 - 30, this.randRange(180, 300), 3, EMBER_COLORS[s % EMBER_COLORS.length]!);
+        }
+        this.addShake(2.8);
+        break;
+      }
+      case 'hammer-c2': {
+        // Core: molten sparks straight up and out; ring: dust and rock bits 80ms later (drawn by drawCombat)
+        for (let s = 0; s < 10; s++) {
+          const a = (s / 10) * Math.PI * 2;
+          const spd = this.randRange(90, 200);
+          this.spawnParticle(PK_SPARK, ev.x, ev.y, Math.cos(a) * spd, Math.sin(a) * spd * 0.7 - 60, this.randRange(240, 380), 3.4, EMBER_COLORS[s % EMBER_COLORS.length]!);
+          this.spawnParticle(PK_DUST, ev.x + Math.cos(a) * r * 0.8, ev.y + 6 + Math.sin(a) * r * 0.5, Math.cos(a) * 60, Math.sin(a) * 40, this.randRange(300, 460), this.randRange(6, 9), '#a8a29e');
+        }
+        for (let k = 0; k < 4; k++) {
+          const a = this.randRange(0, Math.PI * 2);
+          this.spawnParticle(PK_SHARD, ev.x + Math.cos(a) * 20, ev.y + Math.sin(a) * 12, Math.cos(a) * 110, -this.randRange(80, 150), this.randRange(300, 420), 3.5, '#57534e');
+        }
+        this.spawnParticle(PK_SMOKE, ev.x, ev.y, 0, -14, 900, 18, '#78716c');
+        this.addShake(HAMMER_COMBO_STEPS[1].shake);
+        this.triggerHitstop(HAMMER_COMBO_STEPS[1].hitstopMs);
+        break;
+      }
+      case 'hammer-charge':
+      case 'hammer-charge-heated': {
+        const heated = ev.visual === 'hammer-charge-heated';
+        for (let k = 0; k < 9; k++) {
+          const f = (k + 0.5) / 9;
+          this.spawnParticle(PK_DUST, ev.x + cos * r * f, ev.y + 6 + sin * r * f, this.randRange(-40, 40), this.randRange(-50, -10), this.randRange(320, 480), this.randRange(6, 9), '#a8a29e');
+          this.spawnParticle(PK_SPARK, ev.x + cos * r * f, ev.y + sin * r * f, this.randRange(-60, 60), this.randRange(heated ? -220 : -140, -60), this.randRange(240, 380), heated ? 3.8 : 3, EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        this.addShake(heated ? 8 : 6.5);
+        this.triggerHitstop(heated ? 60 : 45);
+        break;
+      }
+      case 'hammer-ram': {
+        // Plow: dust trail behind, a fiery burst at the end
+        for (let d = 0; d < 6; d++) {
+          this.spawnParticle(PK_DUST, ev.x - cos * (8 + d * 16), ev.y + 8 - sin * (8 + d * 16), -cos * 40 + this.randRange(-20, 20), this.randRange(-25, 0), this.randRange(280, 400), this.randRange(6, 8), '#a8a29e');
+        }
+        for (let s = 0; s < 6; s++) {
+          const a = aim + this.randRange(-0.8, 0.8);
+          this.spawnParticle(PK_SPARK, ev.x + cos * 16, ev.y + sin * 16, Math.cos(a) * 170, Math.sin(a) * 170, this.randRange(160, 260), 3.2, EMBER_COLORS[s % EMBER_COLORS.length]!);
+        }
+        this.addShake(3.4);
+        break;
+      }
+      case 'cindermaw-breath': {
+        const half = COMBAT_TUNING.hammer.breathHalfAngleDeg * (Math.PI / 180);
+        for (let k = 0; k < 14; k++) {
+          const a = aim + this.randRange(-half, half);
+          const spd = this.randRange(180, 320);
+          this.spawnParticle(PK_SPARK, ev.x, ev.y, Math.cos(a) * spd, Math.sin(a) * spd, this.randRange(260, 420), this.randRange(3, 4.5), EMBER_COLORS[k % EMBER_COLORS.length]!);
+        }
+        for (let k = 0; k < 4; k++) {
+          const a = aim + this.randRange(-half, half);
+          this.spawnParticle(PK_SMOKE, ev.x + Math.cos(a) * r * 0.6, ev.y + Math.sin(a) * r * 0.6, Math.cos(a) * 40, -20, this.randRange(500, 700), 14, '#57534e');
+        }
+        this.addShake(5);
+        break;
+      }
+    }
   }
 
   /** Raven Glaive swing particles (glaive-c1/c2/c3/shove/dash); also used by local prediction. */

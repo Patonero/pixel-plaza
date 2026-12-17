@@ -37,6 +37,8 @@ export function getChargeAccent(stance: StanceId): string {
       return '#f97316';
     case 'raven-glaive':
       return '#cbd5e1';
+    case 'cindermaw':
+      return '#ef4444';
     default:
       return '#fbbf24';
   }
@@ -162,6 +164,10 @@ function drawZone(
   }
   if (zone.abilityId === 'raven-call') {
     drawRavenZone(ctx, zone.x, zone.y, r, seed, time, fade);
+    return;
+  }
+  if (zone.abilityId === 'crater-of-doom') {
+    drawBurningPit(ctx, zone.x, zone.y, r, seed, time, fade);
     return;
   }
   const mist = zone.abilityId === 'healing-mist';
@@ -339,6 +345,70 @@ function drawDie(ctx: CanvasRenderingContext2D, x: number, y: number, half: numb
 }
 
 /** Glacial Path: flattened icy ground patch with frost cracks and glints (drawn under avatars). */
+/** Crater of Doom / heated Fissure: scorched pit, glowing cracks, embers rising. */
+function drawBurningPit(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  seed: number,
+  time: number,
+  fade: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, 0.62);
+  const pulse = 0.75 + 0.25 * Math.sin(time * 0.009 + seed);
+  ctx.globalAlpha = fade * 0.5;
+  ctx.fillStyle = '#1c1917';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.3 * pulse;
+  ctx.fillStyle = '#ea580c';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+  ctx.fill();
+  // Radial cracks
+  ctx.globalAlpha = fade * pulse;
+  ctx.strokeStyle = '#f97316';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + (seed % 7) * 0.3;
+    ctx.moveTo(Math.cos(a) * r * 0.15, Math.sin(a) * r * 0.15);
+    ctx.lineTo(Math.cos(a + 0.2) * r * 0.5, Math.sin(a + 0.2) * r * 0.5);
+    ctx.lineTo(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.globalAlpha = fade * 0.7;
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Embers rising (unsquashed)
+  ctx.save();
+  ctx.translate(x, y);
+  for (let k = 0; k < 8; k++) {
+    const life = (time * 0.0009 + k * 0.23 + seed * 0.01) % 1;
+    const a = (k / 8) * Math.PI * 2 + seed;
+    const d = r * (0.15 + 0.7 * ((k * 0.618) % 1));
+    ctx.globalAlpha = fade * Math.sin(life * Math.PI);
+    ctx.fillStyle = k % 2 === 0 ? '#fb923c' : '#fde68a';
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * d, Math.sin(a) * d * 0.62 - life * 26, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawIcePatch(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -3120,8 +3190,149 @@ function drawCastVfx(
         ctx.fill();
       }
     }
-  } else if (visual === 'axe-charge') {
-    // Earthsplitter: glowing fissure racing forward + jagged cracks + ember band
+  } else if (visual === 'hammer-c1') {
+    // Drag Cleave: thick dark-iron crescent with an ember edge
+    if (t < 0.5) {
+      const st = t / 0.5;
+      const half = 1.4;
+      const r = radius * (0.84 + 0.18 * st);
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      drawSweepingCrescent(ctx, r, -half, half, st, 40, '#44403c', '#f97316', prestigeTrail ?? '#7f1d1d');
+    }
+  } else if (visual === 'hammer-c2') {
+    // Overhead Slam at the impact point: falling blur, core flash, shockwave ring ~80ms later, cracked ground
+    const core = COMBAT_TUNING.hammer.slamCoreRadius;
+    ctx.translate(ev.x, ev.y);
+    if (t < 0.1) {
+      const st = t / 0.1;
+      ctx.globalAlpha = 1 - st;
+      ctx.strokeStyle = '#fdba74';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -46 * (1 - st));
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+    }
+    if (t < 0.3) {
+      const st = t / 0.3;
+      ctx.globalAlpha = (1 - st) * 0.85;
+      ctx.fillStyle = st < 0.3 ? '#fef3c7' : '#f97316';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, core * (0.6 + 0.6 * st), core * 0.62 * (0.6 + 0.6 * st), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const rt = (t - 0.09) / 0.45;
+    if (rt > 0 && rt < 1) {
+      const ease = 1 - (1 - rt) * (1 - rt);
+      const rr = core + (radius - core) * ease;
+      ctx.globalAlpha = (1 - rt) * 0.9;
+      ctx.strokeStyle = '#d6d3d1';
+      ctx.lineWidth = 5 * (1 - rt * 0.6);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rr, rr * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    // Cracked, faintly glowing ground for the rest of the VFX life
+    const seed = hashId(ev.id) & 0xff;
+    ctx.globalAlpha = Math.min(1, (1 - t) * 1.6) * 0.9;
+    ctx.strokeStyle = '#292524';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + (seed % 6) * 0.25;
+      const len = core * (1.1 + ((seed + k * 29) % 5) * 0.12);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a + 0.18) * len * 0.5, Math.sin(a + 0.18) * len * 0.3);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len * 0.62);
+    }
+    ctx.stroke();
+    ctx.globalAlpha *= 0.6;
+    ctx.strokeStyle = '#ea580c';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  } else if (visual === 'hammer-ram') {
+    // Plow streak behind the end point + fiery burst at the maw
+    if (t < 0.45) {
+      const st = t / 0.45;
+      const back = radius;
+      ctx.translate(ev.x, ev.y + 6);
+      ctx.rotate(angle);
+      ctx.globalAlpha = (1 - st) * 0.35;
+      ctx.fillStyle = '#a8a29e';
+      roundRectPath(ctx, -back, -12, back, 24, 12);
+      ctx.fill();
+      const ease = 1 - (1 - st) * (1 - st);
+      ctx.translate(16, -6);
+      ctx.globalAlpha = (1 - st) * 0.8;
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(0, 0, 8 + 16 * ease, -1.1, 1.1);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8 + 16 * ease, -1.1, 1.1);
+      ctx.stroke();
+    }
+  } else if (visual === 'cindermaw-breath') {
+    // Flame cone out of the maw: red edge, orange body, white-hot core
+    if (t < 0.55) {
+      const st = t / 0.55;
+      const ease = 1 - (1 - st) * (1 - st);
+      const half = COMBAT_TUNING.hammer.breathHalfAngleDeg * DEG_TO_RAD;
+      const reach = radius * (0.3 + 0.7 * ease);
+      const alpha = st < 0.6 ? 1 : (1 - st) / 0.4;
+      ctx.translate(ev.x, ev.y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = alpha * 0.4;
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, reach, -half, half);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, reach * 0.85, -half * 0.75, half * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, reach * 0.55, -half * 0.35, half * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      // Flickering tongues along the rim
+      ctx.strokeStyle = '#fdba74';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = alpha * 0.8;
+      ctx.beginPath();
+      for (let k = -2; k <= 2; k++) {
+        const a = k * half * 0.4 + Math.sin(time * 0.03 + k) * 0.08;
+        ctx.moveTo(Math.cos(a) * reach * 0.8, Math.sin(a) * reach * 0.8);
+        ctx.lineTo(Math.cos(a) * (reach + 6), Math.sin(a) * (reach + 6));
+      }
+      ctx.stroke();
+    }
+  } else if (visual === 'axe-charge' || visual === 'hammer-charge' || visual === 'hammer-charge-heated') {
+    // Earthsplitter / Underworld Fissure: glowing fissure racing forward + jagged cracks + ember band
+    const hammer = visual !== 'axe-charge';
+    const band = visual === 'hammer-charge-heated'
+      ? COMBAT_TUNING.hammer.chargeWidth * COMBAT_TUNING.hammer.heatedWidthMult
+      : hammer
+        ? COMBAT_TUNING.hammer.chargeWidth
+        : 15;
     const durFrac = 0.7;
     if (t < durFrac) {
       const st = t / durFrac;
@@ -3132,9 +3343,9 @@ function drawCastVfx(
       ctx.rotate(angle);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.globalAlpha = alpha * 0.28;
-      ctx.fillStyle = '#f97316';
-      roundRectPath(ctx, 0, -15, head, 30, 12);
+      ctx.globalAlpha = alpha * (visual === 'hammer-charge-heated' ? 0.42 : 0.28);
+      ctx.fillStyle = hammer ? '#ef4444' : '#f97316';
+      roundRectPath(ctx, 0, -band, head, band * 2, Math.min(12, band));
       ctx.fill();
       // Main zigzag fissure
       ctx.beginPath();
@@ -3773,6 +3984,79 @@ function drawAbilityCastVfx(
           ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len * 0.6);
           ctx.stroke();
         }
+      }
+      break;
+    }
+    case 'battering-charge': {
+      // Charge streak behind the end point + push chevrons ahead
+      if (t < 0.5) {
+        const st = t / 0.5;
+        ctx.translate(ev.x, ev.y);
+        ctx.rotate(angle);
+        ctx.globalAlpha = (1 - st) * 0.4;
+        ctx.fillStyle = '#a8a29e';
+        roundRectPath(ctx, -radius, -14, radius, 28, 14);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 3;
+        for (let k = 0; k < 3; k++) {
+          const d = 14 + k * 10 + st * 18;
+          ctx.beginPath();
+          ctx.moveTo(d - 7, -10);
+          ctx.lineTo(d, 0);
+          ctx.lineTo(d - 7, 10);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+    case 'stoke-the-furnace': {
+      // Flame column on the caster, then a hot ring
+      if (t < 0.6) {
+        const at = ev.casterId && getPlayerPos ? getPlayerPos(ev.casterId) : null;
+        const st = t / 0.6;
+        ctx.translate(at ? at.x : ev.x, at ? at.y : ev.y);
+        ctx.globalAlpha = (1 - st) * 0.55;
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.ellipse(0, -18 - st * 14, 10 * (1 - st * 0.5), 26 + st * 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 3 * (1 - st * 0.6);
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 12 + st * 26, (12 + st * 26) * 0.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'crater-of-doom': {
+      // Impact: red flash disc + thick radial cracks (the pit itself is the zone)
+      if (t < 0.55) {
+        const st = t / 0.55;
+        const ease = 1 - (1 - st) * (1 - st);
+        ctx.translate(ev.x, ev.y);
+        ctx.globalAlpha = (1 - st) * 0.45;
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius * ease, radius * 0.62 * ease, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1 - st;
+        ctx.strokeStyle = '#fdba74';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = '#431407';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + 0.3;
+          const len = radius * 0.8 * Math.min(1, st * 3);
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a + 0.15) * len * 0.5, Math.sin(a + 0.15) * len * 0.31);
+          ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len * 0.62);
+        }
+        ctx.stroke();
       }
       break;
     }

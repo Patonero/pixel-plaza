@@ -7,6 +7,7 @@ import {
   DIFFICULTY_MODIFIERS,
   ENEMY_DEFS,
   GLAIVE_COMBO_STEPS,
+  HAMMER_COMBO_STEPS,
   computeCombatStats,
   type EnemyDef,
   SHIELD_CONFIG,
@@ -111,6 +112,50 @@ export const COMBAT_TUNING = {
     // Fortune's Roll damage mult per face 1..6
     fortuneMults: [0.5, 0.75, 1, 1.25, 1.5, 2],
   },
+  hammer: {
+    comboWindowMs: 950,
+    recoveryFloorMs: 300,
+    // Overhead Slam: core circle + weaker shockwave ring around the same impact point
+    slamCoreRadius: 30,
+    slamRingRadius: 65,
+    ringDamage: 14,
+    ringKnockback: 70,
+    ringStagger: 12,
+    // Furnace Maw: each landed swing +1 Heat; at heatMax the next Slam/Fissure spends it all
+    heatMax: 3,
+    heatDecayMs: 8000,
+    breathRange: 150,
+    breathHalfAngleDeg: 30,
+    breathDamage: 46,
+    breathKnockback: 60,
+    breathStagger: 20,
+    // Siege Ram: primary attack during a dodge (iframeMs) or up to dashAttackWindowMs after it
+    dashAttackWindowMs: 250,
+    ramDistance: 110,
+    ramHalfWidth: 26,
+    ramDamage: 26,
+    ramKnockback: 120,
+    ramStagger: 26,
+    ramRecoveryMs: 520,
+    ramRecoveryFloorMs: 300,
+    // Underworld Fissure (charge): line ahead of the player; snares, or with full Heat erupts wider + burns
+    chargeTimeMs: 320, // client tap/hold threshold (cancel.chargeHoldMs) adds ~220ms before this starts
+    chargeTimeFloorMs: 280,
+    chargeDamage: 55,
+    chargeRange: 160,
+    chargeWidth: 18,
+    chargeKnockback: 70,
+    chargeStagger: 90,
+    chargeRecoveryMs: 750,
+    chargeRecoveryFloorMs: 400,
+    fissureSnare: 0.4,
+    fissureSnareMs: 2000,
+    heatedWidthMult: 1.6,
+    burnPitRadius: 32,
+    burnPitMs: 2500,
+    // Brace: damage taken is cut by this fraction in the second half of a charge and during Stoke the Furnace
+    braceReduction: 0.5,
+  },
   shield: {
     bumpDamage: 6,
     bumpStagger: 12,
@@ -205,6 +250,7 @@ const ROOTS: Record<string, unknown> = {
     SWORD_COMBO_STEPS,
     AXE_COMBO_STEPS,
     GLAIVE_COMBO_STEPS,
+    HAMMER_COMBO_STEPS,
     BLASTER_CONFIG,
     BOMB_CONFIG,
     STAFF_CONFIG,
@@ -293,6 +339,8 @@ const WEAPON_ABILITY_KNOB_ROWS: [keyof WeaponAbilityDef, string, TuningUnit | un
   ['charges', 'hits', undefined, 10],
   ['healPct', 'heal %', 'x', 1],
   ['markMs', 'mark', 'ms'],
+  ['wallStaggerMult', 'wall stagger', 'x', 6],
+  ['burnDamage', 'burn', 'hp'],
 ];
 
 const enemyAbilityIds = new Set<string>();
@@ -454,6 +502,46 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     'tuning.glaive.fortuneMults',
     [1, 2, 3, 4, 5, 6].map((face): KnobRow => [String(face - 1), `Fortune ${face}`, 'x', 5])
   ),
+  ...stepKnobs('hammer', 'HAMMER_COMBO_STEPS', HAMMER_COMBO_STEPS),
+  ...knobs('hammer', 'tuning.hammer', [
+    ['comboWindowMs', 'Combo window', 'ms'],
+    ['recoveryFloorMs', 'Recovery floor', 'ms'],
+    ['slamCoreRadius', 'Slam core', 'px'],
+    ['slamRingRadius', 'Slam ring', 'px'],
+    ['ringDamage', 'Ring damage', 'hp'],
+    ['ringKnockback', 'Ring knockback', 'px'],
+    ['ringStagger', 'Ring stagger', undefined, 200],
+    ['heatMax', 'Heat max', undefined, 6],
+    ['heatDecayMs', 'Heat decay', 'ms'],
+    ['breathRange', 'Breath range', 'px'],
+    ['breathHalfAngleDeg', 'Breath arc°', undefined, 180],
+    ['breathDamage', 'Breath damage', 'hp'],
+    ['breathKnockback', 'Breath knockback', 'px'],
+    ['breathStagger', 'Breath stagger', undefined, 200],
+    ['dashAttackWindowMs', 'Ram window', 'ms'],
+    ['ramDistance', 'Ram distance', 'px'],
+    ['ramHalfWidth', 'Ram width', 'px'],
+    ['ramDamage', 'Ram damage', 'hp'],
+    ['ramKnockback', 'Ram knockback', 'px'],
+    ['ramStagger', 'Ram stagger', undefined, 200],
+    ['ramRecoveryMs', 'Ram recovery', 'ms'],
+    ['ramRecoveryFloorMs', 'Ram rec. floor', 'ms'],
+    ['chargeTimeMs', 'Charge time', 'ms'],
+    ['chargeTimeFloorMs', 'Charge time floor', 'ms'],
+    ['chargeDamage', 'Fissure damage', 'hp'],
+    ['chargeRange', 'Fissure length', 'px'],
+    ['chargeWidth', 'Fissure width', 'px'],
+    ['chargeKnockback', 'Fissure knockback', 'px'],
+    ['chargeStagger', 'Fissure stagger', undefined, 300],
+    ['chargeRecoveryMs', 'Charge recovery', 'ms'],
+    ['chargeRecoveryFloorMs', 'Charge rec. floor', 'ms'],
+    ['fissureSnare', 'Fissure slow', 'x', 0.9],
+    ['fissureSnareMs', 'Fissure slow time', 'ms'],
+    ['heatedWidthMult', 'Heated width', 'x', 3],
+    ['burnPitRadius', 'Burn pit radius', 'px'],
+    ['burnPitMs', 'Burn pit time', 'ms'],
+    ['braceReduction', 'Brace dmg -', 'x', 0.9],
+  ]),
   ...knobs('shield', 'config.SHIELD_CONFIG', [
     ['baseMaxHp', 'Base HP', 'hp'],
     ['spiritScale', 'HP / spirit', 'hp'],
@@ -640,6 +728,20 @@ export function getGlaiveDashAttackWindowMs(): number {
   return COMBAT_TUNING.dodge.iframeMs + COMBAT_TUNING.glaive.dashAttackWindowMs;
 }
 
+export function getHammerStepRecoveryMs(step: 1 | 2, hasteFactor: number): number {
+  return scaleMs(HAMMER_COMBO_STEPS[step - 1]!.recoveryMs, COMBAT_TUNING.hammer.recoveryFloorMs, hasteFactor);
+}
+
+export function getHammerRamRecoveryMs(hasteFactor: number): number {
+  const h = COMBAT_TUNING.hammer;
+  return scaleMs(h.ramRecoveryMs, h.ramRecoveryFloorMs, hasteFactor);
+}
+
+/** A hammer primary attack within this many ms of the dodge start is a Siege Ram */
+export function getHammerDashAttackWindowMs(): number {
+  return COMBAT_TUNING.dodge.iframeMs + COMBAT_TUNING.hammer.dashAttackWindowMs;
+}
+
 /** Frost Bolt lock (no clip, no reload) */
 export function getStaffShotCooldownMs(hasteFactor: number): number {
   return scaleMs(STAFF_CONFIG.shotCooldownMs, COMBAT_TUNING.staff.shotFloorMs, hasteFactor);
@@ -674,6 +776,9 @@ export function getChargeRecoveryMs(archetype: WeaponArchetype, hasteFactor: num
   if (archetype === 'glaive') {
     return scaleMs(t.glaive.chargeRecoveryMs, t.glaive.chargeRecoveryFloorMs, hasteFactor);
   }
+  if (archetype === 'hammer') {
+    return scaleMs(t.hammer.chargeRecoveryMs, t.hammer.chargeRecoveryFloorMs, hasteFactor);
+  }
   return scaleMs(t.sword.chargeRecoveryMs, t.sword.chargeRecoveryFloorMs, hasteFactor);
 }
 
@@ -684,13 +789,14 @@ const CHARGE_TIME_MS: Record<WeaponArchetype, () => number> = {
   staff: () => STAFF_CONFIG.chargeTimeMs,
   axe: () => COMBAT_TUNING.axe.chargeTimeMs,
   glaive: () => COMBAT_TUNING.glaive.chargeTimeMs,
+  hammer: () => COMBAT_TUNING.hammer.chargeTimeMs,
 };
 
 export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
   const archetype = getWeaponArchetype(stance);
   const base = CHARGE_TIME_MS[archetype]();
   return Math.max(
-    archetype === 'glaive' ? COMBAT_TUNING.glaive.chargeTimeFloorMs : 420,
+    archetype === 'glaive' || archetype === 'hammer' ? COMBAT_TUNING[archetype].chargeTimeFloorMs : 420,
     Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint))
   );
 }

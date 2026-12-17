@@ -628,6 +628,7 @@ export function usePlazaSocket(
             let hasDamage = false;
             let damageHeavy = false;
             let glaiveZone: 'blade' | 'haft' | null = null;
+            let hasBreath = false;
             let castEvent: CombatVfxEvent | null = null;
 
             const incoming: CombatVfxEvent[] = [];
@@ -669,6 +670,8 @@ export function usePlazaSocket(
                 if (ev.isCrit || ev.comboStep === 3 || (ev.value ?? 0) >= 38) {
                   damageHeavy = true;
                 }
+              } else if (ev.kind === 'cast' && ev.visual === 'cindermaw-breath') {
+                hasBreath = true;
               } else if (ev.kind === 'cast' && !castEvent) {
                 const isLocalCastEcho = Boolean(
                   ev.castNonce && ev.casterId && ev.casterId === selfIdRef.current
@@ -679,6 +682,7 @@ export function usePlazaSocket(
               }
             }
 
+            if (hasBreath) soundEngine.playHammerSwing('breath');
             if (hasParry) soundEngine.playParryClang();
             if (hasShieldBreak) soundEngine.playShieldShatter();
             if (hasShieldBump) soundEngine.playShieldBump();
@@ -698,6 +702,10 @@ export function usePlazaSocket(
               } else if (vis.startsWith('glaive-')) {
                 soundEngine.playGlaiveSwing(
                   vis === 'glaive-shove' ? 'shove' : vis === 'glaive-dash' ? 'dash' : ((castEvent.comboStep ?? 1) as 1 | 2 | 3)
+                );
+              } else if (vis.startsWith('hammer-')) {
+                soundEngine.playHammerSwing(
+                  vis === 'hammer-ram' ? 'ram' : vis.startsWith('hammer-charge') ? 'fissure' : castEvent.comboStep === 2 ? 2 : 1
                 );
               } else if (vis.startsWith('axe-')) {
                 soundEngine.playAxeCleave(vis === 'axe-charge' ? 3 : castEvent.comboStep === 2 ? 2 : 1);

@@ -502,6 +502,35 @@ class SoundEngine {
     }
   }
 
+  /**
+   * Cindermaw: heavy, no sharp whoosh. 1 = low drag grind, 2 = sub-bass iron thud + clang on impact,
+   * fissure = thud + stone rumble, ram = scraping charge, breath = furnace roar + ember crackle.
+   */
+  playHammerSwing(kind: 1 | 2 | 'fissure' | 'ram' | 'breath'): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (kind === 1) {
+      this.filteredNoise(ctx, now, 0.24, 'lowpass', 700, 220, 1.2, 0.1);
+      this.sweepTone(ctx, 110, 55, now + 0.04, 0.2, 0.1, 'sine');
+    } else if (kind === 2 || kind === 'fissure') {
+      const t = now + 0.1; // the hammer comes down after the lift
+      this.sweepTone(ctx, 95, 28, t, 0.38, 0.18, 'sine');
+      this.tone(ctx, 196, t, 0.24, 0.05, 'triangle');
+      this.tone(ctx, 466, t, 0.18, 0.03, 'square');
+      this.filteredNoise(ctx, t, 0.4, 'lowpass', 600, 80, 1, kind === 'fissure' ? 0.14 : 0.1);
+    } else if (kind === 'ram') {
+      this.filteredNoise(ctx, now, 0.3, 'bandpass', 300, 900, 1.4, 0.09);
+      this.sweepTone(ctx, 70, 140, now, 0.26, 0.09, 'sawtooth');
+    } else {
+      this.filteredNoise(ctx, now, 0.5, 'lowpass', 1800, 300, 0.8, 0.12);
+      this.sweepTone(ctx, 82, 60, now, 0.45, 0.08, 'sawtooth');
+      for (let k = 0; k < 4; k++) {
+        this.filteredNoise(ctx, now + 0.08 + k * 0.07, 0.02, 'highpass', 3500, 2500, 2, 0.05);
+      }
+    }
+  }
+
   /** Raven Glaive hit by zone: blade = metallic slice, haft = dull wooden thwack (shove adds a thud). */
   playGlaiveHit(zone: 'blade' | 'haft', heavy: boolean): void {
     const ctx = this.readyContext();
@@ -636,6 +665,19 @@ class SoundEngine {
         if (abilityId === 'war-cry') this.sweepTone(ctx, 196, 247, now, 0.35, 0.05, 'sawtooth');
         else if (abilityId === 'bloodthirst') this.sweepTone(ctx, 220, 110, now, 0.25, 0.05, 'triangle');
         else this.filteredNoise(ctx, now, 0.22, 'lowpass', 1100, 140, 1.1, 0.1);
+        break;
+      }
+      case 'battering-charge':
+      case 'crater-of-doom': {
+        // Cindermaw: grinding charge / deep crater boom
+        this.sweepTone(ctx, 90, 26, now, 0.4, 0.16, 'sine');
+        this.filteredNoise(ctx, now, 0.4, 'lowpass', abilityId === 'crater-of-doom' ? 900 : 500, 90, 1, 0.12);
+        break;
+      }
+      case 'stoke-the-furnace': {
+        // Haft thump, then the furnace catching
+        this.sweepTone(ctx, 120, 50, now, 0.14, 0.1, 'sine');
+        this.filteredNoise(ctx, now + 0.06, 0.45, 'bandpass', 500, 1400, 0.9, 0.09);
         break;
       }
       case 'pole-vault': {
