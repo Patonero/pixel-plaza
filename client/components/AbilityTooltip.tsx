@@ -20,7 +20,7 @@ export function AbilityTooltip({
 }) {
   if (!ability) return <>{children}</>;
   return (
-    <span className="group/tip relative inline-flex">
+    <span className="ability-tip group/tip relative inline-flex">
       {children}
       <span
         id={id}

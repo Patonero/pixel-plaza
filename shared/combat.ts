@@ -1128,7 +1128,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     id: 'healing-mist',
     name: 'Healing Mist',
     description: 'Zone that heals allies (not you). Drop it where your team fights.',
-    emoji: '🌫️',
+    emoji: '💧', // 🌫️ (U+1F32B + VS16) rendered as a box in headless Chrome
     weapon: 'hearth-mender',
     unlockRank: 0,
     shape: 'circle', // zone at the aim point, at most `range` away
