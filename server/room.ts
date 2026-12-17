@@ -698,6 +698,9 @@ export interface PlazaRoomOptions {
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
 }
 
+/** Slack past a seat prop's radius for the sit jump (walk-to-interact stops at about 76px) */
+const SEAT_REACH_PX = 120;
+
 export class PlazaRoom {
   readonly roomId: string;
   roomName: string;
@@ -1320,13 +1323,24 @@ export class PlazaRoom {
         const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
         client.lastMoveAt = now;
 
-        const seated = this.combat ? false : Boolean(msg.seated);
         let targetX = msg.x;
         let targetY = msg.y;
         let clampedBySpeed = false;
 
         const prevX = client.player.x;
         const prevY = client.player.y;
+        // Seated moves skip the speed and wall checks, so they must land on a real seat near the player (#81)
+        const seated =
+          !this.combat &&
+          Boolean(msg.seated) &&
+          getRoomDefinition(this.roomId).props.some(
+            (p) =>
+              p.seatX !== undefined &&
+              p.seatY !== undefined &&
+              Math.abs(p.seatX - msg.x) <= 2 &&
+              Math.abs(p.seatY - msg.y) <= 2 &&
+              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + SEAT_REACH_PX
+          );
         const dx = targetX - prevX;
         const dy = targetY - prevY;
         const dist = Math.hypot(dx, dy);

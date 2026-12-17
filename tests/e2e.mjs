@@ -1267,6 +1267,17 @@ async function main() {
     await adminPage.close();
     console.log('[e2e] 17. /admin denies non-admins and shows their id OK');
 
+    // 17b. One live session per account (#80): a second tab takes over, the first offers "Play here"
+    const twinPage = await context.newPage();
+    twinPage.on('pageerror', (err) => pageErrors.push(`[twin] ${err.message}`));
+    await twinPage.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await twinPage.getByRole('button', { name: 'Pocket' }).waitFor({ timeout: 8000 });
+    const playHere = page.getByRole('button', { name: 'Play here' });
+    await playHere.waitFor({ timeout: 6000 });
+    await saveShot(page, 'e2e-17b-replaced.png');
+    await twinPage.close();
+    console.log('[e2e] 17b. Second tab replaces the first (Play here) OK');
+
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');

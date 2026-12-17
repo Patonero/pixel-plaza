@@ -64,6 +64,9 @@ import {
   type TreatKind,
 } from './economy.js';
 
+/** WebSocket close code: the same account connected from another tab or device (#80). The client must not auto-reconnect. */
+export const WS_CLOSE_REPLACED = 4001;
+
 export const AvatarCustomSchema = z
   .object({
     outfitColor: z.enum(OUTFIT_COLOR_IDS).optional(),

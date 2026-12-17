@@ -37,6 +37,7 @@ import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
+import { WebSocket } from 'ws';
 import {
   DAILY_SUNBEAM_SOFT_CAP,
   FOUNTAIN_CELEBRATION_MS,
@@ -156,7 +157,7 @@ import {
   resetTuning,
   scalePlayerDamage,
 } from '../shared/combatTuning.js';
-import { CombatBuildSchema, type AuthUser, type ServerMessage } from '../shared/protocol.js';
+import { CombatBuildSchema, WS_CLOSE_REPLACED, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -560,6 +561,9 @@ describe('PlazaRoom realtime logic', () => {
       inboxB.some((m) => m.type === 'room_jukebox' && m.track === 'cafe-breeze')
     ).toBe(true);
 
+    // Seats only accept a sit from nearby (#81)
+    room.getClient(idA)!.player.x = 950;
+    room.getClient(idA)!.player.y = 230;
     room.handleClientRawMessage(
       idA,
       JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true })
@@ -7271,5 +7275,113 @@ describe('ability copy matches tuning (#68)', () => {
     for (const [id, text] of expectations) {
       expect(a[id as keyof typeof a]?.description, id).toContain(text);
     }
+  });
+});
+
+describe('Security quick wins (#80, #81, #83, #86)', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server?.close();
+    server = null;
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  });
+
+  function boot(extra: Partial<AppConfig> = {}): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-sec-'));
+    const dbFile = path.join(tmpDir, 'sec.sqlite');
+    server = createPlazaServer(
+      {
+        port: 0,
+        clientOrigin: 'http://localhost:5173',
+        sessionSecret: TEST_SECRET,
+        databasePath: dbFile,
+        discordClientId: '',
+        discordClientSecret: '',
+        discordRedirectUri: '',
+        isDiscordConfigured: false,
+        isProduction: false,
+        ...extra,
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    return server;
+  }
+
+  async function guestCookie(srv: PlazaServerInstance): Promise<{ cookie: string; id: string }> {
+    const res = await srv.app.request('/api/auth/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'Twin', avatarId: 'mochi' }),
+    });
+    const json = (await res.json()) as { user: AuthUser };
+    return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '', id: json.user.id };
+  }
+
+  it('a second socket for the same account replaces the first (4001, no duplicate player)', async () => {
+    const srv = boot();
+    await new Promise<void>((r) => srv.httpServer.listen(0, '127.0.0.1', r));
+    const port = (srv.httpServer.address() as { port: number }).port;
+    const { cookie, id } = await guestCookie(srv);
+    const open = () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Cookie: cookie } });
+      const welcome = new Promise<string>((resolve) =>
+        ws.on('message', (d) => {
+          const m = JSON.parse(d.toString()) as ServerMessage;
+          if (m.type === 'welcome') resolve(m.selfId);
+        })
+      );
+      return { ws, welcome };
+    };
+
+    const a = open();
+    expect(await a.welcome).toBe(id);
+    const closedA = new Promise<number>((r) => a.ws.on('close', (code) => r(code)));
+    const b = open();
+    expect(await b.welcome).toBe(id);
+    expect(await closedA).toBe(WS_CLOSE_REPLACED);
+
+    const plaza = srv.roomManager.getRoom('sunbeam-plaza');
+    expect(plaza.getClient(id)).toBeDefined();
+    expect(plaza.getHumanCount()).toBe(1);
+    b.ws.close();
+  });
+
+  it('seated moves land only on a real seat near the player', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const id = room.addPlayer(TEST_USER, () => {});
+    const pos = () => ({ x: room.getClient(id)!.player.x, y: room.getClient(id)!.player.y });
+    const start = pos();
+
+    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 1e9, y: -5, facing: 'down', seated: true }));
+    expect(Math.hypot(pos().x - start.x, pos().y - start.y)).toBeLessThan(200);
+
+    // Walk next to the Sakura Bench, then sit
+    room.getClient(id)!.player.x = 950;
+    room.getClient(id)!.player.y = 230;
+    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true }));
+    expect(pos()).toEqual({ x: 950, y: 168 });
+  });
+
+  it('guest ids are full UUIDs', async () => {
+    const { id } = await guestCookie(boot());
+    expect(id).toMatch(/^guest-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it('feedback webhook blocks mentions', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const srv = boot({ feedbackWebhookUrl: 'https://discord.example/webhook' });
+    const { cookie } = await guestCookie(srv);
+    const res = await srv.app.request('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ category: 'bug', message: '@everyone hello there' }),
+    });
+    expect(res.status).toBe(200);
+    const call = fetchSpy.mock.calls.find(([url]) => url === 'https://discord.example/webhook');
+    expect(JSON.parse(String(call?.[1]?.body)).allowed_mentions).toEqual({ parse: [] });
   });
 });
