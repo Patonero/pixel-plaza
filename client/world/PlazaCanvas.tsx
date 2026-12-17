@@ -41,6 +41,7 @@ import {
   getHammerDashAttackWindowMs,
   getHammerRamRecoveryMs,
   getHammerStepRecoveryMs,
+  getStepWindupMs,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
@@ -386,6 +387,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       weapon: 'sword',
       aimAngleRad: 0,
       attackPhase: 0,
+      windup: 0,
       comboStep: 0,
       lungePx: 0,
       chargeProgress: 0,
@@ -397,6 +399,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       weapon: 'sword',
       aimAngleRad: 0,
       attackPhase: 0,
+      windup: 0,
       comboStep: 0,
       lungePx: 0,
       chargeProgress: 0,
@@ -440,8 +443,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       rootUntil: 0,
       shieldLagUntil: 0,
       bufferedAttackUntil: 0,
-      swingStartedAt: 0,
+      swingStartedAt: 0, // strike start; the windup runs before it
       swingDurationMs: 0,
+      swingWindupMs: 0,
+      pendingStrikeTimer: 0,
+      pendingStrikeNonce: '',
       swingAimAngle: 0,
       swingComboStep: 0 as 0 | 1 | 2 | 3 | 4 | 5,
       swingLungePx: 0,
@@ -769,6 +775,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       localCombat.impulseVy = 0;
       localCombat.predictedStance = null;
       localCombat.predictedStanceUntil = 0;
+      cancelLocalWindup();
       localVfx.length = 0;
       pushLocalCombatHud(performance.now(), true);
     };
@@ -798,12 +805,37 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       if (!localCombat.shieldActive) {
+        cancelLocalWindup();
         localCombat.shieldActive = true;
         localCombat.shieldPulseUntil = wallNow + 220;
         soundEngine.playShieldUp();
         cur.onCombatShield?.(true, aim.x, aim.y);
         pushLocalCombatHud(now, true);
       }
+    };
+
+    /** Drops a raised melee swing (shield, dodge, swap, room change), like the server does. */
+    const cancelLocalWindup = () => {
+      if (!localCombat.pendingStrikeTimer) return;
+      window.clearTimeout(localCombat.pendingStrikeTimer);
+      localCombat.pendingStrikeTimer = 0;
+      localCombat.swingDurationMs = 0;
+      for (let i = localVfx.length - 1; i >= 0; i--) {
+        if (localVfx[i]!.castNonce === localCombat.pendingStrikeNonce) localVfx.splice(i, 1);
+      }
+    };
+
+    /** Runs the strike feedback (lunge, sound, juice) when the windup ends; at once without one. */
+    const strikeAfterWindup = (windupMs: number, castNonce: string, strike: () => void) => {
+      if (windupMs <= 0) {
+        strike();
+        return;
+      }
+      localCombat.pendingStrikeNonce = castNonce;
+      localCombat.pendingStrikeTimer = window.setTimeout(() => {
+        localCombat.pendingStrikeTimer = 0;
+        strike();
+      }, windupMs);
     };
 
     const maybeLowerLocalShield = (now: number) => {
@@ -853,22 +885,25 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             ? ((localCombat.comboStep + 1) as 1 | 2 | 3)
             : 1;
         const stepDef = SWORD_COMBO_STEPS[nextStep - 1]!;
+        const windupMs = getStepWindupMs(stepDef, hasteFactor);
         localCombat.comboStep = nextStep;
-        localCombat.comboExpiresAt = now + COMBAT_TUNING.sword.comboWindowMs;
-        localCombat.actionLockUntil = now + getSwordStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.comboExpiresAt = now + windupMs + COMBAT_TUNING.sword.comboWindowMs;
+        localCombat.actionLockUntil = now + windupMs + getSwordStepRecoveryMs(nextStep, hasteFactor);
 
-        // Smooth exponential-decay lunge impulse
-        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-
-        localCombat.swingStartedAt = now;
+        localCombat.swingStartedAt = now + windupMs;
+        localCombat.swingWindupMs = windupMs;
         localCombat.swingDurationMs = stepDef.recoveryMs + 75;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = nextStep;
         localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
 
-        soundEngine.playSwordSlash(nextStep);
-        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep, trailColor);
+        strikeAfterWindup(windupMs, castNonce, () => {
+          // Smooth exponential-decay lunge impulse
+          localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          soundEngine.playSwordSlash(nextStep);
+          juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep, trailColor);
+        });
         localVfx.push({
           id: `local-${castNonce}`,
           kind: 'cast',
@@ -881,28 +916,32 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           color: trailColor,
           casterId: cur.selfId ?? undefined,
           castNonce,
-          timestamp: wallNow,
+          timestamp: wallNow + windupMs,
         });
       } else if (archetype === 'axe') {
         // Mirrors server: 2-step combo, Steadfast is server-side only
         const nextStep: 1 | 2 =
           localCombat.comboStep === 1 && now <= localCombat.comboExpiresAt ? 2 : 1;
         const stepDef = AXE_COMBO_STEPS[nextStep - 1]!;
+        const windupMs = getStepWindupMs(stepDef, hasteFactor);
         localCombat.comboStep = nextStep;
-        localCombat.comboExpiresAt = now + COMBAT_TUNING.axe.comboWindowMs;
-        localCombat.actionLockUntil = now + getAxeStepRecoveryMs(nextStep, hasteFactor);
-        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.comboExpiresAt = now + windupMs + COMBAT_TUNING.axe.comboWindowMs;
+        localCombat.actionLockUntil = now + windupMs + getAxeStepRecoveryMs(nextStep, hasteFactor);
 
         // Swing art reuses the sword step timing; the lock stays the axe's longer recovery
-        localCombat.swingStartedAt = now;
+        localCombat.swingStartedAt = now + windupMs;
+        localCombat.swingWindupMs = windupMs;
         localCombat.swingDurationMs = SWORD_COMBO_STEPS[nextStep - 1]!.recoveryMs + 75;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = nextStep;
         localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
 
-        soundEngine.playAxeCleave(nextStep);
-        juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep === 2 ? 3 : 2, trailColor);
+        strikeAfterWindup(windupMs, castNonce, () => {
+          localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          soundEngine.playAxeCleave(nextStep);
+          juice.spawnLocalSwingJuice(selfEnt.x, selfEnt.y, aimAngle, nextStep === 2 ? 3 : 2, trailColor);
+        });
         localVfx.push({
           id: `local-${castNonce}`,
           kind: 'cast',
@@ -915,7 +954,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           color: trailColor,
           casterId: cur.selfId ?? undefined,
           castNonce,
-          timestamp: wallNow,
+          timestamp: wallNow + windupMs,
         });
       } else if (archetype === 'hammer' && now - localCombat.dodgeStartedAt <= getHammerDashAttackWindowMs()) {
         // Siege Ram: mirrors server (one per dodge, resets the combo); moveHuman reconciles the endpoint
@@ -954,18 +993,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const h = COMBAT_TUNING.hammer;
         const nextStep: 1 | 2 = localCombat.comboStep === 1 && now <= localCombat.comboExpiresAt ? 2 : 1;
         const stepDef = HAMMER_COMBO_STEPS[nextStep - 1]!;
+        const windupMs = getStepWindupMs(stepDef, hasteFactor);
         localCombat.comboStep = nextStep;
-        localCombat.comboExpiresAt = now + h.comboWindowMs;
-        localCombat.actionLockUntil = now + getHammerStepRecoveryMs(nextStep, hasteFactor);
-        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.swingStartedAt = now;
+        localCombat.comboExpiresAt = now + windupMs + h.comboWindowMs;
+        localCombat.actionLockUntil = now + windupMs + getHammerStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.swingStartedAt = now + windupMs;
+        localCombat.swingWindupMs = windupMs;
         localCombat.swingDurationMs = stepDef.recoveryMs * 0.8;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = nextStep;
         localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
 
-        soundEngine.playHammerSwing(nextStep);
         const reach = nextStep === 2 ? stepDef.lungeDistance * 0.65 + stepDef.radius - h.slamCoreRadius : 0;
         const ev: CombatVfxEvent = {
           id: `local-${castNonce}`,
@@ -979,10 +1017,15 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           color: trailColor,
           casterId: cur.selfId ?? undefined,
           castNonce,
-          timestamp: wallNow,
+          timestamp: wallNow + windupMs,
         };
         localVfx.push(ev);
-        juice.spawnHammerJuice(ev);
+        strikeAfterWindup(windupMs, castNonce, () => {
+          localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          soundEngine.playHammerSwing(nextStep);
+          juice.spawnHammerJuice(ev);
+        });
       } else if (archetype === 'glaive' && now - localCombat.dodgeStartedAt <= getGlaiveDashAttackWindowMs()) {
         // Sliding-Grip Lunge: mirrors server (one per dodge, resets the combo); moveHuman reconciles the endpoint
         const g = COMBAT_TUNING.glaive;
@@ -1022,18 +1065,17 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             ? ((localCombat.comboStep + 1) as 2 | 3)
             : 1;
         const stepDef = GLAIVE_COMBO_STEPS[nextStep - 1]!;
+        const windupMs = getStepWindupMs(stepDef, hasteFactor);
         localCombat.comboStep = nextStep;
-        localCombat.comboExpiresAt = now + COMBAT_TUNING.glaive.comboWindowMs;
-        localCombat.actionLockUntil = now + getGlaiveStepRecoveryMs(nextStep, hasteFactor);
-        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
-        localCombat.swingStartedAt = now;
+        localCombat.comboExpiresAt = now + windupMs + COMBAT_TUNING.glaive.comboWindowMs;
+        localCombat.actionLockUntil = now + windupMs + getGlaiveStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.swingStartedAt = now + windupMs;
+        localCombat.swingWindupMs = windupMs;
         localCombat.swingDurationMs = stepDef.recoveryMs * 0.8;
         localCombat.swingAimAngle = aimAngle;
         localCombat.swingComboStep = nextStep;
         localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
 
-        soundEngine.playGlaiveSwing(nextStep);
         const ev: CombatVfxEvent = {
           id: `local-${castNonce}`,
           kind: 'cast',
@@ -1046,10 +1088,15 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           color: trailColor,
           casterId: cur.selfId ?? undefined,
           castNonce,
-          timestamp: wallNow,
+          timestamp: wallNow + windupMs,
         };
         localVfx.push(ev);
-        juice.spawnGlaiveJuice(ev);
+        strikeAfterWindup(windupMs, castNonce, () => {
+          localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+          soundEngine.playGlaiveSwing(nextStep);
+          juice.spawnGlaiveJuice(ev);
+        });
       } else if (archetype === 'staff') {
         // Frost Bolt: no clip, fixed shot cooldown
         localCombat.comboStep = 0;
@@ -1694,6 +1741,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             recordSeenAbilityCd(selfCombat);
             localCombat.lastSwapAt = now;
             cancelLocalCharge(true);
+            cancelLocalWindup();
             localCombat.actionLockUntil = Math.min(localCombat.actionLockUntil, now + COMBAT_TUNING.cancel.lockFloorMs);
             localCombat.bufferedAttackUntil = 0;
             localCombat.comboStep = 0;
@@ -1772,6 +1820,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           localCombat.dodgeUntil = now + 180;
           localCombat.dodgeStartedAt = now;
           localCombat.localDodgeReadyAt = now + COMBAT_TUNING.dodge.cooldownMs - 80;
+          cancelLocalWindup();
 
           soundEngine.playDodgeWhoosh();
           cur.onCombatDodge(ndx, ndy);
@@ -3006,15 +3055,21 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
               swingElapsed >= 0 &&
               swingElapsed < localCombat.swingDurationMs;
             const attackPhase = swingActive ? swingElapsed / localCombat.swingDurationMs : 0;
+            // swingStartedAt is the strike; the windup runs in the swingWindupMs before it
+            const inWindup =
+              localCombat.swingDurationMs > 0 &&
+              swingElapsed < 0 &&
+              swingElapsed >= -localCombat.swingWindupMs;
             const liveAimAngle =
               selfAimPt && (selfAimPt.x - ent.x) ** 2 + (selfAimPt.y - ent.y) ** 2 > 1
                 ? Math.atan2(selfAimPt.y - ent.y, selfAimPt.x - ent.x)
                 : Math.atan2(directionToVector(ent.facing).y, directionToVector(ent.facing).x);
 
             selfCombatAnim.weapon = getWeaponArchetype(stance);
-            selfCombatAnim.aimAngleRad = swingActive ? localCombat.swingAimAngle : liveAimAngle;
+            selfCombatAnim.aimAngleRad = swingActive || inWindup ? localCombat.swingAimAngle : liveAimAngle;
             selfCombatAnim.attackPhase = attackPhase;
-            selfCombatAnim.comboStep = swingActive ? localCombat.swingComboStep : 0;
+            selfCombatAnim.windup = inWindup ? 1 + swingElapsed / localCombat.swingWindupMs : 0;
+            selfCombatAnim.comboStep = swingActive || inWindup ? localCombat.swingComboStep : 0;
             selfCombatAnim.lungePx = swingActive
               ? Math.sin(attackPhase * Math.PI) * localCombat.swingLungePx
               : 0;
@@ -3034,11 +3089,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             }
             const lockRem = combatPlayer.actionLockUntil - wallNow;
             const remoteAttacking = lockRem > 0 && combatPlayer.comboStep > 0;
-            const remotePhase = remoteAttacking ? Math.max(0.05, 1 - Math.min(1, lockRem / 260)) : 0;
+            const strikeRem = combatPlayer.strikeAt - wallNow;
+            const remoteWindup = remoteAttacking && strikeRem > 0;
+            const remotePhase =
+              remoteAttacking && !remoteWindup ? Math.max(0.05, 1 - Math.min(1, lockRem / 260)) : 0;
 
             remoteCombatAnim.weapon = getWeaponArchetype(combatPlayer.stance);
             remoteCombatAnim.aimAngleRad = combatPlayer.aimAngleRad;
             remoteCombatAnim.attackPhase = remotePhase;
+            // shortcut: the windup length is not in the snapshot, so remotes ramp over a fixed 300ms
+            remoteCombatAnim.windup = remoteWindup ? Math.max(0.05, 1 - strikeRem / 300) : 0;
             remoteCombatAnim.comboStep = remoteAttacking ? combatPlayer.comboStep : 0;
             remoteCombatAnim.lungePx = remoteAttacking ? Math.sin(remotePhase * Math.PI) * 6 : 0;
             remoteCombatAnim.chargeProgress = remoteCharge;

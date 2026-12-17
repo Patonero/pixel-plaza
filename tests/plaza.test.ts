@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, afterEach, vi } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
   CLUB_LOUNGE_ROOM_DEFINITION,
   ROOM_IDS,
@@ -151,6 +151,7 @@ import {
   getHammerDashAttackWindowMs,
   getHammerRamRecoveryMs,
   getHammerStepRecoveryMs,
+  getStepWindupMs,
   getStaffShotCooldownMs,
   resetTuning,
   scalePlayerDamage,
@@ -3700,7 +3701,20 @@ const SWORD_BOMB_BUILD: CombatBuild = {
   weapons: ['lantern-blade', 'hearth-mender'],
 };
 
+
+/** Melee windups set to 0 for tests that check hits right after input; restored after each test. */
+function zeroWindupsPerTest(): void {
+  let restore: Record<string, number> = {};
+  beforeEach(() => {
+    const paths = TUNING_KNOBS.filter((k) => k.path.endsWith('.windupMs')).map((k) => k.path);
+    restore = Object.fromEntries(paths.map((p) => [p, getTuningValue(p)!]));
+    applyTuningOverrides(Object.fromEntries(paths.map((p) => [p, 0])));
+  });
+  afterEach(() => applyTuningOverrides(restore));
+}
+
 describe('P3.1 Reusable Data-Driven Combat Engine', () => {
+  zeroWindupsPerTest();
   let server: PlazaServerInstance | null = null;
   let tmpDir: string | null = null;
 
@@ -5541,6 +5555,50 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(hrt().heat).toBe(1); // stored value is stale, the snapshot reads it as cooled
   });
 
+  it('melee windup: the hit lands after windupMs on the tick; the lock covers windup + recovery; shield and dodge drop the raised swing', () => {
+    const { engine, conn, rt, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf, next } = bootGlaiveGrove();
+    applyTuningOverrides({ 'config.HAMMER_COMBO_STEPS.0.windupMs': 150, 'config.HAMMER_COMBO_STEPS.1.windupMs': 280 });
+    const [cleave] = HAMMER_COMBO_STEPS;
+    place(130, 310);
+    equip('cindermaw');
+    ready();
+    const raise = () => {
+      next();
+      freshWisp(200, 310);
+      wisp.hp = 10_000;
+      vfx.length = 0;
+      expect(engine.attackPrimary(conn, 600, 310, Date.now())).toBe(true);
+      return Date.now();
+    };
+    const windup = getStepWindupMs(cleave, hf());
+    expect(windup).toBeGreaterThan(0);
+
+    const t0 = raise();
+    expect(wisp.hp).toBe(10_000);
+    expect(vfx.some((v) => v.visual === 'hammer-c1')).toBe(false);
+    expect(rt().actionLockUntil).toBe(t0 + windup + getHammerStepRecoveryMs(1, hf()));
+    engine.tick(16, t0 + windup - 1);
+    expect(wisp.hp).toBe(10_000);
+    vi.setSystemTime(t0 + windup);
+    engine.tick(16, t0 + windup);
+    expect(10_000 - wisp.hp).toBe(dmgOf(cleave.damage));
+    expect(vfx.find((v) => v.visual === 'hammer-c1')?.timestamp).toBe(t0 + windup);
+
+    // Shield-cancel during the raise: no hit
+    const t1 = raise();
+    engine.setShield(conn, true, 600, 310, t1 + 10);
+    engine.setShield(conn, false, 600, 310, t1 + 20);
+    engine.tick(16, t1 + 1000);
+    expect(vfx.some((v) => v.visual === 'hammer-c1' || v.visual === 'hammer-c2')).toBe(false);
+
+    // Dodge during the raise: no hit
+    vi.setSystemTime(t1 + 3000);
+    const t2 = raise();
+    engine.dodgeRoll(conn, 0, 1, t2 + 10);
+    engine.tick(16, t2 + 1000);
+    expect(vfx.some((v) => v.visual === 'hammer-c1' || v.visual === 'hammer-c2')).toBe(false);
+  });
+
   it('Cindermaw: Siege Ram after a dodge plows forward; Fissure snares, or erupts wider with burning pits on full Heat', () => {
     const { engine, grove, conn, rt, pos, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf } = bootGlaiveGrove();
     const h = COMBAT_TUNING.hammer;
@@ -5705,6 +5763,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
 });
 
 describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sanctum)', () => {
+  zeroWindupsPerTest();
   let server: PlazaServerInstance | null = null;
   let tmpDir: string | null = null;
 
@@ -6650,6 +6709,9 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
 describe('Combat tuning', () => {
   let manager: RoomManager | null = null;
 
+  // Earlier suites may leave saved combat-tuning.json values applied
+  beforeEach(() => resetTuning());
+
   afterEach(() => {
     vi.useRealTimers();
     manager?.stopAll();
@@ -6719,8 +6781,9 @@ describe('Combat tuning', () => {
       for (const buff of [false, true]) {
         const h = 1 + haste * 0.015 + (buff ? 0.3 : 0);
         expect(getHasteFactor(haste, buff)).toBeCloseTo(h, 10);
-        expect(getSwordStepRecoveryMs(1, h)).toBe(Math.max(100, Math.round(220 / h)));
-        expect(getSwordStepRecoveryMs(3, h)).toBe(Math.max(100, Math.round(480 / h)));
+        // Defaults lost the windup share of the old recovery (220 -> 60 + 160, 480 -> 110 + 370)
+        expect(getSwordStepRecoveryMs(1, h)).toBe(Math.max(100, Math.round(160 / h)));
+        expect(getSwordStepRecoveryMs(3, h)).toBe(Math.max(100, Math.round(370 / h)));
         expect(getShotCooldownMs(h)).toBe(Math.max(130, Math.round(260 / h)));
         expect(getReloadMs(h)).toBe(Math.max(320, Math.round(900 / h)));
         expect(getBombPlaceCooldownMs(h)).toBe(Math.max(200, Math.round(900 / h)));
@@ -6737,6 +6800,7 @@ describe('Combat tuning', () => {
     applyTuningOverrides({
       'tuning.global.playerDamageMult': 0.5,
       'tuning.global.enemyHpMult': 2,
+      'config.SWORD_COMBO_STEPS.0.windupMs': 0,
     });
     const { inbox, send } = boot(false);
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });

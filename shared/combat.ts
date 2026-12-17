@@ -349,6 +349,8 @@ export interface SwordComboStepDef {
   radius: number;
   halfAngleDeg: number;
   lungeDistance: number;
+  /** Delay from input to the hit (the raise). The action lock is windupMs + recoveryMs. */
+  windupMs: number;
   recoveryMs: number;
   knockback: number;
   /** Poise damage dealt per hit (see enemy poise in combatTuning) */
@@ -382,7 +384,9 @@ export const SWORD_COMBO_STEPS: readonly [
     radius: 90,
     halfAngleDeg: 66,
     lungeDistance: 18,
-    recoveryMs: 220,
+    windupMs: 60,
+
+    recoveryMs: 160,
     knockback: 24,
     stagger: 8,
     visual: 'sword-c1',
@@ -396,7 +400,9 @@ export const SWORD_COMBO_STEPS: readonly [
     radius: 96,
     halfAngleDeg: 74,
     lungeDistance: 22,
-    recoveryMs: 260,
+    windupMs: 70,
+
+    recoveryMs: 190,
     knockback: 34,
     stagger: 10,
     visual: 'sword-c2',
@@ -410,7 +416,9 @@ export const SWORD_COMBO_STEPS: readonly [
     radius: 108,
     halfAngleDeg: 135,
     lungeDistance: 32,
-    recoveryMs: 480,
+    windupMs: 110,
+
+    recoveryMs: 370,
     knockback: 92,
     stagger: 20,
     visual: 'sword-c3',
@@ -428,7 +436,9 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
     radius: 104,
     halfAngleDeg: 85,
     lungeDistance: 16,
-    recoveryMs: 700, // sustained DPS ~ sword; axe wins on per-hit, stagger, Steadfast
+    windupMs: 130,
+
+    recoveryMs: 570, // sustained DPS ~ sword; axe wins on per-hit, stagger, Steadfast
     knockback: 48,
     stagger: 18,
     visual: 'axe-c1',
@@ -442,7 +452,9 @@ export const AXE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = 
     radius: 112,
     halfAngleDeg: 110,
     lungeDistance: 26,
-    recoveryMs: 900,
+    windupMs: 200,
+
+    recoveryMs: 700,
     knockback: 96,
     stagger: 30,
     visual: 'axe-c2',
@@ -465,7 +477,9 @@ export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef,
     radius: 140,
     halfAngleDeg: 70,
     lungeDistance: 14,
-    recoveryMs: 440,
+    windupMs: 70,
+
+    recoveryMs: 370,
     knockback: 30,
     stagger: 9,
     visual: 'glaive-c1',
@@ -480,7 +494,9 @@ export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef,
     radius: 140,
     halfAngleDeg: 70,
     lungeDistance: 14,
-    recoveryMs: 480,
+    windupMs: 70,
+
+    recoveryMs: 410,
     knockback: 34,
     stagger: 10,
     visual: 'glaive-c2',
@@ -495,7 +511,9 @@ export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef,
     radius: 168,
     halfAngleDeg: 12,
     lungeDistance: 6,
-    recoveryMs: 600,
+    windupMs: 110,
+
+    recoveryMs: 490,
     knockback: 60,
     stagger: 16,
     visual: 'glaive-c3',
@@ -517,7 +535,9 @@ export const HAMMER_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef]
     radius: 110,
     halfAngleDeg: 80,
     lungeDistance: 14,
-    recoveryMs: 550,
+    windupMs: 150,
+
+    recoveryMs: 480,
     knockback: 44,
     stagger: 20,
     visual: 'hammer-c1',
@@ -531,7 +551,9 @@ export const HAMMER_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef]
     radius: 105,
     halfAngleDeg: 30,
     lungeDistance: 10,
-    recoveryMs: 700,
+    windupMs: 280,
+
+    recoveryMs: 580,
     knockback: 50,
     stagger: 45,
     visual: 'hammer-c2',
@@ -1735,6 +1757,8 @@ export interface CombatPlayerState {
   fortuneFace: number;
   /** Cindermaw Furnace Maw Heat 0..COMBAT_TUNING.hammer.heatMax (already 0 once it has cooled) */
   heat: number;
+  /** Time the current or last melee combo hit lands (after its windup); 0 before the first swing */
+  strikeAt: number;
 }
 
 export interface CombatEnemyState {

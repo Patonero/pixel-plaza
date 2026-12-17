@@ -23,6 +23,8 @@ export interface AvatarCombatAnim {
   aimAngleRad: number;
   /** 0..1 progress through active swing/shot animation (0 = idle) */
   attackPhase: number;
+  /** 0..1 progress through a melee windup before the strike (0 = none); the weapon cocks back past the swing start */
+  windup: number;
   /** 1 = L->R, 2 = R->L (hammer: overhead slam), 3 = heavy cleave / glaive thrust, 4 = charge release, 5 = glaive lunge / hammer ram */
   comboStep: 0 | 1 | 2 | 3 | 4 | 5;
   /** Forward step offset in px during swing/charge lunge */
@@ -865,7 +867,7 @@ function drawDodgeRollAura(
 }
 
 function shouldDrawWeaponBehind(anim: AvatarCombatAnim): boolean {
-  if (anim.attackPhase > 0 || anim.weapon === 'bomb') return false;
+  if (anim.attackPhase > 0 || anim.windup > 0 || anim.weapon === 'bomb') return false;
   // Glaive shoulder carry crosses the collar in front of the body in every facing
   if (anim.weapon === 'glaive') return false;
   // Hammer rests behind the shoulder: only the wolf head shows above it
@@ -913,7 +915,8 @@ function drawCombatSword(
 ): void {
   const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
   const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
-  const isSwinging = phase > 0;
+  const windup = phase === 0 && anim.comboStep !== 0 ? Math.min(1, anim.windup) : 0;
+  const isSwinging = phase > 0 || windup > 0;
   // Axe swings always use the heavy (wider, thicker) arc
   const isHeavy = axe || anim.comboStep === 3 || anim.comboStep === 4;
   const aim = anim.aimAngleRad;
@@ -922,7 +925,8 @@ function drawCombatSword(
   if (isSwinging) {
     // Cubic ease-out for snappy Spiral Knights strike + follow-through
     const inv = 1 - phase;
-    const ease = 1 - inv * inv * inv;
+    // Windup: negative ease cocks the blade back past the swing start
+    const ease = windup > 0 ? -0.15 * windup : 1 - inv * inv * inv;
     if (anim.comboStep === 2) {
       bladeAngle = aim + (1.35 - 2.5 * ease);
     } else if (axe && anim.comboStep === 1) {
@@ -941,7 +945,7 @@ function drawCombatSword(
   ctx.save();
 
   // Dynamic motion smear arc during active swing
-  if (isSwinging && phase < 0.92) {
+  if (phase > 0 && phase < 0.92) {
     const trailAlpha = (1 - phase / 0.92) * (isHeavy ? 0.5 : 0.36);
     const sweepSpan = (isHeavy ? 1.45 : 0.88) * (1 - phase * 0.42);
     const anticlockwise = anim.comboStep === 2;
@@ -1209,13 +1213,15 @@ function drawCombatGlaive(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim,
   let buttX: number;
   let flip = 1; // -1 puts the edge on the other side so it leads the swing
   let glow = 0;
+  const windup = phase === 0 && anim.comboStep !== 0 ? Math.min(1, anim.windup) : 0;
 
-  if (phase > 0 && anim.comboStep !== 0) {
+  if ((phase > 0 || windup > 0) && anim.comboStep !== 0) {
     const inv = 1 - phase;
-    const ease = 1 - inv * inv * inv;
+    // Windup: negative ease / reach cock the glaive back before the strike
+    const ease = windup > 0 ? -0.12 * windup : 1 - inv * inv * inv;
     // Out fast, recover slowly
-    const ext = phase < 0.25 ? phase / 0.25 : 1 - (phase - 0.25) / 0.75;
-    glow = (1 - phase) * 0.45;
+    const ext = windup > 0 ? -0.4 * windup : phase < 0.25 ? phase / 0.25 : 1 - (phase - 0.25) / 0.75;
+    glow = windup > 0 ? windup * 0.2 : (1 - phase) * 0.45;
     switch (anim.comboStep) {
       case 1:
       case 2: {
@@ -1459,11 +1465,13 @@ function drawCombatHammer(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim,
   let gripY: number;
   let len = 1; // x-scale: < 1 foreshortens the hammer while it is raised toward the viewer
   let glow = 0;
+  const windup = phase === 0 && anim.comboStep !== 0 ? Math.min(1, anim.windup) : 0;
 
-  if (phase > 0 && anim.comboStep !== 0) {
+  if ((phase > 0 || windup > 0) && anim.comboStep !== 0) {
     const inv = 1 - phase;
-    const ease = 1 - inv * inv * inv;
-    glow = (1 - phase) * 0.6;
+    // Windup: negative ease drags the Cleave back past its start
+    const ease = windup > 0 ? -0.15 * windup : 1 - inv * inv * inv;
+    glow = windup > 0 ? windup * 0.4 : (1 - phase) * 0.6;
     switch (anim.comboStep) {
       case 1: {
         // Drag Cleave: low, heavy, wide
@@ -1481,9 +1489,9 @@ function drawCombatHammer(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim,
         break;
       }
       default: {
-        // Overhead Slam / Fissure: a quick lift, then down hard onto the aim line (the server hit is instant)
-        const lift = Math.min(1, phase / 0.1);
-        const drop = phase < 0.1 ? 0 : Math.min(1, (phase - 0.1) / 0.08);
+        // Overhead Slam / Fissure: lifted during the windup (or charge), then down hard onto the aim line
+        const lift = windup > 0 ? 1 - (1 - windup) * (1 - windup) : 1;
+        const drop = windup > 0 ? 0 : Math.min(1, phase / 0.08);
         angle = up + (aim - up) * drop;
         len = 0.55 + 0.45 * Math.max(drop, 1 - lift);
         gripX = Math.cos(aim) * 6 * drop;

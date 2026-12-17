@@ -217,9 +217,11 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 
 **Chill** (Frost Staff): enemy status 0–100. It drains 20/s after 1.5s without new Chill and slows movement up to 35%. At 100 the enemy is Frozen (stunned 1.2s, telegraphs cleared; bosses are slowed 50% instead), then freeze-immune for 5s. Knobs: `tuning.enemy.chill*`, `freeze*`, `bossChillSlow`, `tuning.staff.*`, `tuning.axe.*`.
 
+**Melee windup**: every sword, axe, glaive and hammer combo step has `windupMs` (raise before the hit; knob `C<n> windup`). The hit resolves on the server tick after the windup. The action lock is windup + recovery. Shield, dodge, swap and faint drop a raised swing. Other weapons have recovery cut by their windup, so their cycle and DPS stay the same.
+
 **Raven Glaive** knobs: `config.GLAIVE_COMBO_STEPS.*`, `tuning.glaive.*` (blade/haft zones, `dash*`, shove `charge*` + `shoveStunMult`, `fortuneMults.0-5`). Sustained tap DPS: blade 82.5, haft sweeps 56.7 (sword 83.2). Raven Call ticks and the shield bump do not spend Fortune's Roll hits. Each enemy hit spends 1.
 
-**Cindermaw** knobs: `config.HAMMER_COMBO_STEPS.*`, `tuning.hammer.*` (slam core/ring, Heat + breath, `ram*`, fissure `charge*`, burn pits, `braceReduction`). Sustained DPS landing every swing: 65.6 without Heat, ~84 with the Heat cycle (Cleave, Slam, Cleave, Slam + breath per 2.5s). Shockwave ring, breath, burn ticks and ability hits add no Heat.
+**Cindermaw** knobs: `config.HAMMER_COMBO_STEPS.*`, `tuning.hammer.*` (slam core/ring, Heat + breath, `ram*`, fissure `charge*`, burn pits, `braceReduction`). Sustained DPS landing every swing: ~44 without Heat, ~56 with the Heat cycle (Cleave, Slam, Cleave, Slam + breath per ~3.8s). Saved tuning: windup 270/430, recovery 540/640. Shockwave ring, breath, burn ticks and ability hits add no Heat.
 
 **Steadfast** has no knockback part: enemy hits do not knock players back.
 
