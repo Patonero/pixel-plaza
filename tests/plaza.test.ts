@@ -103,6 +103,7 @@ import {
   DUNGEON_DEFS,
   ENEMY_DEFS,
   GLAIVE_COMBO_STEPS,
+  HAMMER_COMBO_STEPS,
   SHIELD_CONFIG,
   STAFF_CONFIG,
   STANCE_IDS,
@@ -146,6 +147,9 @@ import {
   getGlaiveStepRecoveryMs,
   getGlaiveDashAttackWindowMs,
   getGlaiveDashRecoveryMs,
+  getHammerDashAttackWindowMs,
+  getHammerRamRecoveryMs,
+  getHammerStepRecoveryMs,
   getStaffShotCooldownMs,
   resetTuning,
   scalePlayerDamage,
@@ -3794,7 +3798,15 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
   });
 
   it('resolves all 3 stances to 4 valid abilities each and updates computeCombatStats across gear slots', () => {
-    expect(STANCE_IDS).toEqual(['lantern-blade', 'starbow', 'hearth-mender', 'frost-staff', 'ember-axe', 'raven-glaive']);
+    expect(STANCE_IDS).toEqual([
+      'lantern-blade',
+      'starbow',
+      'hearth-mender',
+      'frost-staff',
+      'ember-axe',
+      'raven-glaive',
+      'cindermaw',
+    ]);
     for (const stanceId of ['lantern-blade', 'starbow', 'hearth-mender'] as const) {
       const stance = COMBAT_STANCES[stanceId];
       expect(stance.abilityIds).toHaveLength(4);
@@ -4550,7 +4562,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         expect(TUNING_KNOBS.some((k) => k.path === `weaponAbility.${o.id}.cooldownMs`)).toBe(true);
       }
     }
-    expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(18);
+    expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(STANCE_IDS.length * 3);
     expect(TUNING_KNOBS.some((k) => k.path === 'weaponAbility.hunters-mark.markBonus')).toBe(true);
 
     const noXp = { 'lantern-blade': 0, starbow: 0, 'hearth-mender': 0 };
@@ -4921,7 +4933,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         markedUntil: 0, alive: true, chill: 0, frozenUntil: 0, freezeImmuneUntil: 0, snareUntil: 0,
         snareAmount: 0, tauntedBy: null, tauntUntil: 0, nextCastAt: Date.now() + 60_000,
       });
-    const equip = (stance: 'frost-staff' | 'ember-axe' | 'raven-glaive', ability: string | null = null) => {
+    const equip = (stance: 'frost-staff' | 'ember-axe' | 'raven-glaive' | 'cindermaw', ability: string | null = null) => {
       const base = createDefaultCombatBuild();
       rt().loadout = applyCombatBuild(
         { ...rt().loadout, weaponId: getDefaultWeaponForStance(stance).id },
@@ -5221,6 +5233,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         'frost-staff': 0,
         'ember-axe': 0,
         'raven-glaive': 0,
+        cindermaw: 0,
       });
       expect(progress.loadout.build.weapons).toEqual(['lantern-blade', 'hearth-mender']);
       expect(progress.loadout.build.abilities['ember-axe']).toEqual([null, null]);
@@ -5467,6 +5480,201 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     ext.random = () => 0;
     expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
     expect(grt().fortuneFace).toBe(1);
+  });
+
+  type HammerRt = { heat: number; heatUntil: number; braceUntil: number };
+
+  it('Cindermaw: Drag Cleave -> Overhead Slam core + ring, Heat builds, full Heat breathes fire and resets', () => {
+    const { engine, conn, rt, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf, next } = bootGlaiveGrove();
+    const h = COMBAT_TUNING.hammer;
+    const hrt = () => rt() as unknown as HammerRt;
+    const [cleave, slam] = HAMMER_COMBO_STEPS;
+    place(130, 310);
+    equip('cindermaw');
+    ready();
+    const heat = () => engine.getSnapshot(Date.now()).players.find((p) => p.connectionId === conn)!.heat;
+    const swing = (x: number, y = 310) => {
+      next();
+      freshWisp(x, y);
+      wisp.hp = 10_000;
+      expect(engine.attackPrimary(conn, 600, 310, Date.now())).toBe(true);
+      return 10_000 - wisp.hp;
+    };
+    const slamX = 130 + slam.lungeDistance * 0.65 + slam.radius - h.slamCoreRadius;
+
+    // Cleave: wide arc, +1 Heat
+    const t0 = Date.now();
+    expect(swing(200)).toBe(dmgOf(cleave.damage));
+    expect(rt().actionLockUntil).toBe(t0 + getHammerStepRecoveryMs(1, hf()));
+    expect(heat()).toBe(1);
+    // Slam core: full damage and poise, +1 Heat
+    expect(swing(slamX)).toBe(dmgOf(slam.damage));
+    expect(slam.stagger).toBeGreaterThanOrEqual(getPoiseMax('critter'));
+    expect(wisp.stunUntil).toBeGreaterThan(Date.now()); // one slam staggers a critter
+    expect(rt().comboStep).toBe(2);
+    expect(heat()).toBe(2);
+    // Combo wraps to Cleave; a miss adds no Heat
+    expect(swing(900, 900)).toBe(0);
+    expect(rt().comboStep).toBe(1);
+    expect(heat()).toBe(2);
+    // Slam ring (outside the core): ring damage, pushed outward from the impact, no Heat
+    expect(swing(slamX, 310 + h.slamCoreRadius + wisp.def.radius + 8)).toBe(dmgOf(h.ringDamage));
+    expect(wisp.vy).toBeGreaterThan(0);
+    expect(heat()).toBe(2);
+
+    // Third landed swing -> full Heat; the next Slam spends it on a breath cone
+    expect(swing(200)).toBe(dmgOf(cleave.damage));
+    expect(heat()).toBe(h.heatMax);
+    vfx.length = 0;
+    const far = slamX + h.slamRingRadius + wisp.def.radius + 20;
+    expect(swing(far)).toBe(dmgOf(h.breathDamage));
+    expect(vfx.some((v) => v.visual === 'cindermaw-breath')).toBe(true);
+    expect(heat()).toBe(0);
+
+    // Heat cools after heatDecayMs
+    swing(200);
+    expect(heat()).toBe(1);
+    vi.advanceTimersByTime(h.heatDecayMs);
+    expect(heat()).toBe(0);
+    expect(hrt().heat).toBe(1); // stored value is stale, the snapshot reads it as cooled
+  });
+
+  it('Cindermaw: Siege Ram after a dodge plows forward; Fissure snares, or erupts wider with burning pits on full Heat', () => {
+    const { engine, grove, conn, rt, pos, wisp, place, freshWisp, equip, ready, hf, vfx, dmgOf } = bootGlaiveGrove();
+    const h = COMBAT_TUNING.hammer;
+    const hrt = () => rt() as unknown as HammerRt;
+    const dodge = (engine as unknown as { dodgeRoll: (c: string, x: number, y: number, now?: number) => boolean }).dodgeRoll;
+    place(130, 310);
+    equip('cindermaw');
+    ready();
+    expect(dodge.call(engine, conn, 1, 0, Date.now())).toBe(true);
+    const x0 = pos().x;
+    vi.advanceTimersByTime(getHammerDashAttackWindowMs());
+    freshWisp(x0 + 60, 310);
+    const t0 = Date.now();
+    expect(engine.attackPrimary(conn, 900, 310, t0)).toBe(true);
+    expect(pos().x).toBeCloseTo(x0 + h.ramDistance, 0);
+    expect(vfx.some((v) => v.visual === 'hammer-ram')).toBe(true);
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(h.ramDamage));
+    expect(Math.atan2(wisp.vy, wisp.vx)).toBeCloseTo(0, 5); // pushed along the ram
+    expect(rt().comboStep).toBe(0);
+    expect(rt().actionLockUntil).toBe(t0 + getHammerRamRecoveryMs(hf()));
+    expect(hrt().heat).toBe(1);
+
+    // Fissure without full Heat: line hit + snare, no zones
+    expect(getWeaponChargeTimeMs('cindermaw', 0)).toBe(h.chargeTimeMs);
+    const release = () => {
+      ready();
+      expect(engine.startCharge(conn, 900, 310, Date.now())).toBe(true);
+      vi.advanceTimersByTime(getWeaponChargeTimeMs('cindermaw', computeCombatStats(rt().loadout).haste));
+      expect(engine.releaseCharge(conn, 900, 310, Date.now())).toBe(true);
+    };
+    place(130, 310);
+    freshWisp(130 + h.chargeRange - 10, 310);
+    release();
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(h.chargeDamage));
+    expect(wisp.snareAmount).toBe(h.fissureSnare);
+    expect(wisp.snareUntil).toBe(Date.now() + h.fissureSnareMs);
+    expect(engine.getSnapshot(Date.now()).zones).toEqual([]);
+    // Off to the side: outside the normal width, inside the heated width
+    const side = 310 + h.chargeWidth + wisp.def.radius + 6;
+    expect(side - 310).toBeLessThan(h.chargeWidth * h.heatedWidthMult + wisp.def.radius);
+    place(130, 310);
+    freshWisp(230, side);
+    release();
+    expect(wisp.hp).toBe(wisp.maxHp);
+
+    // Full Heat: wider eruption, no snare, 3 burning pits that tick damage
+    Object.assign(hrt(), { heat: h.heatMax, heatUntil: Date.now() + 60_000 });
+    place(130, 310);
+    freshWisp(230, side);
+    wisp.stunUntil = Date.now() + 60_000;
+    release();
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(h.chargeDamage));
+    expect(vfx.some((v) => v.visual === 'hammer-charge-heated')).toBe(true);
+    expect(hrt().heat).toBe(0);
+    const zones = engine.getSnapshot(Date.now()).zones;
+    expect(zones.map((z) => z.abilityId)).toEqual(['crater-of-doom', 'crater-of-doom', 'crater-of-doom']);
+    expect(zones[0]!.endsAt - Date.now()).toBe(h.burnPitMs);
+  });
+
+  it('Cindermaw abilities: Battering Charge pins to walls, Stoke maxes Heat and braces, Crater burns and slows', () => {
+    const { engine, grove, conn, rt, pos, wisp, place, freshWisp, equip, ready, dmgOf } = bootGlaiveGrove();
+    const h = COMBAT_TUNING.hammer;
+    const hrt = () => rt() as unknown as HammerRt;
+
+    // Battering Charge: open ground vs pinned against the world edge
+    const charge = WEAPON_ABILITIES['battering-charge']!;
+    equip('cindermaw', 'battering-charge');
+    place(200, 310);
+    ready();
+    freshWisp(300, 310);
+    expect(engine.castWeaponAbility(conn, 0, 900, 310, Date.now())).toBe(true);
+    expect(pos().x).toBeCloseTo(200 + charge.dashDistance!, 0);
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(charge.effects[0]!.amount));
+    // Poise is read on a boss so neither hit breaks it
+    const critterDef = wisp.def;
+    try {
+      wisp.def = { ...critterDef, kind: 'boss' };
+      place(200, 310);
+      ready();
+      freshWisp(300, 310);
+      expect(engine.castWeaponAbility(conn, 0, 900, 310, Date.now())).toBe(true);
+      expect(wisp.poise).toBeCloseTo(charge.stagger, 5);
+      place(250, 310);
+      ready();
+      freshWisp(wisp.def.radius + 2, 310);
+      expect(engine.castWeaponAbility(conn, 0, 0, 310, Date.now())).toBe(true);
+      expect(wisp.poise).toBeCloseTo(charge.stagger * charge.wallStaggerMult!, 5);
+    } finally {
+      wisp.def = critterDef;
+    }
+
+    // Stoke the Furnace: full Heat, brace halves damage taken for durationMs
+    const stoke = WEAPON_ABILITIES['stoke-the-furnace']!;
+    equip('cindermaw', 'stoke-the-furnace');
+    ready();
+    const t0 = Date.now();
+    expect(engine.castWeaponAbility(conn, 0, 900, 310, t0)).toBe(true);
+    expect(hrt().heat).toBe(h.heatMax);
+    expect(hrt().braceUntil).toBe(t0 + stoke.durationMs!);
+    const taken = (at: number) => {
+      rt().hp = 100;
+      rt().shieldActive = false;
+      engine.applyDamageToPlayer(rt(), pos(), 40, undefined, at);
+      return 100 - rt().hp;
+    };
+    const full = taken(t0 + stoke.durationMs!);
+    expect(full).toBe(Math.round(40 * COMBAT_TUNING.global.enemyDamageMult));
+    expect(taken(t0 + 10)).toBe(Math.round(40 * COMBAT_TUNING.global.enemyDamageMult * (1 - h.braceReduction)));
+
+    // Late charge is braced too, early charge is not
+    ready();
+    const c0 = Date.now();
+    expect(engine.startCharge(conn, 900, 310, c0)).toBe(true);
+    const chargeMs = getWeaponChargeTimeMs('cindermaw', computeCombatStats(rt().loadout).haste);
+    expect(taken(c0 + 1)).toBe(full);
+    expect(taken(c0 + chargeMs)).toBeLessThan(full);
+    engine.cancelCharge(conn, c0 + chargeMs);
+
+    // Crater of Doom: leap, impact, then a pit that burns and slows
+    const crater = WEAPON_ABILITIES['crater-of-doom']!;
+    equip('cindermaw', 'crater-of-doom');
+    place(200, 310);
+    ready();
+    grove.tickCombat(10, Date.now());
+    freshWisp(320, 310);
+    wisp.stunUntil = Date.now() + 60_000;
+    expect(engine.castWeaponAbility(conn, 0, 320, 310, Date.now())).toBe(true);
+    expect(pos().x).toBeCloseTo(320, 0);
+    expect(wisp.maxHp - wisp.hp).toBe(dmgOf(crater.effects[0]!.amount));
+    const afterImpact = wisp.hp;
+    grove.tickCombat(50, Date.now());
+    expect(afterImpact - wisp.hp).toBe(dmgOf(crater.burnDamage!));
+    expect(wisp.snareAmount).toBe(crater.slowAmount);
+    vi.advanceTimersByTime(crater.durationMs!);
+    grove.tickCombat(50, Date.now());
+    expect(engine.getSnapshot(Date.now()).zones).toEqual([]);
   });
 
   it('Raven Glaive builds: rank-gated abilities, old builds and stats', () => {

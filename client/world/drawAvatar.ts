@@ -23,7 +23,7 @@ export interface AvatarCombatAnim {
   aimAngleRad: number;
   /** 0..1 progress through active swing/shot animation (0 = idle) */
   attackPhase: number;
-  /** 1 = L->R, 2 = R->L, 3 = heavy cleave / glaive thrust, 4 = charge release, 5 = glaive dash lunge */
+  /** 1 = L->R, 2 = R->L (hammer: overhead slam), 3 = heavy cleave / glaive thrust, 4 = charge release, 5 = glaive lunge / hammer ram */
   comboStep: 0 | 1 | 2 | 3 | 4 | 5;
   /** Forward step offset in px during swing/charge lunge */
   lungePx: number;
@@ -31,6 +31,8 @@ export interface AvatarCombatAnim {
   chargeProgress: number;
   shieldActive: boolean;
   weaponTrailColor?: string | null;
+  /** Cindermaw Furnace Maw Heat 0..3: the wolf head's eyes and jaws glow hotter */
+  heat: number;
 }
 
 export interface DrawAvatarOptions {
@@ -515,8 +517,9 @@ export function drawAvatarSprite(
     ctx.translate(0, -10);
   }
 
-  // The polearm is stowed while seated
-  const weaponAnim = combatAnim && !(opts.seated && combatAnim.weapon === 'glaive') ? combatAnim : null;
+  // Polearm and hammer are stowed while seated
+  const weaponAnim =
+    combatAnim && !(opts.seated && (combatAnim.weapon === 'glaive' || combatAnim.weapon === 'hammer')) ? combatAnim : null;
   const weaponBehind = weaponAnim !== null && shouldDrawWeaponBehind(weaponAnim);
   if (weaponAnim && weaponBehind) {
     drawCombatWeapon(ctx, weaponAnim, opts.weaponTrailColor ?? null, opts.time);
@@ -865,6 +868,8 @@ function shouldDrawWeaponBehind(anim: AvatarCombatAnim): boolean {
   if (anim.attackPhase > 0 || anim.weapon === 'bomb') return false;
   // Glaive shoulder carry crosses the collar in front of the body in every facing
   if (anim.weapon === 'glaive') return false;
+  // Hammer rests behind the shoulder: only the wolf head shows above it
+  if (anim.weapon === 'hammer') return anim.chargeProgress === 0;
   return Math.sin(anim.aimAngleRad) < -0.55;
 }
 
@@ -877,6 +882,9 @@ function drawCombatWeapon(
   switch (anim.weapon) {
     case 'glaive':
       drawCombatGlaive(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#e2e8f0');
+      break;
+    case 'hammer':
+      drawCombatHammer(ctx, anim, time);
       break;
     case 'sword':
       drawCombatSword(ctx, anim, anim.weaponTrailColor ?? fallbackTrailColor ?? '#fbbf24', time, false);
@@ -1335,6 +1343,173 @@ function drawAxeHead(
   ctx.lineWidth = 0.8;
   ctx.stroke();
   ctx.globalAlpha = 1;
+}
+
+const HAMMER_HAFT = 30;
+// Furnace Maw eye/jaw colour per Heat 0..3: banked coal -> white-hot
+const MAW_HEAT_COLORS = ['#b91c1c', '#ef4444', '#f97316', '#fde68a'] as const;
+
+/**
+ * Cindermaw along +x from the pommel at 0: dark haft with iron bands, iron head block, and a wolf head whose
+ * snout points out along +x with eyes and an open maw that glow hotter with Heat.
+ */
+function drawHammerBody(ctx: CanvasRenderingContext2D, heat: number, glow: number, time: number): void {
+  const hx = HAMMER_HAFT - 4; // head block start
+  const hot = MAW_HEAT_COLORS[Math.max(0, Math.min(3, Math.round(heat)))]!;
+  ctx.lineJoin = 'round';
+  // Haft + pommel
+  ctx.fillStyle = '#3f2a1d';
+  ctx.strokeStyle = 'rgba(231, 229, 228, 0.55)';
+  ctx.lineWidth = 0.9;
+  roundRectPath(ctx, 0, -1.7, HAMMER_HAFT, 3.4, 1.2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#57534e';
+  ctx.fillRect(6, -2.2, 2.4, 4.4);
+  ctx.fillRect(HAMMER_HAFT - 12, -2.2, 2.4, 4.4);
+  roundRectPath(ctx, -2.5, -2.6, 4, 5.2, 1.5);
+  ctx.fill();
+
+  // Ears: swept back off the head block
+  ctx.fillStyle = '#292524';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.beginPath();
+  ctx.moveTo(hx + 1, -7.5);
+  ctx.lineTo(hx - 5, -14);
+  ctx.lineTo(hx + 7, -8);
+  ctx.moveTo(hx + 1, 7.5);
+  ctx.lineTo(hx - 5, 14);
+  ctx.lineTo(hx + 7, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Head block
+  ctx.fillStyle = '#57534e';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.lineWidth = 1;
+  roundRectPath(ctx, hx, -8.5, 12, 17, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#a8a29e';
+  ctx.fillRect(hx + 1.5, -7, 1.6, 14);
+
+  // Snout tapering out along +x, split by the glowing maw
+  const sx = hx + 12;
+  ctx.fillStyle = '#78716c';
+  ctx.beginPath();
+  ctx.moveTo(sx - 1, -6.5);
+  ctx.quadraticCurveTo(sx + 6, -5.5, sx + 10, -2.4);
+  ctx.lineTo(sx + 10, 2.4);
+  ctx.quadraticCurveTo(sx + 6, 5.5, sx - 1, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Heat glow behind the maw (flickers; brighter with Heat and during swings)
+  const flicker = 0.85 + 0.15 * Math.sin(time * 0.02);
+  const aura = Math.min(1, heat / 3) * 0.5 * flicker + glow * 0.4;
+  if (aura > 0.02) {
+    ctx.globalAlpha = aura;
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(sx + 6, 0, 7 + heat * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Open maw + fangs
+  ctx.fillStyle = hot;
+  ctx.beginPath();
+  ctx.moveTo(sx, 0);
+  ctx.lineTo(sx + 10.5, -2.2);
+  ctx.lineTo(sx + 10.5, 2.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f5f5f4';
+  ctx.beginPath();
+  ctx.moveTo(sx + 8.6, -2.4);
+  ctx.lineTo(sx + 9.4, -0.8);
+  ctx.lineTo(sx + 10, -2.4);
+  ctx.moveTo(sx + 8.6, 2.4);
+  ctx.lineTo(sx + 9.4, 0.8);
+  ctx.lineTo(sx + 10, 2.4);
+  ctx.fill();
+  // Eyes
+  ctx.fillStyle = hot;
+  ctx.beginPath();
+  ctx.moveTo(sx + 3.2, -4);
+  ctx.arc(sx + 1.6, -4, 1.6, 0, Math.PI * 2);
+  ctx.moveTo(sx + 3.2, 4);
+  ctx.arc(sx + 1.6, 4, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
+ * Cindermaw poses. Idle: rested over the shoulder, maw up and out. 1: Drag Cleave (low wide sweep),
+ * 2: Overhead Slam (raised overhead, then down onto the aim line), 4: Fissure slam, 5: Siege Ram (maw first).
+ * Charge: raised high behind the head.
+ */
+function drawCombatHammer(ctx: CanvasRenderingContext2D, anim: AvatarCombatAnim, time: number): void {
+  const phase = anim.attackPhase > 0 ? Math.min(1, anim.attackPhase) : 0;
+  const charge = anim.chargeProgress > 0 ? Math.min(1, anim.chargeProgress) : 0;
+  const aim = anim.aimAngleRad;
+  const side = Math.cos(aim) < -0.15 ? -1 : 1;
+  const up = -Math.PI / 2 - side * 0.35; // raised, tilted back over the shoulder
+  let angle: number;
+  let gripX: number;
+  let gripY: number;
+  let len = 1; // x-scale: < 1 foreshortens the hammer while it is raised toward the viewer
+  let glow = 0;
+
+  if (phase > 0 && anim.comboStep !== 0) {
+    const inv = 1 - phase;
+    const ease = 1 - inv * inv * inv;
+    glow = (1 - phase) * 0.6;
+    switch (anim.comboStep) {
+      case 1: {
+        // Drag Cleave: low, heavy, wide
+        angle = aim - side * (1.6 - 3.0 * ease);
+        gripX = Math.cos(angle) * 6;
+        gripY = 5 + Math.sin(angle) * 5;
+        break;
+      }
+      case 5: {
+        // Siege Ram: maw forward, low
+        angle = aim;
+        const ext = phase < 0.3 ? phase / 0.3 : 1;
+        gripX = Math.cos(aim) * (4 + ext * 8);
+        gripY = 6 + Math.sin(aim) * (4 + ext * 8) * 0.85;
+        break;
+      }
+      default: {
+        // Overhead Slam / Fissure: a quick lift, then down hard onto the aim line (the server hit is instant)
+        const lift = Math.min(1, phase / 0.1);
+        const drop = phase < 0.1 ? 0 : Math.min(1, (phase - 0.1) / 0.08);
+        angle = up + (aim - up) * drop;
+        len = 0.55 + 0.45 * Math.max(drop, 1 - lift);
+        gripX = Math.cos(aim) * 6 * drop;
+        gripY = 2 - 4 * lift * (1 - drop) + Math.sin(aim) * 6 * drop;
+      }
+    }
+  } else if (charge > 0) {
+    // Fissure windup: raised and pulled back, the maw heating up
+    angle = up;
+    len = 0.75 - charge * 0.2;
+    gripX = -Math.cos(aim) * charge * 3;
+    gripY = -1 - charge * 3;
+    glow = charge * 0.7;
+  } else {
+    // Rest: haft up behind the leading shoulder, wolf head above it
+    angle = side > 0 ? -1.2 : -Math.PI + 1.2;
+    gripX = side * 9;
+    gripY = 8;
+  }
+
+  ctx.save();
+  ctx.translate(gripX, gripY);
+  ctx.rotate(angle);
+  if (len !== 1) ctx.scale(len, 1);
+  drawHammerBody(ctx, anim.heat, glow, time);
+  ctx.restore();
 }
 
 function drawCombatBlaster(

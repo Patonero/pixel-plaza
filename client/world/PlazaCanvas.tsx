@@ -13,6 +13,7 @@ import {
   BOMB_CONFIG,
   COMBAT_STANCES,
   GLAIVE_COMBO_STEPS,
+  HAMMER_COMBO_STEPS,
   SHIELD_CONFIG,
   STAFF_CONFIG,
   SWORD_COMBO_STEPS,
@@ -37,6 +38,9 @@ import {
   getGlaiveStepRecoveryMs,
   getGlaiveDashAttackWindowMs,
   getGlaiveDashRecoveryMs,
+  getHammerDashAttackWindowMs,
+  getHammerRamRecoveryMs,
+  getHammerStepRecoveryMs,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
@@ -387,6 +391,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       chargeProgress: 0,
       shieldActive: false,
       weaponTrailColor: null,
+      heat: 0,
     };
     const remoteCombatAnim: AvatarCombatAnim = {
       weapon: 'sword',
@@ -397,6 +402,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       chargeProgress: 0,
       shieldActive: false,
       weaponTrailColor: null,
+      heat: 0,
     };
     const localChargeOverlay: LocalChargeOverlayState = {
       progress: 0,
@@ -911,6 +917,72 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           castNonce,
           timestamp: wallNow,
         });
+      } else if (archetype === 'hammer' && now - localCombat.dodgeStartedAt <= getHammerDashAttackWindowMs()) {
+        // Siege Ram: mirrors server (one per dodge, resets the combo); moveHuman reconciles the endpoint
+        const h = COMBAT_TUNING.hammer;
+        localCombat.dodgeStartedAt = Number.NEGATIVE_INFINITY;
+        localCombat.comboStep = 0;
+        localCombat.comboExpiresAt = 0;
+        localCombat.actionLockUntil = now + getHammerRamRecoveryMs(hasteFactor);
+        localCombat.impulseVx = Math.cos(aimAngle) * h.ramDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * h.ramDistance * IMPULSE_DECAY_RATE;
+        localCombat.abilityDashUntil = now + 360;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 360;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 5;
+        localCombat.swingLungePx = 0;
+
+        soundEngine.playHammerSwing('ram');
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x + Math.cos(aimAngle) * h.ramDistance,
+          y: selfEnt.y + Math.sin(aimAngle) * h.ramDistance,
+          visual: 'hammer-ram',
+          aimAngleRad: aimAngle,
+          radius: h.ramDistance,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnHammerJuice(ev);
+      } else if (archetype === 'hammer') {
+        // Mirrors server: Drag Cleave -> Overhead Slam (the slam VFX sits on the impact point)
+        const h = COMBAT_TUNING.hammer;
+        const nextStep: 1 | 2 = localCombat.comboStep === 1 && now <= localCombat.comboExpiresAt ? 2 : 1;
+        const stepDef = HAMMER_COMBO_STEPS[nextStep - 1]!;
+        localCombat.comboStep = nextStep;
+        localCombat.comboExpiresAt = now + h.comboWindowMs;
+        localCombat.actionLockUntil = now + getHammerStepRecoveryMs(nextStep, hasteFactor);
+        localCombat.impulseVx = Math.cos(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.impulseVy = Math.sin(aimAngle) * stepDef.lungeDistance * IMPULSE_DECAY_RATE;
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = stepDef.recoveryMs * 0.8;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = nextStep;
+        localCombat.swingLungePx = stepDef.lungeDistance * 0.4;
+
+        soundEngine.playHammerSwing(nextStep);
+        const reach = nextStep === 2 ? stepDef.lungeDistance * 0.65 + stepDef.radius - h.slamCoreRadius : 0;
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x + Math.cos(aimAngle) * reach,
+          y: selfEnt.y + Math.sin(aimAngle) * reach,
+          visual: stepDef.visual,
+          aimAngleRad: aimAngle,
+          radius: nextStep === 2 ? h.slamRingRadius : stepDef.radius,
+          comboStep: nextStep,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnHammerJuice(ev);
       } else if (archetype === 'glaive' && now - localCombat.dodgeStartedAt <= getGlaiveDashAttackWindowMs()) {
         // Sliding-Grip Lunge: mirrors server (one per dodge, resets the combo); moveHuman reconciles the endpoint
         const g = COMBAT_TUNING.glaive;
@@ -1147,6 +1219,32 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           castNonce,
           timestamp: wallNow,
         });
+      } else if (archetype === 'hammer') {
+        // Underworld Fissure: line crack, no lunge on the server; full Heat (last snapshot) erupts wider
+        const heated = (selfCombat?.heat ?? 0) >= COMBAT_TUNING.hammer.heatMax;
+        localCombat.actionLockUntil = now + getChargeRecoveryMs('hammer', hasteFactor);
+        localCombat.swingStartedAt = now;
+        localCombat.swingDurationMs = 420;
+        localCombat.swingAimAngle = aimAngle;
+        localCombat.swingComboStep = 4;
+        localCombat.swingLungePx = 8;
+
+        soundEngine.playHammerSwing('fissure');
+        const ev: CombatVfxEvent = {
+          id: `local-${castNonce}`,
+          kind: 'cast',
+          x: selfEnt.x,
+          y: selfEnt.y,
+          visual: heated ? 'hammer-charge-heated' : 'hammer-charge',
+          aimAngleRad: aimAngle,
+          radius: COMBAT_TUNING.hammer.chargeRange,
+          color: trailColor,
+          casterId: cur.selfId ?? undefined,
+          castNonce,
+          timestamp: wallNow,
+        };
+        localVfx.push(ev);
+        juice.spawnHammerJuice(ev);
       } else if (archetype === 'glaive') {
         // Butt-End Shove: short arc from the player, no lunge on the server
         soundEngine.playGlaiveSwing('shove');
@@ -1307,7 +1405,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       getAbilityCd(abilityCdLocal, stance)[slot] =
         wallNow + Math.min(timings.cooldownMs, LOCAL_ABILITY_CD_GRACE_MS);
       const vault = ability.id === 'pole-vault';
-      const leap = vault || ability.id === 'leap-slam';
+      const leap = vault || ability.id === 'leap-slam' || ability.id === 'crater-of-doom';
       const aimDist = Math.hypot(dx, dy);
       // Mirrors server: Leap Slam / Pole Vault land at the aim point (capped); zones sit at the aim point (capped)
       const reach = leap
@@ -2919,6 +3017,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             selfCombatAnim.chargeProgress = localCombat.charging ? localCombat.chargeProgress : 0;
             selfCombatAnim.shieldActive = localCombat.shieldActive;
             selfCombatAnim.weaponTrailColor = weaponTrailColor;
+            selfCombatAnim.heat = combatPlayer?.heat ?? 0;
             combatAnim = selfCombatAnim;
           } else if (combatPlayer && !combatPlayer.fainted) {
             let remoteCharge = 0;
@@ -2941,6 +3040,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             remoteCombatAnim.chargeProgress = remoteCharge;
             remoteCombatAnim.shieldActive = combatPlayer.shieldActive;
             remoteCombatAnim.weaponTrailColor = weaponTrailColor;
+            remoteCombatAnim.heat = combatPlayer.heat;
             combatAnim = remoteCombatAnim;
           }
         }

@@ -117,6 +117,15 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
     rankClasses: 'text-slate-200/90',
     pipActive: 'bg-slate-200 shadow-[0_0_5px_rgba(203,213,225,0.85)]',
   },
+  cindermaw: {
+    emoji: '🔨',
+    label: 'Hammer',
+    actionLabel: 'Cleave',
+    activeClasses:
+      'border-red-400/65 bg-red-500/20 text-white ring-1 ring-red-400/45 shadow-[0_0_12px_rgba(239,68,68,0.25)]',
+    rankClasses: 'text-red-200/90',
+    pipActive: 'bg-red-300 shadow-[0_0_5px_rgba(239,68,68,0.85)]',
+  },
 };
 
 export function CombatBar({
@@ -581,6 +590,31 @@ export function CombatBar({
                         <span
                           key={`fr${idx}`}
                           className="h-1 w-1 shrink-0 rounded-full bg-amber-200 shadow-[0_0_4px_rgba(253,230,138,0.9)]"
+                        />
+                      ))}
+                    </>
+                  )}
+
+                  {id === 'cindermaw' && (
+                    <>
+                      {[1, 2].map((pip) => (
+                        <span
+                          key={pip}
+                          className={`h-1 flex-1 rounded-full transition-all ${
+                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
+                          }`}
+                        />
+                      ))}
+                      {Array.from({ length: COMBAT_TUNING.hammer.heatMax }, (_, idx) => (
+                        <span
+                          key={`ht${idx}`}
+                          className={`h-1 w-1 shrink-0 rounded-full ${
+                            idx < combatPlayer.heat
+                              ? `bg-orange-400 shadow-[0_0_4px_rgba(251,146,60,0.9)]${
+                                  combatPlayer.heat >= COMBAT_TUNING.hammer.heatMax ? ' animate-pulse' : ''
+                                }`
+                              : 'bg-white/15'
+                          }`}
                         />
                       ))}
                     </>

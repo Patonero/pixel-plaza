@@ -32,7 +32,14 @@ export interface AbilityDef {
   chill?: number;
 }
 
-export type StanceId = 'lantern-blade' | 'starbow' | 'hearth-mender' | 'frost-staff' | 'ember-axe' | 'raven-glaive';
+export type StanceId =
+  | 'lantern-blade'
+  | 'starbow'
+  | 'hearth-mender'
+  | 'frost-staff'
+  | 'ember-axe'
+  | 'raven-glaive'
+  | 'cindermaw';
 
 export const STANCE_IDS = [
   'lantern-blade',
@@ -41,6 +48,7 @@ export const STANCE_IDS = [
   'frost-staff',
   'ember-axe',
   'raven-glaive',
+  'cindermaw',
 ] as const;
 
 export interface StanceDef {
@@ -240,6 +248,16 @@ export const COMBAT_GEAR: readonly CombatGearDef[] = [
     haste: 3,
     spirit: 5,
   },
+  {
+    id: 'cindermaw-starter',
+    name: 'Cindermaw',
+    emoji: '🔨',
+    slot: 'weapon',
+    stance: 'cindermaw',
+    power: 16,
+    haste: 0,
+    spirit: 4,
+  },
 ] as const;
 
 const GEAR_MAP = new Map<string, CombatGearDef>(COMBAT_GEAR.map((g) => [g.id, g]));
@@ -264,6 +282,7 @@ export function createDefaultCombatBuild(): CombatBuild {
       'frost-staff': ['frost-nova', null],
       'ember-axe': ['leap-slam', null],
       'raven-glaive': ['pole-vault', null],
+      cindermaw: ['battering-charge', null],
     },
   };
 }
@@ -310,7 +329,7 @@ export function getLoadoutStance(loadout: Pick<CombatLoadout, 'weaponId'>): Stan
 export const CHEER_REVIVE_RANGE = 96;
 
 /** Spiral Knights Action Combat Archetypes & Feel Constants */
-export type WeaponArchetype = 'sword' | 'blaster' | 'bomb' | 'staff' | 'axe' | 'glaive';
+export type WeaponArchetype = 'sword' | 'blaster' | 'bomb' | 'staff' | 'axe' | 'glaive' | 'hammer';
 
 export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
   if (stance === 'starbow') return 'blaster';
@@ -318,10 +337,11 @@ export function getWeaponArchetype(stance: StanceId): WeaponArchetype {
   if (stance === 'frost-staff') return 'staff';
   if (stance === 'ember-axe') return 'axe';
   if (stance === 'raven-glaive') return 'glaive';
+  if (stance === 'cindermaw') return 'hammer';
   return 'sword';
 }
 
-/** One melee combo step (sword 3 steps, axe 2 steps, glaive 3 steps) */
+/** One melee combo step (sword 3 steps, axe 2 steps, glaive 3 steps, hammer 2 steps) */
 export interface SwordComboStepDef {
   step: 1 | 2 | 3;
   name: string;
@@ -333,7 +353,17 @@ export interface SwordComboStepDef {
   knockback: number;
   /** Poise damage dealt per hit (see enemy poise in combatTuning) */
   stagger: number;
-  visual: 'sword-c1' | 'sword-c2' | 'sword-c3' | 'axe-c1' | 'axe-c2' | 'glaive-c1' | 'glaive-c2' | 'glaive-c3';
+  visual:
+    | 'sword-c1'
+    | 'sword-c2'
+    | 'sword-c3'
+    | 'axe-c1'
+    | 'axe-c2'
+    | 'glaive-c1'
+    | 'glaive-c2'
+    | 'glaive-c3'
+    | 'hammer-c1'
+    | 'hammer-c2';
   hitstopMs: number;
   shake: number;
   /** Glaive sweeps: 1 = clockwise on screen (aim-half to aim+half), -1 = counter-clockwise */
@@ -471,6 +501,42 @@ export const GLAIVE_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef,
     visual: 'glaive-c3',
     hitstopMs: 34,
     shake: 3.4,
+  },
+] as const;
+
+/**
+ * Cindermaw 2-step siege combo: Drag Cleave -> Overhead Slam.
+ * Slam: core circle (COMBAT_TUNING.hammer.slamCoreRadius) centred radius - core ahead of the player, plus a
+ * weaker shockwave ring (slamRingRadius) around the same point. Each swing that lands adds 1 Furnace Maw Heat.
+ */
+export const HAMMER_COMBO_STEPS: readonly [SwordComboStepDef, SwordComboStepDef] = [
+  {
+    step: 1,
+    name: 'Drag Cleave',
+    damage: 30,
+    radius: 110,
+    halfAngleDeg: 80,
+    lungeDistance: 14,
+    recoveryMs: 550,
+    knockback: 44,
+    stagger: 20,
+    visual: 'hammer-c1',
+    hitstopMs: 36,
+    shake: 4.2,
+  },
+  {
+    step: 2,
+    name: 'Overhead Slam',
+    damage: 52,
+    radius: 105,
+    halfAngleDeg: 30,
+    lungeDistance: 10,
+    recoveryMs: 700,
+    knockback: 50,
+    stagger: 45,
+    visual: 'hammer-c2',
+    hitstopMs: 60,
+    shake: 7.0,
   },
 ] as const;
 
@@ -882,6 +948,14 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     accentColor: '#cbd5e1',
     abilityIds: [],
   },
+  cindermaw: {
+    id: 'cindermaw',
+    name: 'Cindermaw',
+    shortName: 'Hammer',
+    emoji: '🔨',
+    accentColor: '#ef4444',
+    abilityIds: [],
+  },
 };
 
 /** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
@@ -922,6 +996,10 @@ export interface WeaponAbilityDef extends AbilityDef {
   healPct?: number;
   /** Raven Call: each tick marks enemies inside (Hunter's Mark bonus) for this long (ms) */
   markMs?: number;
+  /** Battering Charge: poise damage multiplier when the hit enemy is pinned against a wall */
+  wallStaggerMult?: number;
+  /** Crater of Doom: burn damage per tick inside the pit (the impact uses `effects`) */
+  burnDamage?: number;
 }
 
 export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
@@ -1287,6 +1365,70 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     effects: [],
     visual: 'fortunes-roll',
   },
+  // --- Cindermaw ---
+  'battering-charge': {
+    id: 'battering-charge',
+    name: 'Battering Charge',
+    description: 'Charge forward, plowing enemies ahead. Pinned to a wall = big stagger.',
+    emoji: '🐺',
+    weapon: 'cindermaw',
+    unlockRank: 0,
+    shape: 'line', // hits along the charge path (radius = length, width = half-width)
+    range: 0,
+    radius: 190,
+    width: 26,
+    telegraphMs: 0,
+    cooldownMs: 8000,
+    lockMs: 420,
+    knockback: 130,
+    stagger: 30,
+    dashDistance: 190,
+    wallStaggerMult: 2.5,
+    effects: [{ kind: 'damage', amount: 24, target: 'enemy' }],
+    visual: 'battering-charge',
+  },
+  'stoke-the-furnace': {
+    id: 'stoke-the-furnace',
+    name: 'Stoke the Furnace',
+    description: 'Max Heat and brace (less damage) for 3s. Pop before a big slam.',
+    emoji: '🔥',
+    weapon: 'cindermaw',
+    unlockRank: 2,
+    shape: 'self', // no hit; Heat -> max, brace for durationMs
+    range: 0,
+    radius: 30,
+    telegraphMs: 0,
+    cooldownMs: 10000,
+    lockMs: 300,
+    knockback: 0,
+    stagger: 0,
+    durationMs: 3000,
+    effects: [],
+    visual: 'stoke-the-furnace',
+  },
+  'crater-of-doom': {
+    id: 'crater-of-doom',
+    name: 'Crater of Doom',
+    description: 'Leap-slam a burning, slowing crater. Drop it on bosses or chokepoints.',
+    emoji: '🌋',
+    weapon: 'cindermaw',
+    unlockRank: 4,
+    shape: 'circle', // impact at the landing point, then a burning pit for durationMs
+    range: 0,
+    radius: 95,
+    telegraphMs: 0,
+    cooldownMs: 14000,
+    lockMs: 500,
+    knockback: 70,
+    stagger: 70,
+    dashDistance: 150,
+    durationMs: 4000,
+    tickMs: 500,
+    slowAmount: 0.4,
+    burnDamage: 5,
+    effects: [{ kind: 'damage', amount: 44, target: 'enemy' }],
+    visual: 'crater-of-doom',
+  },
 };
 
 /** The 3 ability options of a weapon, in unlock-rank order. */
@@ -1591,6 +1733,8 @@ export interface CombatPlayerState {
   /** Fortune's Roll: boosted glaive hits left, and the rolled face 1-6 (0 = never rolled; stale once hits are 0) */
   fortuneHits: number;
   fortuneFace: number;
+  /** Cindermaw Furnace Maw Heat 0..COMBAT_TUNING.hammer.heatMax (already 0 once it has cooled) */
+  heat: number;
 }
 
 export interface CombatEnemyState {
@@ -1665,7 +1809,7 @@ export interface CombatBombState {
 export interface CombatZoneState {
   id: string;
   ownerId: string;
-  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path' | 'raven-call';
+  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path' | 'raven-call' | 'crater-of-doom';
   x: number;
   y: number;
   radius: number;

@@ -287,6 +287,7 @@ export const CombatBuildSchema = z
         'frost-staff': abilitySlotsSchema.default([null, null]),
         'ember-axe': abilitySlotsSchema.default([null, null]),
         'raven-glaive': abilitySlotsSchema.default([null, null]),
+        cindermaw: abilitySlotsSchema.default([null, null]),
       })
       .strict(),
   })
