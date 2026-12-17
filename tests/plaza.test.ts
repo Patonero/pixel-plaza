@@ -34,6 +34,7 @@ import {
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
 import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
+import { normalizeUsername, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import {
@@ -3112,11 +3113,11 @@ describe('P2.5 Drop-in Minigame Suite', () => {
     const dbFile = path.join(dir, 'arcade.sqlite');
 
     const store1 = new ProfileStore(dbFile);
-    store1.recordArcadeScore('Alice', 42, 'star-catch');
-    store1.recordArcadeScore('Bob', 30, 'star-catch');
-    store1.recordArcadeScore('Alice', 12, 'star-catch'); // lower score should not overwrite 42
-    store1.recordArcadeScore('Cara', 25, 'meteor-dodge');
-    store1.recordArcadeScore('Dan', 55, 'synth-tap');
+    store1.recordArcadeScore('u-alice', 'Alice', 42, 'star-catch');
+    store1.recordArcadeScore('u-bob', 'Bob', 30, 'star-catch');
+    store1.recordArcadeScore('u-alice', 'Alice', 12, 'star-catch'); // lower score should not overwrite 42
+    store1.recordArcadeScore('u-cara', 'Cara', 25, 'meteor-dodge');
+    store1.recordArcadeScore('u-dan', 'Dan', 55, 'synth-tap');
     store1.close();
 
     const store2 = new ProfileStore(dbFile);
@@ -7011,5 +7012,178 @@ describe('P4.1 Personal Lofts', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('character rename (#72)', () => {
+  const makeConfig = (dbFile: string): AppConfig => ({
+    port: 0,
+    clientOrigin: 'http://localhost:5173',
+    sessionSecret: TEST_SECRET,
+    databasePath: dbFile,
+    discordClientId: 'demo-client-id',
+    discordClientSecret: 'demo-client-secret',
+    discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+    isDiscordConfigured: true,
+    isProduction: false,
+  });
+
+  it('validates names: length, charset, profanity, reserved', () => {
+    expect(usernameError('Moss')).toBeNull();
+    expect(usernameError('sky-runner_2')).toBeNull();
+    expect(usernameError('A')).toBe('Too short');
+    expect(usernameError('x'.repeat(21))).toBe('Too long');
+    expect(usernameError('Café')).toBe('Letters, numbers, - _');
+    expect(usernameError('xXfuckXx')).toBe('Not allowed');
+    expect(usernameError('milo')).toBe('Name reserved');
+    expect(usernameError('Pixel Plaza')).toBe('Name reserved');
+    expect(usernameError('Milos')).toBeNull();
+    expect(normalizeUsername('  Big   Moss ')).toBe('Big Moss');
+  });
+
+  it('renames over PATCH /profile; a stale cookie and a restart keep the new name', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-rename-'));
+    const dbFile = path.join(tmpDir, 'server.sqlite');
+    let srv: PlazaServerInstance | null = null;
+    try {
+      srv = createPlazaServer(makeConfig(dbFile), {
+        enableNpcLoop: false,
+        staticDir: '/nonexistent',
+        databasePath: dbFile,
+      });
+      const guestRes = await srv.app.request('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'OldName' }),
+      });
+      const staleCookie = (guestRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const patch = (body: object) =>
+        srv!.app.request('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Cookie: staleCookie },
+          body: JSON.stringify(body),
+        });
+
+      expect((await patch({ username: 'Milo' })).status).toBe(400);
+      expect((await patch({ username: 'x' })).status).toBe(400);
+
+      const ok = await patch({ username: '  New  Name ' });
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { user: AuthUser }).user.username).toBe('New Name');
+      expect(ok.headers.get('set-cookie') ?? '').toContain(`${SESSION_COOKIE_NAME}=`);
+
+      expect((await patch({ username: 'Third Name' })).status).toBe(429);
+      // Same name is a no-op, not a rate-limited rename.
+      expect((await patch({ username: 'New Name' })).status).toBe(200);
+
+      // A later edit with the stale cookie must not write the old name back.
+      expect((await patch({ statusText: 'hi' })).status).toBe(200);
+
+      await srv.close();
+      srv = createPlazaServer(makeConfig(dbFile), {
+        enableNpcLoop: false,
+        staticDir: '/nonexistent',
+        databasePath: dbFile,
+      });
+      const me = (await (
+        await srv.app.request('/api/auth/me', { headers: { Cookie: staleCookie } })
+      ).json()) as { user: AuthUser | null };
+      expect(me.user?.username).toBe('New Name');
+      expect(me.user?.statusText).toBe('hi');
+    } finally {
+      await srv?.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Discord re-login keeps a saved rename', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-rename-dc-'));
+    const dbFile = path.join(tmpDir, 'server.sqlite');
+    const srv = createPlazaServer(makeConfig(dbFile), {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.includes('/oauth2/token')
+          ? new Response(JSON.stringify({ access_token: 'tok' }))
+          : new Response(JSON.stringify({ id: '424242', username: 'dcname', global_name: 'Discord Name' }))
+      )
+    );
+    try {
+      const login = () =>
+        srv.app.request('/api/auth/discord/callback?code=c&state=s', {
+          headers: { Cookie: 'pp_oauth_state=s' },
+        });
+      expect((await login()).status).toBe(302);
+      expect(srv.profiles.getProfile('discord-424242')?.username).toBe('Discord Name');
+
+      srv.profiles.updatePreferences('discord-424242', TEST_USER, { username: 'Renamed' });
+      expect((await login()).status).toBe(302);
+      expect(srv.profiles.getProfile('discord-424242')?.username).toBe('Renamed');
+    } finally {
+      vi.unstubAllGlobals();
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('arcade scores and friend names follow the player, not the name', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-rename-db-'));
+    const dbFile = path.join(tmpDir, 'store.sqlite');
+    // A pre-migration row keyed only by name survives the migration.
+    const legacy = new DatabaseSync(dbFile);
+    legacy.exec(`CREATE TABLE arcade_game_scores (game_id TEXT NOT NULL, username TEXT NOT NULL,
+      score INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (game_id, username));
+      INSERT INTO arcade_game_scores VALUES ('star-catch', 'OldTimer', 77, 1);`);
+    legacy.close();
+
+    const store = new ProfileStore(dbFile);
+    try {
+      const base = { provider: 'discord' as const, avatarId: 'sprout' as const, avatarCustom: null, statusText: null, nameColor: 'default' as const };
+      store.upsertProfile({ ...base, userId: 'discord-a', username: 'Alice' });
+      store.recordArcadeScore('discord-a', 'Alice', 40, 'star-catch');
+      store.updatePreferences('discord-a', { ...TEST_USER, username: 'Alice' }, { username: 'Alicia' });
+      // A new player who takes the old name starts from zero.
+      store.upsertProfile({ ...base, userId: 'discord-b', username: 'Alice' });
+      store.recordArcadeScore('discord-b', 'Alice', 5, 'star-catch');
+
+      expect(store.getArcadeHighScores(5, 'star-catch').map((e) => [e.username, e.score])).toEqual([
+        ['OldTimer', 77],
+        ['Alicia', 40],
+        ['Alice', 5],
+      ]);
+
+      store.addFriend('discord-b', 'discord-a', 'Alice', 'sprout');
+      expect(store.listFriends('discord-b')[0]?.username).toBe('Alicia');
+    } finally {
+      store.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('WS rename broadcasts player_profile, rejects bad names, and is rate limited', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+    const user = { ...TEST_USER, id: 'discord-ws-rename', username: 'Before' };
+    const idA = room.addPlayer(user, (m) => inboxA.push(m));
+    room.addPlayer({ ...TEST_USER, id: 'guest-ws-b', provider: 'guest' }, (m) => inboxB.push(m));
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'Nova' }));
+    expect(inboxA.some((m) => m.type === 'error' && m.message === 'Name reserved')).toBe(true);
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'After' }));
+    expect(
+      inboxB.some((m) => m.type === 'player_profile' && m.id === idA && m.username === 'After')
+    ).toBe(true);
+
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'Again' }));
+    expect(inboxA.some((m) => m.type === 'error' && m.message === 'Try later')).toBe(true);
+    expect(
+      inboxB.some((m) => m.type === 'player_profile' && m.username === 'Again')
+    ).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import { recordTick } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
+import { normalizeUsername, usernameError } from '../shared/names.js';
 import type { StoredLoft } from './db.js';
 import {
   compileLoftRoom,
@@ -168,6 +169,9 @@ const COMBAT_RATE_MAX = 30; // ~5x legit input rate; each accepted input forces 
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 const COMBAT_ROOM_TICK_MS = 33; // ~30Hz responsive combat & delta flush
 const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
+// Keyed by user id and shared by all rooms, so switching rooms does not reset them.
+const profileLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
+const wsRenameLimiter = new SlidingWindowLimiter({ windowMs: 10 * 60_000, max: 1 });
 
 function formatClubRoomName(name: string): string {
   const trimmed = name.trim();
@@ -652,6 +656,7 @@ export interface PlazaRoomOptions {
   initialArcadeScores?: ArcadeScoreEntry[];
   initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   onRecordArcadeScore?: (
+    userId: string,
     username: string,
     score: number,
     gameId?: ArcadeGameId
@@ -700,6 +705,7 @@ export class PlazaRoom {
   private arcadeScoresByGame: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   private celebration: RoomCelebrationState | null = null;
   private onRecordArcadeScore?: (
+    userId: string,
     username: string,
     score: number,
     gameId?: ArcadeGameId
@@ -1462,6 +1468,22 @@ export class PlazaRoom {
         break;
       }
       case 'profile': {
+        if (!profileLimiter.allow(client.user.id).ok) {
+          client.send({ type: 'error', message: 'Slow down a tiny bit!' });
+          return;
+        }
+        if (msg.username !== undefined) {
+          const next = normalizeUsername(msg.username);
+          if (next !== client.player.username) {
+            const error = usernameError(next);
+            if (error || !wsRenameLimiter.allow(client.user.id).ok) {
+              client.send({ type: 'error', message: error ?? 'Try later' });
+              return;
+            }
+            client.player.username = next;
+            client.user.username = next;
+          }
+        }
         if (msg.statusText !== undefined) {
           const clean = msg.statusText.length > 0 ? msg.statusText : null;
           client.player.statusText = clean;
@@ -1482,6 +1504,7 @@ export class PlazaRoom {
           statusText: client.player.statusText ?? null,
           nameColor: client.player.nameColor ?? 'default',
           avatarCustom: client.player.avatarCustom ?? null,
+          username: client.player.username,
         });
         break;
       }
@@ -1501,6 +1524,7 @@ export class PlazaRoom {
         const gameId: ArcadeGameId = msg.gameId ?? 'star-catch';
         if (this.onRecordArcadeScore) {
           this.arcadeScoresByGame[gameId] = this.onRecordArcadeScore(
+            client.user.id,
             client.player.username,
             msg.score,
             gameId
@@ -2000,6 +2024,7 @@ export interface RoomManagerOptions {
   initialArcadeScores?: ArcadeScoreEntry[];
   initialArcadeScoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   onRecordArcadeScore?: (
+    userId: string,
     username: string,
     score: number,
     gameId?: ArcadeGameId

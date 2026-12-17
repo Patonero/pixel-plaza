@@ -319,6 +319,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     statusText: z.string().trim().max(40).optional(),
     nameColor: z.enum(NAME_COLOR_IDS).optional(),
     avatarCustom: AvatarCustomSchema.optional(),
+    username: z.string().max(64).optional(),
   }),
   z.object({
     type: z.literal('switch_room'),
@@ -671,6 +672,7 @@ export type ServerMessage =
     statusText: string | null;
     nameColor: NameColorId;
     avatarCustom?: AvatarCustomization | null;
+    username?: string;
   }
   | {
     type: 'chat';

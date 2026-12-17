@@ -157,6 +157,7 @@ export interface PlazaSocketState {
     statusText?: string;
     nameColor?: NameColorId;
     avatarCustom?: AvatarCustomization | null;
+    username?: string;
   }) => void;
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   sendJukebox: (track: JukeboxTrackId) => void;
@@ -492,6 +493,7 @@ export function usePlazaSocket(
               statusText: msg.statusText,
               nameColor: msg.nameColor,
               ...(msg.avatarCustom !== undefined ? { avatarCustom: msg.avatarCustom } : {}),
+              ...(msg.username ? { username: msg.username } : {}),
             });
             break;
           case 'chat':
@@ -860,6 +862,7 @@ export function usePlazaSocket(
         statusText?: string;
         nameColor?: NameColorId;
         avatarCustom?: AvatarCustomization | null;
+        username?: string;
       }) => send({ type: 'profile', ...patch }),
       switchRoom: (targetRoomId: RoomId, spawn?: { x: number; y: number }) =>
         send({ type: 'switch_room', roomId: targetRoomId, spawnX: spawn?.x, spawnY: spawn?.y }),
