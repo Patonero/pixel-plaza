@@ -7,16 +7,18 @@ import { installErrorReporting } from './errorReporting';
 
 installErrorReporting();
 
-// Support page; kept out of the game bundle.
+// Standalone pages; kept out of the game bundle.
 const AdminPage = lazy(() => import('./components/AdminPage'));
-const isAdminRoute = window.location.pathname.replace(/\/$/, '') === '/admin';
+const PrivacyPage = lazy(() => import('./components/PrivacyPage'));
+const route = window.location.pathname.replace(/\/$/, '');
+const Page = route === '/admin' ? AdminPage : route === '/privacy' ? PrivacyPage : null;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      {isAdminRoute ? (
+      {Page ? (
         <Suspense fallback={null}>
-          <AdminPage />
+          <Page />
         </Suspense>
       ) : (
         <App />

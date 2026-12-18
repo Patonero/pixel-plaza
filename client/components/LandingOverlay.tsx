@@ -130,6 +130,14 @@ export function LandingOverlay({
           </div>
           {nameError && <p className="mt-1.5 text-xs text-rose-300">{nameError}</p>}
         </form>
+        <a
+          href="/privacy"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-4 block text-center text-[11px] text-slate-400 hover:text-slate-200"
+        >
+          Privacy
+        </a>
       </div>
     </div>
   );
