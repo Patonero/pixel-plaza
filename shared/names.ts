@@ -39,6 +39,12 @@ export function normalizeUsername(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
+/** Substring match: names and tags have no word boundaries to hide behind ("xXfuckXx"). */
+export function hasBlockedTerm(text: string): boolean {
+  const squashed = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return BLOCKED_TERMS.some((t) => squashed.includes(t));
+}
+
 /** Error label for a player-chosen name, or null when the name is valid. Expects a normalized name. */
 export function usernameError(name: string): string | null {
   if (name.length < USERNAME_MIN) return 'Too short';
@@ -46,8 +52,7 @@ export function usernameError(name: string): string | null {
   if (!/^[A-Za-z0-9_\- ]+$/.test(name)) return 'Letters, numbers, - _';
   const squashed = name.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!squashed) return 'Letters, numbers, - _';
-  // Substring match: names have no word boundaries to hide behind ("xXfuckXx").
-  if (BLOCKED_TERMS.some((t) => squashed.includes(t))) return 'Not allowed';
+  if (hasBlockedTerm(name)) return 'Not allowed';
   if (RESERVED_NAMES.includes(squashed)) return 'Name reserved';
   return null;
 }

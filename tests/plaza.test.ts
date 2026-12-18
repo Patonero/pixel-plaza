@@ -610,6 +610,13 @@ describe('PlazaRoom realtime logic', () => {
   it('sanitizes profanity cleanly while leaving normal words intact', () => {
     expect(sanitizeChatText('Hello classic plaza!')).toBe('Hello classic plaza!');
     expect(sanitizeChatText('Oh shit that was wild')).toBe('Oh **** that was wild');
+    // #86: inflections, split letters, zero-width and full-width tricks
+    expect(sanitizeChatText('fucking hell')).toBe('******* hell');
+    expect(sanitizeChatText('f u c k off')).toBe('******* off');
+    expect(sanitizeChatText('s.h.i.t')).toBe('*******');
+    expect(sanitizeChatText('sh\u200Bit')).toBe('****');
+    expect(sanitizeChatText('\uFF53\uFF48\uFF49\uFF54')).toBe('****');
+    expect(sanitizeChatText('Scunthorpe classic')).toBe('Scunthorpe classic');
   });
 
   it('clamps blatant teleport hacks and sends reconciliation back to sender on tick', () => {
@@ -3670,7 +3677,12 @@ describe('Launch.1–3: Production config, observability /metrics, rate limits &
     expect(() =>
       assertProductionConfig({ ...base, sessionSecret: 'a-very-strong-random-production-secret' })
     ).not.toThrow();
-    expect(() => assertProductionConfig({ ...base, isProduction: false })).not.toThrow();
+    expect(() =>
+      assertProductionConfig({ ...base, isProduction: false, host: '127.0.0.1' })
+    ).not.toThrow();
+    expect(() => assertProductionConfig({ ...base, isProduction: false, host: '0.0.0.0' })).toThrow(
+      /SESSION_SECRET/
+    );
   });
 
   it('enforces SlidingWindowLimiter bounds and recovers cleanly after window elapses', () => {
@@ -6454,6 +6466,12 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
       }),
     });
     expect(badTagRes.status).toBe(400);
+    const rudeTag = await srv.app.request('/api/clubs', {
+      method: 'POST',
+      headers: { cookie: cookieFor(guestA), 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Rude Club', tag: 'shit', emblemId: 'lantern', isPublicRoom: true, membersCanDecorate: true }),
+    });
+    expect(rudeTag.status).toBe(400);
 
     // Creates club with lowercase tag -> normalizes to 'LNTN' and broadcasts player_club_badge
     inboxA.length = 0;
@@ -7254,6 +7272,8 @@ describe('character rename (#72)', () => {
       expect((await patch({ username: 'New Name' })).status).toBe(200);
 
       // A later edit with the stale cookie must not write the old name back.
+      const rude = await patch({ statusText: 'shit day' });
+      expect(((await rude.json()) as { user: AuthUser }).user.statusText).toBe('**** day');
       expect((await patch({ statusText: 'hi' })).status).toBe(200);
 
       await srv.close();
@@ -7296,6 +7316,26 @@ describe('character rename (#72)', () => {
         });
       expect((await login()).status).toBe(302);
       expect(srv.profiles.getProfile('discord-424242')?.username).toBe('Discord Name');
+
+      // #86: Discord names go through the player-name rules
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) =>
+          url.includes('/oauth2/token')
+            ? new Response(JSON.stringify({ access_token: 'tok' }))
+            : new Response(JSON.stringify({ id: '777', username: 'admin', global_name: 'Admin ✨' }))
+        )
+      );
+      expect((await login()).status).toBe(302);
+      expect(srv.profiles.getProfile('discord-777')?.username).not.toMatch(/admin/i);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) =>
+          url.includes('/oauth2/token')
+            ? new Response(JSON.stringify({ access_token: 'tok' }))
+            : new Response(JSON.stringify({ id: '424242', username: 'dcname', global_name: 'Discord Name' }))
+        )
+      );
 
       srv.profiles.updatePreferences('discord-424242', TEST_USER, { username: 'Renamed' });
       expect((await login()).status).toBe(302);

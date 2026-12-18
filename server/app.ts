@@ -147,7 +147,8 @@ export function createPlazaServer(
       release: appVersion,
       ...fields,
     });
-    if (isNew) {
+    // Anonymous client reports are logged and counted but never page anyone (#86).
+    if (isNew && (origin === 'server' || fields.userId)) {
       const firstFrame = stack?.split('\n').find((line) => /^\s*at |@/.test(line))?.trim() ?? '';
       void postWebhook(
         config.alertWebhookUrl,
@@ -335,6 +336,23 @@ export function createPlazaServer(
         }
       }
     }
+  });
+
+  // CSRF: a browser always sends Origin on cross-site writes. No Origin means a non-browser client without the victim's cookie (#86).
+  app.use('/api/*', async (c, next) => {
+    const origin = c.req.header('origin');
+    if (origin && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      let host = '';
+      try {
+        host = new URL(origin).host;
+      } catch {
+        // malformed Origin: refuse below
+      }
+      if (origin !== config.clientOrigin && host !== c.req.header('host')) {
+        return c.json({ error: 'Bad origin' }, 403);
+      }
+    }
+    await next();
   });
 
   app.use('/api/auth/guest', async (c, next) => {
