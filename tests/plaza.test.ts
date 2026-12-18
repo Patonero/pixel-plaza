@@ -1742,7 +1742,7 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 1)).toBe(true);
 
     // Step 1: 36px from mat center (858, 261) -> stays open. Time passes between steps for the move budget.
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers();
     inboxV.length = 0;
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
