@@ -2134,7 +2134,8 @@ export class ProfileStore {
 
   joinClub(
     userId: string,
-    clubId: string
+    clubId: string,
+    invited = false
   ): { ok: true; club: ClubDetail } | { ok: false; error: string } {
     return this.runImmediateTransaction(() => {
       const existing = this.getClubIdForUserStmt.get(userId) as
@@ -2148,8 +2149,8 @@ export class ProfileStore {
       if (!clubRow) {
         return { ok: false, error: 'Club not found' };
       }
-      // Private clubs are invite-only; until invites exist nobody can join one (#84)
-      if (!clubRow.is_public_room) {
+      // Private clubs need a live invite from the host (#104)
+      if (!clubRow.is_public_room && !invited) {
         return { ok: false, error: 'Invite only' };
       }
 

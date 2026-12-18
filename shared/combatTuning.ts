@@ -288,6 +288,9 @@ export const COMBAT_TUNING = {
     profileCooldownMs: 1_000,
     clubDecorCooldownMs: 500,
     tradeRequestCooldownMs: 2_000,
+    clubInviteCooldownMs: 2_000,
+    /** A club invite stays valid this long */
+    clubInviteMs: 600_000,
     sketchClearCooldownMs: 1_000,
     /** rooms_update goes out at most once per this window */
     roomsUpdateMs: 1_000,
@@ -465,6 +468,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['profileCooldownMs', 'Profile', 'ms'],
     ['clubDecorCooldownMs', 'Club decor', 'ms'],
     ['tradeRequestCooldownMs', 'Trade request', 'ms'],
+    ['clubInviteCooldownMs', 'Club invite rate', 'ms'],
+    ['clubInviteMs', 'Club invite TTL', 'ms'],
     ['sketchClearCooldownMs', 'Sketch clear', 'ms'],
     ['roomsUpdateMs', 'Room list rate', 'ms'],
     ['guestbookCooldownMs', 'Guestbook', 'ms'],
