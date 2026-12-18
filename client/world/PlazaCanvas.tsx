@@ -22,7 +22,6 @@ import {
   createDefaultCombatBuild,
   getCombatGearDef,
   getWeaponArchetype,
-  isPointInAbilityShape,
   type AbilitySlot,
   type CombatBuild,
   type CombatEnemyState,
@@ -42,6 +41,7 @@ import {
   getHammerRamRecoveryMs,
   getHammerStepRecoveryMs,
   getStepWindupMs,
+  pickAbilityTarget,
   getBombPlaceCooldownMs,
   getChargeRecoveryMs,
   getHasteFactor,
@@ -814,6 +814,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
     };
 
+    /** Roll direction: movement keys, else the cursor, else facing (Dodge Roll and Roll Reload) */
+    const getRollDir = (selfEnt: RenderEntity | null): { x: number; y: number } => {
+      let dx = 0;
+      let dy = 0;
+      if (pressedKeys.has('w') || pressedKeys.has('arrowup')) dy -= 1;
+      if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) dy += 1;
+      if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) dx -= 1;
+      if (pressedKeys.has('d') || pressedKeys.has('arrowright')) dx += 1;
+      if (dx === 0 && dy === 0 && selfEnt) {
+        if (hoverWorld) {
+          dx = hoverWorld.x - selfEnt.x;
+          dy = hoverWorld.y - selfEnt.y;
+        }
+        if (dx * dx + dy * dy <= 4) {
+          const dir = directionToVector(selfEnt.facing);
+          dx = dir.x;
+          dy = dir.y;
+        }
+      }
+      const len = Math.hypot(dx, dy) || 1;
+      return { x: dx / len, y: dy / len };
+    };
+
     /** Drops a raised melee swing (shield, dodge, swap, room change), like the server does. */
     const cancelLocalWindup = () => {
       if (!localCombat.pendingStrikeTimer) return;
@@ -1418,23 +1441,24 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         return true;
       }
 
-      const aim = resolveAimPoint(selfEnt);
+      let aim = resolveAimPoint(selfEnt);
+      if (ability.id === 'roll-reload') {
+        // Rolls along the movement input (#89); a far aim point keeps the angle when positions differ a little
+        const dir = getRollDir(selfEnt);
+        aim = { x: selfEnt.x + dir.x * 1000, y: selfEnt.y + dir.y * 1000 };
+      }
       const dx = aim.x - selfEnt.x;
       const dy = aim.y - selfEnt.y;
       const facingVec = directionToVector(selfEnt.facing);
       const aimAngle = dx * dx + dy * dy > 1 ? Math.atan2(dy, dx) : Math.atan2(facingVec.y, facingVec.x);
 
-      // Targeted abilities need an enemy on the aim line; the server refuses a miss
-      if (ability.id === 'hunters-mark' || ability.id === 'sticky-bomb') {
-        const enemies = combat?.enemies;
-        let hit = false;
-        for (let i = 0; enemies && i < enemies.length && !hit; i++) {
-          const enemy = enemies[i]!;
-          hit =
-            enemy.alive &&
-            isPointInAbilityShape(ability, selfEnt.x, selfEnt.y, aimAngle, enemy.x, enemy.y, enemy.radius);
-        }
-        if (!hit) return true;
+      // Targeted abilities need a target; same picker as the server, which refuses a miss
+      const targeted = ability.id === 'hunters-mark' || ability.id === 'sticky-bomb';
+      if (
+        targeted &&
+        !pickAbilityTarget(ability, selfEnt.x, selfEnt.y, aimAngle, aim.x, aim.y, combat?.enemies ?? [], (e) => e.radius)
+      ) {
+        return true;
       }
 
       waypoints = [];
@@ -1489,7 +1513,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         // Leap Slam / Pole Vault impact plays on landing
         timestamp: leap ? wallNow + localCombat.leapAnimMs : wallNow,
       });
-      soundEngine.playWeaponAbility(ability.id);
+      // Targeted casts sound on the server echo: the server may still refuse a near miss (#89)
+      if (!targeted) soundEngine.playWeaponAbility(ability.id);
 
       cur.onMove(selfEnt.x, selfEnt.y, selfEnt.facing, false);
       lastSendTime = now;
@@ -1789,28 +1814,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           waypoints = [];
 
           const selfEnt = cur.selfId ? entities.get(cur.selfId) ?? null : null;
-          let dx = 0;
-          let dy = 0;
-          if (pressedKeys.has('w') || pressedKeys.has('arrowup')) dy -= 1;
-          if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) dy += 1;
-          if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) dx -= 1;
-          if (pressedKeys.has('d') || pressedKeys.has('arrowright')) dx += 1;
-
-          if (dx === 0 && dy === 0 && selfEnt) {
-            if (hoverWorld) {
-              dx = hoverWorld.x - selfEnt.x;
-              dy = hoverWorld.y - selfEnt.y;
-            }
-            if (dx * dx + dy * dy <= 4) {
-              const dir = directionToVector(selfEnt.facing);
-              dx = dir.x;
-              dy = dir.y;
-            }
-          }
-
-          const len = Math.hypot(dx, dy) || 1;
-          const ndx = dx / len;
-          const ndy = dy / len;
+          const { x: ndx, y: ndy } = getRollDir(selfEnt);
 
           if (selfEnt) {
             selfEnt.facing = vectorToDirection(ndx, ndy);

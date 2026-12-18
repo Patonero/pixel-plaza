@@ -9,6 +9,8 @@ import {
   GLAIVE_COMBO_STEPS,
   HAMMER_COMBO_STEPS,
   computeCombatStats,
+  isPointInAbilityShape,
+  type AbilityDef,
   type EnemyDef,
   SHIELD_CONFIG,
   STAFF_CONFIG,
@@ -230,6 +232,8 @@ export const COMBAT_TUNING = {
     heartHeal: 26,
     reviveHp: 0.6,
     reviveShield: 0.5,
+    /** Hunter's Mark / Sticky Bomb also take an enemy this close to the cursor (plus its radius) */
+    targetSnapRadius: 90,
   },
 };
 
@@ -364,6 +368,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['heartHeal', 'Heart heal', 'hp'],
     ['reviveHp', 'Revive HP', 'x', 1],
     ['reviveShield', 'Revive shield', 'x', 1],
+    ['targetSnapRadius', 'Target snap', 'px', 300],
   ]),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [
@@ -879,3 +884,36 @@ export function scalePlayerHeal(base: number, power: number): number {
 
 // Checked-in tuning ships with the build (server and client both load it here).
 applyTuningOverrides(tuningFile as Record<string, unknown>);
+
+/**
+ * Target of Hunter's Mark / Sticky Bomb, shared by server and client so both agree.
+ * Candidates: alive enemies on the aim line, or within targetSnapRadius of the cursor, and in range of the caster.
+ * The enemy closest to the cursor wins.
+ */
+export function pickAbilityTarget<E extends { x: number; y: number; alive: boolean }>(
+  ability: Pick<AbilityDef, 'shape' | 'range' | 'radius' | 'innerRadius' | 'width'>,
+  originX: number,
+  originY: number,
+  aimAngleRad: number,
+  aimX: number,
+  aimY: number,
+  enemies: Iterable<E>,
+  radiusOf: (enemy: E) => number
+): E | undefined {
+  const snap = COMBAT_TUNING.global.targetSnapRadius;
+  let best: E | undefined;
+  let bestDist = Infinity;
+  for (const enemy of enemies) {
+    if (!enemy.alive) continue;
+    const r = radiusOf(enemy);
+    if (Math.hypot(enemy.x - originX, enemy.y - originY) > ability.radius + r) continue;
+    const toCursor = Math.hypot(enemy.x - aimX, enemy.y - aimY);
+    const onLine = isPointInAbilityShape(ability, originX, originY, aimAngleRad, enemy.x, enemy.y, r);
+    if (!onLine && toCursor > snap + r) continue;
+    if (toCursor < bestDist) {
+      bestDist = toCursor;
+      best = enemy;
+    }
+  }
+  return best;
+}

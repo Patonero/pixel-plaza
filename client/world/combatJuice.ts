@@ -540,8 +540,9 @@ export class CombatJuiceController {
             this.triggerHitstop(30);
           } else if (WEAPON_ABILITIES[visual] !== undefined) {
             this.spawnAbilityCastJuice(ev, visual, aim, isRiposteCast(ev, events));
-            // Local caster already heard it on input; the server echo carries its castNonce
-            if (!(ev.castNonce && selfId !== null && ev.casterId === selfId)) {
+            // Local caster already heard it on input (the server echo carries its castNonce), except targeted casts
+            const targeted = visual === 'hunters-mark' || visual === 'sticky-bomb';
+            if (targeted || !(ev.castNonce && selfId !== null && ev.casterId === selfId)) {
               soundEngine.playWeaponAbility(visual);
             }
           } else if (visual === 'bomb-plant') {

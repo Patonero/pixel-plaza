@@ -4821,20 +4821,47 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(wisp.poise).toBe(WEAPON_ABILITIES['scatter-shot']!.stagger);
     expect(wisp.vx).toBeGreaterThan(0);
 
-    // Roll Reload: moves and refills the clip mid-reload
+    // Empties the clip with real bolts; abilities then cast during the auto-reload (#89)
+    const emptyClip = () => {
+      for (let i = 0; i < BLASTER_CONFIG.clipSize; i++) {
+        vi.advanceTimersByTime(1000);
+        expect(engine.attackPrimary(conn, 900, 900, Date.now())).toBe(true);
+      }
+      expect(rt().ammo).toBe(0);
+      expect(rt().reloadingUntil).toBeGreaterThan(Date.now());
+      vi.advanceTimersByTime(getShotCooldownMs(1));
+    };
+
+    // Scatter Shot right after the last bolt: casts, hits, goes on cooldown
+    place(255, 310);
+    vi.advanceTimersByTime(20_000);
+    equip('scatter-shot');
+    emptyClip();
+    freshWisp();
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    expect(dealt()).toBeGreaterThan(0);
+
+    // Roll Reload: moves, refills the clip mid-reload, and the next bolt fires after the roll lock
     place(600, 155);
     vi.advanceTimersByTime(20_000);
     equip('roll-reload');
-    Object.assign(rt(), { ammo: 0, reloadingUntil: Date.now() + 900 });
+    emptyClip();
     expect(engine.castWeaponAbility(conn, 0, 900, 155, Date.now())).toBe(true);
     expect(rt().ammo).toBe(BLASTER_CONFIG.clipSize);
     expect(rt().reloadingUntil).toBe(0);
     expect(pos().x).toBeGreaterThan(660);
+    vi.setSystemTime(rt().actionLockUntil);
+    expect(engine.attackPrimary(conn, 900, 155, Date.now())).toBe(true);
 
-    // Hunter's Mark: needs a target; marked enemy takes +markBonus damage from any hit
-    place(255, 310);
-    expect(cast('hunters-mark', 255, 0)).toBe(false);
-    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    // Hunter's Mark: needs a target; a cursor near (not on the line to) the enemy snaps to it (#89)
+    place(100, 310);
+    expect(cast('hunters-mark', 100, 0)).toBe(false);
+    const snapAim = { x: 310, y: 310 + COMBAT_TUNING.global.targetSnapRadius * 0.8 };
+    const offLine = !isPointInAbilityShape(
+      WEAPON_ABILITIES['hunters-mark']!, 100, 310, Math.atan2(snapAim.y - 310, snapAim.x - 100), 310, 310, wisp.def.radius
+    );
+    expect(offLine).toBe(true);
+    expect(engine.castWeaponAbility(conn, 0, snapAim.x, snapAim.y, Date.now())).toBe(true);
     expect(wisp.markedUntil).toBe(Date.now() + WEAPON_ABILITIES['hunters-mark']!.durationMs!);
     const hit = () => engine.applyEnemyHit(wisp, 'x', 'x', 'starbow', 40, 300, 310, 0, 0, 0, false, Date.now());
     hit();
@@ -4845,6 +4872,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(marked).toBe(Math.max(1, Math.round(plain * (1 + WEAPON_ABILITIES['hunters-mark']!.markBonus!))));
 
     // Riposte Spin: double damage only within the window after a Perfect Guard
+    place(255, 310);
     expect(cast('riposte-spin', 310, 310)).toBe(true);
     const normalSpin = dealt();
     vi.advanceTimersByTime(20_000);
