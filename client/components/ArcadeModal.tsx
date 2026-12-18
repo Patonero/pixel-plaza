@@ -9,6 +9,7 @@ export interface ArcadeModalProps {
   highScores: ArcadeScoreEntry[];
   scoresByGame?: Record<ArcadeGameId, ArcadeScoreEntry[]>;
   jukeboxTrack?: JukeboxTrackId;
+  onStartRound: (gameId: ArcadeGameId) => void;
   onSubmitScore: (score: number, gameId: ArcadeGameId) => void;
   onClose: () => void;
 }
@@ -88,6 +89,7 @@ export function ArcadeModal({
   highScores,
   scoresByGame,
   jukeboxTrack = 'off',
+  onStartRound,
   onSubmitScore,
   onClose,
 }: ArcadeModalProps) {
@@ -187,6 +189,7 @@ export function ArcadeModal({
 
   const startGame = () => {
     soundEngine.unlock();
+    onStartRound(gameId);
     scoreRef.current = 0;
     submittedRef.current = false;
     setScore(0);

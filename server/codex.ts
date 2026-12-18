@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   FISHING_LUCK_RADIUS,
   FORAGE_COOLDOWN_MS,
+  getMinCatchMs,
   SPECIES_IDS,
   buildFishingStruggleParams,
   getBestOwnedRod,
@@ -27,6 +28,10 @@ import type { RoomManager } from './room.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const FISHING_ATTEMPT_TTL_MS = 60_000;
+/** Minimum time between casts per user (#82) */
+const FISHING_CAST_COOLDOWN_MS = 4_000;
+/** Player must stand within this distance of a fishing or forage prop's edge (#82) */
+const SPOT_REACH_PX = 120;
 
 const FishStartSchema = z.object({
   spotId: z.string().trim().min(1).max(40),
@@ -53,6 +58,21 @@ interface PendingFishingAttempt {
   rod: FishingRodDef;
   hasLuckBoost: boolean;
   createdAt: number;
+  minCompleteAt: number;
+}
+
+/** The user must be online, in the prop's room and near the prop (#82). */
+function spotError(
+  roomManager: RoomManager,
+  userId: string,
+  found: { roomId: RoomId; prop: InteractiveProp }
+): string | null {
+  const pos = roomManager.getUserPosition(userId);
+  if (!pos || pos.roomId !== found.roomId) return 'Move to that room first';
+  if (Math.hypot(pos.x - found.prop.x, pos.y - found.prop.y) > found.prop.radius + SPOT_REACH_PX) {
+    return 'Too far';
+  }
+  return null;
 }
 
 function findPropRoom(
@@ -74,6 +94,7 @@ export function createCodexRouter(
 ): Hono {
   const codex = new Hono();
   const pendingFishingAttempts = new Map<string, PendingFishingAttempt>();
+  const lastCastAt = new Map<string, number>();
   const forageCooldowns = new Map<string, number>();
 
   const getUser = (cookieHeader: string | undefined) => {
@@ -98,13 +119,18 @@ export function createCodexRouter(
     const found = findPropRoom(parsed.data.spotId, ['fishing_spot']);
     if (!found) return c.json({ error: 'Invalid fishing spot' }, 400);
 
-    const userRoomId = roomManager.getUserRoomId(user.id);
-    if (userRoomId && userRoomId !== found.roomId) {
-      return c.json({ error: 'Move to that room to fish there' }, 400);
-    }
-    const roomId = userRoomId ?? found.roomId;
+    const notHere = spotError(roomManager, user.id, found);
+    if (notHere) return c.json({ error: notHere }, 400);
+    const roomId = found.roomId;
 
     const now = Date.now();
+    if (now - (lastCastAt.get(user.id) ?? 0) < FISHING_CAST_COOLDOWN_MS) {
+      return c.json({ error: 'Too fast' }, 429);
+    }
+    for (const [uid, at] of lastCastAt) {
+      if (now - at > FISHING_ATTEMPT_TTL_MS) lastCastAt.delete(uid);
+    }
+    lastCastAt.set(user.id, now);
     for (const [uid, attempt] of pendingFishingAttempts) {
       if (now - attempt.createdAt > FISHING_ATTEMPT_TTL_MS) {
         pendingFishingAttempts.delete(uid);
@@ -117,6 +143,7 @@ export function createCodexRouter(
     const species = rollSpeciesForHabitat(roomId, 'fish', hasLuckBoost, Math.random, rod.luckBonus);
     const size = rollFishSize(species, hasLuckBoost, rod.luckBonus);
     const attemptId = crypto.randomUUID();
+    const params = buildFishingStruggleParams(attemptId, species, size, rod, hasLuckBoost);
     pendingFishingAttempts.set(user.id, {
       attemptId,
       userId: user.id,
@@ -125,9 +152,10 @@ export function createCodexRouter(
       rod,
       hasLuckBoost,
       createdAt: now,
+      minCompleteAt: now + getMinCatchMs(params.fillRate),
     });
 
-    return c.json(buildFishingStruggleParams(attemptId, species, size, rod, hasLuckBoost));
+    return c.json(params);
   });
 
   codex.post('/fish/complete', async (c) => {
@@ -147,11 +175,14 @@ export function createCodexRouter(
     if (Date.now() - attempt.createdAt > FISHING_ATTEMPT_TTL_MS) {
       return c.json({ error: 'Fishing attempt expired' }, 400);
     }
+    if (Date.now() < attempt.minCompleteAt) {
+      return c.json({ error: 'Got away' }, 400);
+    }
 
-    const rawReward =
-      Math.round(
-        attempt.species.rewardSunbeams * attempt.size.rewardMult * attempt.rod.sunbeamBonusMult
-      ) + (parsed.data.perfect ? 4 : 0);
+    // `perfect` is client-reported and unverifiable, so it adds nothing (#82)
+    const rawReward = Math.round(
+      attempt.species.rewardSunbeams * attempt.size.rewardMult * attempt.rod.sunbeamBonusMult
+    );
     const res = profiles.recordDiscovery(
       user.id,
       attempt.species.id as SpeciesId,
@@ -192,11 +223,9 @@ export function createCodexRouter(
     const found = findPropRoom(parsed.data.propId, ['forage_spot', 'planter_box']);
     if (!found) return c.json({ error: 'Invalid foraging spot' }, 400);
 
-    const userRoomId = roomManager.getUserRoomId(user.id);
-    if (userRoomId && userRoomId !== found.roomId) {
-      return c.json({ error: 'Move to that room to forage there' }, 400);
-    }
-    const roomId = userRoomId ?? found.roomId;
+    const notHere = spotError(roomManager, user.id, found);
+    if (notHere) return c.json({ error: notHere }, 400);
+    const roomId = found.roomId;
 
     const now = Date.now();
     const cooldownKey = `${user.id}:${found.prop.id}`;

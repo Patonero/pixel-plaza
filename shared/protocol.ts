@@ -335,6 +335,10 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     track: z.enum(JUKEBOX_TRACK_IDS),
   }),
   z.object({
+    type: z.literal('arcade_start'),
+    gameId: z.enum(ARCADE_GAME_IDS),
+  }),
+  z.object({
     type: z.literal('arcade_score'),
     gameId: z.enum(ARCADE_GAME_IDS).optional(),
     score: z.number().int().min(0).max(999),

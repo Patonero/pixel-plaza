@@ -32,11 +32,12 @@ import {
 import { sanitizeAvatarCustom } from '../shared/avatars.js';
 import { COMBAT_TUNING, applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
-import type { ArcadeGameId } from '../shared/minigames.js';
+import { ARCADE_GAMES, type ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
   BREW_HELPER_STIR_REDUCTION_MS,
   BREW_HOST_STIR_REDUCTION_MS,
+  BREW_START_COOLDOWN_MS,
   BREW_STIR_COOLDOWN_MS,
   type BrewRecipeId,
   type BrewStationState,
@@ -77,6 +78,7 @@ import {
   isValidRoomId,
   resolveCollisions,
   resolveRoomTemplateId,
+  type InteractiveProp,
   setLoftRoomDefinition,
   type RoomId,
 } from '../shared/world.js';
@@ -140,6 +142,8 @@ interface ConnectedClient {
   /** Pixels the player may still move; refills with time (#81) */
   moveBudget: number;
   movedInRoom: boolean;
+  /** Server-side start of the current arcade round; a score needs one (#82) */
+  arcadeRun: { gameId: ArcadeGameId; startedAt: number } | null;
 }
 
 type RateState = Pick<ConnectedClient, 'chatTimestamps' | 'jamTimestamps' | 'combatTimestamps'>;
@@ -657,6 +661,8 @@ function createInitialSeedChat(roomId: string): ChatMessage | null {
 }
 
 export interface PlazaRoomOptions {
+  /** Last brew start per user; RoomManager shares one map across rooms */
+  lastBrewStartByUser?: Map<string, number>;
   roomId?: string;
   roomName?: string;
   getLoftState?: (viewerUserId: string) => LoftState | null;
@@ -703,6 +709,9 @@ export interface PlazaRoomOptions {
 }
 
 /** Slack past a seat prop's radius for the sit jump (walk-to-interact stops at about 76px) */
+/** Arcade score checks: a round must end within its duration plus this grace, at a human-possible rate (#82) */
+const ARCADE_SUBMIT_GRACE_SEC = 30;
+const ARCADE_MAX_SCORE_PER_SEC = 10;
 
 export class PlazaRoom {
   readonly roomId: string;
@@ -732,6 +741,7 @@ export class PlazaRoom {
   private onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
   private onClubVibeUpdated?: (clubId: string) => void;
   private vibePulseTimestamps = new Map<string, number>();
+  private lastBrewStartByUser: Map<string, number>;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private getInitialStalls?: () => MarketStallState[];
   private onPlayerMove?: (connectionId: string, x: number, y: number) => void;
@@ -751,6 +761,7 @@ export class PlazaRoom {
   constructor(options?: PlazaRoomOptions) {
     this.roomId = options?.roomId ?? 'sunbeam-plaza';
     this.clubConfig = options?.clubConfig;
+    this.lastBrewStartByUser = options?.lastBrewStartByUser ?? new Map();
     const def = getRoomDefinition(this.roomId);
     this.getLoftState = options?.getLoftState;
     this.roomName =
@@ -912,6 +923,13 @@ export class PlazaRoom {
     }));
   }
 
+  private isNearProp(client: ConnectedClient, match: (p: InteractiveProp) => boolean): boolean {
+    const { x, y } = client.player;
+    return getRoomDefinition(this.roomId).props.some(
+      (p) => match(p) && Math.hypot(p.x - x, p.y - y) <= p.radius + COMBAT_TUNING.world.propReachPx
+    );
+  }
+
   private completeBrew(propId: string): void {
     const brew = this.activeBrews.get(propId);
     if (!brew) return;
@@ -1066,6 +1084,7 @@ export class PlazaRoom {
       lastMoveAt: Date.now(),
       moveBudget: this.combat ? COMBAT_TUNING.world.combatMoveBurstPx : COMBAT_TUNING.world.moveBurstPx,
       movedInRoom: false,
+      arcadeRun: null,
     };
     this.clients.set(connectionId, client);
     this.combat?.addPlayer(connectionId, user.id, options?.combatCarry);
@@ -1561,8 +1580,25 @@ export class PlazaRoom {
         }
         break;
       }
+      case 'arcade_start': {
+        if (!this.isNearProp(client, (p) => p.kind === 'arcade')) break;
+        client.arcadeRun = { gameId: msg.gameId, startedAt: Date.now() };
+        break;
+      }
       case 'arcade_score': {
         const gameId: ArcadeGameId = msg.gameId ?? 'star-catch';
+        const run = client.arcadeRun;
+        client.arcadeRun = null;
+        const elapsedSec = run ? (Date.now() - run.startedAt) / 1000 : 0;
+        const durationSec = ARCADE_GAMES.find((g) => g.id === gameId)!.durationSec;
+        if (
+          !run ||
+          run.gameId !== gameId ||
+          elapsedSec > durationSec + ARCADE_SUBMIT_GRACE_SEC ||
+          msg.score > Math.ceil(elapsedSec * ARCADE_MAX_SCORE_PER_SEC) + 10
+        ) {
+          break;
+        }
         if (this.onRecordArcadeScore) {
           this.arcadeScoresByGame[gameId] = this.onRecordArcadeScore(
             client.user.id,
@@ -1657,8 +1693,14 @@ export class PlazaRoom {
           (p) => p.id === msg.propId && p.kind === 'brew_station'
         );
         if (!prop || this.activeBrews.has(msg.propId)) break;
+        if (!this.isNearProp(client, (p) => p.id === msg.propId)) break;
 
         const now = Date.now();
+        if (now - (this.lastBrewStartByUser.get(client.user.id) ?? -Infinity) < BREW_START_COOLDOWN_MS) {
+          client.send({ type: 'error', message: 'Brew again soon' });
+          break;
+        }
+        this.lastBrewStartByUser.set(client.user.id, now);
         const state: BrewStationState = {
           propId: msg.propId,
           recipeId: msg.recipeId,
@@ -1684,7 +1726,7 @@ export class PlazaRoom {
       }
       case 'brew_stir': {
         const brew = this.activeBrews.get(msg.propId);
-        if (!brew) break;
+        if (!brew || !this.isNearProp(client, (p) => p.id === msg.propId)) break;
 
         const now = Date.now();
         const lastStir = brew.lastStirByConn.get(connectionId) ?? 0;
@@ -2127,11 +2169,13 @@ export class RoomManager {
   constructor(options?: RoomManagerOptions) {
     this.options = options ?? {};
     this.onPlayerAction = options?.onPlayerAction;
+    const lastBrewStartByUser = new Map<string, number>();
     for (const roomId of ROOM_IDS) {
       this.rooms.set(
         roomId,
         new PlazaRoom({
           roomId,
+          lastBrewStartByUser,
           enableNpcLoop: options?.enableNpcLoop,
           initialArcadeScores: options?.initialArcadeScores,
           initialArcadeScoresByGame: options?.initialArcadeScoresByGame,
@@ -2795,6 +2839,13 @@ export class RoomManager {
       }
     }
     return false;
+  }
+
+  getUserPosition(userId: string): { roomId: RoomId; x: number; y: number } | null {
+    const found = this.findUserRoom(userId);
+    const player = found && found.room.getClient(found.connectionIds[0]!)?.player;
+    if (!found || !player) return null;
+    return { roomId: displayRoomId(found.room.roomId), x: player.x, y: player.y };
   }
 
   getUserRoomId(userId: string): RoomId | null {

@@ -314,6 +314,15 @@ export function getSpeciesDef(id: SpeciesId): SpeciesDef {
 export const MUSEUM_DONATION_REWARD = 30;
 export const FORAGE_COOLDOWN_MS = 25_000;
 export const FISHING_LUCK_RADIUS = 120;
+/** Bobber wait before the bite; the server counts it in the minimum catch time */
+export const FISHING_WAIT_MIN_MS = 1200;
+/** Catch bar start; a perfect reel fills the rest at fillRate per second */
+export const FISHING_INITIAL_PROGRESS = 0.28;
+
+/** Fastest honest cast-to-catch time for a fill rate, with 15% slack for timer and network jitter (#82) */
+export function getMinCatchMs(fillRate: number): number {
+  return 0.85 * (FISHING_WAIT_MIN_MS + ((1 - FISHING_INITIAL_PROGRESS) / fillRate) * 1000);
+}
 
 export function rollSpeciesForHabitat(
   roomId: RoomId,
@@ -379,7 +388,6 @@ export interface FishingStruggleParams {
   rodId: FishingRodId;
   rodName: string;
   hasLuckBoost: boolean;
-  sizeTier: FishSizeTier;
   catcherWidth: number; // 0.22..0.52 fraction of track
   fishSpeed: number; // track units/sec
   fishPauseMs: number; // average pause ms
@@ -410,7 +418,6 @@ export function buildFishingStruggleParams(
     rodId: rod.id,
     rodName: rod.name,
     hasLuckBoost,
-    sizeTier: size.sizeTier,
     catcherWidth,
     fishSpeed,
     fishPauseMs,

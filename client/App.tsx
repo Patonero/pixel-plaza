@@ -558,7 +558,6 @@ export function App() {
             rodId: data.rodId,
             rodName: data.rodName,
             hasLuckBoost: data.hasLuckBoost,
-            sizeTier: data.sizeTier,
             catcherWidth: data.catcherWidth,
             fishSpeed: data.fishSpeed,
             fishPauseMs: data.fishPauseMs,
@@ -1497,6 +1496,7 @@ export function App() {
           highScores={socket.arcadeHighScores}
           scoresByGame={socket.arcadeScoresByGame}
           jukeboxTrack={socket.jukeboxTrack}
+          onStartRound={socket.sendArcadeStart}
           onSubmitScore={socket.sendArcadeScore}
           onClose={() => setActiveArcadeGame(null)}
         />
