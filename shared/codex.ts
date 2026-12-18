@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from './combatTuning.js';
 import type { RoomId } from './world.js';
 
 export type CodexCategory = 'fish' | 'forage';
@@ -314,14 +315,11 @@ export function getSpeciesDef(id: SpeciesId): SpeciesDef {
 export const MUSEUM_DONATION_REWARD = 30;
 export const FORAGE_COOLDOWN_MS = 25_000;
 export const FISHING_LUCK_RADIUS = 120;
-/** Bobber wait before the bite; the server counts it in the minimum catch time */
-export const FISHING_WAIT_MIN_MS = 1200;
-/** Catch bar start; a perfect reel fills the rest at fillRate per second */
-export const FISHING_INITIAL_PROGRESS = 0.28;
 
-/** Fastest honest cast-to-catch time for a fill rate, with 15% slack for timer and network jitter (#82) */
+/** Minimum cast-to-catch time the server accepts for a fill rate (#82) */
 export function getMinCatchMs(fillRate: number): number {
-  return 0.85 * (FISHING_WAIT_MIN_MS + ((1 - FISHING_INITIAL_PROGRESS) / fillRate) * 1000);
+  const e = COMBAT_TUNING.economy;
+  return e.fishMinCatchShare * (e.fishWaitMinMs + ((1 - e.fishStartProgress) / fillRate) * 1000);
 }
 
 export function rollSpeciesForHabitat(

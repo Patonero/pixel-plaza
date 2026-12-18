@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import {
   DUEL_ELEMENTS,
   SKETCH_DRAW_REWARD,
@@ -5,7 +6,6 @@ import {
   SKETCH_MAX_PLAYERS,
   SKETCH_ROUND_MS,
   SKETCH_WORDS,
-  TABLETOP_BOT_REWARD_COOLDOWN_MS,
   TABLETOP_PARTICIPATION_REWARD,
   TABLETOP_TURN_MS,
   TABLETOP_WIN_REWARD,
@@ -539,7 +539,7 @@ export class RoomMinigameController {
       const userId = session.seatUserIds[idx];
       if (!seat || seat.isBot || !userId) continue;
       if (vsBot) {
-        if (now - (this.lastBotRewardAt.get(userId) ?? -Infinity) < TABLETOP_BOT_REWARD_COOLDOWN_MS) continue;
+        if (now - (this.lastBotRewardAt.get(userId) ?? -Infinity) < COMBAT_TUNING.economy.botRewardCooldownMs) continue;
         this.lastBotRewardAt.set(userId, now);
       }
 

@@ -4,8 +4,6 @@ export const BREW_DURATION_MS = 12_000;
 export const BREW_HOST_STIR_REDUCTION_MS = 2_000;
 export const BREW_HELPER_STIR_REDUCTION_MS = 3_500;
 export const BREW_STIR_COOLDOWN_MS = 2_000;
-/** A host may start one brew per this window (#82) */
-export const BREW_START_COOLDOWN_MS = 30_000;
 export const BREW_HELPER_SUNBEAM_TIP = 6;
 export const BREW_HOST_SUNBEAM_BONUS = 4;
 

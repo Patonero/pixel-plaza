@@ -22,16 +22,13 @@ import {
   type PropKind,
   type RoomId,
 } from '../shared/world.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
 import type { RoomManager } from './room.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const FISHING_ATTEMPT_TTL_MS = 60_000;
-/** Minimum time between casts per user (#82) */
-const FISHING_CAST_COOLDOWN_MS = 4_000;
-/** Player must stand within this distance of a fishing or forage prop's edge (#82) */
-const SPOT_REACH_PX = 120;
 
 const FishStartSchema = z.object({
   spotId: z.string().trim().min(1).max(40),
@@ -69,7 +66,7 @@ function spotError(
 ): string | null {
   const pos = roomManager.getUserPosition(userId);
   if (!pos || pos.roomId !== found.roomId) return 'Move to that room first';
-  if (Math.hypot(pos.x - found.prop.x, pos.y - found.prop.y) > found.prop.radius + SPOT_REACH_PX) {
+  if (Math.hypot(pos.x - found.prop.x, pos.y - found.prop.y) > found.prop.radius + COMBAT_TUNING.world.propReachPx) {
     return 'Too far';
   }
   return null;
@@ -124,7 +121,7 @@ export function createCodexRouter(
     const roomId = found.roomId;
 
     const now = Date.now();
-    if (now - (lastCastAt.get(user.id) ?? 0) < FISHING_CAST_COOLDOWN_MS) {
+    if (now - (lastCastAt.get(user.id) ?? 0) < COMBAT_TUNING.economy.fishCastCooldownMs) {
       return c.json({ error: 'Too fast' }, 429);
     }
     for (const [uid, at] of lastCastAt) {

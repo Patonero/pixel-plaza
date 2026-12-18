@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import {
-  FISHING_INITIAL_PROGRESS,
-  FISHING_WAIT_MIN_MS,
   type FishingStruggleParams,
   type FishSizeTier,
   type SpeciesDef,
@@ -168,7 +167,7 @@ export function FishingOverlay({
 
     soundEngine.playCastSplash();
 
-    const waitMs = FISHING_WAIT_MIN_MS + Math.random() * WAIT_RANGE_MS;
+    const waitMs = COMBAT_TUNING.economy.fishWaitMinMs + Math.random() * WAIT_RANGE_MS;
     const waitTimer = window.setTimeout(() => {
       if (activeAttemptIdRef.current === attempt.attemptId) {
         setPhase('bite');
@@ -245,7 +244,7 @@ export function FishingOverlay({
     let fishFacing = 1;
     let lastSwimDir = Math.random() < 0.5 ? -1 : 1;
 
-    let progress = FISHING_INITIAL_PROGRESS;
+    let progress = COMBAT_TUNING.economy.fishStartProgress;
     let hadEscape = false;
     let lastTickAt = 0;
 
@@ -652,7 +651,7 @@ export function FishingOverlay({
             <div
               ref={progressElRef}
               data-fishing-progress=""
-              style={{ width: `${FISHING_INITIAL_PROGRESS * 100}%` }}
+              style={{ width: `${COMBAT_TUNING.economy.fishStartProgress * 100}%` }}
               className={PROGRESS_OVERLAP_CLASS}
             />
           </div>
