@@ -1,8 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 
-// shortcut: placeholder until the owner creates the dedicated privacy address; replace before launch.
-const CONTACT_EMAIL = 'PRIVACY-EMAIL-PENDING';
-const UPDATED = '17 December 2026';
+const CONTACT_EMAIL = 'patonero.dev@gmail.com';
+const UPDATED = '18 December 2026';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -48,7 +47,7 @@ export default function PrivacyPage() {
           <table className="w-full text-sm">
             <tbody>
               <Row what="Account" items="A random guest id, or your Discord user id, display name and avatar link (Discord login asks only for “identify”; we never see your email or password). The name, look, status and name color you choose." />
-              <Row what="Game progress" items="Sunbeams, items, quests, combat gear and mastery, codex, loft layout, club, friends list, arcade scores, guestbook notes and museum donations." />
+              <Row what="Game progress" items="Sunbeams, items, quests, combat gear and mastery, codex, loft layout, club, friends list and friend requests, arcade scores, guestbook notes and museum donations. Mutual friends can see whether you are online and which room you are in." />
               <Row what="Chat" items="Messages go live to other players. The server keeps the last 50 per room in memory until it restarts. We do not write chat to the database." />
               <Row what="Feedback" items="Your message, category, room, screen size and browser type. It is also posted to a private Discord channel for the developer." />
               <Row what="Gameplay events" items="Your internal id, an event type (for example “entered a dungeon”), a few details such as weapon or dungeon ids, and the time. No chat, names or IP addresses." />
@@ -82,7 +81,6 @@ export default function PrivacyPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>Fly.io: hosting and database (servers in the United States).</li>
             <li>Discord: login, and private developer channels for feedback and error alerts.</li>
-            <li>Grafana Labs: server metrics and logs for monitoring (logs kept 14 days).</li>
           </ul>
           <p>These providers process data only on our instructions. Data is stored in the United States; transfers from the EU and UK rely on the providers’ standard contractual clauses.</p>
         </Section>
