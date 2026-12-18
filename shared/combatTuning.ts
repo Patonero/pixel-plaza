@@ -250,6 +250,8 @@ export const COMBAT_TUNING = {
   },
   /** Sunbeam caps and server checks on reward sources (#82) */
   economy: {
+    /** New guest accounts per IP per hour (production). Guests start with Sunbeams. */
+    guestsPerIpPerHour: 10,
     /** Full rewards up to this many Sunbeams per day */
     dailySoftCap: 120,
     /** Share of a reward paid above the soft cap */
@@ -439,6 +441,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['combatCarryMs', 'Combat carry', 'ms'],
   ]),
   ...knobs('economy', 'tuning.economy', [
+    ['guestsPerIpPerHour', 'Guests per IP/h', undefined],
     ['dailySoftCap', 'Daily soft cap', undefined],
     ['softCapTaper', 'Soft cap taper', 'x', 1],
     ['dailyHardCap', 'Daily hard cap', undefined],

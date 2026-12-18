@@ -562,16 +562,16 @@ export class ProfileStore {
       'DELETE FROM friendships WHERE user_id = ? AND friend_id = ?'
     );
     this.listGuestbookStmt = this.db.prepare(
-      'SELECT id, room_id, username, avatar_id, note, sticker, created_at FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20'
+      'SELECT id, room_id, username, avatar_id, note, sticker, created_at FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20'
     );
     this.addGuestbookStmt = this.db.prepare(
       'INSERT INTO guestbook_entries (id, room_id, username, avatar_id, note, sticker, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     this.pruneGuestbookByUserStmt = this.db.prepare(
-      'DELETE FROM guestbook_entries WHERE room_id = ? AND user_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?)'
+      'DELETE FROM guestbook_entries WHERE room_id = ? AND user_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)'
     );
     this.pruneGuestbookStmt = this.db.prepare(
-      'DELETE FROM guestbook_entries WHERE room_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20)'
+      'DELETE FROM guestbook_entries WHERE room_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20)'
     );
     this.getEconomyStmt = this.db.prepare(
       'SELECT user_id, sunbeams, daily_earned, daily_date, pocket_json, equipped_item_id, active_errand_json, completed_errands_json, updated_at FROM player_economy WHERE user_id = ?'

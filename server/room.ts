@@ -2862,6 +2862,17 @@ export class RoomManager {
       return;
     }
 
+    // Guests start with free Sunbeams; in production only Discord accounts may move value (#83)
+    if (
+      this.options.isProduction !== false &&
+      (msg.type === 'trade_request' || msg.type === 'stall_open' || msg.type === 'stall_buy') &&
+      (client.user.provider !== 'discord' ||
+        (msg.type === 'trade_request' && this.getClientInfo(msg.targetId)?.provider === 'guest'))
+    ) {
+      client.send({ type: 'error', message: 'Discord sign-in needed' });
+      return;
+    }
+
     if (this.tradingHandler?.handleMessage(connectionId, msg)) {
       return;
     }
