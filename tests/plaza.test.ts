@@ -7437,7 +7437,8 @@ describe('Movement and room-entry trust (#81)', () => {
     for (let i = 1; i <= 100; i++) {
       room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: start.x + i * 40, y: start.y, facing: 'right' }));
     }
-    expect(Math.hypot(p.x - start.x, p.y - start.y)).toBeLessThanOrEqual(37);
+    const w = COMBAT_TUNING.world;
+    expect(Math.hypot(p.x - start.x, p.y - start.y)).toBeLessThanOrEqual(w.moveBurstPx + 1);
 
     // One second refills at most one second of travel plus the burst
     vi.advanceTimersByTime(5000);
@@ -7445,7 +7446,7 @@ describe('Movement and room-entry trust (#81)', () => {
     for (let i = 1; i <= 100; i++) {
       room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: mid.x, y: mid.y + i * 40, facing: 'down' }));
     }
-    expect(Math.hypot(p.x - mid.x, p.y - mid.y)).toBeLessThanOrEqual(PLAYER_SPEED * 1.45 + 37);
+    expect(Math.hypot(p.x - mid.x, p.y - mid.y)).toBeLessThanOrEqual(PLAYER_SPEED * w.moveRateMult + w.moveBurstPx + 1);
   });
 
   it('production room switch uses the door spawn, not client coordinates', () => {

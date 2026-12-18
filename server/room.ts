@@ -30,7 +30,7 @@ import {
   type StanceId,
 } from '../shared/combat.js';
 import { sanitizeAvatarCustom } from '../shared/avatars.js';
-import { applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
+import { COMBAT_TUNING, applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
@@ -703,13 +703,6 @@ export interface PlazaRoomOptions {
 }
 
 /** Slack past a seat prop's radius for the sit jump (walk-to-interact stops at about 76px) */
-/** Max distance from a prop's edge for seats, the dungeon gate and rune switches */
-const PROP_REACH_PX = 120;
-/** Combat HP, faint and cooldowns survive a room hop that returns within this window (#81) */
-const COMBAT_CARRY_MS = 120_000;
-/** One-shot move allowance on top of the refill: combat covers a roll chained into a 190px ability dash */
-const MOVE_BURST_PX = 36;
-const COMBAT_MOVE_BURST_PX = 240;
 
 export class PlazaRoom {
   readonly roomId: string;
@@ -1071,7 +1064,7 @@ export class PlazaRoom {
       jamTimestamps: options?.rates?.jamTimestamps ?? [],
       combatTimestamps: options?.rates?.combatTimestamps ?? [],
       lastMoveAt: Date.now(),
-      moveBudget: this.combat ? COMBAT_MOVE_BURST_PX : MOVE_BURST_PX,
+      moveBudget: this.combat ? COMBAT_TUNING.world.combatMoveBurstPx : COMBAT_TUNING.world.moveBurstPx,
       movedInRoom: false,
     };
     this.clients.set(connectionId, client);
@@ -1337,10 +1330,11 @@ export class PlazaRoom {
         }
         // Budget starts at the burst, refills at a tolerant speed and caps at one second of travel plus the burst,
         // so lag bursts pass but message spam cannot add distance (#81)
-        const moveRate = PLAYER_SPEED * (this.combat ? 1.95 : 1.45);
+        const w = COMBAT_TUNING.world;
+        const moveRate = PLAYER_SPEED * (this.combat ? w.combatMoveRateMult : w.moveRateMult);
         const elapsedSec = Math.min(1.0, Math.max(0, now - client.lastMoveAt) / 1000);
         client.moveBudget = Math.min(
-          moveRate + (this.combat ? COMBAT_MOVE_BURST_PX : MOVE_BURST_PX),
+          moveRate + (this.combat ? w.combatMoveBurstPx : w.moveBurstPx),
           client.moveBudget + moveRate * elapsedSec
         );
         client.lastMoveAt = now;
@@ -1361,7 +1355,7 @@ export class PlazaRoom {
               p.seatY !== undefined &&
               Math.abs(p.seatX - msg.x) <= 2 &&
               Math.abs(p.seatY - msg.y) <= 2 &&
-              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + PROP_REACH_PX
+              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + COMBAT_TUNING.world.propReachPx
           );
         const dx = targetX - prevX;
         const dy = targetY - prevY;
@@ -1896,7 +1890,7 @@ export class PlazaRoom {
         const sw = getRoomDefinition(this.roomId).props.find((p) => p.id === msg.propId);
         if (
           !sw ||
-          Math.hypot(sw.x - client.player.x, sw.y - client.player.y) > sw.radius + PROP_REACH_PX
+          Math.hypot(sw.x - client.player.x, sw.y - client.player.y) > sw.radius + COMBAT_TUNING.world.propReachPx
         ) {
           break;
         }
@@ -2328,14 +2322,14 @@ export class RoomManager {
   private storeCombatCarry(userId: string, roomKey: string, carry: CombatCarry | null): void {
     const now = Date.now();
     for (const [id, entry] of this.combatCarry) {
-      if (now - entry.at > COMBAT_CARRY_MS) this.combatCarry.delete(id);
+      if (now - entry.at > COMBAT_TUNING.world.combatCarryMs) this.combatCarry.delete(id);
     }
     if (carry) this.combatCarry.set(userId, { roomKey, at: now, carry });
   }
 
   private takeCombatCarry(userId: string, roomKey: string): CombatCarry | undefined {
     const entry = this.combatCarry.get(userId);
-    if (!entry || entry.roomKey !== roomKey || Date.now() - entry.at > COMBAT_CARRY_MS) {
+    if (!entry || entry.roomKey !== roomKey || Date.now() - entry.at > COMBAT_TUNING.world.combatCarryMs) {
       return undefined;
     }
     this.combatCarry.delete(userId);
@@ -2361,7 +2355,7 @@ export class RoomManager {
     const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === 'dungeon_gate');
     if (!gate) return null;
     const atGate = (x: number, y: number) =>
-      Math.hypot(gate.x - x, gate.y - y) <= gate.radius + PROP_REACH_PX;
+      Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx;
     if (!atGate(caller.player.x, caller.player.y)) return null;
 
     const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;

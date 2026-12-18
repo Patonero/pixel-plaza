@@ -235,6 +235,19 @@ export const COMBAT_TUNING = {
     /** Hunter's Mark / Sticky Bomb also take an enemy this close to the cursor (plus its radius) */
     targetSnapRadius: 90,
   },
+  /** Server trust limits for movement and room entry (#81) */
+  world: {
+    /** Move budget refill, as a multiple of walk speed */
+    moveRateMult: 1.45,
+    combatMoveRateMult: 1.95,
+    /** One-shot move allowance on top of the refill; combat covers a roll chained into a 190px dash */
+    moveBurstPx: 36,
+    combatMoveBurstPx: 240,
+    /** Max distance from a prop's edge for seats, the dungeon gate and rune switches */
+    propReachPx: 120,
+    /** Combat HP, faint and cooldowns survive a room hop that returns within this window */
+    combatCarryMs: 120_000,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -369,6 +382,14 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['reviveHp', 'Revive HP', 'x', 1],
     ['reviveShield', 'Revive shield', 'x', 1],
     ['targetSnapRadius', 'Target snap', 'px', 300],
+  ]),
+  ...knobs('world', 'tuning.world', [
+    ['moveRateMult', 'Move refill', 'x', 4],
+    ['combatMoveRateMult', 'Combat refill', 'x', 4],
+    ['moveBurstPx', 'Move burst', 'px'],
+    ['combatMoveBurstPx', 'Combat burst', 'px'],
+    ['propReachPx', 'Prop reach', 'px'],
+    ['combatCarryMs', 'Combat carry', 'ms'],
   ]),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [
