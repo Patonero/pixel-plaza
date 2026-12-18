@@ -559,6 +559,21 @@ export class CombatEngine {
     };
   }
 
+  isDungeonCleared(): boolean {
+    return Boolean(this.dungeonConfig && this.dungeonState?.stage === 'cleared');
+  }
+
+  isBossPulled(): boolean {
+    if (!this.dungeonConfig || !this.dungeonState) return false;
+    if (this.dungeonState.stage === 'cleared') return true;
+    if (this.dungeonState.stage !== 'boss') return false;
+    const bossSpawnId = DUNGEON_DEFS[this.dungeonConfig.dungeonId].bossSpawn.spawnId;
+    const boss = this.enemies.get(bossSpawnId);
+    if (!boss || !boss.alive) return true;
+    if (boss.hp < boss.maxHp || boss.taggedUsers.size > 0 || boss.lastHitAt > 0) return true;
+    return this.telegraphs.some((t) => t.casterIsEnemy && t.casterId === boss.id);
+  }
+
   getPlayerVitals(connectionId: string): { hp: number; maxHp: number; fainted: boolean } | null {
     const p = this.players.get(connectionId);
     if (!p) return null;

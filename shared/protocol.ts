@@ -45,6 +45,8 @@ import {
   type CombatProgressionState,
   type CombatSnapshotState,
   type CombatVfxEvent,
+  type DifficultyId,
+  type DungeonId,
   type DungeonRunState,
 } from './combat.js';
 import {
@@ -279,6 +281,14 @@ export function parseSlashCommand(raw: string): SlashCommand | null {
     return { kind: 'error', message: 'Usage: /leave' };
   }
   return { kind: 'error', message: 'Unknown command' };
+}
+
+export interface PartyDungeonPromptState {
+  instanceId: string;
+  dungeonId: DungeonId;
+  dungeonName: string;
+  difficulty: DifficultyId;
+  leaderName: string;
 }
 
 export interface FishingVisualState {
@@ -635,8 +645,13 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('dungeon_enter'),
     dungeonId: z.enum(DUNGEON_IDS),
     difficulty: z.enum(DIFFICULTY_IDS).optional(),
-    partyWithNearby: z.boolean().optional(),
   }),
+  z
+    .object({
+      type: z.literal('dungeon_join_party'),
+      instanceId: z.string().trim().min(1).max(80),
+    })
+    .strict(),
   z.object({
     type: z.literal('dungeon_leave'),
   }),
@@ -909,6 +924,14 @@ export type ServerMessage =
   | {
     type: 'party_invite_cleared';
     partyId: string;
+  }
+  | {
+    type: 'party_dungeon_prompt';
+    prompt: PartyDungeonPromptState;
+  }
+  | {
+    type: 'party_dungeon_cleared';
+    instanceId: string;
   }
   | {
     type: 'combat_tuning';

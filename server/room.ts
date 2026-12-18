@@ -60,6 +60,8 @@ import {
   type EmoteId,
   type JukeboxTrackId,
   type MarketStallState,
+  type PartyDungeonPromptState,
+  type PartyState,
   type PlayerMoveDelta,
   type PlayerState,
   type RoomCelebrationState,
@@ -873,6 +875,14 @@ export class PlazaRoom {
 
   setClubRoomName(name: string): void {
     this.roomName = formatClubRoomName(name);
+  }
+
+  isDungeonBossPulled(): boolean {
+    return this.combat?.isBossPulled() ?? false;
+  }
+
+  isDungeonCleared(): boolean {
+    return this.combat?.isDungeonCleared() ?? false;
   }
 
   getConnectedClientSnapshots(): Array<{ connectionId: string; userId: string; send: SendFn }> {
@@ -2146,6 +2156,8 @@ export interface TradingHandler {
 }
 
 export interface PartyHandler {
+  getPartyForUser(userId: string): PartyState | null;
+  getPartyMemberIds(partyId: string): string[];
   handleMessage(connectionId: string, msg: ClientMessage, now?: number): boolean;
   handlePlayerConnected(connectionId: string, userId: string, now?: number): void;
   handlePlayerDisconnected(connectionId: string, userId: string, now?: number): void;
@@ -2163,6 +2175,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   club_enter_lounge: 'roomSwitchCooldownMs',
   club_leave_lounge: 'roomSwitchCooldownMs',
   dungeon_enter: 'roomSwitchCooldownMs',
+  dungeon_join_party: 'roomSwitchCooldownMs',
   dungeon_leave: 'roomSwitchCooldownMs',
   emote: 'emoteCooldownMs',
   jukebox: 'jukeboxCooldownMs',
@@ -2236,6 +2249,8 @@ export class RoomManager {
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private tradingHandler?: TradingHandler;
   private partyHandler?: PartyHandler;
+  private partyDungeons = new Map<string, string>();
+  private dungeonPartyIds = new Map<string, string>();
   private combatCarry = new Map<string, { roomKey: string; at: number; carry: CombatCarry }>();
 
   constructor(options?: RoomManagerOptions) {
@@ -2437,6 +2452,48 @@ export class RoomManager {
     return connectionId;
   }
 
+  private getDungeonMaxPlayers(): number {
+    return Math.max(1, Math.floor(COMBAT_TUNING.party.maxSize));
+  }
+
+  getDungeonPartyId(instanceId: string): string | null {
+    return this.dungeonPartyIds.get(instanceId) ?? null;
+  }
+
+  private broadcastPartyDungeonCleared(partyId: string, instanceId: string): void {
+    const memberIds = this.partyHandler?.getPartyMemberIds(partyId) ?? [];
+    for (const uid of memberIds) {
+      this.sendToUser(uid, { type: 'party_dungeon_cleared', instanceId });
+    }
+  }
+
+  onPartyMemberRemoved(
+    userId: string,
+    partyId: string,
+    disbanded: boolean,
+    remainingUserIds: string[] = []
+  ): void {
+    const instanceId = this.partyDungeons.get(partyId);
+    if (!instanceId) return;
+
+    this.sendToUser(userId, { type: 'party_dungeon_cleared', instanceId });
+
+    const instance = this.rooms.get(instanceId);
+    if (instance) {
+      for (const connId of instance.getConnectionIdsForUser(userId)) {
+        this.switchRoom(connId, 'lantern-grove', { x: 985, y: 455 });
+      }
+    }
+
+    if (disbanded) {
+      this.partyDungeons.delete(partyId);
+      this.dungeonPartyIds.delete(instanceId);
+      for (const remainingId of remainingUserIds) {
+        this.sendToUser(remainingId, { type: 'party_dungeon_cleared', instanceId });
+      }
+    }
+  }
+
   private cleanupIfEmptyInstance(roomKey: string): void {
     const isLoft = roomKey.startsWith('home:');
     if (!roomKey.startsWith('dungeon:') && !roomKey.startsWith('club:') && !isLoft) return;
@@ -2445,6 +2502,14 @@ export class RoomManager {
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
       if (isLoft) clearLoftRoomDefinition(roomKey);
+      const partyId = this.dungeonPartyIds.get(roomKey);
+      if (partyId) {
+        this.dungeonPartyIds.delete(roomKey);
+        if (this.partyDungeons.get(partyId) === roomKey) {
+          this.partyDungeons.delete(partyId);
+        }
+        this.broadcastPartyDungeonCleared(partyId, roomKey);
+      }
     }
   }
 
@@ -2461,7 +2526,7 @@ export class RoomManager {
     if (!nextRoom) return false;
 
     const maxCap = targetRoomKey.startsWith('dungeon:')
-      ? (DUNGEON_DEFS[resolveRoomTemplateId(targetRoomKey) as DungeonId]?.maxPlayers ?? 4)
+      ? this.getDungeonMaxPlayers()
       : MAX_HUMANS_PER_ROOM;
     if (nextRoom.getHumanCount() >= maxCap) {
       currentRoom.getClient(connectionId)?.send({
@@ -2514,8 +2579,7 @@ export class RoomManager {
   enterDungeon(
     connectionId: string,
     dungeonId: DungeonId,
-    difficulty?: DifficultyId,
-    partyWithNearby = false
+    difficulty?: DifficultyId
   ): string | null {
     const def = DUNGEON_DEFS[dungeonId];
     if (!def) return null;
@@ -2533,27 +2597,59 @@ export class RoomManager {
       Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx;
     if (!atGate(caller.player.x, caller.player.y)) return null;
 
-    const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;
-    const instanceId = `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
+    const party = this.partyHandler?.getPartyForUser(caller.user.id) ?? null;
+    if (party) {
+      const existingInstanceId = this.partyDungeons.get(party.id);
+      if (existingInstanceId) {
+        if (this.rooms.has(existingInstanceId)) {
+          return this.joinPartyDungeon(connectionId, existingInstanceId) ? existingInstanceId : null;
+        }
+        this.partyDungeons.delete(party.id);
+        this.dungeonPartyIds.delete(existingInstanceId);
+      }
 
-    const memberIds: string[] = [connectionId];
-    if (partyWithNearby) {
-      const nearby = currentRoom
-        .getHumanClients()
-        .filter(
-          (p) =>
-            p.id !== connectionId &&
-            atGate(p.x, p.y) &&
-            !this.tradingHandler?.isBusyConnection(p.id)
-        )
-        .map((p) => ({
-          id: p.id,
-          dist: Math.hypot(p.x - caller.player.x, p.y - caller.player.y),
-        }))
-        .sort((a, b) => a.dist - b.dist)
-        .slice(0, Math.max(0, Math.min(3, def.maxPlayers - 1)));
-      for (const entry of nearby) {
-        memberIds.push(entry.id);
+      if (party.leaderId !== publicId(caller.user.id)) {
+        caller.send({ type: 'error', message: 'Only party leader can start' });
+        return null;
+      }
+    }
+
+    const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;
+    const instanceId = party
+      ? `dungeon:${dungeonId}:${party.id}`
+      : `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
+
+    if (this.rooms.has(instanceId)) {
+      this.cleanupIfEmptyInstance(instanceId);
+      if (this.rooms.has(instanceId)) {
+        caller.send({ type: 'error', message: 'Dungeon already active' });
+        return null;
+      }
+    }
+
+    const maxSize = this.getDungeonMaxPlayers();
+    const memberConnIds: string[] = [connectionId];
+    const promptUserIds: string[] = [];
+
+    if (party) {
+      for (const member of party.members) {
+        const memberAccountId = accountIdFor(member.userId) ?? member.userId;
+        if (memberAccountId === caller.user.id || !member.online) continue;
+        const gateConnId = currentRoom
+          .getConnectionIdsForUser(memberAccountId)
+          .find((cid) => {
+            const client = currentRoom.getClient(cid);
+            return (
+              Boolean(client) &&
+              atGate(client!.player.x, client!.player.y) &&
+              !this.tradingHandler?.isBusyConnection(cid)
+            );
+          });
+        if (gateConnId && memberConnIds.length < maxSize) {
+          memberConnIds.push(gateConnId);
+        } else {
+          promptUserIds.push(memberAccountId);
+        }
       }
     }
 
@@ -2573,13 +2669,23 @@ export class RoomManager {
       getInitialCombatProgress: this.options.getInitialCombatProgress,
       onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
       onCombatSelectTitle: this.options.onCombatSelectTitle,
-      onDungeonCleared: this.options.onDungeonCleared,
+      onDungeonCleared: (userIds, clearedDungeonId, clearedDifficulty) => {
+        const boundPartyId = this.dungeonPartyIds.get(instanceId);
+        if (boundPartyId) {
+          this.broadcastPartyDungeonCleared(boundPartyId, instanceId);
+        }
+        this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
+      },
       onDungeonWiped: this.options.onDungeonWiped,
       isUsernameTaken: this.options.isUsernameTaken,
     });
     this.rooms.set(instanceId, instance);
+    if (party) {
+      this.partyDungeons.set(party.id, instanceId);
+      this.dungeonPartyIds.set(instanceId, party.id);
+    }
 
-    for (const memberId of memberIds) {
+    for (const memberId of memberConnIds) {
       const userId = currentRoom.getClient(memberId)?.user.id;
       if (this.switchRoom(memberId, instanceId) && userId) {
         this.onPlayerAction?.(userId, {
@@ -2594,7 +2700,70 @@ export class RoomManager {
       this.cleanupIfEmptyInstance(instanceId);
       return null;
     }
+
+    if (party && promptUserIds.length > 0) {
+      const prompt: PartyDungeonPromptState = {
+        instanceId,
+        dungeonId,
+        dungeonName: def.name,
+        difficulty: resolvedDifficulty,
+        leaderName: caller.player.username,
+      };
+      for (const uid of promptUserIds) {
+        this.sendToUser(uid, { type: 'party_dungeon_prompt', prompt });
+      }
+    }
+
     return instanceId;
+  }
+
+  joinPartyDungeon(connectionId: string, instanceId: string): boolean {
+    const currentRoomKey = this.playerRooms.get(connectionId);
+    if (!currentRoomKey) return false;
+    const currentRoom = this.getRoom(currentRoomKey);
+    const caller = currentRoom.getClient(connectionId);
+    if (!caller) return false;
+
+    if (currentRoomKey === instanceId) return true;
+
+    const ownerPartyId = this.dungeonPartyIds.get(instanceId);
+    const callerParty = this.partyHandler?.getPartyForUser(caller.user.id) ?? null;
+    if (!ownerPartyId || !callerParty || callerParty.id !== ownerPartyId) {
+      caller.send({ type: 'error', message: 'Party members only' });
+      return false;
+    }
+
+    const targetRoom = this.rooms.get(instanceId);
+    if (!targetRoom) {
+      caller.send({ type: 'party_dungeon_cleared', instanceId });
+      caller.send({ type: 'error', message: 'Dungeon is no longer active' });
+      return false;
+    }
+
+    if (targetRoom.isDungeonBossPulled()) {
+      caller.send({ type: 'party_dungeon_cleared', instanceId });
+      caller.send({ type: 'error', message: 'Boss already pulled' });
+      return false;
+    }
+
+    if (targetRoom.getHumanCount() >= this.getDungeonMaxPlayers()) {
+      caller.send({ type: 'error', message: 'Dungeon is full' });
+      return false;
+    }
+
+    const switched = this.switchRoom(connectionId, instanceId);
+    if (!switched) return false;
+
+    this.sendToUser(caller.user.id, { type: 'party_dungeon_cleared', instanceId });
+    const dungeonState = targetRoom.combat?.getDungeonState();
+    if (dungeonState) {
+      this.onPlayerAction?.(caller.user.id, {
+        kind: 'dungeon_enter',
+        dungeonId: dungeonState.dungeonId,
+        difficulty: dungeonState.difficulty,
+      });
+    }
+    return true;
   }
 
   leaveDungeon(connectionId: string): boolean {
@@ -2914,12 +3083,12 @@ export class RoomManager {
     }
 
     if (msg.type === 'dungeon_enter') {
-      this.enterDungeon(
-        connectionId,
-        msg.dungeonId,
-        msg.difficulty,
-        Boolean(msg.partyWithNearby)
-      );
+      this.enterDungeon(connectionId, msg.dungeonId, msg.difficulty);
+      return;
+    }
+
+    if (msg.type === 'dungeon_join_party') {
+      this.joinPartyDungeon(connectionId, msg.instanceId);
       return;
     }
 

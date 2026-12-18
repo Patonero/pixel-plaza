@@ -8,16 +8,16 @@ import {
   type DifficultyId,
   type DungeonId,
 } from '@shared/combat';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import { getPocketItemDef, isValidPocketItemId } from '@shared/economy';
+import type { PartyDungeonPromptState } from '@shared/protocol';
 import { Check, Swords, Users, X } from 'lucide-react';
 
 export interface DungeonGateModalProps {
   combatProgress: CombatProgressionState | null;
-  onEnterDungeon: (
-    dungeonId: DungeonId,
-    difficulty: DifficultyId,
-    partyWithNearby: boolean
-  ) => void;
+  pendingDungeonPrompt?: PartyDungeonPromptState | null;
+  onEnterDungeon: (dungeonId: DungeonId, difficulty: DifficultyId) => void;
+  onJoinPartyDungeon?: (instanceId: string) => void;
   onClose: () => void;
 }
 
@@ -37,11 +37,13 @@ function getClearCount(
 
 export function DungeonGateModal({
   combatProgress,
+  pendingDungeonPrompt,
   onEnterDungeon,
+  onJoinPartyDungeon,
   onClose,
 }: DungeonGateModalProps) {
   const [cryptDifficulty, setCryptDifficulty] = useState<DifficultyId>('normal');
-  const [partyWithNearby, setPartyWithNearby] = useState(true);
+  const maxPlayers = Math.max(1, Math.floor(COMBAT_TUNING.party.maxSize));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,16 +81,10 @@ export function DungeonGateModal({
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:border-white/30 hover:bg-white/10">
-              <input
-                type="checkbox"
-                checked={partyWithNearby}
-                onChange={(e) => setPartyWithNearby(e.target.checked)}
-                className="h-3 w-3 accent-emerald-400"
-              />
-              <Users className="h-3 w-3 text-emerald-300" />
-              <span>Bring Nearby</span>
-            </label>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold tabular-nums text-slate-200">
+              <Users className="h-3 w-3 text-sky-300" />
+              <span>1–{maxPlayers}p</span>
+            </span>
 
             <button
               type="button"
@@ -103,6 +99,28 @@ export function DungeonGateModal({
 
         {/* Tier Cards */}
         <div className="space-y-3 p-4">
+          {pendingDungeonPrompt && onJoinPartyDungeon && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/12 px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Swords className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span className="truncate text-xs font-extrabold text-white">
+                  {pendingDungeonPrompt.dungeonName}
+                </span>
+                {pendingDungeonPrompt.difficulty === 'starlit-hard' && (
+                  <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
+                    ★ Hard
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onJoinPartyDungeon(pendingDungeonPrompt.instanceId)}
+                className="shrink-0 cursor-pointer rounded-xl bg-emerald-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
+              >
+                Join
+              </button>
+            </div>
+          )}
           {DUNGEON_IDS.map((dungeonId) => {
             const def = DUNGEON_DEFS[dungeonId];
             const isTier3 = def.defaultDifficulty === 'starlit-hard';
@@ -139,7 +157,7 @@ export function DungeonGateModal({
                             : 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-300/35'
                         }`}
                       >
-                        {def.tierLabel}
+                        {def.tierLabel.replace(/1–\d+p/, `1–${maxPlayers}p`)}
                       </span>
                       {clearCount > 0 && (
                         <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-emerald-200 ring-1 ring-emerald-300/35">
@@ -234,7 +252,7 @@ export function DungeonGateModal({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="button"
-                    onClick={() => onEnterDungeon(def.id, difficulty, partyWithNearby)}
+                    onClick={() => onEnterDungeon(def.id, difficulty)}
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
                       isTier3 || difficulty === 'starlit-hard'
                         ? 'bg-violet-500 text-white shadow-lg shadow-violet-500/25 hover:bg-violet-400'

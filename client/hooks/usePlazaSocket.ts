@@ -50,6 +50,7 @@ import type {
   FishingVisualState,
   JukeboxTrackId,
   MarketStallState,
+  PartyDungeonPromptState,
   PartyInviteState,
   PartyState,
   PlayerMoveDelta,
@@ -151,6 +152,7 @@ export interface PlazaSocketState {
   activeTrade: TradeSessionState | null;
   party: PartyState | null;
   pendingPartyInvite: PartyInviteState | null;
+  pendingDungeonPrompt: PartyDungeonPromptState | null;
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
@@ -218,11 +220,9 @@ export interface PlazaSocketState {
   /** Rejected inside combat rooms; the result arrives as combat_progress (or an error toast) */
   setCombatBuild: (build: CombatBuild) => void;
   equipCombatGear: (slot: GearSlot, gearId: string) => void;
-  enterDungeon: (
-    dungeonId: DungeonId,
-    difficulty?: DifficultyId,
-    partyWithNearby?: boolean
-  ) => void;
+  enterDungeon: (dungeonId: DungeonId, difficulty?: DifficultyId) => void;
+  joinPartyDungeon: (instanceId: string) => void;
+  dismissDungeonPrompt: () => void;
   leaveDungeon: () => void;
   interactDungeonSwitch: (propId: string) => void;
   restAtDungeonCampfire: () => void;
@@ -294,6 +294,8 @@ export function usePlazaSocket(
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [party, setParty] = useState<PartyState | null>(null);
   const [pendingPartyInvite, setPendingPartyInvite] = useState<PartyInviteState | null>(null);
+  const [pendingDungeonPrompt, setPendingDungeonPrompt] =
+    useState<PartyDungeonPromptState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -375,6 +377,7 @@ export function usePlazaSocket(
       setActiveTrade(null);
       setParty(null);
       setPendingPartyInvite(null);
+      setPendingDungeonPrompt(null);
       return;
     }
 
@@ -468,6 +471,9 @@ export function usePlazaSocket(
             setCombatVfx([]);
             dungeonStageRef.current = msg.dungeon?.stage ?? null;
             setDungeon(msg.dungeon ?? null);
+            if (msg.dungeon || msg.roomId.startsWith('dungeon:')) {
+              setPendingDungeonPrompt(null);
+            }
             setCombatProgress(msg.combatProgress ?? null);
             setClubLounge(msg.clubLounge ?? null);
             serverLoftRef.current = msg.loft ?? null;
@@ -862,6 +868,7 @@ export function usePlazaSocket(
             break;
           case 'party_state':
             setParty(msg.party);
+            if (!msg.party) setPendingDungeonPrompt(null);
             break;
           case 'party_invite':
             soundEngine.playJoinChime();
@@ -869,6 +876,15 @@ export function usePlazaSocket(
             break;
           case 'party_invite_cleared':
             setPendingPartyInvite((prev) => (prev?.partyId === msg.partyId ? null : prev));
+            break;
+          case 'party_dungeon_prompt':
+            soundEngine.playJoinChime();
+            setPendingDungeonPrompt(msg.prompt);
+            break;
+          case 'party_dungeon_cleared':
+            setPendingDungeonPrompt((prev) =>
+              prev?.instanceId === msg.instanceId ? null : prev
+            );
             break;
           case 'error':
             // Roll back an optimistic loft edit the server refused
@@ -1020,17 +1036,17 @@ export function usePlazaSocket(
         send({ type: 'combat_set_build', weapons: build.weapons, abilities: build.abilities }),
       equipCombatGear: (slot: GearSlot, gearId: string) =>
         send({ type: 'combat_equip', slot, gearId }),
-      enterDungeon: (
-        dungeonId: DungeonId,
-        difficulty?: DifficultyId,
-        partyWithNearby?: boolean
-      ) =>
+      enterDungeon: (dungeonId: DungeonId, difficulty?: DifficultyId) =>
         send({
           type: 'dungeon_enter',
           dungeonId,
           ...(difficulty ? { difficulty } : {}),
-          ...(partyWithNearby ? { partyWithNearby } : {}),
         }),
+      joinPartyDungeon: (instanceId: string) => {
+        setPendingDungeonPrompt((prev) => (prev?.instanceId === instanceId ? null : prev));
+        send({ type: 'dungeon_join_party', instanceId });
+      },
+      dismissDungeonPrompt: () => setPendingDungeonPrompt(null),
       leaveDungeon: () => send({ type: 'dungeon_leave' }),
       interactDungeonSwitch: (propId: string) =>
         send({ type: 'dungeon_interact_switch', propId }),
@@ -1092,6 +1108,7 @@ export function usePlazaSocket(
     activeTrade,
     party,
     pendingPartyInvite,
+    pendingDungeonPrompt,
     selfId,
     players,
     liveCoordsRef,
