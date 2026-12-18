@@ -298,7 +298,7 @@ Grounded in the cozy MMO economy consensus (*Ragnarok Online* Prontera stalls + 
 - **No Global Automated Auction House:** Intentionally omitted to avoid 1-token undercut bots and cold spreadsheet pricing wars—trading stays spatial, social, and alive inside *Lantern Market*.
 
 ### 8.3 Currencies, Errands & Healthy Sinks
-- **Sunbeam Tokens (`☀`) + Soft Daily Bonus:** Earned server-side from daily check-ins, 1-click NPC Cozy Errands, fishing, arcade/minigames, and dungeon clears—front-loaded with a generous daily bonus (`~120 ☀/day` boosted, gentle taper after) so casual visitors stay competitive without AFK farms.
+- **Sunbeam Tokens (`☀`) + Soft Daily Bonus:** Earned server-side from daily check-ins, 1-click NPC Cozy Errands, fishing, arcade/minigames, and dungeon clears—front-loaded with a generous daily bonus (`~120 ☀/day` boosted, gentle taper after, nothing above `360 ☀/day`) so casual visitors stay competitive without AFK farms. Sunbeam sources check time, proximity or a per-user cooldown on the server.
 - **1-Click NPC Cozy Errands:** Wandering NPCs (`Milo`, `Pip`, `Nova`, `Lyra`, `Bram`) display a crisp `!` bubble offering bite-sized social/exploration errands that auto-complete on arrival.
 - **Inflation Sinks & Goodwill:**
   - **5% Market Stall Fee** on completed stall sales (light, predictable currency sink).

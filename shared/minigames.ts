@@ -16,6 +16,8 @@ export const TABLETOP_GAME_IDS = ['connect4', 'card-duel'] as const;
 export const TABLETOP_TURN_MS = 20_000;
 export const TABLETOP_WIN_REWARD = 8;
 export const TABLETOP_PARTICIPATION_REWARD = 4;
+/** A match against the Café Bot pays at most once per this window per user (#82) */
+export const TABLETOP_BOT_REWARD_COOLDOWN_MS = 180_000;
 
 export type DuelElement = 'sun' | 'frost' | 'ember';
 export const DUEL_ELEMENTS = ['sun', 'frost', 'ember'] as const;

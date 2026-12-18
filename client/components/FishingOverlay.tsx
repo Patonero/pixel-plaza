@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  FishingStruggleParams,
-  FishSizeTier,
-  SpeciesDef,
-  SpeciesRarity,
+import {
+  FISHING_INITIAL_PROGRESS,
+  FISHING_WAIT_MIN_MS,
+  type FishingStruggleParams,
+  type FishSizeTier,
+  type SpeciesDef,
+  type SpeciesRarity,
 } from '@shared/codex';
 import { Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../audio/chimes';
@@ -32,13 +34,11 @@ export interface FishingOverlayProps {
 type FishingPhase = 'waiting' | 'bite' | 'reeling' | 'result' | 'escaped';
 type EscapeReason = 'got-away' | 'snapped';
 
-const WAIT_MIN_MS = 1200;
 const WAIT_RANGE_MS = 800;
 const BITE_WINDOW_MS = 2600;
 
 const INITIAL_CATCHER_LEFT = 0.36;
 const INITIAL_FISH_POS = 0.42;
-const INITIAL_PROGRESS = 0.28;
 const OVERLAP_MARGIN = 0.025;
 const REEL_ACCEL = 1.65;
 const DRIFT_ACCEL = -1.45;
@@ -168,7 +168,7 @@ export function FishingOverlay({
 
     soundEngine.playCastSplash();
 
-    const waitMs = WAIT_MIN_MS + Math.random() * WAIT_RANGE_MS;
+    const waitMs = FISHING_WAIT_MIN_MS + Math.random() * WAIT_RANGE_MS;
     const waitTimer = window.setTimeout(() => {
       if (activeAttemptIdRef.current === attempt.attemptId) {
         setPhase('bite');
@@ -245,7 +245,7 @@ export function FishingOverlay({
     let fishFacing = 1;
     let lastSwimDir = Math.random() < 0.5 ? -1 : 1;
 
-    let progress = INITIAL_PROGRESS;
+    let progress = FISHING_INITIAL_PROGRESS;
     let hadEscape = false;
     let lastTickAt = 0;
 
@@ -329,10 +329,7 @@ export function FishingOverlay({
           const step = minStep + Math.random() * span;
           fishTarget = Math.min(FISH_MAX_POS, Math.max(FISH_MIN_POS, fishPos + dir * step));
 
-          const isLively =
-            attempt.fishSpeed >= 0.28 ||
-            attempt.sizeTier === 'big' ||
-            attempt.sizeTier === 'trophy';
+          const isLively = attempt.fishSpeed >= 0.28;
           fishSurgeMult = isLively && Math.random() < 0.3 ? 1.18 + Math.random() * 0.12 : 1;
 
           if (Math.abs(fishTarget - fishPos) > 0.005) {
@@ -473,7 +470,6 @@ export function FishingOverlay({
     attempt.fishPauseMs,
     attempt.fillRate,
     attempt.drainRate,
-    attempt.sizeTier,
   ]);
 
   // Keyboard controls: Escape closes, Space/E hooks in bite, hold Space reels in reeling
@@ -656,7 +652,7 @@ export function FishingOverlay({
             <div
               ref={progressElRef}
               data-fishing-progress=""
-              style={{ width: `${INITIAL_PROGRESS * 100}%` }}
+              style={{ width: `${FISHING_INITIAL_PROGRESS * 100}%` }}
               className={PROGRESS_OVERLAP_CLASS}
             />
           </div>
