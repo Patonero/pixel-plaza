@@ -40,7 +40,7 @@ export function createClubsRouter(
 
   const getUser = (cookieHeader: string | undefined): AuthUser | null => {
     const cookies = parseCookies(cookieHeader);
-    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
   };
 
   const ensureProfile = (user: AuthUser) => {

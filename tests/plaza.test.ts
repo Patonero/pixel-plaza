@@ -818,14 +818,37 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
           y?: number;
         }>;
       };
+      // #84: a one-way add is a pending request with no presence
       expect(listFriendsJson.friends).toHaveLength(1);
       expect(listFriendsJson.friends[0]).toMatchObject({
         friendId: 'discord-buddy-77',
+        status: 'outgoing',
+        online: false,
+      });
+      expect(listFriendsJson.friends[0]?.roomId).toBeUndefined();
+
+      // The buddy sees an incoming request; adding back makes it mutual
+      const buddyCookie = `${SESSION_COOKIE_NAME}=${signSession(
+        { ...TEST_USER, id: 'discord-buddy-77', username: 'MochiPal', avatarId: 'mochi' },
+        TEST_SECRET
+      )}`;
+      const buddyList = (await (
+        await server.app.request('/api/social/friends', { headers: { Cookie: buddyCookie } })
+      ).json()) as { friends: Array<{ friendId: string; status: string }> };
+      expect(buddyList.friends).toEqual([expect.objectContaining({ friendId: TEST_USER.id, status: 'incoming' })]);
+      server.profiles.addFriend('discord-buddy-77', TEST_USER.id, TEST_USER.username, TEST_USER.avatarId);
+
+      const mutual = (await (
+        await server.app.request('/api/social/friends', { headers: { Cookie: discordCookie } })
+      ).json()) as typeof listFriendsJson;
+      expect(mutual.friends[0]).toMatchObject({
+        friendId: 'discord-buddy-77',
         username: 'MochiPal',
+        status: 'friend',
         online: true,
         roomId: 'harbor-boardwalk',
       });
-      expect(typeof listFriendsJson.friends[0]?.x).toBe('number');
+      expect(mutual.friends[0]?.x).toBeUndefined();
 
       const delFriendRes = await server.app.request('/api/social/friends/discord-buddy-77', {
         method: 'DELETE',
@@ -838,6 +861,8 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
         })
       ).json()) as { friends: unknown[] };
       expect(afterDelJson.friends).toHaveLength(0);
+      // Removing drops both directions
+      expect(server.profiles.listFriends('discord-buddy-77')).toHaveLength(0);
 
       // 7. Room Guestbook API: sanitizes profanity, persists & caps latest 20 entries
       const gbPostRes = await server.app.request('/api/social/guestbook/sunbeam-plaza', {
@@ -7899,6 +7924,70 @@ describe('Guest limits (#83)', () => {
     } finally {
       await srv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Privacy and access (#84)', () => {
+  const boot = () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-privacy-'));
+    const dbFile = path.join(tmpDir, 'p.sqlite');
+    const srv = createPlazaServer(
+      {
+        port: 0,
+        clientOrigin: 'http://localhost:5173',
+        sessionSecret: TEST_SECRET,
+        databasePath: dbFile,
+        discordClientId: '',
+        discordClientSecret: '',
+        discordRedirectUri: 'http://localhost/cb',
+        isDiscordConfigured: false,
+        isProduction: false,
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    return { srv, done: async () => { await srv.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); } };
+  };
+
+  it('logout revokes the cookie everywhere', async () => {
+    const { srv, done } = boot();
+    try {
+      const res = await srv.app.request('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'Leaver' }),
+      });
+      const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0]!;
+      const me = async () =>
+        ((await (await srv.app.request('/api/auth/me', { headers: { Cookie: cookie } })).json()) as {
+          user: AuthUser | null;
+        }).user;
+      expect((await me())?.username).toBe('Leaver');
+      await srv.app.request('/api/auth/logout', { method: 'POST', headers: { Cookie: cookie } });
+      // A copy of the old cookie no longer works
+      expect(await me()).toBeNull();
+    } finally {
+      await done();
+    }
+  });
+
+  it('private clubs refuse direct joins', () => {
+    const { srv, done } = boot();
+    try {
+      const base = { provider: 'discord' as const, avatarCustom: null, statusText: null, nameColor: 'default' as const };
+      srv.profiles.upsertProfile({ ...base, userId: 'discord-host', username: 'Host', avatarId: 'sprout' });
+      srv.profiles.upsertProfile({ ...base, userId: 'discord-snoop', username: 'Snoop', avatarId: 'sprout' });
+      const created = srv.profiles.createClub('discord-host', {
+        name: 'Quiet Club',
+        tag: 'QT',
+        emblemId: 'lantern',
+        isPublicRoom: false,
+        membersCanDecorate: true,
+      });
+      if (!created.ok) throw new Error(created.error);
+      expect(srv.profiles.joinClub('discord-snoop', created.club.id)).toEqual({ ok: false, error: 'Invite only' });
+    } finally {
+      void done();
     }
   });
 });

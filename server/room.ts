@@ -2976,6 +2976,10 @@ export class RoomManager {
     return event;
   }
 
+  sendToUser(userId: string, payload: ServerMessage): void {
+    for (const room of this.rooms.values()) room.sendToUser(userId, payload);
+  }
+
   pushEconomyUpdate(userId: string, economy: PlayerEconomyState, toast?: string): void {
     const payload: ServerMessage = toast
       ? { type: 'economy_update', economy, toast }

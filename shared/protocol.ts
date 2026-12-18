@@ -67,6 +67,8 @@ import {
 
 /** WebSocket close code: the same account connected from another tab or device (#80). The client must not auto-reconnect. */
 export const WS_CLOSE_REPLACED = 4001;
+/** The session was revoked (logout elsewhere, kick); do not reconnect */
+export const WS_CLOSE_SIGNED_OUT = 4002;
 
 export const AvatarCustomSchema = z
   .object({
@@ -117,15 +119,15 @@ export interface ArcadeScoreEntry {
   updatedAt: number;
 }
 
+/** friend: both added each other. outgoing/incoming: a request one way; no presence until accepted (#84). */
 export interface FriendEntry {
   friendId: string;
   username: string;
   avatarId: AvatarId;
+  status: 'friend' | 'outgoing' | 'incoming';
   online: boolean;
   roomId?: RoomId;
   roomName?: string;
-  x?: number;
-  y?: number;
 }
 
 export interface GuestbookEntry {
@@ -744,6 +746,10 @@ export type ServerMessage =
     type: 'sketch_stroke';
     propId: string;
     stroke: SketchStrokeSegment;
+  }
+  | {
+    /** Your friend list or requests changed; refetch /api/social/friends */
+    type: 'friends_changed';
   }
   | {
     type: 'sketch_secret';

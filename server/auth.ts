@@ -99,20 +99,27 @@ interface DiscordUserResponse {
 export function createAuthRouter(
   config: AppConfig,
   profiles: ProfileStore,
-  onAccountCreated?: (userId: string, provider: 'guest' | 'discord') => void
+  onAccountCreated?: (userId: string, provider: 'guest' | 'discord') => void,
+  /** Called after a session version bump, to close the account's live socket */
+  onSessionRevoked?: (userId: string) => void
 ): Hono {
   const auth = new Hono();
   const renameLimiter = new SlidingWindowLimiter({ windowMs: RENAME_WINDOW_MS, max: 1 });
 
   const getSessionUser = (c: Context): AuthUser | null => {
     const cookies = parseCookies(c.req.header('cookie'));
-    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
   };
 
   const commitSession = (c: Context, user: AuthUser, append = false) => {
     c.header(
       'Set-Cookie',
-      getSessionCookieHeader(user, config.sessionSecret, config.isProduction),
+      getSessionCookieHeader(
+        user,
+        config.sessionSecret,
+        config.isProduction,
+        profiles.getSessionVersion(user.id)
+      ),
       append ? { append: true } : undefined
     );
   };
@@ -351,6 +358,12 @@ export function createAuthRouter(
   });
 
   auth.post('/logout', (c) => {
+    // Logout revokes the cookie everywhere, not just in this browser (#84)
+    const user = getSessionUser(c);
+    if (user) {
+      profiles.bumpSessionVersion(user.id);
+      onSessionRevoked?.(user.id);
+    }
     c.header('Set-Cookie', getClearCookieHeader(SESSION_COOKIE_NAME, config.isProduction));
     return c.json({ ok: true });
   });

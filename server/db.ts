@@ -311,6 +311,7 @@ export class ProfileStore {
   private listFriendsStmt: StatementSync;
   private addFriendStmt: StatementSync;
   private removeFriendStmt: StatementSync;
+  private listIncomingFriendsStmt: StatementSync;
   private listGuestbookStmt: StatementSync;
   private addGuestbookStmt: StatementSync;
   private pruneGuestbookStmt: StatementSync;
@@ -517,6 +518,11 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE user_profiles ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;');
+    } catch {
+      // Column already exists
+    }
 
     this.getProfileStmt = this.db.prepare(
       'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
@@ -559,7 +565,13 @@ export class ProfileStore {
         friend_avatar = excluded.friend_avatar
     `);
     this.removeFriendStmt = this.db.prepare(
-      'DELETE FROM friendships WHERE user_id = ? AND friend_id = ?'
+      'DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)'
+    );
+    this.listIncomingFriendsStmt = this.db.prepare(
+      `SELECT f.user_id AS friend_id, COALESCE(up.username, '') AS friend_name,
+              COALESCE(up.avatar_id, 'sprout') AS friend_avatar, f.created_at
+       FROM friendships f LEFT JOIN user_profiles up ON up.user_id = f.user_id
+       WHERE f.friend_id = ? ORDER BY f.created_at DESC`
     );
     this.listGuestbookStmt = this.db.prepare(
       'SELECT id, room_id, username, avatar_id, note, sticker, created_at FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20'
@@ -810,8 +822,24 @@ export class ProfileStore {
     this.addFriendStmt.run(userId, friendId, username.slice(0, 24), avatarId, Date.now());
   }
 
+  /** Accounts that added `userId`. With listFriends this gives mutual friends and one-way requests. */
+  listIncomingFriends(userId: string): StoredFriend[] {
+    return (this.listIncomingFriendsStmt.all(userId) as Array<{
+      friend_id: string;
+      friend_name: string;
+      friend_avatar: string;
+      created_at: number;
+    }>).map((row) => ({
+      friendId: row.friend_id,
+      username: row.friend_name,
+      avatarId: row.friend_avatar as AvatarId,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** Unfriend, cancel or decline: drops both directions. */
   removeFriend(userId: string, friendId: string): void {
-    this.removeFriendStmt.run(userId, friendId);
+    this.removeFriendStmt.run(userId, friendId, friendId, userId);
   }
 
   listGuestbook(roomId: RoomId): GuestbookEntry[] {
@@ -1611,6 +1639,19 @@ export class ProfileStore {
     return Number(res.changes) > 0;
   }
 
+  /** Arrow property so routers can pass it as a SessionVersionLookup. No profile reads as 0. */
+  getSessionVersion = (userId: string): number => {
+    const row = this.db
+      .prepare('SELECT session_version FROM user_profiles WHERE user_id = ?')
+      .get(userId) as { session_version: number } | undefined;
+    return Number(row?.session_version) || 0;
+  };
+
+  /** Revokes every cookie signed before now (#84). */
+  bumpSessionVersion(userId: string): void {
+    this.db.prepare('UPDATE user_profiles SET session_version = session_version + 1 WHERE user_id = ?').run(userId);
+  }
+
   touchLastSeen(userId: string, now = Date.now()): void {
     this.db.prepare('UPDATE user_profiles SET last_seen_at = ? WHERE user_id = ?').run(now, userId);
   }
@@ -2085,6 +2126,10 @@ export class ProfileStore {
       const clubRow = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
       if (!clubRow) {
         return { ok: false, error: 'Club not found' };
+      }
+      // Private clubs are invite-only; until invites exist nobody can join one (#84)
+      if (!clubRow.is_public_room) {
+        return { ok: false, error: 'Invite only' };
       }
 
       const countRow = this.countClubMembersStmt.get(clubId) as { count: number } | undefined;

@@ -42,34 +42,41 @@ export function createSocialRouter(
 
   const getUser = (cookieHeader: string | undefined) => {
     const cookies = parseCookies(cookieHeader);
-    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
   };
 
   social.get('/friends', (c) => {
     const user = getUser(c.req.header('cookie'));
     if (!user || !isPersistentProvider(user.provider)) return c.json({ friends: [] });
 
-    const stored = profiles.listFriends(user.id);
+    const mine = profiles.listFriends(user.id).filter((f) => isPersistentAccountId(f.friendId));
+    const theirs = profiles.listIncomingFriends(user.id);
+    const addedMe = new Set(theirs.map((f) => f.friendId));
     const onlineLookup = roomManager.getOnlinePresenceMap();
 
-    const friends: FriendEntry[] = stored
-      .filter((f) => isPersistentAccountId(f.friendId))
-      .map((f) => {
-        const live = onlineLookup.get(f.friendId);
-        return {
-          friendId: f.friendId,
-          username: live?.username ?? f.username,
-          avatarId: live?.avatarId ?? f.avatarId,
-          online: Boolean(live),
-          roomId: live?.roomId,
-          roomName: live?.roomName,
-          x: live?.x,
-          y: live?.y,
-        };
-      });
+    // Presence (online, room) only for mutual friends; never coordinates (#84)
+    const friends: FriendEntry[] = mine.map((f) => {
+      const mutual = addedMe.has(f.friendId);
+      const live = mutual ? onlineLookup.get(f.friendId) : undefined;
+      return {
+        friendId: f.friendId,
+        username: f.username,
+        avatarId: f.avatarId,
+        status: mutual ? 'friend' : 'outgoing',
+        online: Boolean(live),
+        roomId: live?.roomId,
+        roomName: live?.roomName,
+      };
+    });
+    const added = new Set(mine.map((f) => f.friendId));
+    for (const f of theirs) {
+      if (added.has(f.friendId) || !isPersistentAccountId(f.friendId)) continue;
+      friends.push({ ...f, status: 'incoming', online: false });
+    }
 
-    // Sort online friends to the top
-    friends.sort((a, b) => Number(b.online) - Number(a.online));
+    // Requests first, then online friends
+    const rank = (f: FriendEntry) => (f.status === 'incoming' ? 0 : f.online ? 1 : 2);
+    friends.sort((a, b) => rank(a) - rank(b));
     return c.json({ friends });
   });
 
@@ -92,7 +99,9 @@ export function createSocialRouter(
       return c.json({ error: 'Cannot add yourself' }, 400);
     }
 
+    // A request until the other side adds back; adding back accepts (#84)
     profiles.addFriend(user.id, cleanFriendId, parsed.data.username, parsed.data.avatarId);
+    roomManager.sendToUser(cleanFriendId, { type: 'friends_changed' });
     return c.json({ ok: true, friendId: cleanFriendId });
   });
 
@@ -104,6 +113,7 @@ export function createSocialRouter(
     }
     const friendId = baseUserId(c.req.param('friendId'));
     profiles.removeFriend(user.id, friendId);
+    roomManager.sendToUser(friendId, { type: 'friends_changed' });
     return c.json({ ok: true });
   });
 
