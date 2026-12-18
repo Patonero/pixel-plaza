@@ -14,7 +14,7 @@ interface SessionPayload {
   v?: number;
 }
 
-/** Current session version for an account. */
+/** Current session version for an account. Negative = banned: every cookie is refused (#105). */
 export type SessionVersionLookup = (userId: string) => number;
 
 function base64UrlEncode(input: string | Buffer): string {
@@ -83,7 +83,10 @@ export function verifySession(
     ) {
       return null;
     }
-    if (currentVersion && (parsed.v ?? 0) !== currentVersion(u.id)) return null;
+    if (currentVersion) {
+      const current = currentVersion(u.id);
+      if (current < 0 || (parsed.v ?? 0) !== current) return null;
+    }
     return {
       id: u.id,
       username: u.username,

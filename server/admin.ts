@@ -9,6 +9,7 @@ import type { RoomManager } from './room.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const ResolveSchema = z.object({ resolved: z.boolean() });
+const BanSchema = z.object({ banned: z.boolean() });
 
 /** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS. */
 export function createAdminRouter(
@@ -17,7 +18,9 @@ export function createAdminRouter(
   roomManager: RoomManager,
   metrics: MetricsRegistry,
   startedAt: number,
-  analytics: Analytics
+  analytics: Analytics,
+  /** Closes the account's live socket after a session revoke */
+  closeLiveSocket: (userId: string) => void = () => {}
 ): Hono<{ Variables: { admin: AuthUser } }> {
   const admin = new Hono<{ Variables: { admin: AuthUser } }>();
   const allowlist = new Set(config.adminUserIds ?? []);
@@ -104,6 +107,7 @@ export function createAdminRouter(
     return c.json({
       profile,
       lastSeenAt: profiles.getLastSeen(userId),
+      bannedAt: profiles.getBannedAt(userId),
       onlineRoom: roomManager.getUserRoomId(userId),
       economy: {
         sunbeams: economy.sunbeams,
@@ -120,6 +124,31 @@ export function createAdminRouter(
       },
       feedback: profiles.getFeedbackByUser(userId),
     });
+  });
+
+  // Kick: revoke every cookie and drop the socket. The player can sign in again.
+  admin.post('/players/:id/kick', (c) => {
+    const userId = c.req.param('id');
+    if (!profiles.getProfile(userId)) return c.json({ error: 'Not found' }, 404);
+    profiles.bumpSessionVersion(userId);
+    closeLiveSocket(userId);
+    logEvent(config.isProduction, 'info', 'admin_player_kick', { adminId: c.get('admin').id, targetUserId: userId });
+    return c.json({ ok: true });
+  });
+
+  admin.post('/players/:id/ban', async (c) => {
+    const parsed = BanSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid payload' }, 400);
+    const userId = c.req.param('id');
+    if (userId === c.get('admin').id) return c.json({ error: 'Cannot ban self' }, 400);
+    if (!profiles.setBanned(userId, parsed.data.banned)) return c.json({ error: 'Not found' }, 404);
+    if (parsed.data.banned) closeLiveSocket(userId);
+    logEvent(config.isProduction, 'info', 'admin_player_ban', {
+      adminId: c.get('admin').id,
+      targetUserId: userId,
+      banned: parsed.data.banned,
+    });
+    return c.json({ ok: true });
   });
 
   return admin;
