@@ -37,7 +37,6 @@ import {
   BREW_DURATION_MS,
   BREW_HELPER_STIR_REDUCTION_MS,
   BREW_HOST_STIR_REDUCTION_MS,
-  BREW_START_COOLDOWN_MS,
   BREW_STIR_COOLDOWN_MS,
   type BrewRecipeId,
   type BrewStationState,
@@ -708,10 +707,6 @@ export interface PlazaRoomOptions {
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
 }
 
-/** Slack past a seat prop's radius for the sit jump (walk-to-interact stops at about 76px) */
-/** Arcade score checks: a round must end within its duration plus this grace, at a human-possible rate (#82) */
-const ARCADE_SUBMIT_GRACE_SEC = 30;
-const ARCADE_MAX_SCORE_PER_SEC = 10;
 
 export class PlazaRoom {
   readonly roomId: string;
@@ -1594,8 +1589,10 @@ export class PlazaRoom {
         if (
           !run ||
           run.gameId !== gameId ||
-          elapsedSec > durationSec + ARCADE_SUBMIT_GRACE_SEC ||
-          msg.score > Math.ceil(elapsedSec * ARCADE_MAX_SCORE_PER_SEC) + 10
+          elapsedSec * 1000 > durationSec * 1000 + COMBAT_TUNING.economy.arcadeGraceMs ||
+          msg.score >
+            Math.ceil(elapsedSec * COMBAT_TUNING.economy.arcadeMaxScorePerSec) +
+              COMBAT_TUNING.economy.arcadeScoreAllowance
         ) {
           break;
         }
@@ -1696,7 +1693,7 @@ export class PlazaRoom {
         if (!this.isNearProp(client, (p) => p.id === msg.propId)) break;
 
         const now = Date.now();
-        if (now - (this.lastBrewStartByUser.get(client.user.id) ?? -Infinity) < BREW_START_COOLDOWN_MS) {
+        if (now - (this.lastBrewStartByUser.get(client.user.id) ?? -Infinity) < COMBAT_TUNING.economy.brewStartCooldownMs) {
           client.send({ type: 'error', message: 'Brew again soon' });
           break;
         }

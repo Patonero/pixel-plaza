@@ -40,8 +40,6 @@ import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
 import {
-  DAILY_SUNBEAM_HARD_CAP,
-  DAILY_SUNBEAM_SOFT_CAP,
   FOUNTAIN_CELEBRATION_MS,
   FOUNTAIN_WISH_COST,
   STARTING_SUNBEAMS,
@@ -83,7 +81,6 @@ import {
   SKETCH_DRAW_REWARD,
   SKETCH_GUESS_REWARD,
   TABLETOP_PARTICIPATION_REWARD,
-  TABLETOP_BOT_REWARD_COOLDOWN_MS,
   TABLETOP_TURN_MS,
   TABLETOP_WIN_REWARD,
   TILE_FLIP_DURATION_MS,
@@ -869,7 +866,7 @@ describe('economy soft daily reward math', () => {
     expect(calculateSoftDailyReward(-10, 0)).toEqual({ granted: 0, tapered: false });
     expect(calculateSoftDailyReward(0, 200)).toEqual({ granted: 0, tapered: false });
 
-    // Full 100% reward up to DAILY_SUNBEAM_SOFT_CAP (120)
+    // Full 100% reward up to COMBAT_TUNING.economy.dailySoftCap (120)
     expect(calculateSoftDailyReward(25, 0)).toEqual({ granted: 25, tapered: false });
     expect(calculateSoftDailyReward(20, 100)).toEqual({ granted: 20, tapered: false });
 
@@ -877,7 +874,7 @@ describe('economy soft daily reward math', () => {
     expect(calculateSoftDailyReward(20, 110)).toEqual({ granted: 13, tapered: true });
 
     // Reward fully above the cap tapers to 25%
-    expect(calculateSoftDailyReward(20, DAILY_SUNBEAM_SOFT_CAP)).toEqual({
+    expect(calculateSoftDailyReward(20, COMBAT_TUNING.economy.dailySoftCap)).toEqual({
       granted: 5,
       tapered: true,
     });
@@ -897,7 +894,7 @@ describe('ProfileStore economy persistence & UTC daily rollover', () => {
 
       expect(seeded.sunbeams).toBe(STARTING_SUNBEAMS);
       expect(seeded.dailyEarned).toBe(0);
-      expect(seeded.dailyCap).toBe(DAILY_SUNBEAM_SOFT_CAP);
+      expect(seeded.dailyCap).toBe(COMBAT_TUNING.economy.dailySoftCap);
       expect(seeded.equippedItemId).toBeNull();
       expect(seeded.pocket).toEqual([
         { itemId: 'warm-cocoa', qty: 2 },
@@ -1079,7 +1076,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
     expect(body.economy).toMatchObject({
       sunbeams: STARTING_SUNBEAMS,
       dailyEarned: 0,
-      dailyCap: DAILY_SUNBEAM_SOFT_CAP,
+      dailyCap: COMBAT_TUNING.economy.dailySoftCap,
       equippedItemId: null,
       activeErrand: null,
       completedErrandIds: [],
@@ -2221,10 +2218,10 @@ describe('ProfileStore Codex & Museum persistence', () => {
         expect(isItemTradable('sunbeam-charm')).toBe(false);
       }
 
-      // Soft-cap tapering applies to recordDiscovery once dailyEarned >= DAILY_SUNBEAM_SOFT_CAP
-      storeA.awardSunbeams(donorA, DAILY_SUNBEAM_SOFT_CAP, { now: t5 });
+      // Soft-cap tapering applies to recordDiscovery once dailyEarned >= COMBAT_TUNING.economy.dailySoftCap
+      storeA.awardSunbeams(donorA, COMBAT_TUNING.economy.dailySoftCap, { now: t5 });
       const beforeTapered = storeA.getEconomy(donorA, t5);
-      expect(beforeTapered.dailyEarned).toBeGreaterThanOrEqual(DAILY_SUNBEAM_SOFT_CAP);
+      expect(beforeTapered.dailyEarned).toBeGreaterThanOrEqual(COMBAT_TUNING.economy.dailySoftCap);
       const expectedTapered = calculateSoftDailyReward(20, beforeTapered.dailyEarned);
       const taperedCatch = storeA.recordDiscovery(donorA, 'golden-beetle', 20, t5);
       expect(taperedCatch.granted).toBe(expectedTapered.granted);
@@ -7605,9 +7602,9 @@ describe('Server-side checks on Sunbeam sources (#82)', () => {
   }
 
   it('the daily hard cap pays nothing above it', () => {
-    expect(calculateSoftDailyReward(50, DAILY_SUNBEAM_HARD_CAP - 3).granted).toBe(3);
-    expect(calculateSoftDailyReward(50, DAILY_SUNBEAM_HARD_CAP).granted).toBe(0);
-    expect(calculateSoftDailyReward(1, DAILY_SUNBEAM_HARD_CAP + 100).granted).toBe(0);
+    expect(calculateSoftDailyReward(50, COMBAT_TUNING.economy.dailyHardCap - 3).granted).toBe(3);
+    expect(calculateSoftDailyReward(50, COMBAT_TUNING.economy.dailyHardCap).granted).toBe(0);
+    expect(calculateSoftDailyReward(1, COMBAT_TUNING.economy.dailyHardCap + 100).granted).toBe(0);
   });
 
   it('arcade scores need a started round near a cabinet and a possible score', () => {
@@ -7693,7 +7690,7 @@ describe('Server-side checks on Sunbeam sources (#82)', () => {
     expect(payouts()).toBe(1);
     playBotMatch();
     expect(payouts()).toBe(1);
-    vi.advanceTimersByTime(TABLETOP_BOT_REWARD_COOLDOWN_MS);
+    vi.advanceTimersByTime(COMBAT_TUNING.economy.botRewardCooldownMs);
     playBotMatch();
     expect(payouts()).toBe(2);
   });
