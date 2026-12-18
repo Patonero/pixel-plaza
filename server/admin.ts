@@ -23,7 +23,7 @@ export function createAdminRouter(
   const allowlist = new Set(config.adminUserIds ?? []);
 
   const sessionUser = (cookieHeader: string | undefined) =>
-    verifySession(parseCookies(cookieHeader)[SESSION_COOKIE_NAME], config.sessionSecret);
+    verifySession(parseCookies(cookieHeader)[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
 
   // Gate check for the page: tells a signed-in user their own id so the owner can allowlist it.
   admin.get('/me', (c) => {

@@ -59,7 +59,7 @@ import type {
   TradeSessionState,
   TreatGiftEvent,
 } from '@shared/protocol';
-import { WS_CLOSE_REPLACED } from '@shared/protocol';
+import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
 import { clearLoftRoomDefinition, setLoftRoomDefinition, type RoomId } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
 
@@ -190,6 +190,7 @@ export interface PlazaSocketState {
   leaveSketch: (propId: string) => void;
   startSketchRound: (propId: string) => void;
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
+  friendsVersion: number;
   clearSketch: (propId: string) => void;
   startTileFlip: (propId: string) => void;
   attackPrimary: (aimX: number, aimY: number, castNonce?: string) => void;
@@ -234,6 +235,8 @@ export function usePlazaSocket(
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
+  /** Bumps when the server says the friend list changed */
+  const [friendsVersion, setFriendsVersion] = useState(0);
   const [arcadeHighScores, setArcadeHighScores] = useState<ArcadeScoreEntry[]>([]);
   const [arcadeScoresByGame, setArcadeScoresByGame] = useState<
     Record<ArcadeGameId, ArcadeScoreEntry[]>
@@ -581,6 +584,9 @@ export function usePlazaSocket(
                 : prev
             );
             break;
+          case 'friends_changed':
+            setFriendsVersion((v) => v + 1);
+            break;
           case 'sketch_secret':
             setSketchSecret(msg.word);
             break;
@@ -834,6 +840,11 @@ export function usePlazaSocket(
           setStatus('replaced');
           return;
         }
+        // Session revoked: reload to the signed-out landing page
+        if (ev.code === WS_CLOSE_SIGNED_OUT) {
+          window.location.reload();
+          return;
+        }
         setStatus('reconnecting');
         reconnectTimerRef.current = window.setTimeout(() => connect(true), 1800);
       });
@@ -986,6 +997,7 @@ export function usePlazaSocket(
 
   return {
     status,
+    friendsVersion,
     roomId,
     roomName,
     rooms,

@@ -345,7 +345,7 @@ export function App() {
   useEffect(() => {
     if (user && isPersistentProvider(user.provider)) refreshFriends();
     else setFriends([]);
-  }, [user, refreshFriends]);
+  }, [user, refreshFriends, socket.friendsVersion]);
 
   useEffect(() => {
     if (!user) {
@@ -492,7 +492,8 @@ export function App() {
         return;
       }
       const baseId = player.id.split('#')[0] ?? player.id;
-      const exists = friends.some((f) => f.friendId === baseId);
+      // An incoming request is accepted by adding back
+      const exists = friends.some((f) => f.friendId === baseId && f.status !== 'incoming');
       if (exists) {
         await fetch(`/api/social/friends/${encodeURIComponent(baseId)}`, {
           method: 'DELETE',
@@ -516,13 +517,28 @@ export function App() {
   const handleJoinFriend = useCallback(
     (friend: FriendEntry) => {
       if (!friend.roomId) return;
-      const spawn =
-        friend.x !== undefined && friend.y !== undefined
-          ? { x: friend.x + 36, y: friend.y }
-          : undefined;
-      handleSwitchRoom(friend.roomId, spawn);
+      handleSwitchRoom(friend.roomId);
     },
     [handleSwitchRoom]
+  );
+
+  const handleAnswerFriend = useCallback(
+    async (friend: FriendEntry, accept: boolean) => {
+      await (accept
+        ? fetch('/api/social/friends', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              friendId: friend.friendId,
+              username: friend.username,
+              avatarId: friend.avatarId,
+            }),
+          })
+        : fetch(`/api/social/friends/${encodeURIComponent(friend.friendId)}`, { method: 'DELETE' })
+      ).catch(() => {});
+      refreshFriends();
+    },
+    [refreshFriends]
   );
 
   const sendFishingState = socket.sendFishingState;
@@ -1319,6 +1335,7 @@ export function App() {
           onOpenQuestJournal={() => setQuestJournalOpen((prev) => !prev)}
           onOpenFeedback={() => setFeedbackOpen(true)}
           onJoinFriend={handleJoinFriend}
+          onAnswerFriend={handleAnswerFriend}
           onRefreshFriends={refreshFriends}
           onStopFollow={() => setFollowTargetId(null)}
           onResetModeration={handleResetModeration}
@@ -1386,7 +1403,9 @@ export function App() {
             isPersistentProvider(user.provider) && isPersistentProvider(selectedTarget.provider)
           }
           isFriend={friends.some(
-            (f) => f.friendId === (selectedTarget.id.split('#')[0] ?? selectedTarget.id)
+            (f) =>
+              f.status !== 'incoming' &&
+              f.friendId === (selectedTarget.id.split('#')[0] ?? selectedTarget.id)
           )}
           isFollowing={followTargetId === selectedTarget.id}
           isMuted={mutedPlayers.ids.has(selectedTarget.id)}
@@ -1434,7 +1453,9 @@ export function App() {
             isPersistentProvider(user.provider) && isPersistentProvider(contextMenuTarget.provider)
           }
           isFriend={friends.some(
-            (f) => f.friendId === (contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
+            (f) =>
+              f.status !== 'incoming' &&
+              f.friendId === (contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
           )}
           isFollowing={followTargetId === contextMenuTarget.id}
           isMuted={mutedPlayers.ids.has(contextMenuTarget.id)}

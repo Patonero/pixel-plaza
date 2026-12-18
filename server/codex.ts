@@ -96,7 +96,7 @@ export function createCodexRouter(
 
   const getUser = (cookieHeader: string | undefined) => {
     const cookies = parseCookies(cookieHeader);
-    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    return verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
   };
 
   codex.get('/', (c) => {

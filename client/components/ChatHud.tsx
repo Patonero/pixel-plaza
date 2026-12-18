@@ -104,6 +104,7 @@ interface ChatHudProps {
   onOpenCodex?: () => void;
   onOpenFeedback?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
+  onAnswerFriend: (friend: FriendEntry, accept: boolean) => void;
   onRefreshFriends: () => void;
   onStopFollow: () => void;
   onResetModeration: () => void;
@@ -146,6 +147,7 @@ export function ChatHud({
   roomName,
   rooms,
   friends,
+  onAnswerFriend,
   followingName,
   onlineCount,
   status,
@@ -487,7 +489,10 @@ export function ChatHud({
                       }`}
                   >
                     <Users className="h-3 w-3" />
-                    Friends ({friends.length})
+                    Friends ({friends.filter((f) => f.status === 'friend').length})
+                    {friends.some((f) => f.status === 'incoming') && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-label="Friend request" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -552,10 +557,36 @@ export function ChatHud({
                           <div className="min-w-0">
                             <p className="truncate text-xs font-bold text-white">{f.username}</p>
                             <p className="truncate text-[10px] text-slate-400">
-                              {f.online ? f.roomName : 'Offline'}
+                              {f.status === 'incoming'
+                                ? 'Request'
+                                : f.status === 'outgoing'
+                                  ? 'Pending'
+                                  : f.online
+                                    ? f.roomName
+                                    : 'Offline'}
                             </p>
                           </div>
                         </div>
+                        {f.status === 'incoming' && (
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onAnswerFriend(f, true)}
+                              aria-label={`Accept ${f.username}`}
+                              className="cursor-pointer rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-400"
+                            >
+                              ✓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAnswerFriend(f, false)}
+                              aria-label={`Decline ${f.username}`}
+                              className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[11px] font-bold text-slate-200 transition hover:bg-white/20"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        )}
                         {f.online && f.roomId && (
                           <button
                             type="button"

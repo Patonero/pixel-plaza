@@ -10,7 +10,12 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 interface SessionPayload {
   user: AuthUser;
   exp: number;
+  /** Account session version at signing; a bump (logout, kick) revokes older cookies (#84) */
+  v?: number;
 }
+
+/** Current session version for an account. */
+export type SessionVersionLookup = (userId: string) => number;
 
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input)
@@ -32,17 +37,22 @@ function signPayload(encodedPayload: string, secret: string): string {
   );
 }
 
-export function signSession(user: AuthUser, secret: string): string {
+export function signSession(user: AuthUser, secret: string, version = 0): string {
   const payload: SessionPayload = {
     user,
     exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS,
+    v: version,
   };
   const encoded = base64UrlEncode(JSON.stringify(payload));
   const signature = signPayload(encoded, secret);
   return `${encoded}.${signature}`;
 }
 
-export function verifySession(token: string | undefined, secret: string): AuthUser | null {
+export function verifySession(
+  token: string | undefined,
+  secret: string,
+  currentVersion?: SessionVersionLookup
+): AuthUser | null {
   if (!token) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -73,6 +83,7 @@ export function verifySession(token: string | undefined, secret: string): AuthUs
     ) {
       return null;
     }
+    if (currentVersion && (parsed.v ?? 0) !== currentVersion(u.id)) return null;
     return {
       id: u.id,
       username: u.username,
@@ -139,9 +150,10 @@ export function serializeCookie(
 export function getSessionCookieHeader(
   user: AuthUser,
   secret: string,
-  secure: boolean
+  secure: boolean,
+  version = 0
 ): string {
-  return serializeCookie(SESSION_COOKIE_NAME, signSession(user, secret), {
+  return serializeCookie(SESSION_COOKIE_NAME, signSession(user, secret, version), {
     maxAge: SESSION_MAX_AGE_SECONDS,
     httpOnly: true,
     sameSite: 'Lax',

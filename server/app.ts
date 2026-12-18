@@ -13,7 +13,7 @@ import {
 } from '../shared/activities.js';
 import { DUNGEON_DEFS, getCombatGearDef } from '../shared/combat.js';
 import { getPocketItemDef } from '../shared/economy.js';
-import { WS_CLOSE_REPLACED, type AuthUser, type ServerMessage } from '../shared/protocol.js';
+import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAdminRouter } from './admin.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
@@ -423,7 +423,7 @@ export function createPlazaServer(
 
   app.post('/api/feedback', async (c) => {
     const cookies = parseCookies(c.req.header('cookie'));
-    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
     if (!sessionUser) return c.json({ error: 'Not signed in' }, 401);
 
     const ip = getClientIp(c.req.raw.headers, getRemoteAddress(c), config.isProduction);
@@ -478,7 +478,7 @@ export function createPlazaServer(
     if (!parsed.success) return c.body(null, 400);
 
     const cookies = parseCookies(c.req.header('cookie'));
-    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
     reportError('client', parsed.data.message.slice(0, 300), trimStack(parsed.data.stack), {
       source: parsed.data.source,
       userId: sessionUser?.id,
@@ -488,9 +488,17 @@ export function createPlazaServer(
   });
 
   app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt, analytics));
-  app.route('/api/auth', createAuthRouter(config, profiles, (userId, provider) =>
-      analytics.track(userId, 'account_created', { provider })
-    ));
+  app.route('/api/auth', createAuthRouter(
+    config,
+    profiles,
+    (userId, provider) => analytics.track(userId, 'account_created', { provider }),
+    (userId) => {
+      const live = liveSocketByUser.get(userId);
+      if (!live) return;
+      live.cleanup();
+      live.ws.close(WS_CLOSE_SIGNED_OUT, 'Signed out');
+    }
+  ));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager, (userId) =>
       analytics.track(userId, 'quest_done')
     ));
@@ -562,7 +570,7 @@ export function createPlazaServer(
     }
 
     const cookies = parseCookies(req.headers.cookie);
-    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret);
+    const sessionUser = verifySession(cookies[SESSION_COOKIE_NAME], config.sessionSecret, profiles.getSessionVersion);
     if (!sessionUser) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
