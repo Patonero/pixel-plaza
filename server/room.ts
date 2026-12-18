@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { CombatEngine, type DungeonEngineConfig } from './combatEngine.js';
+import { CombatEngine, type CombatCarry, type DungeonEngineConfig } from './combatEngine.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import { recordTick } from './observability.js';
@@ -30,7 +30,7 @@ import {
   type StanceId,
 } from '../shared/combat.js';
 import { sanitizeAvatarCustom } from '../shared/avatars.js';
-import { applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
+import { COMBAT_TUNING, applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
 import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import {
@@ -137,8 +137,12 @@ interface ConnectedClient {
   jamTimestamps: number[];
   combatTimestamps: number[];
   lastMoveAt: number;
+  /** Pixels the player may still move; refills with time (#81) */
+  moveBudget: number;
   movedInRoom: boolean;
 }
+
+type RateState = Pick<ConnectedClient, 'chatTimestamps' | 'jamTimestamps' | 'combatTimestamps'>;
 
 interface SeededNpc {
   player: PlayerState;
@@ -699,7 +703,6 @@ export interface PlazaRoomOptions {
 }
 
 /** Slack past a seat prop's radius for the sit jump (walk-to-interact stops at about 76px) */
-const SEAT_REACH_PX = 120;
 
 export class PlazaRoom {
   readonly roomId: string;
@@ -1020,6 +1023,8 @@ export class PlazaRoom {
       connectionId?: string;
       spawn?: { x: number; y: number };
       rooms?: RoomSummary[];
+      rates?: RateState;
+      combatCarry?: CombatCarry;
     }
   ): string {
     const connectionId =
@@ -1055,14 +1060,15 @@ export class PlazaRoom {
       user: { ...user },
       player,
       send,
-      chatTimestamps: [],
-      jamTimestamps: [],
-      combatTimestamps: [],
+      chatTimestamps: options?.rates?.chatTimestamps ?? [],
+      jamTimestamps: options?.rates?.jamTimestamps ?? [],
+      combatTimestamps: options?.rates?.combatTimestamps ?? [],
       lastMoveAt: Date.now(),
+      moveBudget: this.combat ? COMBAT_TUNING.world.combatMoveBurstPx : COMBAT_TUNING.world.moveBurstPx,
       movedInRoom: false,
     };
     this.clients.set(connectionId, client);
-    this.combat?.addPlayer(connectionId, user.id);
+    this.combat?.addPlayer(connectionId, user.id, options?.combatCarry);
 
     const clubLounge = this.clubConfig
       ? (this.getClubLoungeSnapshot?.(this.clubConfig.clubId, user.id)?.lounge ?? null)
@@ -1107,14 +1113,16 @@ export class PlazaRoom {
     return connectionId;
   }
 
-  removePlayer(connectionId: string): ConnectedClient | null {
+  removePlayer(
+    connectionId: string
+  ): (ConnectedClient & { combatCarry: CombatCarry | null }) | null {
     const existing = this.clients.get(connectionId);
     if (!existing) return null;
     this.clients.delete(connectionId);
     this.dirtyMoves.delete(connectionId);
     this.clearTalkingClient(connectionId);
     this.minigames.handleDisconnect(connectionId);
-    this.combat?.removePlayer(connectionId);
+    const combatCarry = this.combat?.removePlayer(connectionId) ?? null;
     this.broadcast({
       type: 'player_leave',
       id: connectionId,
@@ -1125,7 +1133,7 @@ export class PlazaRoom {
         state: this.combat.getSnapshot(),
       });
     }
-    return existing;
+    return { ...existing, combatCarry };
   }
 
   private clearTalkingClient(connectionId: string): void {
@@ -1320,7 +1328,15 @@ export class PlazaRoom {
           client.movedInRoom = true;
           this.onPlayerAction?.(client.user.id, { kind: 'move' });
         }
-        const elapsedSec = Math.max(0.05, Math.min(1.0, (now - client.lastMoveAt) / 1000));
+        // Budget starts at the burst, refills at a tolerant speed and caps at one second of travel plus the burst,
+        // so lag bursts pass but message spam cannot add distance (#81)
+        const w = COMBAT_TUNING.world;
+        const moveRate = PLAYER_SPEED * (this.combat ? w.combatMoveRateMult : w.moveRateMult);
+        const elapsedSec = Math.min(1.0, Math.max(0, now - client.lastMoveAt) / 1000);
+        client.moveBudget = Math.min(
+          moveRate + (this.combat ? w.combatMoveBurstPx : w.moveBurstPx),
+          client.moveBudget + moveRate * elapsedSec
+        );
         client.lastMoveAt = now;
 
         let targetX = msg.x;
@@ -1339,15 +1355,13 @@ export class PlazaRoom {
               p.seatY !== undefined &&
               Math.abs(p.seatX - msg.x) <= 2 &&
               Math.abs(p.seatY - msg.y) <= 2 &&
-              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + SEAT_REACH_PX
+              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + COMBAT_TUNING.world.propReachPx
           );
         const dx = targetX - prevX;
         const dy = targetY - prevY;
         const dist = Math.hypot(dx, dy);
-        // Generous burst tolerance avoids legitimate lag / combat lunge snap-back while blocking teleports
-        const maxDist = this.combat
-          ? Math.max(52, PLAYER_SPEED * elapsedSec * 1.95 + 48)
-          : PLAYER_SPEED * elapsedSec * 1.45 + 36;
+        const maxDist = client.moveBudget;
+        if (!seated) client.moveBudget -= Math.min(dist, maxDist);
 
         if (!seated && dist > maxDist) {
           const ratio = maxDist / dist;
@@ -1873,6 +1887,13 @@ export class PlazaRoom {
         break;
       }
       case 'dungeon_interact_switch': {
+        const sw = getRoomDefinition(this.roomId).props.find((p) => p.id === msg.propId);
+        if (
+          !sw ||
+          Math.hypot(sw.x - client.player.x, sw.y - client.player.y) > sw.radius + COMBAT_TUNING.world.propReachPx
+        ) {
+          break;
+        }
         this.combat?.activateSwitch(connectionId, msg.propId);
         break;
       }
@@ -2037,6 +2058,7 @@ export interface TradingHandler {
   getStallsForRoom(roomId: RoomId): MarketStallState[];
   handleMessage(connectionId: string, msg: ClientMessage): boolean;
   handlePlayerMoved(connectionId: string, x: number, y: number): void;
+  isBusyConnection(connectionId: string): boolean;
   handlePlayerRoomChangeOrDisconnect(
     connectionId: string,
     reason: 'disconnected' | 'cancelled'
@@ -2100,6 +2122,7 @@ export class RoomManager {
   private options: RoomManagerOptions;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private tradingHandler?: TradingHandler;
+  private combatCarry = new Map<string, { roomKey: string; at: number; carry: CombatCarry }>();
 
   constructor(options?: RoomManagerOptions) {
     this.options = options ?? {};
@@ -2279,17 +2302,38 @@ export class RoomManager {
     if (!removed) return false;
     this.cleanupIfEmptyInstance(currentRoomKey);
 
+    this.storeCombatCarry(removed.user.id, currentRoomKey, removed.combatCarry);
+
     this.playerRooms.set(connectionId, targetRoomKey);
     nextRoom.addPlayer(removed.user, removed.send, {
       connectionId,
       spawn,
       rooms: this.getRoomSummaries(),
+      rates: removed,
+      combatCarry: this.takeCombatCarry(removed.user.id, targetRoomKey),
     });
     this.broadcastRoomsUpdate();
     if (isValidRoomId(targetRoomKey)) {
       this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomKey });
     }
     return true;
+  }
+
+  private storeCombatCarry(userId: string, roomKey: string, carry: CombatCarry | null): void {
+    const now = Date.now();
+    for (const [id, entry] of this.combatCarry) {
+      if (now - entry.at > COMBAT_TUNING.world.combatCarryMs) this.combatCarry.delete(id);
+    }
+    if (carry) this.combatCarry.set(userId, { roomKey, at: now, carry });
+  }
+
+  private takeCombatCarry(userId: string, roomKey: string): CombatCarry | undefined {
+    const entry = this.combatCarry.get(userId);
+    if (!entry || entry.roomKey !== roomKey || Date.now() - entry.at > COMBAT_TUNING.world.combatCarryMs) {
+      return undefined;
+    }
+    this.combatCarry.delete(userId);
+    return entry.carry;
   }
 
   enterDungeon(
@@ -2307,6 +2351,13 @@ export class RoomManager {
     const caller = currentRoom.getClient(connectionId);
     if (!caller) return null;
 
+    // Entry and party pull need the gate prop in this room; party members must stand at it too (#81)
+    const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === 'dungeon_gate');
+    if (!gate) return null;
+    const atGate = (x: number, y: number) =>
+      Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx;
+    if (!atGate(caller.player.x, caller.player.y)) return null;
+
     const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;
     const instanceId = `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
 
@@ -2314,12 +2365,16 @@ export class RoomManager {
     if (partyWithNearby) {
       const nearby = currentRoom
         .getHumanClients()
-        .filter((p) => p.id !== connectionId)
+        .filter(
+          (p) =>
+            p.id !== connectionId &&
+            atGate(p.x, p.y) &&
+            !this.tradingHandler?.isBusyConnection(p.id)
+        )
         .map((p) => ({
           id: p.id,
           dist: Math.hypot(p.x - caller.player.x, p.y - caller.player.y),
         }))
-        .filter((entry) => entry.dist <= 200)
         .sort((a, b) => a.dist - b.dist)
         .slice(0, Math.max(0, Math.min(3, def.maxPlayers - 1)));
       for (const entry of nearby) {
@@ -2609,7 +2664,8 @@ export class RoomManager {
     if (!roomKey) return;
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'disconnected');
     this.playerRooms.delete(connectionId);
-    this.getRoom(roomKey).removePlayer(connectionId);
+    const removed = this.getRoom(roomKey).removePlayer(connectionId);
+    if (removed) this.storeCombatCarry(removed.user.id, roomKey, removed.combatCarry);
     this.cleanupIfEmptyInstance(roomKey);
     this.broadcastRoomsUpdate();
   }
@@ -2626,10 +2682,15 @@ export class RoomManager {
     if (!msg) return;
 
     if (msg.type === 'switch_room') {
+      // Production ignores client coordinates and uses the server's door spawn (#81).
+      // Dev and tests (isProduction false) may place players freely.
+      const portal = getRoomDefinition(roomKey).portals.find((p) => p.targetRoomId === msg.roomId);
       const spawn =
-        msg.spawnX !== undefined && msg.spawnY !== undefined
-          ? { x: msg.spawnX, y: msg.spawnY }
-          : undefined;
+        msg.spawnX === undefined || msg.spawnY === undefined
+          ? undefined
+          : this.options.isProduction === false
+            ? { x: msg.spawnX, y: msg.spawnY }
+            : portal && { x: portal.spawnX, y: portal.spawnY };
       this.switchRoom(connectionId, msg.roomId, spawn);
       return;
     }

@@ -11,6 +11,7 @@ import {
   getActiveSeason,
   getRoomDefinition,
   hasLineOfSight,
+  PLAYER_SPEED,
   resolveCollisions,
   WORLD_HEIGHT,
   WORLD_PADDING,
@@ -1740,7 +1741,8 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     );
     expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 1)).toBe(true);
 
-    // Step 1: 36px from mat center (858, 261) -> stays open
+    // Step 1: 36px from mat center (858, 261) -> stays open. Time passes between steps for the move budget.
+    vi.useFakeTimers();
     inboxV.length = 0;
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
@@ -1748,12 +1750,14 @@ describe('Realtime TradingManager + RoomManager flows', () => {
       JSON.stringify({ type: 'move', x: 858, y: 297, facing: 'down' })
     );
     expect(inboxB.some((m) => m.type === 'room_stalls')).toBe(false);
+    vi.advanceTimersByTime(500);
 
     // Step 2: 76px from mat center (boundary) -> stays open; Step 3: 94px (> 76px) -> auto-closes stall
     srv.roomManager.handleClientRawMessage(
       connV,
       JSON.stringify({ type: 'move', x: 858, y: 337, facing: 'down' })
     );
+    vi.advanceTimersByTime(500);
     srv.roomManager.handleClientRawMessage(
       connV,
       JSON.stringify({ type: 'move', x: 858, y: 355, facing: 'down' })
@@ -5965,14 +5969,14 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
     const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
 
-    // Place both friends within 200px near the Crypt Gate in lantern-grove
+    // Place both friends at the Crypt Gate in lantern-grove
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 575, spawnY: 630 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1000, spawnY: 560 })
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 635, spawnY: 630 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1100, spawnY: 560 })
     );
 
     // Locked BoP crypt-cloak is rejected before clearing Sunken Crypt
@@ -6040,6 +6044,9 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     expect(puzzleDungeon.totalSwitches).toBe(2);
 
     // Stage 2: activate crypt-switch-west then crypt-switch-east -> transitions to stage 'boss'
+    const crypt = srv.roomManager.getRoom(instanceId);
+    Object.assign(crypt.getClient(connA)!.player, { x: 360, y: 470 });
+    Object.assign(crypt.getClient(connB)!.player, { x: 840, y: 470 });
     srv.roomManager.handleClientRawMessage(
       connA,
       JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' })
@@ -6178,7 +6185,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
 
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 635 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1000, spawnY: 560 })
     );
 
     // Enter Eclipse Sanctum in Starlit Hard Mode -> starts directly in stage 'boss'
@@ -7417,5 +7424,80 @@ describe('Security quick wins (#80, #81, #83, #86)', () => {
     expect(res.status).toBe(200);
     const call = fetchSpy.mock.calls.find(([url]) => url === 'https://discord.example/webhook');
     expect(JSON.parse(String(call?.[1]?.body)).allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe('Movement and room-entry trust (#81)', () => {
+  it('move spam cannot add distance', () => {
+    vi.useFakeTimers();
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const id = room.addPlayer(TEST_USER, () => {});
+    const p = room.getClient(id)!.player;
+    const start = { x: p.x, y: p.y };
+    for (let i = 1; i <= 100; i++) {
+      room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: start.x + i * 40, y: start.y, facing: 'right' }));
+    }
+    const w = COMBAT_TUNING.world;
+    expect(Math.hypot(p.x - start.x, p.y - start.y)).toBeLessThanOrEqual(w.moveBurstPx + 1);
+
+    // One second refills at most one second of travel plus the burst
+    vi.advanceTimersByTime(5000);
+    const mid = { x: p.x, y: p.y };
+    for (let i = 1; i <= 100; i++) {
+      room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: mid.x, y: mid.y + i * 40, facing: 'down' }));
+    }
+    expect(Math.hypot(p.x - mid.x, p.y - mid.y)).toBeLessThanOrEqual(PLAYER_SPEED * w.moveRateMult + w.moveBurstPx + 1);
+  });
+
+  it('production room switch uses the door spawn, not client coordinates', () => {
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const id = manager.addPlayer(TEST_USER, () => {});
+    manager.handleClientRawMessage(
+      id,
+      JSON.stringify({ type: 'switch_room', roomId: 'cozy-library', spawnX: 900, spawnY: 600 })
+    );
+    const p = manager.getRoom('cozy-library').getClient(id)!.player;
+    expect(Math.hypot(p.x - 118, p.y - 400)).toBeLessThan(40);
+  });
+
+  it('combat HP and cooldowns survive a room hop; chat limits too', () => {
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const id = manager.addPlayer(TEST_USER, () => {});
+    manager.switchRoom(id, 'lantern-grove');
+    const runtime = () =>
+      (manager.getRoom('lantern-grove').combat as unknown as {
+        players: Map<string, { hp: number; dodgeReadyAt: number }>;
+      }).players.get(id)!;
+    Object.assign(runtime(), { hp: 3, dodgeReadyAt: Date.now() + 60_000 });
+    const chatStamps = () =>
+      (manager.getRoom(manager.getClientInfo(id)!.roomId).getClient(id) as unknown as { chatTimestamps: number[] })
+        .chatTimestamps;
+    chatStamps().push(Date.now());
+
+    manager.switchRoom(id, 'sunbeam-plaza');
+    expect(chatStamps()).toHaveLength(1);
+    manager.switchRoom(id, 'lantern-grove');
+    expect(runtime().hp).toBe(3);
+    expect(runtime().dodgeReadyAt).toBeGreaterThan(Date.now());
+    expect(chatStamps()).toHaveLength(1);
+  });
+
+  it('dungeon entry needs the gate; runes need proximity', () => {
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    const id = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    manager.switchRoom(id, 'lantern-grove', { x: 300, y: 300 });
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
+    expect(manager.getClientInfo(id)?.roomId).toBe('lantern-grove');
+
+    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, { x: 1000, y: 560 });
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
+    const crypt = manager.getRoom(manager.getClientInfo(id)!.roomId);
+    expect(manager.getClientInfo(id)?.roomId?.startsWith('dungeon:sunken-crypt:')).toBe(true);
+
+    (crypt.combat as unknown as { dungeonState: { stage: string } }).dungeonState.stage = 'puzzle';
+    Object.assign(crypt.getClient(id)!.player, { x: 840, y: 420 });
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' }));
+    expect(crypt.combat!.getDungeonState()!.switchesActivated).toEqual([]);
   });
 });

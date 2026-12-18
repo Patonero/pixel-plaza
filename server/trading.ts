@@ -823,6 +823,11 @@ export class TradingManager {
     return false;
   }
 
+  isBusyConnection(connectionId: string): boolean {
+    const userId = this.bridge.getClientInfo(connectionId)?.userId;
+    return userId !== undefined && this.isBusy(connectionId, userId);
+  }
+
   private isBusy(connectionId: string, userId: string): boolean {
     return this.hasOpenStall(connectionId, userId) || this.hasActiveTrade(connectionId, userId);
   }
