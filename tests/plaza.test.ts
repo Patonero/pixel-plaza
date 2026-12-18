@@ -2448,7 +2448,8 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     });
     const retryStart = (await retryStartRes.json()) as FishingStruggleParams;
     expect('sizeTier' in retryStart).toBe(false);
-    vi.advanceTimersByTime(getMinCatchMs(retryStart.fillRate));
+    // Fake timers floor fractional ms; round up so the wait never ends early
+    vi.advanceTimersByTime(Math.ceil(getMinCatchMs(retryStart.fillRate)));
 
     // Complete fishing attempt once -> unlocks codex with sizeCm, adds to Pocket, awards Sunbeams
     const completeRes = await srv.app.request('/api/codex/fish/complete', {
