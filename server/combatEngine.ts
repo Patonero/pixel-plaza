@@ -353,6 +353,11 @@ function isPointInArc(
   return Math.abs(diff) <= (halfAngleDeg * Math.PI) / 180;
 }
 
+export type CombatCarry = Pick<
+  CombatPlayerRuntime,
+  'hp' | 'fainted' | 'faintRecoverAt' | 'dodgeReadyAt' | 'abilityCooldownEndsAt'
+>;
+
 export class CombatEngine {
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
@@ -561,7 +566,7 @@ export class CombatEngine {
     }
   }
 
-  addPlayer(connectionId: string, userId: string): void {
+  addPlayer(connectionId: string, userId: string, carry?: CombatCarry): void {
     const initial = this.getInitialCombatLoadout?.(userId);
     const unlockedGearIds = new Set<string>(STARTER_GEAR_IDS);
     if (initial?.unlockedGearIds) {
@@ -647,13 +652,26 @@ export class CombatEngine {
       braceUntil: 0,
       pendingStrike: null,
       strikeAt: 0,
+      ...carry,
+      ...(carry && { hp: Math.min(carry.hp, stats.maxHp) }),
     });
     this.rescaleIdleEnemies();
   }
 
-  removePlayer(connectionId: string): void {
+  /** Returns the state that must survive a room hop, so leaving and returning cannot heal or reset cooldowns (#81). */
+  removePlayer(connectionId: string): CombatCarry | null {
+    const p = this.players.get(connectionId);
     this.players.delete(connectionId);
     this.rescaleIdleEnemies();
+    return p
+      ? {
+          hp: p.hp,
+          fainted: p.fainted,
+          faintRecoverAt: p.faintRecoverAt,
+          dodgeReadyAt: p.dodgeReadyAt,
+          abilityCooldownEndsAt: p.abilityCooldownEndsAt,
+        }
+      : null;
   }
 
   /** Runs a melee strike now, or queues it until its windup ends (resolved in tick). */
