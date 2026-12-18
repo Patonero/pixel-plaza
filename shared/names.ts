@@ -34,9 +34,19 @@ const RESERVED_NAMES = [
 export const USERNAME_MIN = 2;
 export const USERNAME_MAX = 20;
 
-/** Trim and collapse whitespace. */
+/** Trim outer whitespace; internal spaces are rejected by usernameError. */
 export function normalizeUsername(raw: string): string {
-  return raw.replace(/\s+/g, ' ').trim();
+  return raw.trim();
+}
+
+/** Convert an external/legacy name into a valid charset seed (spaces -> _, strip disallowed, cap length). */
+export function sanitizeUsernameSeed(raw: string): string {
+  return raw
+    .normalize('NFKD')
+    .replace(/[^A-Za-z0-9_\-\s]/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, USERNAME_MAX);
 }
 
 /** Substring match: names and tags have no word boundaries to hide behind ("xXfuckXx"). */
@@ -49,7 +59,7 @@ export function hasBlockedTerm(text: string): boolean {
 export function usernameError(name: string): string | null {
   if (name.length < USERNAME_MIN) return 'Too short';
   if (name.length > USERNAME_MAX) return 'Too long';
-  if (!/^[A-Za-z0-9_\- ]+$/.test(name)) return 'Letters, numbers, - _';
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) return 'Letters, numbers, - _';
   const squashed = name.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!squashed) return 'Letters, numbers, - _';
   if (hasBlockedTerm(name)) return 'Not allowed';

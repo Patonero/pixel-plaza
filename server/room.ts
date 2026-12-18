@@ -717,6 +717,7 @@ export interface PlazaRoomOptions {
     difficulty: DifficultyId
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
+  isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
 
@@ -756,6 +757,7 @@ export class PlazaRoom {
   private getInitialCombatProgress?: (userId: string) => CombatProgressionState;
   private onCombatSelectTitle?: (userId: string, title: string | null) => void;
   private onCombatLoadoutChanged?: (userId: string, loadout: CombatLoadout) => void;
+  private isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
   readonly minigames: RoomMinigameController;
   readonly combat: CombatEngine | null;
   private activeBrews = new Map<string, ActiveBrew>();
@@ -797,6 +799,7 @@ export class PlazaRoom {
     this.getInitialCombatProgress = options?.getInitialCombatProgress;
     this.onCombatSelectTitle = options?.onCombatSelectTitle;
     this.onCombatLoadoutChanged = options?.onCombatLoadoutChanged;
+    this.isUsernameTaken = options?.isUsernameTaken;
     this.minigames = new RoomMinigameController({
       roomId: displayRoomId(this.roomId),
       getProp: (propId) => getRoomDefinition(this.roomId).props.find((p) => p.id === propId),
@@ -1542,8 +1545,29 @@ export class PlazaRoom {
           const next = normalizeUsername(msg.username);
           if (next !== client.player.username) {
             const error = usernameError(next);
-            if (error || !wsRenameLimiter.allow(client.user.id).ok) {
-              client.send({ type: 'error', message: error ?? 'Try later' });
+            if (error) {
+              client.send({ type: 'error', message: error });
+              return;
+            }
+            const lowerNext = next.toLowerCase();
+            let taken = Boolean(this.isUsernameTaken?.(next, client.user.id));
+            if (!taken) {
+              for (const other of this.clients.values()) {
+                if (
+                  other.user.id !== client.user.id &&
+                  other.player.username.toLowerCase() === lowerNext
+                ) {
+                  taken = true;
+                  break;
+                }
+              }
+            }
+            if (taken) {
+              client.send({ type: 'error', message: 'Name taken' });
+              return;
+            }
+            if (!wsRenameLimiter.allow(client.user.id).ok) {
+              client.send({ type: 'error', message: 'Try later' });
               return;
             }
             client.player.username = next;
@@ -2182,6 +2206,7 @@ export interface RoomManagerOptions {
   ) => { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number } | { ok: false; error: string };
   onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
   lofts?: LoftStore;
+  isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
 export class RoomManager {
@@ -2224,6 +2249,7 @@ export class RoomManager {
           onCombatSelectTitle: options?.onCombatSelectTitle,
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
+          isUsernameTaken: options?.isUsernameTaken,
         })
       );
     }
@@ -2474,6 +2500,7 @@ export class RoomManager {
       onCombatSelectTitle: this.options.onCombatSelectTitle,
       onDungeonCleared: this.options.onDungeonCleared,
       onDungeonWiped: this.options.onDungeonWiped,
+      isUsernameTaken: this.options.isUsernameTaken,
     });
     this.rooms.set(instanceId, instance);
 
@@ -2579,6 +2606,7 @@ export class RoomManager {
         getInitialCombatProgress: this.options.getInitialCombatProgress,
         onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
         onCombatSelectTitle: this.options.onCombatSelectTitle,
+        isUsernameTaken: this.options.isUsernameTaken,
       });
       this.rooms.set(roomKey, instance);
     } else {
@@ -2655,6 +2683,7 @@ export class RoomManager {
           getInitialCombatProgress: this.options.getInitialCombatProgress,
           onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
           onCombatSelectTitle: this.options.onCombatSelectTitle,
+          isUsernameTaken: this.options.isUsernameTaken,
         })
       );
     }

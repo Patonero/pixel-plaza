@@ -82,7 +82,26 @@ import type { ArcadeGameId } from '../shared/minigames.js';
 import { CombatBuildSchema, type ArcadeScoreEntry, type GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 import { sanitizeChatText } from './moderation.js';
-import { hasBlockedTerm } from '../shared/names.js';
+import {
+  USERNAME_MAX,
+  hasBlockedTerm,
+  sanitizeUsernameSeed,
+  usernameError,
+} from '../shared/names.js';
+
+export function isUniqueConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { message?: unknown; errstr?: unknown };
+  return (
+    (typeof e.message === 'string' && /UNIQUE constraint failed/i.test(e.message)) ||
+    (typeof e.errstr === 'string' && /UNIQUE constraint failed/i.test(e.errstr))
+  );
+}
+
+function withNumericSuffix(base: string, n: number): string {
+  const suffix = String(n);
+  return `${base.slice(0, USERNAME_MAX - suffix.length)}${suffix}`;
+}
 
 export interface StoredLoft {
   ownerId: string;
@@ -305,6 +324,7 @@ export class ProfileStore {
   private db: DatabaseSync;
   private dbPath: string;
   private getProfileStmt: StatementSync;
+  private findUserByUsernameStmt: StatementSync;
   private upsertProfileStmt: StatementSync;
   private topScoresStmt: StatementSync;
   private recordScoreStmt: StatementSync;
@@ -529,8 +549,13 @@ export class ProfileStore {
       // Column already exists
     }
 
+    this.migrateUsernamesAndCreateIndex();
+
     this.getProfileStmt = this.db.prepare(
       'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
+    );
+    this.findUserByUsernameStmt = this.db.prepare(
+      'SELECT user_id FROM user_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1'
     );
     this.upsertProfileStmt = this.db.prepare(`
       INSERT INTO user_profiles (user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at)
@@ -929,6 +954,72 @@ export class ProfileStore {
     const clamped = Math.max(0, Math.min(999, Math.floor(score)));
     this.recordScoreStmt.run(gameId, userId, username.slice(0, 24), clamped, Date.now());
     return this.getArcadeHighScores(limit, gameId);
+  }
+
+  /** One-time idempotent migration (#97): replace spaces with _, deduplicate case-insensitively, then add unique index. */
+  private migrateUsernamesAndCreateIndex(): void {
+    const hasIndex = this.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_user_profiles_username_lower'")
+      .get();
+    if (hasIndex) return;
+
+    const rows = this.db
+      .prepare('SELECT user_id, username FROM user_profiles ORDER BY updated_at ASC, user_id ASC')
+      .all() as Array<{ user_id: string; username: string }>;
+
+    const seen = new Set<string>();
+    const updates: Array<{ userId: string; username: string }> = [];
+
+    for (const row of rows) {
+      let base = row.username;
+      if (usernameError(base)) {
+        const cleaned = sanitizeUsernameSeed(base);
+        base = !usernameError(cleaned) ? cleaned : 'Player';
+      }
+      let next = base;
+      if (seen.has(next.toLowerCase())) {
+        let n = 2;
+        while (seen.has(withNumericSuffix(base, n).toLowerCase())) {
+          n += 1;
+        }
+        next = withNumericSuffix(base, n);
+      }
+      seen.add(next.toLowerCase());
+      if (next !== row.username) {
+        updates.push({ userId: row.user_id, username: next });
+      }
+    }
+
+    const updateStmt = this.db.prepare('UPDATE user_profiles SET username = ? WHERE user_id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const u of updates) {
+        updateStmt.run(u.username, u.userId);
+      }
+      this.db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_user_profiles_username_lower ON user_profiles(LOWER(username));'
+      );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  isUsernameTaken(username: string, excludeUserId?: string): boolean {
+    const row = this.findUserByUsernameStmt.get(username) as { user_id: string } | undefined;
+    return Boolean(row && row.user_id !== excludeUserId);
+  }
+
+  allocateUniqueUsername(base: string, excludeUserId?: string): string {
+    const seed = !usernameError(base) ? base : sanitizeUsernameSeed(base);
+    const safeBase = !usernameError(seed) ? seed : 'Player';
+    if (!this.isUsernameTaken(safeBase, excludeUserId)) return safeBase;
+    for (let n = 2; n < 10_000; n++) {
+      const candidate = withNumericSuffix(safeBase, n);
+      if (!this.isUsernameTaken(candidate, excludeUserId)) return candidate;
+    }
+    return withNumericSuffix('Player', crypto.randomInt(10_000, 99_999));
   }
 
   getProfile(userId: string): StoredProfile | null {

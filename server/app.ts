@@ -318,6 +318,7 @@ export function createPlazaServer(
       profiles.setClubDecorSlot(userId, clubId, slotId, itemId),
     onClubVibePulse: (clubId, delta) => profiles.addClubVibe(clubId, delta),
     lofts: profiles,
+    isUsernameTaken: (name, excludeId) => profiles.isUsernameTaken(name, excludeId),
   });
   const trading = new TradingManager(profiles, roomManager);
   roomManager.attachTradingHandler(trading);

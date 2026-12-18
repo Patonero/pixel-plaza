@@ -7,7 +7,7 @@ import { AvatarPortrait } from './AvatarPortrait';
 interface LandingOverlayProps {
   discordConfigured: boolean;
   authNotice: string | null;
-  onGuestLogin: (username: string, avatarId: AvatarId) => Promise<void>;
+  onGuestLogin: (username: string, avatarId: AvatarId) => Promise<string | null>;
 }
 
 function DiscordIcon() {
@@ -26,9 +26,11 @@ export function LandingOverlay({
   const [guestName, setGuestName] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>('sprout');
   const [submitting, setSubmitting] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
   const typedName = normalizeUsername(guestName);
   // Empty is fine: the server picks a random name.
   const nameError = typedName ? usernameError(typedName) : null;
+  const displayError = nameError ?? serverError;
 
   const handleDiscordClick = () => {
     if (discordConfigured) {
@@ -39,9 +41,11 @@ export function LandingOverlay({
   const handleGuestSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting || nameError) return;
+    setServerError(null);
     setSubmitting(true);
     try {
-      await onGuestLogin(typedName, selectedAvatar);
+      const err = await onGuestLogin(typedName, selectedAvatar);
+      if (err) setServerError(err);
     } finally {
       setSubmitting(false);
     }
@@ -112,11 +116,14 @@ export function LandingOverlay({
             <input
               type="text"
               value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
+              onChange={(e) => {
+                setGuestName(e.target.value);
+                if (serverError) setServerError(null);
+              }}
               maxLength={20}
               placeholder="Nickname"
-              aria-invalid={Boolean(nameError)}
-              title={nameError ?? undefined}
+              aria-invalid={Boolean(displayError)}
+              title={displayError ?? undefined}
               className="w-full rounded-xl border border-white/15 aria-[invalid=true]:border-rose-400 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
             />
             <button
@@ -128,7 +135,7 @@ export function LandingOverlay({
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
-          {nameError && <p className="mt-1.5 text-xs text-rose-300">{nameError}</p>}
+          {displayError && <p className="mt-1.5 text-xs text-rose-300">{displayError}</p>}
         </form>
         <a
           href="/privacy"
