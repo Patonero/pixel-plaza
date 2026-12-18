@@ -982,7 +982,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
 
 /** Q/E weapon ability (§6.6). Shape/effects run through the shared ability pipeline; optional fields drive bespoke parts. */
 export interface WeaponAbilityDef extends AbilityDef {
-  /** One line for the hover tooltip: what it does + when to use it */
+  /** One line for the hover tooltip: what it does + when to use it. {tokens}: see describeAbility */
   description: string;
   weapon: StanceId;
   /** Weapon mastery rank needed to equip (0 = always) */
@@ -1068,7 +1068,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'riposte-spin': {
     id: 'riposte-spin',
     name: 'Riposte Spin',
-    description: '360° spin. Double damage right after a Perfect Guard.',
+    description: '360° spin. {riposteMult}× damage right after a Perfect Guard.',
     emoji: '🌪️',
     weapon: 'lantern-blade',
     unlockRank: 4,
@@ -1127,7 +1127,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'hunters-mark': {
     id: 'hunters-mark',
     name: "Hunter's Mark",
-    description: 'Marked enemy takes +25% damage from everyone. Open a boss fight with it.',
+    description: 'Marked enemy takes +{markPct}% damage from everyone. Open a boss fight with it.',
     emoji: '🎯',
     weapon: 'starbow',
     unlockRank: 4,
@@ -1250,7 +1250,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   shatter: {
     id: 'shatter',
     name: 'Shatter',
-    description: 'Frozen enemies take 2.5× damage. Freeze them first.',
+    description: 'Frozen enemies take {shatterMult}× damage. Freeze them first.',
     emoji: '💎',
     weapon: 'frost-staff',
     unlockRank: 4,
@@ -1309,7 +1309,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   bloodthirst: {
     id: 'bloodthirst',
     name: 'Bloodthirst',
-    description: 'Your next 3 axe hits heal you for part of the damage dealt.',
+    description: 'Your next {charges} axe hits heal you for part of the damage dealt.',
     emoji: '🩸',
     weapon: 'ember-axe',
     unlockRank: 4,
@@ -1371,7 +1371,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'fortunes-roll': {
     id: 'fortunes-roll',
     name: "Fortune's Roll",
-    description: 'Roll a die: your next 3 hits deal ×0.5 to ×2. Gamble before a big combo.',
+    description: 'Roll a die: your next {charges} hits deal ×{fortuneMin} to ×{fortuneMax}. Gamble before a big combo.',
     emoji: '🎲',
     weapon: 'raven-glaive',
     unlockRank: 4,
@@ -1412,7 +1412,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'stoke-the-furnace': {
     id: 'stoke-the-furnace',
     name: 'Stoke the Furnace',
-    description: 'Max Heat and brace (less damage) for 3s. Pop before a big slam.',
+    description: 'Max Heat and brace (less damage) for {durationS}s. Pop before a big slam.',
     emoji: '🔥',
     weapon: 'cindermaw',
     unlockRank: 2,

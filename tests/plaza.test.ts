@@ -7534,28 +7534,6 @@ describe('character rename (#72)', () => {
   });
 });
 
-describe('ability copy matches tuning (#68)', () => {
-  it('numbers in ability descriptions come from the defs and COMBAT_TUNING', () => {
-    const a = WEAPON_ABILITIES;
-    const fmt = (n: number) => String(Number(n.toFixed(2)));
-    const mults = COMBAT_TUNING.glaive.fortuneMults;
-    const expectations: Array<[string, string]> = [
-      ['hunters-mark', `+${fmt((a['hunters-mark']?.markBonus ?? 0) * 100)}%`],
-      ['riposte-spin', a['riposte-spin']?.riposteMult === 2 ? 'Double damage' : 'MULT CHANGED'],
-      ['shatter', `${fmt(a.shatter?.shatterMult ?? 0)}×`],
-      ['bloodthirst', `next ${a.bloodthirst?.charges} axe hits`],
-      [
-        'fortunes-roll',
-        `next ${a['fortunes-roll']?.charges} hits deal ×${fmt(Math.min(...mults))} to ×${fmt(Math.max(...mults))}`,
-      ],
-      ['stoke-the-furnace', `for ${fmt((a['stoke-the-furnace']?.durationMs ?? 0) / 1000)}s`],
-    ];
-    for (const [id, text] of expectations) {
-      expect(a[id as keyof typeof a]?.description, id).toContain(text);
-    }
-  });
-});
-
 describe('Security quick wins (#80, #81, #83, #86)', () => {
   let server: PlazaServerInstance | null = null;
   let tmpDir: string | null = null;

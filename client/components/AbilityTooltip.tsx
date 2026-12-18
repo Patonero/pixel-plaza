@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { WeaponAbilityDef } from '@shared/combat';
+import { describeAbility } from '@shared/combatTuning';
 
 const ALIGN = { start: 'left-0', center: 'left-1/2 -translate-x-1/2', end: 'right-0' } as const;
 
@@ -31,7 +32,7 @@ export function AbilityTooltip({
           <span aria-hidden="true">{ability.emoji}</span>
           {ability.name}
         </span>
-        <span className="mt-1 block text-[11px] leading-snug text-slate-300">{ability.description}</span>
+        <span className="mt-1 block text-[11px] leading-snug text-slate-300">{describeAbility(ability)}</span>
         {footer && (
           <span className="mt-1.5 block text-[10px] font-bold tabular-nums text-violet-300/90">{footer}</span>
         )}
