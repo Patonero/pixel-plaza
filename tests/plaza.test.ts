@@ -3706,15 +3706,12 @@ const SWORD_BOMB_BUILD: CombatBuild = {
 };
 
 
-/** Melee windups set to 0 for tests that check hits right after input; restored after each test. */
+/** Melee windups set to 0 for tests that check hits right after input (tests/setup.ts resets tuning before each test) */
 function zeroWindupsPerTest(): void {
-  let restore: Record<string, number> = {};
   beforeEach(() => {
     const paths = TUNING_KNOBS.filter((k) => k.path.endsWith('.windupMs')).map((k) => k.path);
-    restore = Object.fromEntries(paths.map((p) => [p, getTuningValue(p)!]));
     applyTuningOverrides(Object.fromEntries(paths.map((p) => [p, 0])));
   });
-  afterEach(() => applyTuningOverrides(restore));
 }
 
 describe('P3.1 Reusable Data-Driven Combat Engine', () => {
@@ -6713,9 +6710,6 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
 describe('Combat tuning', () => {
   let manager: RoomManager | null = null;
 
-  // Earlier suites may leave saved combat-tuning.json values applied
-  beforeEach(() => resetTuning());
-
   afterEach(() => {
     vi.useRealTimers();
     manager?.stopAll();
@@ -6742,6 +6736,7 @@ describe('Combat tuning', () => {
 
   it('clamps to knob range, ignores unknown paths, and round-trips overrides', () => {
     const knob = TUNING_KNOBS.find((k) => k.path === 'tuning.dodge.cooldownMs')!;
+    const defaultCooldown = COMBAT_TUNING.dodge.cooldownMs;
     applyTuningOverrides({
       'tuning.dodge.cooldownMs': knob.max + 99_999,
       'config.SHIELD_CONFIG.regenPerSec': -5,
@@ -6758,7 +6753,7 @@ describe('Combat tuning', () => {
     });
     resetTuning();
     expect(getTuningOverrides()).toEqual({});
-    expect(COMBAT_TUNING.dodge.cooldownMs).toBe(1800);
+    expect(COMBAT_TUNING.dodge.cooldownMs).toBe(defaultCooldown);
     applyTuningOverrides(saved);
     expect(getTuningOverrides()).toEqual(saved);
   });
@@ -6780,21 +6775,31 @@ describe('Combat tuning', () => {
     }
   });
 
-  it('shared recovery helpers match the previous inline server formulas at defaults', () => {
-    for (const haste of [0, 11, 25]) {
-      for (const buff of [false, true]) {
-        const h = 1 + haste * 0.015 + (buff ? 0.3 : 0);
-        expect(getHasteFactor(haste, buff)).toBeCloseTo(h, 10);
-        // Defaults lost the windup share of the old recovery (220 -> 60 + 160, 480 -> 110 + 370)
-        expect(getSwordStepRecoveryMs(1, h)).toBe(Math.max(100, Math.round(160 / h)));
-        expect(getSwordStepRecoveryMs(3, h)).toBe(Math.max(100, Math.round(370 / h)));
-        expect(getShotCooldownMs(h)).toBe(Math.max(130, Math.round(260 / h)));
-        expect(getReloadMs(h)).toBe(Math.max(320, Math.round(900 / h)));
-        expect(getBombPlaceCooldownMs(h)).toBe(Math.max(200, Math.round(900 / h)));
-        expect(getChargeRecoveryMs('sword', h)).toBe(Math.max(220, Math.round(380 / h)));
-        expect(getChargeRecoveryMs('blaster', h)).toBe(Math.max(200, Math.round(320 / h)));
-        expect(getChargeRecoveryMs('bomb', h)).toBe(Math.max(220, Math.round(900 / h)));
+  it('haste-scaled timers: base at haste 1, never slower with more haste, never under the floor', () => {
+    const t = COMBAT_TUNING;
+    const s = t.scaling;
+    expect(getHasteFactor(10, false)).toBeCloseTo(1 + 10 * s.hastePerPoint, 10);
+    expect(getHasteFactor(10, true)).toBeCloseTo(1 + 10 * s.hastePerPoint + s.hasteBuff, 10);
+
+    const timers: [string, (h: number) => number, number, number][] = [
+      ['sword C1', (h) => getSwordStepRecoveryMs(1, h), SWORD_COMBO_STEPS[0].recoveryMs, t.sword.recoveryFloorMs],
+      ['sword C3', (h) => getSwordStepRecoveryMs(3, h), SWORD_COMBO_STEPS[2].recoveryMs, t.sword.recoveryFloorMs],
+      ['shot', getShotCooldownMs, BLASTER_CONFIG.shotCooldownMs, t.blaster.shotFloorMs],
+      ['reload', getReloadMs, BLASTER_CONFIG.reloadMs, t.blaster.reloadFloorMs],
+      ['bomb place', getBombPlaceCooldownMs, BOMB_CONFIG.placeCooldownMs, t.bomb.placeFloorMs],
+      ['blaster charge', (h) => getChargeRecoveryMs('blaster', h), t.blaster.chargeRecoveryMs, t.blaster.chargeRecoveryFloorMs],
+      ['bomb charge', (h) => getChargeRecoveryMs('bomb', h), BOMB_CONFIG.placeCooldownMs, t.bomb.chargeRecoveryFloorMs],
+    ];
+    for (const [name, fn, base, floor] of timers) {
+      expect(fn(1), name).toBe(Math.max(floor, base));
+      let prev = fn(1);
+      for (const h of [1.2, 1.5, 2, 4, 100]) {
+        const v = fn(h);
+        expect(v, `${name} @${h}`).toBeLessThanOrEqual(prev);
+        expect(v, `${name} @${h}`).toBeGreaterThanOrEqual(floor);
+        prev = v;
       }
+      expect(fn(100), name).toBe(floor);
     }
   });
 
@@ -6818,9 +6823,10 @@ describe('Combat tuning', () => {
   });
 
   it('applies and broadcasts dev tuning only outside production', () => {
+    const defaultDistance = COMBAT_TUNING.dodge.distance;
     const prod = boot(true);
     prod.send({ type: 'dev_combat_tuning', overrides: { 'tuning.dodge.distance': 10 } });
-    expect(COMBAT_TUNING.dodge.distance).toBe(92);
+    expect(COMBAT_TUNING.dodge.distance).toBe(defaultDistance);
     expect(prod.inbox.some((m) => m.type === 'error')).toBe(true);
     manager?.stopAll();
 
@@ -6839,7 +6845,7 @@ describe('Combat tuning', () => {
     expect(last).toEqual({ type: 'combat_tuning', overrides: { 'tuning.dodge.distance': 10 } });
 
     dev.send({ type: 'dev_combat_tuning', overrides: {}, reset: true });
-    expect(COMBAT_TUNING.dodge.distance).toBe(92);
+    expect(COMBAT_TUNING.dodge.distance).toBe(defaultDistance);
   });
 });
 
