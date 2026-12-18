@@ -1540,7 +1540,7 @@ export class PlazaRoom {
           }
         }
         if (msg.statusText !== undefined) {
-          const clean = msg.statusText.length > 0 ? msg.statusText : null;
+          const clean = msg.statusText.length > 0 ? sanitizeChatText(msg.statusText) || null : null;
           client.player.statusText = clean;
           client.user.statusText = clean;
         }

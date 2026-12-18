@@ -82,6 +82,7 @@ import type { ArcadeGameId } from '../shared/minigames.js';
 import { CombatBuildSchema, type ArcadeScoreEntry, type GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 import { sanitizeChatText } from './moderation.js';
+import { hasBlockedTerm } from '../shared/names.js';
 
 export interface StoredLoft {
   ownerId: string;
@@ -2019,6 +2020,7 @@ export class ProfileStore {
     if (!CLUB_TAG_REGEX.test(tag)) {
       return { ok: false, error: 'Club tag must be 2–4 letters or numbers' };
     }
+    if (hasBlockedTerm(tag)) return { ok: false, error: 'Not allowed' };
     if (!isValidClubEmblemId(input.emblemId)) {
       return { ok: false, error: 'Invalid club emblem' };
     }
@@ -2194,6 +2196,7 @@ export class ProfileStore {
         if (!CLUB_TAG_REGEX.test(nextTag)) {
           return { ok: false, error: 'Club tag must be 2–4 letters or numbers' };
         }
+        if (hasBlockedTerm(nextTag)) return { ok: false, error: 'Not allowed' };
       }
 
       let nextEmblemId = row.emblem_id;

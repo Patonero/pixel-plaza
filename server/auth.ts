@@ -16,6 +16,7 @@ import type { ProfileStore } from './db.js';
 import { logEvent } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
 import { normalizeUsername, usernameError } from '../shared/names.js';
+import { sanitizeChatText } from './moderation.js';
 import {
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -47,6 +48,15 @@ export const RENAME_WINDOW_MS = 10 * 60_000;
 
 const GUEST_ADJECTIVES = ['Sunny', 'Cozy', 'Breezy', 'Pixel', 'Starry', 'Mellow', 'Lucky'];
 const GUEST_NOUNS = ['Fox', 'Sprout', 'Cloud', 'Mochi', 'Otter', 'Panda', 'Spark'];
+
+/** First Discord name that passes the player-name rules after stripping disallowed characters (#86). */
+function discordDisplayName(...candidates: Array<string | null | undefined>): string {
+  for (const raw of candidates) {
+    const name = normalizeUsername((raw ?? '').normalize('NFKD').replace(/[^A-Za-z0-9_\- ]/g, ''));
+    if (!usernameError(name)) return name;
+  }
+  return generateGuestName();
+}
 
 function generateGuestName(): string {
   const adj = GUEST_ADJECTIVES[Math.floor(Math.random() * GUEST_ADJECTIVES.length)];
@@ -225,7 +235,7 @@ export function createAuthRouter(
       parsed.data.statusText === undefined
         ? undefined
         : parsed.data.statusText?.length
-          ? parsed.data.statusText
+          ? sanitizeChatText(parsed.data.statusText) || null
           : null;
 
     return applyProfilePatch(c, user, {
@@ -299,10 +309,7 @@ export function createAuthRouter(
       if (!userRes.ok) return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
 
       const discordUser = (await userRes.json()) as DiscordUserResponse;
-      const displayName = (discordUser.global_name || discordUser.username || 'Traveler').slice(
-        0,
-        24
-      );
+      const displayName = discordDisplayName(discordUser.global_name, discordUser.username);
       const discordUserId = `discord-${discordUser.id}`;
       const saved = profiles.getProfile(discordUserId);
 

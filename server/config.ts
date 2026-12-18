@@ -25,7 +25,18 @@ export interface AppConfig {
   grafanaUrl?: string;
 }
 
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
+
+/** The built-in default and the .env.example placeholder are both public. */
+function isPublicSecret(secret: string): boolean {
+  return secret === DEFAULT_DEV_SESSION_SECRET || secret.includes('change-me');
+}
+
 export function assertProductionConfig(config: AppConfig): void {
+  // The default secret is public: anyone who can reach the port could forge admin cookies (#86).
+  if (isPublicSecret(config.sessionSecret) && !LOOPBACK_HOSTS.includes(config.host ?? '0.0.0.0')) {
+    throw new Error('Default SESSION_SECRET only works with HOST=127.0.0.1. Set SESSION_SECRET in .env.');
+  }
   if (!config.isProduction) return;
   if (
     !config.sessionSecret ||
@@ -41,9 +52,11 @@ export function assertProductionConfig(config: AppConfig): void {
 
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT || 3001);
-  const host = (process.env.HOST || '0.0.0.0').trim();
-  const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
   const sessionSecret = (process.env.SESSION_SECRET || DEFAULT_DEV_SESSION_SECRET).trim();
+  const host = (
+    process.env.HOST || (isPublicSecret(sessionSecret) ? '127.0.0.1' : '0.0.0.0')
+  ).trim();
+  const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
   const databasePath = (process.env.DATABASE_PATH || 'data/pixel-plaza.sqlite').trim();
   const discordClientId = (process.env.DISCORD_CLIENT_ID || '').trim();
   const discordClientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();

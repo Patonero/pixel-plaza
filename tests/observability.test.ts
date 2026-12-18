@@ -5,6 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import type { AppConfig } from '../server/config.js';
 import { MetricsRegistry, errorFingerprint, recordTick } from '../server/observability.js';
+import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
+
+const SIGNED_IN = {
+  Cookie: `${SESSION_COOKIE_NAME}=${signSession(
+    { id: 'guest-obs', username: 'Obs', provider: 'guest', avatarId: 'sprout' } as never,
+    'obs-test-secret-0123456789'
+  )}`,
+};
 
 const SNAPSHOT = { onlineTotal: 0, rooms: [], sqliteBytes: 0, uptimeSec: 1, rssBytes: 1, version: 'v9.9.9' };
 
@@ -42,10 +50,10 @@ describe('Obs-A: operations telemetry', () => {
     tmpDir = null;
   });
 
-  const postError = (srv: PlazaServerInstance, body: unknown) =>
+  const postError = (srv: PlazaServerInstance, body: unknown, headers: Record<string, string> = SIGNED_IN) =>
     srv.app.request('/api/client-error', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
 
@@ -79,6 +87,38 @@ describe('Obs-A: operations telemetry', () => {
     expect(metrics).toContain('pixelplaza_errors_total{origin="client"} 2');
     expect(metrics).toContain('pixelplaza_error_fingerprints 1');
     expect(metrics).toContain('pixelplaza_build_info{version="v1.2.3"} 1');
+  });
+
+  it('does not alert on anonymous client reports, and client floods cannot hide server errors (#86)', async () => {
+    const webhook = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', webhook);
+    const srv = boot({ alertWebhookUrl: 'https://discord.test/hook' });
+    expect((await postError(srv, { source: 'error', message: 'anon bug' }, {})).status).toBe(204);
+    expect(webhook).not.toHaveBeenCalled();
+
+    const registry = new MetricsRegistry();
+    try {
+      for (let i = 0; i < 600; i += 1) registry.noteErrorFingerprint(`c${i}`, 'client');
+      expect(registry.noteErrorFingerprint('c-late', 'client')).toBe(false);
+      expect(registry.noteErrorFingerprint('s1', 'server')).toBe(true);
+    } finally {
+      registry.stop();
+    }
+  });
+
+  it('refuses cross-site writes to the API (#86)', async () => {
+    const srv = boot();
+    const post = (origin?: string) =>
+      srv.app.request('/api/client-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Host: 'plaza.test', ...(origin ? { Origin: origin } : {}) },
+        body: JSON.stringify({ source: 'error', message: 'x' }),
+      });
+    expect((await post('https://evil.test')).status).toBe(403);
+    expect((await post('null')).status).toBe(403);
+    expect((await post('http://localhost:5173')).status).toBe(204);
+    expect((await post('https://plaza.test')).status).toBe(204);
+    expect((await post()).status).toBe(204);
   });
 
   it('rate-limits client error reports per IP in production', async () => {

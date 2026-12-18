@@ -74,7 +74,8 @@ const CLOSE_CODE_LABELS: Record<number, string> = {
   1011: 'server_error',
 };
 
-const MAX_ERROR_FINGERPRINTS = 500;
+/** Per origin, so a flood of client reports cannot hide new server errors (#86). */
+const MAX_ERROR_FINGERPRINTS = 250;
 
 export interface ErrorFingerprintStats {
   fingerprint: string;
@@ -208,6 +209,7 @@ export class MetricsRegistry {
   private activityCounts = new Map<ActivityMetricKind, number>();
   private wsCloses = new Map<string, number>();
   private errorFingerprints = new Map<string, ErrorFingerprintStats>();
+  private errorFingerprintCount = { client: 0, server: 0 };
   private lagTimer: ReturnType<typeof setInterval> | null = null;
   private lastProbeAt = performance.now();
   private lagWindowMaxMs = 0;
@@ -249,7 +251,8 @@ export class MetricsRegistry {
       return false;
     }
     // Cap memory; past the cap new fingerprints are not tracked or alerted.
-    if (this.errorFingerprints.size >= MAX_ERROR_FINGERPRINTS) return false;
+    if (this.errorFingerprintCount[origin] >= MAX_ERROR_FINGERPRINTS) return false;
+    this.errorFingerprintCount[origin] += 1;
     this.errorFingerprints.set(fingerprint, {
       fingerprint,
       origin,
