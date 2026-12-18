@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from './combatTuning.js';
 import type { RoomId } from './world.js';
 
 export type CodexCategory = 'fish' | 'forage';
@@ -315,6 +316,12 @@ export const MUSEUM_DONATION_REWARD = 30;
 export const FORAGE_COOLDOWN_MS = 25_000;
 export const FISHING_LUCK_RADIUS = 120;
 
+/** Minimum cast-to-catch time the server accepts for a fill rate (#82) */
+export function getMinCatchMs(fillRate: number): number {
+  const e = COMBAT_TUNING.economy;
+  return e.fishMinCatchShare * (e.fishWaitMinMs + ((1 - e.fishStartProgress) / fillRate) * 1000);
+}
+
 export function rollSpeciesForHabitat(
   roomId: RoomId,
   category: CodexCategory,
@@ -379,7 +386,6 @@ export interface FishingStruggleParams {
   rodId: FishingRodId;
   rodName: string;
   hasLuckBoost: boolean;
-  sizeTier: FishSizeTier;
   catcherWidth: number; // 0.22..0.52 fraction of track
   fishSpeed: number; // track units/sec
   fishPauseMs: number; // average pause ms
@@ -410,7 +416,6 @@ export function buildFishingStruggleParams(
     rodId: rod.id,
     rodName: rod.name,
     hasLuckBoost,
-    sizeTier: size.sizeTier,
     catcherWidth,
     fishSpeed,
     fishPauseMs,

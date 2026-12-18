@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import {
   DUEL_ELEMENTS,
   SKETCH_DRAW_REWARD,
@@ -117,6 +118,8 @@ export class RoomMinigameController {
   private sendToClient: (connectionId: string, payload: ServerMessage) => void;
   private broadcast: (payload: ServerMessage) => void;
   private onRewardUser: (userId: string, baseSunbeams: number, toast: string) => void;
+  // shortcut: per room, not per user across rooms; fine while one room has tabletops
+  private lastBotRewardAt = new Map<string, number>();
 
   private tabletops = new Map<string, InternalTabletop>();
   private sketch: InternalSketch | null = null;
@@ -529,10 +532,16 @@ export class RoomMinigameController {
     this.broadcastTabletops();
 
     const gameLabel = session.state.gameId === 'connect4' ? 'Connect 4' : 'Element Duel';
+    const vsBot = session.state.seats.some((s) => s?.isBot);
+    const now = Date.now();
     for (const idx of [0, 1] as const) {
       const seat = session.state.seats[idx];
       const userId = session.seatUserIds[idx];
       if (!seat || seat.isBot || !userId) continue;
+      if (vsBot) {
+        if (now - (this.lastBotRewardAt.get(userId) ?? -Infinity) < COMBAT_TUNING.economy.botRewardCooldownMs) continue;
+        this.lastBotRewardAt.set(userId, now);
+      }
 
       if (winnerIndex === idx) {
         this.onRewardUser(userId, TABLETOP_WIN_REWARD, `🏆 Won ${gameLabel}!`);

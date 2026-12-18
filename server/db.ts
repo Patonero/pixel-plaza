@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,6 @@ import {
   type NameColorId,
 } from '../shared/avatars.js';
 import {
-  DAILY_SUNBEAM_SOFT_CAP,
   MAX_POCKET_SLOTS,
   STARTER_POCKET_ITEMS,
   STARTING_SUNBEAMS,
@@ -979,7 +979,7 @@ export class ProfileStore {
       const seeded: PlayerEconomyState = {
         sunbeams: STARTING_SUNBEAMS,
         dailyEarned: 0,
-        dailyCap: DAILY_SUNBEAM_SOFT_CAP,
+        dailyCap: COMBAT_TUNING.economy.dailySoftCap,
         dailyDate: today,
         pocket: STARTER_POCKET_ITEMS.map((slot) => ({ ...slot })),
         equippedItemId: null,
@@ -1034,7 +1034,7 @@ export class ProfileStore {
     const state: PlayerEconomyState = {
       sunbeams: Math.max(0, Math.floor(Number(row.sunbeams) || 0)),
       dailyEarned: rolledOver ? 0 : Math.max(0, Math.floor(Number(row.daily_earned) || 0)),
-      dailyCap: DAILY_SUNBEAM_SOFT_CAP,
+      dailyCap: COMBAT_TUNING.economy.dailySoftCap,
       dailyDate: today,
       pocket,
       equippedItemId,

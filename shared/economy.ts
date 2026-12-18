@@ -1,7 +1,7 @@
+import { COMBAT_TUNING } from './combatTuning.js';
 import type { RoomId } from './world.js';
 
 export const STARTING_SUNBEAMS = 35;
-export const DAILY_SUNBEAM_SOFT_CAP = 120;
 export const FOUNTAIN_WISH_COST = 25;
 export const FOUNTAIN_CELEBRATION_MS = 60_000;
 export const TREAT_GIFT_COST = 10;
@@ -554,7 +554,8 @@ export function getTodayUtcDate(now: Date = new Date()): string {
 
 /**
  * Soft daily Sunbeam bonus: full 100% reward up to ~120/day,
- * then a gentle 25% taper (min 1) so casual visits feel generous without AFK inflation.
+ * then a gentle 25% taper (min 1) so casual visits feel generous without AFK inflation,
+ * and nothing at the hard cap. Numbers live in COMBAT_TUNING.economy.
  */
 export function calculateSoftDailyReward(
   baseAmount: number,
@@ -563,11 +564,13 @@ export function calculateSoftDailyReward(
   const cleanBase = Math.max(0, Math.floor(baseAmount));
   if (cleanBase === 0) return { granted: 0, tapered: false };
 
-  const remainingFull = Math.max(0, DAILY_SUNBEAM_SOFT_CAP - Math.max(0, dailyEarned));
+  const { dailySoftCap, softCapTaper, dailyHardCap } = COMBAT_TUNING.economy;
+  const remainingFull = Math.max(0, dailySoftCap - Math.max(0, dailyEarned));
   if (remainingFull >= cleanBase) {
     return { granted: cleanBase, tapered: false };
   }
   const overflow = cleanBase - remainingFull;
-  const taperedPart = Math.max(1, Math.round(overflow * 0.25));
-  return { granted: remainingFull + taperedPart, tapered: true };
+  const taperedPart = Math.max(1, Math.round(overflow * softCapTaper));
+  const hardRoom = Math.max(0, dailyHardCap - Math.max(0, dailyEarned));
+  return { granted: Math.min(hardRoom, remainingFull + taperedPart), tapered: true };
 }

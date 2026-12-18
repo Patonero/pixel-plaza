@@ -162,6 +162,7 @@ export interface PlazaSocketState {
   }) => void;
   switchRoom: (roomId: RoomId, spawn?: { x: number; y: number }) => void;
   sendJukebox: (track: JukeboxTrackId) => void;
+  sendArcadeStart: (gameId: ArcadeGameId) => void;
   sendArcadeScore: (score: number, gameId?: ArcadeGameId) => void;
   openStall: (
     matId: string,
@@ -873,6 +874,7 @@ export function usePlazaSocket(
       switchRoom: (targetRoomId: RoomId, spawn?: { x: number; y: number }) =>
         send({ type: 'switch_room', roomId: targetRoomId, spawnX: spawn?.x, spawnY: spawn?.y }),
       sendJukebox: (track: JukeboxTrackId) => send({ type: 'jukebox', track }),
+      sendArcadeStart: (gameId: ArcadeGameId) => send({ type: 'arcade_start', gameId }),
       sendArcadeScore: (score: number, gameId?: ArcadeGameId) =>
         send({ type: 'arcade_score', score, ...(gameId ? { gameId } : {}) }),
       openStall: (

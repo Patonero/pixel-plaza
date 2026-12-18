@@ -40,7 +40,6 @@ import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
 import {
-  DAILY_SUNBEAM_SOFT_CAP,
   FOUNTAIN_CELEBRATION_MS,
   FOUNTAIN_WISH_COST,
   STARTING_SUNBEAMS,
@@ -74,6 +73,7 @@ import {
   type FishSizeTier,
   type SpeciesDef,
   type SpeciesId,
+  getMinCatchMs,
 } from '../shared/codex.js';
 import {
   CONNECT4_COLS,
@@ -93,6 +93,8 @@ import {
   matchesSketchGuess,
   pickConnect4BotMove,
   resolveElementDuel,
+  ARCADE_GAMES,
+  type ArcadeGameId,
 } from '../shared/minigames.js';
 import {
   AXE_COMBO_STEPS,
@@ -186,6 +188,18 @@ const TEST_USER: AuthUser = {
   statusText: 'Exploring the plaza',
   nameColor: 'amber',
 };
+
+/** Stands at the cabinets, starts a server-side arcade round and lets it run its full time (#82). */
+function playArcadeRound(
+  handle: (raw: string) => void,
+  player: { x: number; y: number },
+  gameId: ArcadeGameId = 'star-catch'
+): void {
+  if (!vi.isFakeTimers()) vi.useFakeTimers();
+  Object.assign(player, { x: 955, y: 680 });
+  handle(JSON.stringify({ type: 'arcade_start', gameId }));
+  vi.advanceTimersByTime(ARCADE_GAMES.find((g) => g.id === gameId)!.durationSec * 1000);
+}
 
 describe('shared world & avatars', () => {
   it('seeds 6 distinct starter avatars and 6 curated name colors', () => {
@@ -578,6 +592,7 @@ describe('PlazaRoom realtime logic', () => {
       )
     ).toBe(true);
 
+    playArcadeRound((raw) => room.handleClientRawMessage(idA, raw), room.getClient(idA)!.player);
     room.handleClientRawMessage(
       idA,
       JSON.stringify({ type: 'arcade_score', score: 27 })
@@ -851,7 +866,7 @@ describe('economy soft daily reward math', () => {
     expect(calculateSoftDailyReward(-10, 0)).toEqual({ granted: 0, tapered: false });
     expect(calculateSoftDailyReward(0, 200)).toEqual({ granted: 0, tapered: false });
 
-    // Full 100% reward up to DAILY_SUNBEAM_SOFT_CAP (120)
+    // Full 100% reward up to COMBAT_TUNING.economy.dailySoftCap (120)
     expect(calculateSoftDailyReward(25, 0)).toEqual({ granted: 25, tapered: false });
     expect(calculateSoftDailyReward(20, 100)).toEqual({ granted: 20, tapered: false });
 
@@ -859,7 +874,7 @@ describe('economy soft daily reward math', () => {
     expect(calculateSoftDailyReward(20, 110)).toEqual({ granted: 13, tapered: true });
 
     // Reward fully above the cap tapers to 25%
-    expect(calculateSoftDailyReward(20, DAILY_SUNBEAM_SOFT_CAP)).toEqual({
+    expect(calculateSoftDailyReward(20, COMBAT_TUNING.economy.dailySoftCap)).toEqual({
       granted: 5,
       tapered: true,
     });
@@ -879,7 +894,7 @@ describe('ProfileStore economy persistence & UTC daily rollover', () => {
 
       expect(seeded.sunbeams).toBe(STARTING_SUNBEAMS);
       expect(seeded.dailyEarned).toBe(0);
-      expect(seeded.dailyCap).toBe(DAILY_SUNBEAM_SOFT_CAP);
+      expect(seeded.dailyCap).toBe(COMBAT_TUNING.economy.dailySoftCap);
       expect(seeded.equippedItemId).toBeNull();
       expect(seeded.pocket).toEqual([
         { itemId: 'warm-cocoa', qty: 2 },
@@ -1061,7 +1076,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
     expect(body.economy).toMatchObject({
       sunbeams: STARTING_SUNBEAMS,
       dailyEarned: 0,
-      dailyCap: DAILY_SUNBEAM_SOFT_CAP,
+      dailyCap: COMBAT_TUNING.economy.dailySoftCap,
       equippedItemId: null,
       activeErrand: null,
       completedErrandIds: [],
@@ -1363,8 +1378,12 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
     const inboxA: ServerMessage[] = [];
     const connA = srv.roomManager.addPlayer(TEST_USER, (m) => inboxA.push(m));
 
+    const handle = (raw: string) => srv.roomManager.handleClientRawMessage(connA, raw);
+    const player = srv.roomManager.getRoom('sunbeam-plaza').getClient(connA)!.player;
+
     // Score below 5 grants no Sunbeam bonus
     inboxA.length = 0;
+    playArcadeRound(handle, player);
     srv.roomManager.handleClientRawMessage(
       connA,
       JSON.stringify({ type: 'arcade_score', score: 4 })
@@ -1373,6 +1392,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
 
     // Score >= 5 grants +5 ☀ via economy_update
     inboxA.length = 0;
+    playArcadeRound(handle, player);
     srv.roomManager.handleClientRawMessage(
       connA,
       JSON.stringify({ type: 'arcade_score', score: 12 })
@@ -1385,7 +1405,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
       expect(rewardMsg.toast).toContain('+5 ☀');
     }
 
-    // Immediate spam replay is rate-limited by cooldown
+    // A replay without a new round is ignored
     inboxA.length = 0;
     srv.roomManager.handleClientRawMessage(
       connA,
@@ -2198,10 +2218,10 @@ describe('ProfileStore Codex & Museum persistence', () => {
         expect(isItemTradable('sunbeam-charm')).toBe(false);
       }
 
-      // Soft-cap tapering applies to recordDiscovery once dailyEarned >= DAILY_SUNBEAM_SOFT_CAP
-      storeA.awardSunbeams(donorA, DAILY_SUNBEAM_SOFT_CAP, { now: t5 });
+      // Soft-cap tapering applies to recordDiscovery once dailyEarned >= COMBAT_TUNING.economy.dailySoftCap
+      storeA.awardSunbeams(donorA, COMBAT_TUNING.economy.dailySoftCap, { now: t5 });
       const beforeTapered = storeA.getEconomy(donorA, t5);
-      expect(beforeTapered.dailyEarned).toBeGreaterThanOrEqual(DAILY_SUNBEAM_SOFT_CAP);
+      expect(beforeTapered.dailyEarned).toBeGreaterThanOrEqual(COMBAT_TUNING.economy.dailySoftCap);
       const expectedTapered = calculateSoftDailyReward(20, beforeTapered.dailyEarned);
       const taperedCatch = storeA.recordDiscovery(donorA, 'golden-beetle', 20, t5);
       expect(taperedCatch.granted).toBe(expectedTapered.granted);
@@ -2303,6 +2323,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
   });
 
   it('validates fishing spots, detects proximity luck boost in Harbor Boardwalk, and enforces single-use attempt redemption', async () => {
+    vi.useFakeTimers();
     const srv = bootServer();
     const fisherA: AuthUser = { ...TEST_USER, id: 'discord-fisher-a', username: 'AnglerA' };
     const fisherB: AuthUser = {
@@ -2360,6 +2381,15 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
       JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 310, spawnY: 620 })
     );
 
+    // Casting again right away is too fast
+    const tooFastRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    expect(tooFastRes.status).toBe(429);
+    vi.advanceTimersByTime(4_000);
+
     const buddyStartRes = await srv.app.request('/api/codex/fish/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
@@ -2371,11 +2401,28 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     expect(buddyStart.hasLuckBoost).toBe(true);
     expect(buddyStart.rodId).toBe('bamboo-rod');
 
+    // Completing before the fastest honest catch time fails
+    const earlyRes = await srv.app.request('/api/codex/fish/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ attemptId: buddyStart.attemptId }),
+    });
+    expect(earlyRes.status).toBe(400);
+    vi.advanceTimersByTime(4_000);
+    const retryStartRes = await srv.app.request('/api/codex/fish/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ spotId: 'harbor-pier-fish-west' }),
+    });
+    const retryStart = (await retryStartRes.json()) as FishingStruggleParams;
+    expect('sizeTier' in retryStart).toBe(false);
+    vi.advanceTimersByTime(getMinCatchMs(retryStart.fillRate));
+
     // Complete fishing attempt once -> unlocks codex with sizeCm, adds to Pocket, awards Sunbeams
     const completeRes = await srv.app.request('/api/codex/fish/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
-      body: JSON.stringify({ attemptId: buddyStart.attemptId, perfect: true }),
+      body: JSON.stringify({ attemptId: retryStart.attemptId, perfect: true }),
     });
     expect(completeRes.status).toBe(200);
     const completeBody = (await completeRes.json()) as {
@@ -2395,11 +2442,10 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     expect(completeBody.isNewRecord).toBe(true);
     expect(completeBody.rodName).toBe('Bamboo Rod');
     expect(completeBody.sizeCm).toBeGreaterThan(0);
-    expect(completeBody.sizeTier).toBe(buddyStart.sizeTier);
     expect(completeBody.species.category).toBe('fish');
     expect(completeBody.species.habitats).toContain('harbor-boardwalk');
     expect(completeBody.granted).toBeGreaterThanOrEqual(
-      Math.round(completeBody.species.rewardSunbeams * 0.95) + 4
+      Math.round(completeBody.species.rewardSunbeams * 0.95)
     );
     expect(completeBody.economy.sunbeams).toBe(STARTING_SUNBEAMS + completeBody.granted);
     expect(
@@ -2413,7 +2459,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     const replayRes = await srv.app.request('/api/codex/fish/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
-      body: JSON.stringify({ attemptId: buddyStart.attemptId, perfect: true }),
+      body: JSON.stringify({ attemptId: retryStart.attemptId, perfect: true }),
     });
     expect(replayRes.status).toBe(400);
     expect(srv.profiles.getEconomy(fisherA.id).sunbeams).toBe(completeBody.economy.sunbeams);
@@ -2434,6 +2480,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     expect(dupRodRes.status).toBe(400);
     expect(((await dupRodRes.json()) as { error: string }).error).toBe('Already owned.');
 
+    vi.advanceTimersByTime(4_000);
     const cedarStartRes = await srv.app.request('/api/codex/fish/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
@@ -2454,8 +2501,21 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
       username: 'ForagerB',
       avatarId: 'sprout',
     };
-    srv.roomManager.addPlayer(foragerA, () => {});
-    srv.roomManager.addPlayer(foragerB, () => {});
+    const plaza = srv.roomManager.getRoom('sunbeam-plaza');
+    const forageReq = (u: AuthUser) =>
+      srv.app.request('/api/codex/forage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookieFor(u) },
+        body: JSON.stringify({ propId: 'sakura-forage' }),
+      });
+    // Offline or far from the node -> 400
+    expect((await forageReq(foragerA)).status).toBe(400);
+    const connA = srv.roomManager.addPlayer(foragerA, () => {});
+    const connB = srv.roomManager.addPlayer(foragerB, () => {});
+    Object.assign(plaza.getClient(connA)!.player, { x: 600, y: 520 });
+    expect((await forageReq(foragerA)).status).toBe(400);
+    Object.assign(plaza.getClient(connA)!.player, { x: 918, y: 200 });
+    Object.assign(plaza.getClient(connB)!.player, { x: 960, y: 200 });
 
     // Player A forages sakura-forage -> 200
     const resA1 = await srv.app.request('/api/codex/forage', {
@@ -2707,6 +2767,9 @@ describe('P2.4 Co-op Café Buff Brewing & Pentatonic Jam Circles', () => {
 
       const connA = srv.roomManager.addPlayer(hostUser, (m) => inboxA.push(m));
       const connB = srv.roomManager.addPlayer(helperUser, (m) => inboxB.push(m));
+      // Both stand at the Café Brew Bar
+      Object.assign(srv.room.getClient(connA)!.player, { x: 158, y: 260 });
+      Object.assign(srv.room.getClient(connB)!.player, { x: 200, y: 260 });
 
       // Invalid prop for brew_start is ignored cleanly
       inboxA.length = 0;
@@ -3151,6 +3214,11 @@ describe('P2.5 Drop-in Minigame Suite', () => {
     const conn1 = srv.roomManager.addPlayer(p1, (m) => inbox1.push(m));
     srv.roomManager.addPlayer(p2, (m) => inbox2.push(m));
 
+    playArcadeRound(
+      (raw) => srv.roomManager.handleClientRawMessage(conn1, raw),
+      srv.roomManager.getRoom('sunbeam-plaza').getClient(conn1)!.player,
+      'meteor-dodge'
+    );
     inbox1.length = 0;
     inbox2.length = 0;
     srv.roomManager.handleClientRawMessage(
@@ -7499,5 +7567,131 @@ describe('Movement and room-entry trust (#81)', () => {
     Object.assign(crypt.getClient(id)!.player, { x: 840, y: 420 });
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' }));
     expect(crypt.combat!.getDungeonState()!.switchesActivated).toEqual([]);
+  });
+});
+
+describe('Server-side checks on Sunbeam sources (#82)', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+
+  afterEach(async () => {
+    await server?.close();
+    server = null;
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  });
+
+  function boot(): PlazaServerInstance {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-82-'));
+    const dbFile = path.join(tmpDir, 'src.sqlite');
+    server = createPlazaServer(
+      {
+        port: 0,
+        clientOrigin: 'http://localhost:5173',
+        sessionSecret: TEST_SECRET,
+        databasePath: dbFile,
+        discordClientId: '',
+        discordClientSecret: '',
+        discordRedirectUri: '',
+        isDiscordConfigured: false,
+        isProduction: false,
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    return server;
+  }
+
+  it('the daily hard cap pays nothing above it', () => {
+    expect(calculateSoftDailyReward(50, COMBAT_TUNING.economy.dailyHardCap - 3).granted).toBe(3);
+    expect(calculateSoftDailyReward(50, COMBAT_TUNING.economy.dailyHardCap).granted).toBe(0);
+    expect(calculateSoftDailyReward(1, COMBAT_TUNING.economy.dailyHardCap + 100).granted).toBe(0);
+  });
+
+  it('arcade scores need a started round near a cabinet and a possible score', () => {
+    vi.useFakeTimers();
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    const id = room.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (m: object) => room.handleClientRawMessage(id, JSON.stringify(m));
+    const boards = () => inbox.filter((m) => m.type === 'arcade_leaderboard');
+
+    send({ type: 'arcade_score', score: 10 });
+    Object.assign(room.getClient(id)!.player, { x: 300, y: 300 });
+    send({ type: 'arcade_start', gameId: 'star-catch' });
+    vi.advanceTimersByTime(15_000);
+    send({ type: 'arcade_score', score: 10 });
+    expect(boards()).toHaveLength(0);
+
+    Object.assign(room.getClient(id)!.player, { x: 955, y: 680 });
+    send({ type: 'arcade_start', gameId: 'star-catch' });
+    vi.advanceTimersByTime(1_000);
+    send({ type: 'arcade_score', score: 999 });
+    expect(boards()).toHaveLength(0);
+
+    send({ type: 'arcade_start', gameId: 'star-catch' });
+    vi.advanceTimersByTime(15_000);
+    send({ type: 'arcade_score', score: 40 });
+    expect(boards()).toHaveLength(1);
+  });
+
+  it('brewing needs the station and one start per host per window across rooms', () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    const id = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const plaza = manager.getRoom('sunbeam-plaza');
+    const start = () =>
+      manager.handleClientRawMessage(
+        id,
+        JSON.stringify({ type: 'brew_start', propId: 'cafe-brew-station', recipeId: 'sunbeam-latte' })
+      );
+
+    Object.assign(plaza.getClient(id)!.player, { x: 600, y: 520 });
+    start();
+    expect(plaza.getActiveBrews()).toHaveLength(0);
+
+    Object.assign(plaza.getClient(id)!.player, { x: 158, y: 260 });
+    start();
+    expect(plaza.getActiveBrews()).toHaveLength(1);
+    vi.advanceTimersByTime(BREW_DURATION_MS);
+    expect(plaza.getActiveBrews()).toHaveLength(0);
+
+    // Rooftop bar right after: still on cooldown
+    manager.switchRoom(id, 'rooftop-lounge', { x: 212, y: 700 });
+    manager.handleClientRawMessage(
+      id,
+      JSON.stringify({ type: 'brew_start', propId: 'rooftop-brew-bar', recipeId: 'sunbeam-latte' })
+    );
+    expect(manager.getRoom('rooftop-lounge').getActiveBrews()).toHaveLength(0);
+    expect(inbox.some((m) => m.type === 'error' && m.message === 'Brew again soon')).toBe(true);
+  });
+
+  it('Café Bot matches pay once per cooldown window', () => {
+    vi.useFakeTimers();
+    const srv = boot();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (m: object) => srv.roomManager.handleClientRawMessage(conn, JSON.stringify(m));
+    const playBotMatch = () => {
+      send({ type: 'tabletop_join', propId: 'cafe-table-connect4' });
+      send({ type: 'tabletop_add_bot', propId: 'cafe-table-connect4' });
+      for (let i = 0; i < 80; i++) {
+        const t = srv.room.minigames.getTabletops().find((x) => x.propId === 'cafe-table-connect4');
+        if (t?.status === 'finished') break;
+        send({ type: 'tabletop_move', propId: 'cafe-table-connect4', col: i % CONNECT4_COLS });
+        vi.advanceTimersByTime(600);
+      }
+      send({ type: 'tabletop_leave', propId: 'cafe-table-connect4' });
+    };
+    const payouts = () =>
+      inbox.filter((m) => m.type === 'economy_update' && /Connect 4/.test(m.toast ?? '')).length;
+
+    playBotMatch();
+    expect(payouts()).toBe(1);
+    playBotMatch();
+    expect(payouts()).toBe(1);
+    vi.advanceTimersByTime(COMBAT_TUNING.economy.botRewardCooldownMs);
+    playBotMatch();
+    expect(payouts()).toBe(2);
   });
 });

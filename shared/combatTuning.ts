@@ -248,6 +248,31 @@ export const COMBAT_TUNING = {
     /** Combat HP, faint and cooldowns survive a room hop that returns within this window */
     combatCarryMs: 120_000,
   },
+  /** Sunbeam caps and server checks on reward sources (#82) */
+  economy: {
+    /** Full rewards up to this many Sunbeams per day */
+    dailySoftCap: 120,
+    /** Share of a reward paid above the soft cap */
+    softCapTaper: 0.25,
+    /** Nothing pays above this many Sunbeams per day */
+    dailyHardCap: 360,
+    /** Bobber wait before the bite; the server counts it in the minimum catch time */
+    fishWaitMinMs: 1200,
+    /** Catch bar start; a perfect reel fills the rest at the fill rate */
+    fishStartProgress: 0.28,
+    /** Minimum catch time as a share of the fastest honest catch (timer and network slack) */
+    fishMinCatchShare: 0.85,
+    fishCastCooldownMs: 4_000,
+    /** A Café Bot match pays at most once per this window per user */
+    botRewardCooldownMs: 180_000,
+    /** A host may start one brew per this window */
+    brewStartCooldownMs: 30_000,
+    /** An arcade score must arrive within the game's duration plus this */
+    arcadeGraceMs: 30_000,
+    /** Max arcade points per second of play, plus a flat allowance */
+    arcadeMaxScorePerSec: 10,
+    arcadeScoreAllowance: 10,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -390,6 +415,20 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['combatMoveBurstPx', 'Combat burst', 'px'],
     ['propReachPx', 'Prop reach', 'px'],
     ['combatCarryMs', 'Combat carry', 'ms'],
+  ]),
+  ...knobs('economy', 'tuning.economy', [
+    ['dailySoftCap', 'Daily soft cap', undefined],
+    ['softCapTaper', 'Soft cap taper', 'x', 1],
+    ['dailyHardCap', 'Daily hard cap', undefined],
+    ['fishWaitMinMs', 'Fish wait', 'ms'],
+    ['fishStartProgress', 'Fish start bar', 'x', 0.95],
+    ['fishMinCatchShare', 'Min catch share', 'x', 1],
+    ['fishCastCooldownMs', 'Cast cooldown', 'ms'],
+    ['botRewardCooldownMs', 'Bot pay cooldown', 'ms'],
+    ['brewStartCooldownMs', 'Brew cooldown', 'ms'],
+    ['arcadeGraceMs', 'Arcade grace', 'ms'],
+    ['arcadeMaxScorePerSec', 'Arcade max rate', '/s'],
+    ['arcadeScoreAllowance', 'Arcade allowance', undefined],
   ]),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [
