@@ -291,6 +291,7 @@ export const COMBAT_TUNING = {
     clubInviteCooldownMs: 2_000,
     /** A club invite stays valid this long */
     clubInviteMs: 600_000,
+    partyInviteCooldownMs: 2_000,
     sketchClearCooldownMs: 1_000,
     /** rooms_update goes out at most once per this window */
     roomsUpdateMs: 1_000,
@@ -299,6 +300,14 @@ export const COMBAT_TUNING = {
     guestbookPerUser: 3,
     /** Vibe points for placing a new decor item */
     clubDecorVibe: 2,
+  },
+  party: {
+    maxSize: 4,
+    inviteTimeoutMs: 60_000,
+    offlineGraceMs: 5 * 60_000,
+    inCombatMs: 5_000,
+    hpPerExtra: 0.6,
+    dmgPerExtra: 0,
   },
 };
 
@@ -470,11 +479,20 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['tradeRequestCooldownMs', 'Trade request', 'ms'],
     ['clubInviteCooldownMs', 'Club invite rate', 'ms'],
     ['clubInviteMs', 'Club invite TTL', 'ms'],
+    ['partyInviteCooldownMs', 'Party invite', 'ms'],
     ['sketchClearCooldownMs', 'Sketch clear', 'ms'],
     ['roomsUpdateMs', 'Room list rate', 'ms'],
     ['guestbookCooldownMs', 'Guestbook', 'ms'],
     ['guestbookPerUser', 'Guestbook per user', undefined],
     ['clubDecorVibe', 'Decor vibe', undefined],
+  ]),
+  ...knobs('party', 'tuning.party', [
+    ['maxSize', 'Max size', undefined, 8],
+    ['inviteTimeoutMs', 'Invite timeout', 'ms'],
+    ['offlineGraceMs', 'Offline grace', 'ms'],
+    ['inCombatMs', 'In combat', 'ms'],
+    ['hpPerExtra', 'HP / extra', 'x', 2],
+    ['dmgPerExtra', 'Dmg / extra', 'x', 2],
   ]),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [

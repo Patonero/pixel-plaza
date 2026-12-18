@@ -229,6 +229,34 @@ export interface TradeInviteState {
   fromName: string;
 }
 
+export interface PartyMemberState {
+  userId: string;
+  connectionId: string | null;
+  username: string;
+  avatarId: AvatarId;
+  isLeader: boolean;
+  online: boolean;
+  roomId: RoomId;
+  inAdventureZone: boolean;
+  hp?: number;
+  maxHp?: number;
+  fainted?: boolean;
+}
+
+export interface PartyState {
+  id: string;
+  leaderId: string;
+  members: PartyMemberState[];
+  pendingInvites: Array<{ targetId: string; targetName: string; expiresAt: number }>;
+}
+
+export interface PartyInviteState {
+  partyId: string;
+  fromId: string;
+  fromName: string;
+  expiresAt: number;
+}
+
 export interface FishingVisualState {
   spotId: string;
   bobberX: number;
@@ -411,6 +439,37 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('trade_cancel'),
     tradeId: z.string().trim().min(1).max(64),
   }),
+  z
+    .object({
+      type: z.literal('party_invite'),
+      targetId: z.string().trim().min(1).max(64).optional(),
+      targetName: z.string().trim().min(1).max(32).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('party_respond'),
+      partyId: z.string().trim().min(1).max(64),
+      accept: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('party_leave'),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('party_kick'),
+      targetId: z.string().trim().min(1).max(64),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('party_promote'),
+      targetId: z.string().trim().min(1).max(64),
+    })
+    .strict(),
   z.object({
     type: z.literal('fishing_state'),
     fishing: z
@@ -814,6 +873,18 @@ export type ServerMessage =
     tradeId: string;
     reason: 'completed' | 'cancelled' | 'declined' | 'disconnected';
     message: string;
+  }
+  | {
+    type: 'party_state';
+    party: PartyState | null;
+  }
+  | {
+    type: 'party_invite';
+    invite: PartyInviteState;
+  }
+  | {
+    type: 'party_invite_cleared';
+    partyId: string;
   }
   | {
     type: 'combat_tuning';

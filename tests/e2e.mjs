@@ -827,9 +827,59 @@ async function main() {
     await stallBrowseHeading.waitFor({ state: 'hidden', timeout: 5000 });
     await expectSunbeams(page, beforeStallBuy - 10);
     await expectSunbeams(peerPage, beforePeerStall + 9);
-    await peerPage.close();
     console.log(
       `[e2e] 9b. P2.2 Lantern Market Pop-Up Stall open, RO sign browse & buy (BraveE2E ${beforeStallBuy} -> ${beforeStallBuy - 10}, SunnyPeer ${beforePeerStall} -> ${beforePeerStall + 9} Sunbeams; 1 ☀ fee) OK`
+    );
+
+    // 9c. #98 Party Core: invite -> popup -> accept -> Party Frame -> promote -> cross-zone HP -> disconnect offline + leader handoff -> leave
+    await page.getByRole('button', { name: /Lantern Market/i }).first().click();
+    await page.getByRole('button', { name: /^Rooms$/i }).click();
+    const partyInviteBtn = page.getByRole('button', { name: 'Party invite SunnyPeer' });
+    await partyInviteBtn.waitFor({ timeout: 4000 });
+    await partyInviteBtn.click();
+
+    const partyInvitePopup = peerPage.getByRole('region', { name: 'Party invite' });
+    await partyInvitePopup.waitFor({ timeout: 5000 });
+    await partyInvitePopup.getByText(/Party · BraveE2E Prime/).waitFor({ timeout: 3000 });
+    await peerPage.waitForTimeout(150);
+    await saveShot(peerPage, 'e2e-party-invite.png');
+
+    await partyInvitePopup.getByRole('button', { name: /^Accept$/i }).click();
+    const partyFrame = page.locator('section[aria-label="Party"]');
+    const peerPartyFrame = peerPage.locator('section[aria-label="Party"]');
+    await partyFrame.waitFor({ timeout: 5000 });
+    await peerPartyFrame.waitFor({ timeout: 5000 });
+    await partyFrame.getByText('2/4').waitFor({ timeout: 3000 });
+    await partyFrame.getByText('SunnyPeer').waitFor({ timeout: 3000 });
+    await page.waitForTimeout(150);
+    await saveShot(page, 'e2e-party-frame.png');
+
+    // Leader promotes SunnyPeer -> SunnyPeer gains leader controls (Kick button)
+    await partyFrame.getByRole('button', { name: 'Promote SunnyPeer' }).click();
+    await peerPartyFrame.getByRole('button', { name: 'Kick BraveE2E Prime' }).waitFor({ timeout: 5000 });
+
+    // Cross-zone persistence + Adventure HP bar: BraveE2E jumps to Lantern Grove
+    await page.getByRole('button', { name: /^Map$/i }).click();
+    await atlasHeading.waitFor({ timeout: 4000 });
+    await page.getByRole('button', { name: /Lantern Grove/i }).click();
+    await page.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
+    await partyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).waitFor({ timeout: 5000 });
+    await peerPartyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(350);
+    await saveShot(page, 'e2e-party-adventure.png');
+
+    // Leader SunnyPeer disconnects -> stays in party as Offline, leader crown hands back to BraveE2E Prime
+    await peerPage.close();
+    await partyFrame.getByText('Offline', { exact: true }).waitFor({ timeout: 5000 });
+    await partyFrame.getByRole('button', { name: 'Kick SunnyPeer' }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    await saveShot(page, 'e2e-party-offline.png');
+
+    // BraveE2E leaves -> party disbands and Party Frame hides cleanly
+    await partyFrame.getByRole('button', { name: 'Leave party' }).click();
+    await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
+    console.log(
+      '[e2e] 9c. #98 Party core (invite popup, Party Frame, promote, cross-zone adventure HP, offline leader handoff & leave) OK'
     );
 
     // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (-25 Sunbeams)
