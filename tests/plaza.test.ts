@@ -7834,3 +7834,71 @@ describe('Rate limits and broadcast load (#85)', () => {
     }
   });
 });
+
+describe('Guest limits (#83)', () => {
+  it('production blocks guests from trades and stalls', () => {
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const guestMsgs: ServerMessage[] = [];
+    const mainMsgs: ServerMessage[] = [];
+    const guest = manager.addPlayer(
+      { ...TEST_USER, id: 'guest-abc', username: 'Guesty', provider: 'guest' },
+      (m) => guestMsgs.push(m)
+    );
+    const main = manager.addPlayer(TEST_USER, (m) => mainMsgs.push(m));
+    const blocked = (msgs: ServerMessage[]) =>
+      msgs.some((m) => m.type === 'error' && m.message === 'Discord sign-in needed');
+
+    manager.handleClientRawMessage(guest, JSON.stringify({ type: 'trade_request', targetId: main }));
+    expect(blocked(guestMsgs)).toBe(true);
+    manager.handleClientRawMessage(main, JSON.stringify({ type: 'trade_request', targetId: guest }));
+    expect(blocked(mainMsgs)).toBe(true);
+
+    guestMsgs.length = 0;
+    manager.switchRoom(guest, 'lantern-market');
+    manager.handleClientRawMessage(
+      guest,
+      JSON.stringify({
+        type: 'stall_open',
+        matId: 'market-mat-1',
+        title: 'Shop',
+        listings: [{ itemId: 'warm-cocoa', qty: 1, unitPrice: 20 }],
+      })
+    );
+    expect(blocked(guestMsgs)).toBe(true);
+    manager.stopAll();
+  });
+
+  it('caps new guests per IP per hour in production', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-guests-'));
+    const dbFile = path.join(tmpDir, 'g.sqlite');
+    const srv = createPlazaServer(
+      {
+        port: 0,
+        clientOrigin: 'http://localhost:5173',
+        sessionSecret: 'a-very-strong-random-production-secret',
+        databasePath: dbFile,
+        discordClientId: '',
+        discordClientSecret: '',
+        discordRedirectUri: 'http://localhost/cb',
+        isDiscordConfigured: false,
+        isProduction: true,
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    try {
+      COMBAT_TUNING.economy.guestsPerIpPerHour = 2;
+      const make = () =>
+        srv.app.request('/api/auth/guest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+      expect((await make()).status).toBe(200);
+      expect((await make()).status).toBe(200);
+      expect((await make()).status).toBe(429);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

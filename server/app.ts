@@ -34,6 +34,7 @@ import { createSocialRouter } from './social.js';
 import { Analytics } from './analytics.js';
 import { TradingManager } from './trading.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const WS_HEARTBEAT_MS = 25_000;
@@ -115,10 +116,7 @@ export function createPlazaServer(
     metrics.recordActivity(kind);
     analytics.track(null, 'activity', { kind });
   };
-  const guestLimiter = new SlidingWindowLimiter({
-    windowMs: 60_000,
-    max: config.isProduction ? 20 : 1000,
-  });
+  const guestLimiter = new SlidingWindowLimiter({ windowMs: 3_600_000, max: 1000 });
   const feedbackLimiter = new SlidingWindowLimiter({
     windowMs: 60_000,
     max: config.isProduction ? 5 : 100,
@@ -363,7 +361,11 @@ export function createPlazaServer(
   app.use('/api/auth/guest', async (c, next) => {
     if (c.req.method === 'POST') {
       const ip = getClientIp(c.req.raw.headers, getRemoteAddress(c), config.isProduction);
-      const verdict = guestLimiter.allow(ip);
+      const verdict = guestLimiter.allow(
+        ip,
+        Date.now(),
+        config.isProduction ? COMBAT_TUNING.economy.guestsPerIpPerHour : 1000
+      );
       if (!verdict.ok) {
         c.header('Retry-After', String(Math.ceil(verdict.retryAfterMs / 1000)));
         return c.json({ error: 'Too many requests.' }, 429);

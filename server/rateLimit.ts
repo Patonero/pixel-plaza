@@ -51,7 +51,8 @@ export class SlidingWindowLimiter {
     this.maxKeys = Math.max(64, options.maxKeys ?? 4096);
   }
 
-  allow(key: string, now = Date.now()): { ok: boolean; retryAfterMs: number } {
+  /** `max` overrides the constructor cap, for limits read from live tuning. */
+  allow(key: string, now = Date.now(), max = this.max): { ok: boolean; retryAfterMs: number } {
     const cutoff = now - this.windowMs;
     if (now - this.lastPruneAt >= this.windowMs || this.hits.size > this.maxKeys) {
       this.prune(cutoff);
@@ -71,7 +72,7 @@ export class SlidingWindowLimiter {
       timestamps = [];
     }
 
-    if (timestamps.length >= this.max) {
+    if (timestamps.length >= max) {
       this.hits.set(key, timestamps);
       const retryAfterMs = Math.max(1, timestamps[0] + this.windowMs - now);
       return { ok: false, retryAfterMs };
