@@ -68,6 +68,7 @@ import {
   getParryStunMs,
   getReloadMs,
   getShotCooldownMs,
+  pickAbilityTarget,
   getStaffShotCooldownMs,
   getSwordStepRecoveryMs,
   getWeaponAbilityTimings,
@@ -989,14 +990,9 @@ export class CombatEngine {
       });
 
       player.ammo = Math.max(0, player.ammo - 1);
-      if (player.ammo <= 0) {
-        const reloadMs = getReloadMs(hasteFactor);
-        player.reloadingUntil = now + reloadMs;
-        player.actionLockUntil = player.reloadingUntil;
-      } else {
-        const shotCd = getShotCooldownMs(hasteFactor);
-        player.actionLockUntil = now + shotCd;
-      }
+      // The reload gates bolts (reloadingUntil check above), not abilities: Roll Reload is for an empty clip (#89)
+      if (player.ammo <= 0) player.reloadingUntil = now + getReloadMs(hasteFactor);
+      player.actionLockUntil = now + getShotCooldownMs(hasteFactor);
 
       this.pushVfx(
         {
@@ -1581,16 +1577,7 @@ export class CombatEngine {
     // Targeted abilities need a target; a miss costs nothing
     let target: CombatEnemyRuntime | undefined;
     if (ability.id === 'hunters-mark' || ability.id === 'sticky-bomb') {
-      let best = Infinity;
-      for (const enemy of this.enemies.values()) {
-        if (!enemy.alive) continue;
-        if (!isPointInAbilityShape(ability, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
-        const d = Math.hypot(enemy.x - pos.x, enemy.y - pos.y);
-        if (d < best) {
-          best = d;
-          target = enemy;
-        }
-      }
+      target = pickAbilityTarget(ability, pos.x, pos.y, aimAngleRad, aimX, aimY, this.enemies.values(), (e) => e.def.radius);
       if (!target) return false;
     }
 

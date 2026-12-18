@@ -196,6 +196,9 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 
 **Ability rules (anti-exploit, same pipeline as weapons)**
 - An ability needs `now >= actionLockUntil`. Casting sets its own per-slot cooldown and an action lock (`lockMs`). No ability skips weapon recovery.
+- A Blaster reload blocks bolts, not abilities. The last bolt locks only for the shot cooldown, so Roll Reload and Scatter Shot work on an empty clip.
+- Roll Reload rolls along the movement input (as Dodge Roll), else toward the cursor, else facing.
+- Hunter's Mark and Sticky Bomb pick their target with `pickAbilityTarget` (server and client): an enemy on the aim line, or within `tuning.global.targetSnapRadius` of the cursor; the one closest to the cursor wins. Their cast sound plays on the server echo.
 - Abilities cannot be cast with the shield raised. Casting cancels a charge.
 - Every enemy hit goes through `applyEnemyHit` with a stagger value (poise meter). No ability interrupts directly.
 - Each ability is a data entry (reuses `AbilityDef`/`EffectDef` and `applyAbilityEffects`). Every number is a tuning knob.
