@@ -192,6 +192,11 @@ export function createPlazaServer(
           const lastAward = arcadeRewardCooldowns.get(userId) ?? 0;
           if (now - lastAward < ARCADE_REWARD_COOLDOWN_MS) return;
           arcadeRewardCooldowns.set(userId, now);
+          if (arcadeRewardCooldowns.size > 1000) {
+            for (const [id, at] of arcadeRewardCooldowns) {
+              if (now - at >= ARCADE_REWARD_COOLDOWN_MS) arcadeRewardCooldowns.delete(id);
+            }
+          }
           const res = profiles.awardSunbeams(userId, 5);
           if (res.granted > 0) {
             roomManager.pushEconomyUpdate(

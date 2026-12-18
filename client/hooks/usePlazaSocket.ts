@@ -574,6 +574,13 @@ export function usePlazaSocket(
             setSketch(msg.sketch);
             if (msg.sketch.status !== 'drawing') setSketchSecret(null);
             break;
+          case 'sketch_stroke':
+            setSketch((prev) =>
+              prev && prev.propId === msg.propId
+                ? { ...prev, strokes: [...prev.strokes, msg.stroke] }
+                : prev
+            );
+            break;
           case 'sketch_secret':
             setSketchSecret(msg.word);
             break;

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AVATAR_IDS } from '../shared/avatars.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { getPocketItemDef } from '../shared/economy.js';
 import {
   isPersistentAccountId,
@@ -37,6 +38,7 @@ export function createSocialRouter(
   onQuestDone?: (userId: string) => void
 ): Hono {
   const social = new Hono();
+  const lastGuestbookAt = new Map<string, number>();
 
   const getUser = (cookieHeader: string | undefined) => {
     const cookies = parseCookies(cookieHeader);
@@ -125,6 +127,17 @@ export function createSocialRouter(
     const note = sanitizeChatText(parsed.data.note).slice(0, 80);
     if (!note) return c.json({ error: 'Empty note' }, 400);
 
+    const now = Date.now();
+    if (now - (lastGuestbookAt.get(user.id) ?? -Infinity) < COMBAT_TUNING.limits.guestbookCooldownMs) {
+      return c.json({ error: 'Try later' }, 429);
+    }
+    lastGuestbookAt.set(user.id, now);
+    if (lastGuestbookAt.size > 5000) {
+      for (const [id, at] of lastGuestbookAt) {
+        if (now - at >= COMBAT_TUNING.limits.guestbookCooldownMs) lastGuestbookAt.delete(id);
+      }
+    }
+
     const entries = profiles.addGuestbookEntry({
       id: crypto.randomUUID(),
       roomId,
@@ -132,8 +145,8 @@ export function createSocialRouter(
       avatarId: user.avatarId,
       note,
       sticker: parsed.data.sticker,
-      createdAt: Date.now(),
-    });
+      createdAt: now,
+    }, user.id);
 
     const errandRes = profiles.advanceErrand(user.id, { kind: 'guestbook' });
     if (errandRes.completed) onQuestDone?.(user.id);

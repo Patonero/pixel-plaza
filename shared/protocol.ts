@@ -33,6 +33,7 @@ import {
   DUEL_ELEMENTS,
   type ArcadeGameId,
   type SketchSessionState,
+  type SketchStrokeSegment,
   type TabletopSessionState,
   type TileFlipState,
 } from './minigames.js';
@@ -737,6 +738,12 @@ export type ServerMessage =
   | {
     type: 'sketch_state';
     sketch: SketchSessionState;
+  }
+  | {
+    /** One new stroke; the full list only goes out in sketch_state (#85) */
+    type: 'sketch_stroke';
+    propId: string;
+    stroke: SketchStrokeSegment;
   }
   | {
     type: 'sketch_secret';

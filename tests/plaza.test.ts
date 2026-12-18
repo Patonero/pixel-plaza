@@ -3440,7 +3440,7 @@ describe('P2.5 Drop-in Minigame Suite', () => {
       expect(guesserState.sketch.status).toBe('drawing');
       expect(guesserState.sketch.wordHint).toBe(maskSketchWord(secretWord));
 
-      // Drawer sends a stroke -> broadcast in sketch_state.strokes
+      // Drawer sends a stroke -> only the new stroke is broadcast (#85)
       inbox2.length = 0;
       const stroke = {
         x1: 0.1,
@@ -3454,12 +3454,12 @@ describe('P2.5 Drop-in Minigame Suite', () => {
         conn1,
         JSON.stringify({ type: 'sketch_stroke', propId: 'plaza-sketch-easel', ...stroke })
       );
-      const strokeState = inbox2.find((m) => m.type === 'sketch_state');
-      expect(strokeState).toBeDefined();
-      if (!strokeState || strokeState.type !== 'sketch_state') {
-        throw new Error('Expected sketch_state after stroke');
-      }
-      expect(strokeState.sketch.strokes).toEqual([stroke]);
+      expect(inbox2.some((m) => m.type === 'sketch_state')).toBe(false);
+      expect(inbox2.find((m) => m.type === 'sketch_stroke')).toEqual({
+        type: 'sketch_stroke',
+        propId: 'plaza-sketch-easel',
+        stroke,
+      });
 
       // Guesser solves the word via regular room chat -> completes round & grants Sunbeams
       inbox1.length = 0;
@@ -6608,6 +6608,12 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(stateAfterDecorB?.decor['center-rug']).toBe('rug-starlit');
     expect(stateAfterDecorA?.vibePoints).toBeGreaterThanOrEqual(2);
     expect(stateAfterDecorB?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
+    // #85: the same item again pays no vibe
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-starlit' })
+    );
+    expect(srv.profiles.getClubById(club.id)?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
 
     // Host flips membersCanDecorate: false -> Guest B gets updated state and next decor edit errors
     inboxB.length = 0;
@@ -6812,6 +6818,8 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
 
 describe('Combat tuning', () => {
   let manager: RoomManager | null = null;
+  // tests/setup.ts turns rate limits off; these tests check exact defaults
+  beforeEach(() => resetTuning());
 
   afterEach(() => {
     vi.useRealTimers();
@@ -7693,5 +7701,96 @@ describe('Server-side checks on Sunbeam sources (#82)', () => {
     vi.advanceTimersByTime(COMBAT_TUNING.economy.botRewardCooldownMs);
     playBotMatch();
     expect(payouts()).toBe(2);
+  });
+});
+
+describe('Rate limits and broadcast load (#85)', () => {
+  it('shared message budget drops the overflow', () => {
+    const l = COMBAT_TUNING.limits;
+    Object.assign(l, { msgPerSec: 20, msgBurst: 5 });
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const seen: ServerMessage[] = [];
+    const id = manager.addPlayer(TEST_USER, (m) => seen.push(m));
+    seen.length = 0;
+    for (let i = 0; i < 10; i++) {
+      manager.handleClientRawMessage(id, JSON.stringify({ type: 'profile', nameColor: 'rose' }));
+    }
+    expect(seen.filter((m) => m.type === 'player_profile')).toHaveLength(5);
+    manager.stopAll();
+  });
+
+  it('room switch cooldown, and rooms_update at most once per window', () => {
+    vi.useFakeTimers();
+    const l = COMBAT_TUNING.limits;
+    Object.assign(l, { roomSwitchCooldownMs: 1000, cooldownBurst: 1, roomsUpdateMs: 1000 });
+    const manager = new RoomManager({ enableNpcLoop: false });
+    const seen: ServerMessage[] = [];
+    const id = manager.addPlayer(TEST_USER, (m) => seen.push(m));
+    const other = manager.addPlayer({ ...TEST_USER, id: 'guest-other', username: 'Other' }, () => {});
+    vi.advanceTimersByTime(2000);
+    seen.length = 0;
+
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'switch_room', roomId: 'cozy-library' }));
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'switch_room', roomId: 'rooftop-lounge' }));
+    expect(manager.getClientInfo(id)?.roomId).toBe('cozy-library');
+    expect(seen.some((m) => m.type === 'error' && m.message === 'Slow down')).toBe(true);
+
+    manager.switchRoom(other, 'cozy-library');
+    manager.switchRoom(other, 'sunbeam-plaza');
+    expect(seen.filter((m) => m.type === 'rooms_update')).toHaveLength(1);
+    vi.advanceTimersByTime(1000);
+    expect(seen.filter((m) => m.type === 'rooms_update')).toHaveLength(2);
+    manager.stopAll();
+  });
+
+  it('guestbook: per-user cooldown and per-room cap per user', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-gb-'));
+    const dbFile = path.join(tmpDir, 'gb.sqlite');
+    const srv = createPlazaServer(
+      {
+        port: 0,
+        clientOrigin: 'http://localhost:5173',
+        sessionSecret: TEST_SECRET,
+        databasePath: dbFile,
+        discordClientId: '',
+        discordClientSecret: '',
+        discordRedirectUri: 'http://localhost/cb',
+        isDiscordConfigured: false,
+        isProduction: false,
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    try {
+      const guest = async (username: string) =>
+        ((
+          await srv.app.request('/api/auth/guest', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username }),
+          })
+        ).headers.get('set-cookie') ?? '').split(';')[0]!;
+      const a = await guest('Alpha');
+      const b = await guest('Bravo');
+      const post = (cookie: string, note: string) =>
+        srv.app.request('/api/social/guestbook/cozy-library', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ note }),
+        });
+
+      expect((await post(b, 'b note')).status).toBe(200);
+      for (let i = 0; i < 6; i++) expect((await post(a, `a ${i}`)).status).toBe(200);
+      const notes = srv.profiles.listGuestbook('cozy-library').map((e) => e.note);
+      expect(notes).toContain('b note');
+      expect(notes.filter((n) => n.startsWith('a '))).toEqual(['a 5', 'a 4', 'a 3']);
+
+      COMBAT_TUNING.limits.guestbookCooldownMs = 30_000;
+      const c = await guest('Charlie');
+      expect((await post(c, 'first')).status).toBe(200);
+      expect((await post(c, 'too soon')).status).toBe(429);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
