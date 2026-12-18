@@ -5,6 +5,7 @@ import {
   CLUB_NAME_MAX,
   CLUB_NAME_MIN,
 } from '../shared/clubs.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import type { AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
@@ -27,6 +28,8 @@ const UpdateClubSettingsSchema = z.object({
   membersCanDecorate: z.boolean().optional(),
 });
 
+const InviteSchema = z.object({ targetId: z.string().min(1).max(128) });
+
 function baseUserId(id: string): string {
   return id.split('#')[0] ?? id;
 }
@@ -37,6 +40,12 @@ export function createClubsRouter(
   roomManager: RoomManager
 ): Hono {
   const clubs = new Hono();
+  /** `${targetId} ${clubId}` → expiry. Memory only: a restart drops open invites. */
+  const invites = new Map<string, number>();
+  const lastInviteAt = new Map<string, number>();
+  const inviteKey = (targetId: string, clubId: string) => `${targetId} ${clubId}`;
+  const hasInvite = (targetId: string, clubId: string, now = Date.now()) =>
+    (invites.get(inviteKey(targetId, clubId)) ?? 0) > now;
 
   const getUser = (cookieHeader: string | undefined): AuthUser | null => {
     const cookies = parseCookies(cookieHeader);
@@ -107,8 +116,9 @@ export function createClubsRouter(
 
     const clubId = c.req.param('clubId');
     ensureProfile(user);
-    const res = profiles.joinClub(user.id, clubId);
+    const res = profiles.joinClub(user.id, clubId, hasInvite(user.id, clubId));
     if (!res.ok) return c.json({ error: res.error }, 400);
+    invites.delete(inviteKey(user.id, clubId));
 
     roomManager.broadcastClubBadge(user.id, {
       clubId: res.club.id,
@@ -119,6 +129,43 @@ export function createClubsRouter(
 
     const club = profiles.getClubById(clubId, roomManager.getOnlinePresenceMap()) ?? res.club;
     return c.json({ club });
+  });
+
+  clubs.post('/invite', async (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+    const parsed = InviteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid invite' }, 400);
+
+    const now = Date.now();
+    const limits = COMBAT_TUNING.limits;
+    if (now - (lastInviteAt.get(user.id) ?? -Infinity) < limits.clubInviteCooldownMs) {
+      return c.json({ error: 'Slow down' }, 429);
+    }
+    const club = profiles.getClubForUser(user.id);
+    if (!club || club.hostUserId !== user.id) return c.json({ error: 'Host only' }, 403);
+    const targetId = baseUserId(parsed.data.targetId);
+    if (targetId === user.id || !roomManager.getUserRoomId(targetId)) {
+      return c.json({ error: 'Player not online' }, 400);
+    }
+    if (profiles.getClubForUser(targetId)) return c.json({ error: 'Already in a club' }, 400);
+
+    lastInviteAt.set(user.id, now);
+    for (const [key, expiresAt] of invites) if (expiresAt <= now) invites.delete(key);
+    const expiresAt = now + limits.clubInviteMs;
+    invites.set(inviteKey(targetId, club.id), expiresAt);
+    roomManager.sendToUser(targetId, {
+      type: 'club_invite',
+      invite: { clubId: club.id, clubName: club.name, fromName: user.username, expiresAt },
+    });
+    return c.json({ ok: true });
+  });
+
+  clubs.post('/:clubId/decline', (c) => {
+    const user = getUser(c.req.header('cookie'));
+    if (!user) return c.json({ error: 'Not signed in' }, 401);
+    invites.delete(inviteKey(user.id, c.req.param('clubId')));
+    return c.json({ ok: true });
   });
 
   clubs.patch('/:clubId/settings', async (c) => {

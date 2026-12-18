@@ -216,6 +216,13 @@ export interface TradeSessionState {
   updatedAt: number;
 }
 
+export interface ClubInviteState {
+  clubId: string;
+  clubName: string;
+  fromName: string;
+  expiresAt: number;
+}
+
 export interface TradeInviteState {
   tradeId: string;
   fromId: string;
@@ -750,6 +757,11 @@ export type ServerMessage =
   | {
     /** Your friend list or requests changed; refetch /api/social/friends */
     type: 'friends_changed';
+  }
+  | {
+    /** A club host invited you; answer with POST /api/clubs/:clubId/join or /decline */
+    type: 'club_invite';
+    invite: ClubInviteState;
   }
   | {
     type: 'sketch_secret';

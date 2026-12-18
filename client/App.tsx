@@ -73,6 +73,18 @@ const AUTH_NOTICES: Record<string, string> = {
   discord_failed: 'Discord sign-in failed.',
 };
 
+/** POST JSON; returns the server's error text, or null on success. */
+const postJson = async (url: string, body: unknown = {}) => {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  if (!res) return 'Network error';
+  if (res.ok) return null;
+  return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? 'Failed';
+};
+
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
 
 function getInitialRoomFromUrl(): RoomId {
@@ -539,6 +551,26 @@ export function App() {
       refreshFriends();
     },
     [refreshFriends]
+  );
+
+  const clearClubInvite = socket.clearClubInvite;
+
+  const handleClubInvite = useCallback(
+    async (target: PlayerState) => {
+      const error = await postJson('/api/clubs/invite', { targetId: target.id });
+      showToast(error ?? `Club invite sent to ${target.username}`);
+    },
+    [showToast]
+  );
+
+  const handleRespondClubInvite = useCallback(
+    async (clubId: string, accept: boolean) => {
+      clearClubInvite();
+      const error = await postJson(`/api/clubs/${encodeURIComponent(clubId)}/${accept ? 'join' : 'decline'}`);
+      if (error) showToast(error);
+      if (accept) void refreshClubs();
+    },
+    [clearClubInvite, showToast, refreshClubs]
   );
 
   const sendFishingState = socket.sendFishingState;
@@ -1299,6 +1331,8 @@ export function App() {
           tileFlip={socket.tileFlip}
           selfId={socket.selfId}
           pendingTradeInvite={socket.pendingTradeInvite}
+          pendingClubInvite={socket.pendingClubInvite}
+          onRespondClubInvite={handleRespondClubInvite}
           nearbyProp={
             activeFishing ||
             activeBrewProp ||
@@ -1430,6 +1464,11 @@ export function App() {
               ? () => enterLoft(selectedTarget.id.split('#')[0] ?? selectedTarget.id)
               : undefined
           }
+          onClubInvite={
+            myClub?.hostUserId === user.id && selectedTarget.provider !== 'npc' && !selectedTarget.clubBadge
+              ? () => void handleClubInvite(selectedTarget)
+              : undefined
+          }
           onToggleFriend={() => handleToggleFriend(selectedTarget)}
           onToggleFollow={() =>
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
@@ -1478,6 +1517,11 @@ export function App() {
           onVisitLoft={
             contextMenuTarget.provider !== 'npc'
               ? () => enterLoft(contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
+              : undefined
+          }
+          onClubInvite={
+            myClub?.hostUserId === user.id && contextMenuTarget.provider !== 'npc' && !contextMenuTarget.clubBadge
+              ? () => void handleClubInvite(contextMenuTarget)
               : undefined
           }
           onToggleFriend={() => handleToggleFriend(contextMenuTarget)}

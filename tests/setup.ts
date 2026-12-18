@@ -8,7 +8,7 @@ beforeEach(() => {
   resetTuning();
   const l = COMBAT_TUNING.limits;
   for (const key of Object.keys(l) as Array<keyof typeof l>) {
-    if (key.endsWith('Ms')) l[key] = 0;
+    if (key.endsWith('CooldownMs') || key === 'roomsUpdateMs') l[key] = 0;
   }
   l.msgBurst = Number.POSITIVE_INFINITY;
 });

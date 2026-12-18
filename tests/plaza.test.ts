@@ -6462,6 +6462,52 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     }
   });
 
+  it('club invites: host only, accept joins a private club, decline/expiry/forged refused (#104)', async () => {
+    const { srv } = bootClubServer();
+    const mk = (id: string, username: string): AuthUser => ({ ...TEST_USER, id, provider: 'guest', username });
+    const host = mk('guest-inv-host', 'InvHost');
+    const pal = mk('guest-inv-pal', 'InvPal');
+    const other = mk('guest-inv-other', 'InvOther');
+    const inboxPal: ServerMessage[] = [];
+    for (const u of [host, other]) srv.roomManager.addPlayer(u, () => {});
+    srv.roomManager.addPlayer(pal, (m) => inboxPal.push(m));
+    const post = (u: AuthUser, url: string, body: unknown = {}) =>
+      srv.app.request(url, {
+        method: 'POST',
+        headers: { cookie: cookieFor(u), 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const created = await post(host, '/api/clubs', { name: 'Hidden Grove', tag: 'hide', isPublicRoom: false });
+    const { club } = (await created.json()) as { club: ClubDetail };
+
+    expect((await post(pal, `/api/clubs/${club.id}/join`)).status).toBe(400); // no invite
+    expect((await post(other, '/api/clubs/invite', { targetId: pal.id })).status).toBe(403); // not a host
+    expect((await post(host, '/api/clubs/invite', { targetId: 'guest-offline' })).status).toBe(400);
+
+    // Decline clears the invite
+    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    const invite = inboxPal.find((m) => m.type === 'club_invite');
+    expect(invite).toMatchObject({ invite: { clubId: club.id, clubName: 'Hidden Grove', fromName: 'InvHost' } });
+    expect((await post(pal, `/api/clubs/${club.id}/decline`)).status).toBe(200);
+    expect((await post(pal, `/api/clubs/${club.id}/join`)).status).toBe(400);
+
+    // Expired invites are refused
+    COMBAT_TUNING.limits.clubInviteMs = 0;
+    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    expect((await post(pal, `/api/clubs/${club.id}/join`)).status).toBe(400);
+    COMBAT_TUNING.limits.clubInviteMs = 60_000;
+
+    // An invite for one player does not let another join
+    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    expect((await post(other, `/api/clubs/${club.id}/join`)).status).toBe(400);
+
+    const joined = await post(pal, `/api/clubs/${club.id}/join`);
+    expect(joined.status).toBe(200);
+    expect(((await joined.json()) as { club: ClubDetail }).club.members.map((m) => m.userId)).toContain(pal.id);
+    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(400); // already in a club
+  });
+
   it('handles Club CRUD, [TAG] validation, 12 emblems & live nameplate badge broadcast', async () => {
     expect(CLUB_EMBLEMS).toHaveLength(12);
     expect(new Set(CLUB_EMBLEMS.map((e) => e.id)).size).toBe(12);

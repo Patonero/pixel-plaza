@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Footprints,
+  Flag,
   Hand,
   House,
   MessageCircle,
@@ -32,6 +33,7 @@ export interface TargetFrameProps {
   onGiftTreat?: (treat: TreatKind) => void;
   onTrade?: () => void;
   onVisitLoft?: () => void;
+  onClubInvite?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -54,6 +56,7 @@ export interface TargetContextMenuProps {
   onGiftTreat?: (treat: TreatKind) => void;
   onTrade?: () => void;
   onVisitLoft?: () => void;
+  onClubInvite?: () => void;
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
@@ -76,6 +79,7 @@ export function TargetContextMenu({
   onGiftTreat,
   onTrade,
   onVisitLoft,
+  onClubInvite,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -229,6 +233,21 @@ export function TargetContextMenu({
             </button>
           )}
 
+          {onClubInvite && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClubInvite();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <Flag className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <span>Club Invite</span>
+            </button>
+          )}
+
           {canAddFriend && (
             <button
               type="button"
@@ -315,6 +334,7 @@ export function TargetFrame({
   onGiftTreat,
   onTrade,
   onVisitLoft,
+  onClubInvite,
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
@@ -450,6 +470,7 @@ export function TargetFrame({
           onGiftTreat={onGiftTreat}
           onTrade={onTrade}
           onVisitLoft={onVisitLoft}
+          onClubInvite={onClubInvite}
           onToggleFriend={onToggleFriend}
           onToggleFollow={onToggleFollow}
           onToggleMute={onToggleMute}

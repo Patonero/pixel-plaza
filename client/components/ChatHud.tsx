@@ -25,6 +25,7 @@ import {
   type RoomCelebrationState,
   type RoomSummary,
   type TradeInviteState,
+  type ClubInviteState,
 } from '@shared/protocol';
 import type { InteractiveProp, RoomId } from '@shared/world';
 import {
@@ -130,6 +131,8 @@ interface ChatHudProps {
   selfId?: string | null;
   pendingTradeInvite?: TradeInviteState | null;
   onRespondTradeInvite?: (tradeId: string, accept: boolean) => void;
+  pendingClubInvite?: ClubInviteState | null;
+  onRespondClubInvite?: (clubId: string, accept: boolean) => void;
   onManageOwnStall?: (stall: MarketStallState) => void;
   onCloseOwnStall?: () => void;
   isCombatRoom?: boolean;
@@ -192,6 +195,8 @@ export function ChatHud({
   selfId,
   pendingTradeInvite,
   onRespondTradeInvite,
+  pendingClubInvite,
+  onRespondClubInvite,
   onManageOwnStall,
   onCloseOwnStall,
   isCombatRoom = false,
@@ -909,6 +914,30 @@ export function ChatHud({
             <button
               type="button"
               onClick={() => onRespondTradeInvite?.(pendingTradeInvite.tradeId, false)}
+              className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/20 hover:text-white"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingClubInvite && (
+        <div className="pointer-events-auto mx-auto mb-1" data-club-invite>
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-300/45 bg-slate-900/95 py-1 pl-3 pr-1.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+            <span className="max-w-[200px] truncate text-sky-100">
+              ⚑ {pendingClubInvite.clubName}
+            </span>
+            <button
+              type="button"
+              onClick={() => onRespondClubInvite?.(pendingClubInvite.clubId, true)}
+              className="cursor-pointer rounded-full bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => onRespondClubInvite?.(pendingClubInvite.clubId, false)}
               className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/20 hover:text-white"
             >
               Decline

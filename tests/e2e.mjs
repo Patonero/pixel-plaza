@@ -1145,6 +1145,32 @@ async function main() {
       '[e2e] 14. P3.3 Cozy Clubs ([COZY]), instanced Club Lounge, Pin-and-Swap Starlit Rug & Hearth Vibe OK'
     );
 
+    // 14b. #104 Club invite: host right-clicks SunnyPeer -> Club Invite -> peer accepts -> [COZY] badge
+    const invitePeer = await peerContext.newPage();
+    invitePeer.on('pageerror', (err) => pageErrors.push(`[invitePeer] ${err.message}`));
+    invitePeer.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[invitePeer] ${msg.text()}`);
+    });
+    await invitePeer.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await invitePeer.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 8000 });
+    await page.mouse.click(480, 400);
+    await invitePeer.mouse.click(510, 400);
+    const clubInviteItem = page.getByRole('menuitem', { name: /^Club Invite$/i });
+    await waitUntil(async () => {
+      await page.mouse.move(510, 394);
+      await page.mouse.click(510, 394, { button: 'right' });
+      await page.waitForTimeout(180);
+      return await clubInviteItem.isVisible();
+    }, 'Host context menu should offer Club Invite on SunnyPeer', 7000);
+    await clubInviteItem.click();
+    const invitePill = invitePeer.locator('[data-club-invite]');
+    await invitePill.getByText(/Cozy Hearth/).waitFor({ timeout: 5000 });
+    await saveShot(invitePeer, 'e2e-104-club-invite.png');
+    await invitePill.getByRole('button', { name: /^Accept$/i }).click();
+    await invitePeer.locator('button[title="Clubs"]').getByText('[COZY]').waitFor({ timeout: 5000 });
+    await invitePeer.close();
+    console.log('[e2e] 14b. #104 Club invite -> accept -> peer joins [COZY] OK');
+
     // 15. P4.1 Personal Lofts: My Loft -> edit (place, rotate) -> door Open -> sit -> share -> exit via door
     // World -> screen offset is (+40, 0) at 1280x800
     await page.getByRole('button', { name: /BraveE2E/i }).click();

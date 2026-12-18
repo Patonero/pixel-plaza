@@ -56,6 +56,7 @@ import type {
   RoomSummary,
   ServerMessage,
   TradeInviteState,
+  ClubInviteState,
   TradeSessionState,
   TreatGiftEvent,
 } from '@shared/protocol';
@@ -143,6 +144,8 @@ export interface PlazaSocketState {
   loft: LoftState | null;
   openLofts: OpenLoftEntry[];
   pendingTradeInvite: TradeInviteState | null;
+  pendingClubInvite: ClubInviteState | null;
+  clearClubInvite: () => void;
   activeTrade: TradeSessionState | null;
   selfId: string | null;
   players: PlayerState[];
@@ -272,6 +275,13 @@ export function usePlazaSocket(
     setLoftState(next);
   }, []);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
+  const [pendingClubInvite, setPendingClubInvite] = useState<ClubInviteState | null>(null);
+  const clearClubInvite = useCallback(() => setPendingClubInvite(null), []);
+  useEffect(() => {
+    if (!pendingClubInvite) return;
+    const timer = window.setTimeout(clearClubInvite, Math.max(0, pendingClubInvite.expiresAt - serverNow()));
+    return () => window.clearTimeout(timer);
+  }, [pendingClubInvite, clearClubInvite]);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
@@ -586,6 +596,10 @@ export function usePlazaSocket(
             break;
           case 'friends_changed':
             setFriendsVersion((v) => v + 1);
+            break;
+          case 'club_invite':
+            soundEngine.playJoinChime();
+            setPendingClubInvite(msg.invite);
             break;
           case 'sketch_secret':
             setSketchSecret(msg.word);
@@ -1026,6 +1040,8 @@ export function usePlazaSocket(
     loft,
     openLofts,
     pendingTradeInvite,
+    pendingClubInvite,
+    clearClubInvite,
     activeTrade,
     selfId,
     players,
