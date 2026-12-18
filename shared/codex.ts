@@ -433,7 +433,6 @@ export interface UserCodexEntry {
 
 export interface MuseumDonationEntry {
   speciesId: SpeciesId;
-  donorUserId: string;
   donorName: string;
   donatedAt: number;
 }

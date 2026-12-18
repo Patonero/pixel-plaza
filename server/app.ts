@@ -16,6 +16,7 @@ import { getPocketItemDef } from '../shared/economy.js';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAdminRouter } from './admin.js';
+import { initPublicIds } from './publicIds.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { createClubsRouter } from './clubs.js';
 import { createCodexRouter } from './codex.js';
@@ -110,6 +111,7 @@ export function createPlazaServer(
   const startedAt = Date.now();
   const metrics = new MetricsRegistry();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  initPublicIds(config.sessionSecret, profiles.listUserIds());
   const analytics = new Analytics(profiles.sqlite);
   analytics.start();
   const recordActivity = (kind: ActivityMetricKind) => {

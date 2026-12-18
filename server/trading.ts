@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { accountIdFor, publicId } from './publicIds.js';
 import type { ProfileStore } from './db.js';
 import { sanitizeChatText } from './moderation.js';
 import {
@@ -64,8 +65,8 @@ function snapshotStall(stall: MarketStallState): MarketStallState {
 function snapshotTrade(trade: TradeSessionState): TradeSessionState {
   return {
     id: trade.id,
-    a: { ...trade.a, items: trade.a.items.map((slot) => ({ ...slot })) },
-    b: { ...trade.b, items: trade.b.items.map((slot) => ({ ...slot })) },
+    a: { ...trade.a, userId: publicId(trade.a.userId), items: trade.a.items.map((slot) => ({ ...slot })) },
+    b: { ...trade.b, userId: publicId(trade.b.userId), items: trade.b.items.map((slot) => ({ ...slot })) },
     updatedAt: trade.updatedAt,
   };
 }
@@ -396,8 +397,7 @@ export class TradingManager {
     const sender = this.bridge.getClientInfo(connectionId);
     if (!sender) return;
 
-    const targetBase = msg.targetId.split('#')[0] ?? msg.targetId;
-    if (msg.targetId === connectionId || targetBase === sender.userId) {
+    if (msg.targetId === connectionId || accountIdFor(msg.targetId) === sender.userId) {
       sender.send({ type: 'error', message: 'Cannot trade with yourself.' });
       return;
     }

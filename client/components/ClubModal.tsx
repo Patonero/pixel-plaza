@@ -11,13 +11,13 @@ import {
   type ClubEmblemId,
   type ClubSummary,
 } from '@shared/clubs';
-import type { AuthUser } from '@shared/protocol';
 import { DoorOpen, Flame, LogOut, Shield, Users, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 import { ClubEmblemIcon } from './ClubEmblemIcon';
 
 interface ClubModalProps {
-  user: AuthUser;
+  /** welcome.selfId; its base is the public id clubs use for members (#103) */
+  selfId: string | null;
   myClub: ClubDetail | null;
   publicClubs: ClubSummary[];
   activeLoungeClubId: string | null;
@@ -68,7 +68,7 @@ function ToggleSwitch({
 }
 
 export function ClubModal({
-  user,
+  selfId,
   myClub,
   publicClubs,
   activeLoungeClubId,
@@ -98,10 +98,7 @@ export function ClubModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const userBaseId = user.id.split('#')[0] ?? user.id;
-  const isHost = Boolean(
-    myClub && (myClub.hostUserId === user.id || myClub.hostUserId === userBaseId)
-  );
+  const isHost = Boolean(myClub && selfId && myClub.hostUserId === selfId.split('#')[0]);
   const canCreate = name.trim().length >= CLUB_NAME_MIN && tag.length >= 2 && !busy;
 
   const handleCreate = async (e: FormEvent) => {

@@ -1026,9 +1026,11 @@ export function App() {
   }, [canEditLoft]);
 
   const enterLoft = socket.enterLoft;
+  const selfId = socket.selfId;
   const handleOpenMyLoft = useCallback(() => {
-    if (user) enterLoft(user.id);
-  }, [user, enterLoft]);
+    // Lofts are addressed by public id (#103); the connection id's base is ours
+    if (selfId) enterLoft(selfId.split('#')[0] ?? selfId);
+  }, [selfId, enterLoft]);
 
   const handleWalkAndTalkNpc = useCallback((npcId: string) => {
     setWalkToNpcRequest({ npcId, nonce: Date.now() });
@@ -1466,7 +1468,7 @@ export function App() {
               : undefined
           }
           onClubInvite={
-            myClub?.hostUserId === user.id && selectedTarget.provider !== 'npc' && !selectedTarget.clubBadge
+            myClub?.hostUserId === selfId?.split('#')[0] && selectedTarget.provider !== 'npc' && !selectedTarget.clubBadge
               ? () => void handleClubInvite(selectedTarget)
               : undefined
           }
@@ -1521,7 +1523,7 @@ export function App() {
               : undefined
           }
           onClubInvite={
-            myClub?.hostUserId === user.id && contextMenuTarget.provider !== 'npc' && !contextMenuTarget.clubBadge
+            myClub?.hostUserId === selfId?.split('#')[0] && contextMenuTarget.provider !== 'npc' && !contextMenuTarget.clubBadge
               ? () => void handleClubInvite(contextMenuTarget)
               : undefined
           }
@@ -1743,7 +1745,7 @@ export function App() {
 
       {user && clubModalOpen && (
         <ClubModal
-          user={user}
+          selfId={socket.selfId}
           myClub={myClub}
           publicClubs={publicClubs}
           activeLoungeClubId={socket.clubLounge?.clubId ?? null}
