@@ -33,6 +33,7 @@ import {
   type AvatarCustomization,
 } from '../shared/avatars.js';
 import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/session.js';
+import { publicId } from '../server/publicIds.js';
 import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, usernameError } from '../shared/names.js';
@@ -797,7 +798,7 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: discordCookie },
         body: JSON.stringify({
-          friendId: 'discord-buddy-77#1',
+          friendId: `${publicId('discord-buddy-77')}#1`,
           username: 'MochiPal',
           avatarId: 'mochi',
         }),
@@ -821,7 +822,7 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       // #84: a one-way add is a pending request with no presence
       expect(listFriendsJson.friends).toHaveLength(1);
       expect(listFriendsJson.friends[0]).toMatchObject({
-        friendId: 'discord-buddy-77',
+        friendId: publicId('discord-buddy-77'),
         status: 'outgoing',
         online: false,
       });
@@ -835,14 +836,14 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       const buddyList = (await (
         await server.app.request('/api/social/friends', { headers: { Cookie: buddyCookie } })
       ).json()) as { friends: Array<{ friendId: string; status: string }> };
-      expect(buddyList.friends).toEqual([expect.objectContaining({ friendId: TEST_USER.id, status: 'incoming' })]);
+      expect(buddyList.friends).toEqual([expect.objectContaining({ friendId: publicId(TEST_USER.id), status: 'incoming' })]);
       server.profiles.addFriend('discord-buddy-77', TEST_USER.id, TEST_USER.username, TEST_USER.avatarId);
 
       const mutual = (await (
         await server.app.request('/api/social/friends', { headers: { Cookie: discordCookie } })
       ).json()) as typeof listFriendsJson;
       expect(mutual.friends[0]).toMatchObject({
-        friendId: 'discord-buddy-77',
+        friendId: publicId('discord-buddy-77'),
         username: 'MochiPal',
         status: 'friend',
         online: true,
@@ -850,7 +851,7 @@ describe('HTTP Auth, Social & Persistent Profile API routes', () => {
       });
       expect(mutual.friends[0]?.x).toBeUndefined();
 
-      const delFriendRes = await server.app.request('/api/social/friends/discord-buddy-77', {
+      const delFriendRes = await server.app.request(`/api/social/friends/${publicId('discord-buddy-77')}`, {
         method: 'DELETE',
         headers: { Cookie: discordCookie },
       });
@@ -1346,7 +1347,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        targetId: TEST_USER.id,
+        targetId: publicId(TEST_USER.id),
         targetName: TEST_USER.username,
         treat: 'cocoa',
       }),
@@ -1357,7 +1358,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        targetId: `${TEST_USER.id}#ab12`,
+        targetId: `${publicId(TEST_USER.id)}#ab12`,
         targetName: TEST_USER.username,
         treat: 'cocoa',
       }),
@@ -1381,7 +1382,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        targetId: 'discord-gift-pal',
+        targetId: publicId('discord-gift-pal'),
         targetName: 'ClientSpoofAttempt',
         treat: 'blossom',
       }),
@@ -1398,7 +1399,7 @@ describe('HTTP /api/economy & realtime WS broadcasts', () => {
     if (treatMsg?.type === 'treat_gifted') {
       expect(treatMsg.event).toMatchObject({
         fromName: 'Vonn',
-        toId: 'discord-gift-pal',
+        toId: publicId('discord-gift-pal'),
         toName: 'MochiPal',
         treat: 'blossom',
       });
@@ -1724,7 +1725,7 @@ describe('Realtime TradingManager + RoomManager flows', () => {
       expect(openBroadcastB.stalls[0]).toMatchObject({
         matId: 'market-mat-1',
         ownerConnectionId: connV,
-        ownerUserId: vendor.id,
+        ownerUserId: publicId(vendor.id),
         title: 'Warm Cocoa Stand',
       });
       expect(openBroadcastB.stalls[0].listings).toHaveLength(1);
@@ -2212,7 +2213,6 @@ describe('ProfileStore Codex & Museum persistence', () => {
         expect(donate1.codex.museum).toEqual([
           {
             speciesId: 'harbor-sardine',
-            donorUserId: donorA,
             donorName: 'Vonn',
             donatedAt: t2.getTime(),
           },
@@ -2275,10 +2275,10 @@ describe('ProfileStore Codex & Museum persistence', () => {
         ['meadow-firefly', 1],
         ['golden-beetle', 1],
       ]);
-      expect(reopenedOverviewA.museum.map((m) => [m.speciesId, m.donorUserId, m.donorName])).toEqual([
-        ['harbor-sardine', donorA, 'Vonn'],
-        ['dewy-blossom', donorA, 'Vonn'],
-        ['meadow-firefly', donorA, 'Vonn'],
+      expect(reopenedOverviewA.museum.map((m) => [m.speciesId, m.donorName])).toEqual([
+        ['harbor-sardine', 'Vonn'],
+        ['dewy-blossom', 'Vonn'],
+        ['meadow-firefly', 'Vonn'],
       ]);
       expect(storeB.getEconomy(donorA, t5)).toEqual(expectedEconomyA);
       expect(
@@ -2637,7 +2637,6 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     expect(donateABody.codex.museum).toEqual([
       expect.objectContaining({
         speciesId: specimen,
-        donorUserId: donorA.id,
         donorName: 'CuratorA',
       }),
     ]);
@@ -6482,11 +6481,11 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     const { club } = (await created.json()) as { club: ClubDetail };
 
     expect((await post(pal, `/api/clubs/${club.id}/join`)).status).toBe(400); // no invite
-    expect((await post(other, '/api/clubs/invite', { targetId: pal.id })).status).toBe(403); // not a host
+    expect((await post(other, '/api/clubs/invite', { targetId: publicId(pal.id) })).status).toBe(403); // not a host
     expect((await post(host, '/api/clubs/invite', { targetId: 'guest-offline' })).status).toBe(400);
 
     // Decline clears the invite
-    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    expect((await post(host, '/api/clubs/invite', { targetId: publicId(pal.id) })).status).toBe(200);
     const invite = inboxPal.find((m) => m.type === 'club_invite');
     expect(invite).toMatchObject({ invite: { clubId: club.id, clubName: 'Hidden Grove', fromName: 'InvHost' } });
     expect((await post(pal, `/api/clubs/${club.id}/decline`)).status).toBe(200);
@@ -6494,18 +6493,18 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
 
     // Expired invites are refused
     COMBAT_TUNING.limits.clubInviteMs = 0;
-    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    expect((await post(host, '/api/clubs/invite', { targetId: publicId(pal.id) })).status).toBe(200);
     expect((await post(pal, `/api/clubs/${club.id}/join`)).status).toBe(400);
     COMBAT_TUNING.limits.clubInviteMs = 60_000;
 
     // An invite for one player does not let another join
-    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(200);
+    expect((await post(host, '/api/clubs/invite', { targetId: publicId(pal.id) })).status).toBe(200);
     expect((await post(other, `/api/clubs/${club.id}/join`)).status).toBe(400);
 
     const joined = await post(pal, `/api/clubs/${club.id}/join`);
     expect(joined.status).toBe(200);
-    expect(((await joined.json()) as { club: ClubDetail }).club.members.map((m) => m.userId)).toContain(pal.id);
-    expect((await post(host, '/api/clubs/invite', { targetId: pal.id })).status).toBe(400); // already in a club
+    expect(((await joined.json()) as { club: ClubDetail }).club.members.map((m) => m.userId)).toContain(publicId(pal.id));
+    expect((await post(host, '/api/clubs/invite', { targetId: publicId(pal.id) })).status).toBe(400); // already in a club
   });
 
   it('handles Club CRUD, [TAG] validation, 12 emblems & live nameplate badge broadcast', async () => {
@@ -6566,7 +6565,7 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(created.club.name).toBe('Lantern Guild');
     expect(created.club.tag).toBe('LNTN');
     expect(created.club.emblemId).toBe('lantern');
-    expect(created.club.hostUserId).toBe(guestA.id);
+    expect(created.club.hostUserId).toBe(publicId(guestA.id));
 
     const badgeMsg = inboxA.find(
       (m): m is Extract<ServerMessage, { type: 'player_club_badge' }> =>
@@ -6591,7 +6590,7 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(clubList.myClub).not.toBeNull();
     expect(clubList.myClub?.id).toBe(created.club.id);
     expect(clubList.myClub?.tag).toBe('LNTN');
-    expect(clubList.myClub?.members.find((m) => m.userId === guestA.id)?.role).toBe('host');
+    expect(clubList.myClub?.members.find((m) => m.userId === publicId(guestA.id))?.role).toBe('host');
 
     // Rejects creating a second club while already a member
     const dupCreateRes = await srv.app.request('/api/clubs', {
@@ -6609,6 +6608,56 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
       }),
     });
     expect(dupCreateRes.status).toBe(400);
+  });
+
+  it('never shows another player their account id (#103)', async () => {
+    const { srv } = bootClubServer();
+    const mk = (id: string, username: string): AuthUser => ({ ...TEST_USER, id, provider: 'discord', username });
+    const alice = mk('discord-111111111111111111', 'Alice');
+    const bob = mk('discord-222222222222222222', 'Bob');
+    for (const u of [alice, bob]) {
+      srv.profiles.upsertProfile({
+        userId: u.id, provider: 'discord', username: u.username, avatarId: 'cosmo',
+        avatarCustom: null, statusText: null, nameColor: 'default',
+      });
+    }
+    const seenByBob: unknown[] = [];
+    const connA = srv.roomManager.addPlayer({ ...alice, discordAvatarUrl: 'https://cdn.discordapp.com/avatars/111111111111111111/x.png' }, () => {});
+    const connB = srv.roomManager.addPlayer(bob, (m) => seenByBob.push(m));
+    const api = async (u: AuthUser, url: string, method = 'GET', body?: unknown) => {
+      const res = await srv.app.request(url, {
+        method,
+        headers: { cookie: cookieFor(u), 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (u === bob) seenByBob.push(json);
+      return json as Record<string, unknown>;
+    };
+    const aliceId = publicId(alice.id);
+    expect(connA).toBe(aliceId);
+
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'chat', text: 'hi bob' }));
+    // Friends both ways, by public id
+    await api(alice, '/api/social/friends', 'POST', { friendId: publicId(bob.id), username: 'Bob', avatarId: 'cosmo' });
+    await api(bob, '/api/social/friends', 'POST', { friendId: aliceId, username: 'Alice', avatarId: 'cosmo' });
+    const friends = (await api(bob, '/api/social/friends')).friends as Array<{ friendId: string; status: string }>;
+    expect(friends).toEqual([expect.objectContaining({ friendId: aliceId, status: 'friend' })]);
+    // Club hosted by Alice
+    const { club } = (await api(alice, '/api/clubs', 'POST', { name: 'Leak Check', tag: 'leak' })) as { club: ClubDetail };
+    await api(bob, `/api/clubs/${club.id}/join`, 'POST');
+    await api(bob, '/api/clubs');
+    // Alice's open loft, visited by public id
+    srv.roomManager.handleClientRawMessage(connA, JSON.stringify({ type: 'loft_set_door', door: 'open' }));
+    srv.roomManager.handleClientRawMessage(connB, JSON.stringify({ type: 'loft_enter', ownerId: aliceId }));
+    const welcome = [...seenByBob].reverse().find((m) => (m as ServerMessage).type === 'welcome') as
+      | Extract<ServerMessage, { type: 'welcome' }>
+      | undefined;
+    expect(welcome?.roomId).toBe(`home:${aliceId}`);
+
+    const dump = JSON.stringify(seenByBob);
+    expect(dump).toContain(aliceId);
+    expect(dump).not.toContain('111111111111111111');
   });
 
   it('supports lazy club:<clubId> instantiation, Pin-and-Swap decor permissions, passive Hearth Vibe, SQLite persistence & zero collision griefing', async () => {
@@ -6654,7 +6703,7 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     });
     expect(joinRes.status).toBe(200);
     const joined = (await joinRes.json()) as { club: ClubDetail };
-    expect(joined.club.members.find((m) => m.userId === guestB.id)?.role).toBe('member');
+    expect(joined.club.members.find((m) => m.userId === publicId(guestB.id))?.role).toBe('member');
 
     // Lazy instantiation: lounge room does not exist until someone enters
     expect(srv.roomManager.hasRoom(clubRoomKey)).toBe(false);
@@ -7170,21 +7219,21 @@ describe('P4.1 Personal Lofts', () => {
     expect(last(stranger.inbox, 'error')?.message).toBe('Loft not found');
 
     // Default door is unlisted: anyone with the id may enter
-    stranger.send({ type: 'loft_enter', ownerId: owner.id });
+    stranger.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
     expect(roomOf(stranger.conn)).toBe('home:discord-owner');
     const welcome = last(stranger.inbox, 'welcome');
-    expect(welcome?.loft).toMatchObject({ ownerId: owner.id, ownerName: 'Ollie', door: 'unlisted', canEdit: false });
+    expect(welcome?.loft).toMatchObject({ ownerId: publicId(owner.id), ownerName: 'Ollie', door: 'unlisted', canEdit: false });
     expect(welcome?.roomName).toBe("Ollie's Loft");
     stranger.send({ type: 'switch_room', roomId: 'sunbeam-plaza' });
     expect(manager.hasRoom('home:discord-owner')).toBe(false);
 
     owner.send({ type: 'loft_set_door', door: 'locked' });
-    stranger.send({ type: 'loft_enter', ownerId: owner.id });
+    stranger.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
     expect(roomOf(stranger.conn)).toBe('sunbeam-plaza');
     expect(last(stranger.inbox, 'error')?.message).toBe('This loft is locked');
-    friend.send({ type: 'loft_enter', ownerId: owner.id });
+    friend.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
     expect(roomOf(friend.conn)).toBe('home:discord-owner');
-    owner.send({ type: 'loft_enter', ownerId: owner.id });
+    owner.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
     expect(last(owner.inbox, 'welcome')?.loft?.canEdit).toBe(true);
   });
 
@@ -7192,8 +7241,8 @@ describe('P4.1 Personal Lofts', () => {
     const { store, join, last } = bootLofts();
     const owner = join('discord-owner', 'Ollie');
     const guest = join('discord-guest', 'Gus');
-    owner.send({ type: 'loft_enter', ownerId: owner.id });
-    guest.send({ type: 'loft_enter', ownerId: owner.id });
+    owner.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
+    guest.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
 
     // Guest stands where a table will go
     guest.send({ type: 'move', x: 620, y: 660, facing: 'up' });
@@ -7232,8 +7281,8 @@ describe('P4.1 Personal Lofts', () => {
     const { join, roomOf, last } = bootLofts();
     const owner = join('discord-owner', 'Ollie');
     const visitor = join('discord-visitor', 'Vi');
-    owner.send({ type: 'loft_enter', ownerId: owner.id });
-    visitor.send({ type: 'loft_enter', ownerId: owner.id });
+    owner.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
+    visitor.send({ type: 'loft_enter', ownerId: publicId(owner.id) });
     expect(roomOf(visitor.conn)).toBe('home:discord-owner');
     owner.send({ type: 'loft_set_door', door: 'locked' });
     expect(roomOf(visitor.conn)).toBe('sunbeam-plaza');
@@ -7249,12 +7298,12 @@ describe('P4.1 Personal Lofts', () => {
     a.send({ type: 'loft_set_door', door: 'open' });
     b.send({ type: 'loft_set_door', door: 'open' });
     c.send({ type: 'loft_set_door', door: 'locked' });
-    a.send({ type: 'loft_enter', ownerId: a.id });
+    a.send({ type: 'loft_enter', ownerId: publicId(a.id) });
     a.send({ type: 'loft_set_layout', layout: [sofa(2, 2)] });
     const lofts = last(c.inbox, 'rooms_update')?.openLofts;
     expect(lofts).toEqual([
-      { ownerId: 'discord-a', ownerName: 'Ada', online: 1, items: 1 },
-      { ownerId: 'discord-b', ownerName: 'Bo', online: 0, items: 0 },
+      { ownerId: publicId('discord-a'), ownerName: 'Ada', online: 1, items: 1 },
+      { ownerId: publicId('discord-b'), ownerName: 'Bo', online: 0, items: 0 },
     ]);
   });
 
@@ -7567,14 +7616,14 @@ describe('Security quick wins (#80, #81, #83, #86)', () => {
     };
 
     const a = open();
-    expect(await a.welcome).toBe(id);
+    expect(await a.welcome).toBe(publicId(id));
     const closedA = new Promise<number>((r) => a.ws.on('close', (code) => r(code)));
     const b = open();
-    expect(await b.welcome).toBe(id);
+    expect(await b.welcome).toBe(publicId(id));
     expect(await closedA).toBe(WS_CLOSE_REPLACED);
 
     const plaza = srv.roomManager.getRoom('sunbeam-plaza');
-    expect(plaza.getClient(id)).toBeDefined();
+    expect(plaza.getClient(publicId(id))).toBeDefined();
     expect(plaza.getHumanCount()).toBe(1);
     b.ws.close();
   });

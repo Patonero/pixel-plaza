@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { accountIdFor } from './publicIds.js';
 import { z } from 'zod';
 import {
   FOUNTAIN_WISH_COST,
@@ -165,8 +166,7 @@ export function createEconomyRouter(
     const parsed = GiftTreatSchema.safeParse(raw);
     if (!parsed.success) return c.json({ error: 'Invalid gift payload' }, 400);
 
-    const targetBaseId = parsed.data.targetId.split('#')[0] ?? parsed.data.targetId;
-    if (targetBaseId === user.id) {
+    if (accountIdFor(parsed.data.targetId) === user.id) {
       return c.json({ error: 'Cannot gift a treat to yourself' }, 400);
     }
 

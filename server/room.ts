@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { accountIdFor, publicId } from './publicIds.js';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -88,6 +89,17 @@ export type SendFn = (payload: ServerMessage) => void;
 function displayRoomId(roomKey: string): RoomId {
   if (isValidRoomId(roomKey)) return roomKey;
   return roomKey.startsWith('dungeon:') ? 'lantern-grove' : 'sunbeam-plaza';
+}
+
+/** Loft room keys carry the owner's account id; clients see the public id instead (#103). */
+function publicRoomKey(roomKey: string): string {
+  const owner = loftOwnerFromRoomId(roomKey);
+  return owner ? loftRoomId(publicId(owner)) : roomKey;
+}
+
+/** Stalls go out with the owner's public id (#103). */
+function publicStalls(stalls: MarketStallState[]): MarketStallState[] {
+  return stalls.map((s) => ({ ...s, ownerUserId: publicId(s.ownerUserId) }));
 }
 
 const LOFT_EXIT_SPAWN = { x: 600, y: 545 };
@@ -1040,11 +1052,10 @@ export class PlazaRoom {
       combatCarry?: CombatCarry;
     }
   ): string {
+    const base = publicId(user.id);
     const connectionId =
       options?.connectionId ??
-      (this.clients.has(user.id)
-        ? `${user.id}#${crypto.randomUUID().slice(0, 4)}`
-        : user.id);
+      (this.clients.has(base) ? `${base}#${crypto.randomUUID().slice(0, 4)}` : base);
 
     const spawn = options?.spawn
       ? resolveCollisions(options.spawn.x, options.spawn.y, PLAYER_RADIUS, this.roomId)
@@ -1054,7 +1065,7 @@ export class PlazaRoom {
       id: connectionId,
       username: user.username,
       provider: user.provider,
-      discordAvatarUrl: user.discordAvatarUrl ?? null,
+      discordAvatarUrl: null, // the URL carries the Discord user id (#103)
       avatarId: user.avatarId,
       avatarCustom: user.avatarCustom ?? null,
       statusText: user.statusText ?? null,
@@ -1090,7 +1101,7 @@ export class PlazaRoom {
 
     send({
       type: 'welcome',
-      roomId: this.roomId,
+      roomId: publicRoomKey(this.roomId),
       roomName: this.roomName,
       selfId: connectionId,
       players: this.getAllPlayers(),
@@ -1101,7 +1112,7 @@ export class PlazaRoom {
       arcadeScoresByGame: this.arcadeScoresByGame,
       celebration:
         this.celebration && this.celebration.endsAt > Date.now() ? this.celebration : null,
-      stalls: this.getInitialStalls?.() ?? [],
+      stalls: publicStalls(this.getInitialStalls?.() ?? []),
       brews: this.getActiveBrews(),
       tabletops: this.minigames.getTabletops(),
       sketch: this.minigames.getSketch(),
@@ -1251,7 +1262,7 @@ export class PlazaRoom {
     if (direct) return direct.player;
     const base = targetId.split('#')[0] ?? targetId;
     for (const client of this.clients.values()) {
-      if (client.user.id === base) return client.player;
+      if (client.connectionId.split('#')[0] === base) return client.player;
     }
     const npc = this.npcs.find((n) => n.player.id === targetId);
     return npc ? npc.player : null;
@@ -1299,7 +1310,7 @@ export class PlazaRoom {
   broadcastStalls(stalls: MarketStallState[]): void {
     this.broadcast({
       type: 'room_stalls',
-      stalls,
+      stalls: publicStalls(stalls),
     });
   }
 
@@ -2293,7 +2304,7 @@ export class RoomManager {
     for (const [roomKey, room] of this.rooms.entries()) {
       const shownRoomId = displayRoomId(roomKey);
       for (const p of room.getHumanClients()) {
-        const baseId = p.id.split('#')[0] ?? p.id;
+        const baseId = accountIdFor(p.id) ?? p.id;
         map.set(baseId, {
           username: p.username,
           avatarId: p.avatarId,
@@ -2312,9 +2323,8 @@ export class RoomManager {
     send: SendFn,
     roomId: RoomId = 'sunbeam-plaza'
   ): string {
-    const connectionId = this.playerRooms.has(user.id)
-      ? `${user.id}#${crypto.randomUUID().slice(0, 4)}`
-      : user.id;
+    const base = publicId(user.id);
+    const connectionId = this.playerRooms.has(base) ? `${base}#${crypto.randomUUID().slice(0, 4)}` : base;
 
     const room = this.getRoom(roomId);
     this.playerRooms.set(connectionId, roomId);
@@ -2596,7 +2606,7 @@ export class RoomManager {
 
   private toLoftState(loft: StoredLoft, viewerUserId: string): LoftState {
     return {
-      ownerId: loft.ownerId,
+      ownerId: publicId(loft.ownerId),
       ownerName: loft.ownerName,
       door: loft.door,
       layout: loft.layout,
@@ -2718,7 +2728,11 @@ export class RoomManager {
     const rows = this.options.lofts?.listOpenLofts(100) ?? [];
     // Stable sort keeps the store's most-recent-first order within equal online counts
     return rows
-      .map((r) => ({ ...r, online: this.rooms.get(loftRoomId(r.ownerId))?.getHumanCount() ?? 0 }))
+      .map((r) => ({
+        ...r,
+        ownerId: publicId(r.ownerId),
+        online: this.rooms.get(loftRoomId(r.ownerId))?.getHumanCount() ?? 0,
+      }))
       .sort((a, b) => b.online - a.online)
       .slice(0, OPEN_LOFTS_MAX);
   }
@@ -2834,7 +2848,7 @@ export class RoomManager {
     }
 
     if (msg.type === 'loft_enter') {
-      this.enterLoft(connectionId, msg.ownerId);
+      this.enterLoft(connectionId, accountIdFor(msg.ownerId) ?? '');
       return;
     }
 

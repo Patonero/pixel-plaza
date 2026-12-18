@@ -1489,7 +1489,6 @@ export class ProfileStore {
       if (!isValidSpeciesId(row.species_id)) continue;
       museum.push({
         speciesId: row.species_id,
-        donorUserId: row.donor_user_id,
         donorName: row.donor_name,
         donatedAt: Number(row.donated_at),
       });
@@ -1671,6 +1670,10 @@ export class ProfileStore {
   /** Revokes every cookie signed before now (#84). */
   bumpSessionVersion(userId: string): void {
     this.db.prepare('UPDATE user_profiles SET session_version = session_version + 1 WHERE user_id = ?').run(userId);
+  }
+
+  listUserIds(): string[] {
+    return (this.db.prepare('SELECT user_id FROM user_profiles').all() as Array<{ user_id: string }>).map((r) => r.user_id);
   }
 
   touchLastSeen(userId: string, now = Date.now()): void {

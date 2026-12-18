@@ -6,7 +6,9 @@ import {
   CLUB_NAME_MIN,
 } from '../shared/clubs.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import type { ClubDetail } from '../shared/clubs.js';
 import type { AuthUser } from '../shared/protocol.js';
+import { accountIdFor, publicId } from './publicIds.js';
 import type { AppConfig } from './config.js';
 import type { ProfileStore } from './db.js';
 import type { RoomManager } from './room.js';
@@ -30,8 +32,13 @@ const UpdateClubSettingsSchema = z.object({
 
 const InviteSchema = z.object({ targetId: z.string().min(1).max(128) });
 
-function baseUserId(id: string): string {
-  return id.split('#')[0] ?? id;
+/** Clubs go out with public member ids (#103). */
+function publicClub(club: ClubDetail): ClubDetail {
+  return {
+    ...club,
+    hostUserId: publicId(club.hostUserId),
+    members: club.members.map((m) => ({ ...m, userId: publicId(m.userId) })),
+  };
 }
 
 export function createClubsRouter(
@@ -73,7 +80,7 @@ export function createClubsRouter(
     const publicClubs = profiles.listPublicClubs(30, (clubId) =>
       roomManager.getClubLoungeOnlineCount(clubId)
     );
-    return c.json({ myClub, publicClubs });
+    return c.json({ myClub: myClub && publicClub(myClub), publicClubs });
   });
 
   clubs.post('/', async (c) => {
@@ -95,7 +102,7 @@ export function createClubsRouter(
     });
 
     const club = profiles.getClubById(res.club.id, roomManager.getOnlinePresenceMap()) ?? res.club;
-    return c.json({ club });
+    return c.json({ club: publicClub(club) });
   });
 
   clubs.post('/leave', (c) => {
@@ -128,7 +135,7 @@ export function createClubsRouter(
     roomManager.syncClubLounge(clubId);
 
     const club = profiles.getClubById(clubId, roomManager.getOnlinePresenceMap()) ?? res.club;
-    return c.json({ club });
+    return c.json({ club: publicClub(club) });
   });
 
   clubs.post('/invite', async (c) => {
@@ -144,7 +151,7 @@ export function createClubsRouter(
     }
     const club = profiles.getClubForUser(user.id);
     if (!club || club.hostUserId !== user.id) return c.json({ error: 'Host only' }, 403);
-    const targetId = baseUserId(parsed.data.targetId);
+    const targetId = accountIdFor(parsed.data.targetId) ?? '';
     if (targetId === user.id || !roomManager.getUserRoomId(targetId)) {
       return c.json({ error: 'Player not online' }, 400);
     }
@@ -191,7 +198,7 @@ export function createClubsRouter(
     roomManager.syncClubLounge(clubId);
 
     const club = profiles.getClubById(clubId, roomManager.getOnlinePresenceMap()) ?? res.club;
-    return c.json({ club });
+    return c.json({ club: publicClub(club) });
   });
 
   clubs.delete('/:clubId/members/:memberId', (c) => {
@@ -199,7 +206,7 @@ export function createClubsRouter(
     if (!user) return c.json({ error: 'Not signed in' }, 401);
 
     const clubId = c.req.param('clubId');
-    const memberId = baseUserId(c.req.param('memberId'));
+    const memberId = accountIdFor(c.req.param('memberId')) ?? '';
     const res = profiles.kickClubMember(user.id, clubId, memberId);
     if (!res.ok) return c.json({ error: res.error }, 400);
 
@@ -207,7 +214,7 @@ export function createClubsRouter(
     roomManager.syncClubLounge(clubId);
 
     const club = profiles.getClubById(clubId, roomManager.getOnlinePresenceMap()) ?? res.club;
-    return c.json({ club });
+    return c.json({ club: publicClub(club) });
   });
 
   return clubs;

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { accountIdFor, publicId } from './publicIds.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AVATAR_IDS } from '../shared/avatars.js';
@@ -27,9 +28,6 @@ const GuestbookPostSchema = z.object({
   sticker: z.enum(['☕', '⭐', '🌸']).default('☕'),
 });
 
-function baseUserId(id: string): string {
-  return id.split('#')[0] ?? id;
-}
 
 export function createSocialRouter(
   config: AppConfig,
@@ -77,7 +75,7 @@ export function createSocialRouter(
     // Requests first, then online friends
     const rank = (f: FriendEntry) => (f.status === 'incoming' ? 0 : f.online ? 1 : 2);
     friends.sort((a, b) => rank(a) - rank(b));
-    return c.json({ friends });
+    return c.json({ friends: friends.map((f) => ({ ...f, friendId: publicId(f.friendId) })) });
   });
 
   social.post('/friends', async (c) => {
@@ -91,7 +89,7 @@ export function createSocialRouter(
     const parsed = AddFriendSchema.safeParse(raw);
     if (!parsed.success) return c.json({ error: 'Invalid friend payload' }, 400);
 
-    const cleanFriendId = baseUserId(parsed.data.friendId);
+    const cleanFriendId = accountIdFor(parsed.data.friendId) ?? '';
     if (!isPersistentAccountId(cleanFriendId)) {
       return c.json({ error: 'Guests cannot be added to your persistent friends list' }, 400);
     }
@@ -102,7 +100,7 @@ export function createSocialRouter(
     // A request until the other side adds back; adding back accepts (#84)
     profiles.addFriend(user.id, cleanFriendId, parsed.data.username, parsed.data.avatarId);
     roomManager.sendToUser(cleanFriendId, { type: 'friends_changed' });
-    return c.json({ ok: true, friendId: cleanFriendId });
+    return c.json({ ok: true, friendId: publicId(cleanFriendId) });
   });
 
   social.delete('/friends/:friendId', (c) => {
@@ -111,7 +109,8 @@ export function createSocialRouter(
     if (!isPersistentProvider(user.provider)) {
       return c.json({ error: 'Sign in with Discord to manage friends' }, 403);
     }
-    const friendId = baseUserId(c.req.param('friendId'));
+    const friendId = accountIdFor(c.req.param('friendId'));
+    if (!friendId) return c.json({ ok: true });
     profiles.removeFriend(user.id, friendId);
     roomManager.sendToUser(friendId, { type: 'friends_changed' });
     return c.json({ ok: true });
