@@ -720,15 +720,16 @@ export class RoomMinigameController {
     if (this.sketch.state.drawerConnectionId !== connId) return;
     if (this.sketch.state.strokes.length >= MAX_SKETCH_STROKES) return;
 
-    this.sketch.state.strokes.push({
+    const seg = {
       x1: stroke.x1,
       y1: stroke.y1,
       x2: stroke.x2,
       y2: stroke.y2,
       color: stroke.color,
       size: stroke.size,
-    });
-    this.broadcastSketch();
+    };
+    this.sketch.state.strokes.push(seg);
+    this.broadcast({ type: 'sketch_stroke', propId, stroke: seg });
   }
 
   clearSketch(connId: string, propId: string): void {

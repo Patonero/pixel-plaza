@@ -273,6 +273,28 @@ export const COMBAT_TUNING = {
     arcadeMaxScorePerSec: 10,
     arcadeScoreAllowance: 10,
   },
+  limits: {
+    /** Shared per-connection budget for every message except moves, combat, jam notes and sketch strokes */
+    msgPerSec: 20,
+    msgBurst: 40,
+    /** Quick actions allowed in a row before a per-type cooldown starts to bite */
+    cooldownBurst: 3,
+    /** Room changes: doors, lofts, lounges */
+    roomSwitchCooldownMs: 1_000,
+    emoteCooldownMs: 800,
+    jukeboxCooldownMs: 2_000,
+    profileCooldownMs: 1_000,
+    clubDecorCooldownMs: 500,
+    tradeRequestCooldownMs: 2_000,
+    sketchClearCooldownMs: 1_000,
+    /** rooms_update goes out at most once per this window */
+    roomsUpdateMs: 1_000,
+    guestbookCooldownMs: 30_000,
+    /** Notes one player keeps per room guestbook; older ones drop */
+    guestbookPerUser: 3,
+    /** Vibe points for placing a new decor item */
+    clubDecorVibe: 2,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -429,6 +451,22 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['arcadeGraceMs', 'Arcade grace', 'ms'],
     ['arcadeMaxScorePerSec', 'Arcade max rate', '/s'],
     ['arcadeScoreAllowance', 'Arcade allowance', undefined],
+  ]),
+  ...knobs('limits', 'tuning.limits', [
+    ['msgPerSec', 'Msgs per sec', '/s'],
+    ['msgBurst', 'Msg burst', undefined],
+    ['cooldownBurst', 'Cooldown burst', undefined],
+    ['roomSwitchCooldownMs', 'Room switch', 'ms'],
+    ['emoteCooldownMs', 'Emote', 'ms'],
+    ['jukeboxCooldownMs', 'Jukebox', 'ms'],
+    ['profileCooldownMs', 'Profile', 'ms'],
+    ['clubDecorCooldownMs', 'Club decor', 'ms'],
+    ['tradeRequestCooldownMs', 'Trade request', 'ms'],
+    ['sketchClearCooldownMs', 'Sketch clear', 'ms'],
+    ['roomsUpdateMs', 'Room list rate', 'ms'],
+    ['guestbookCooldownMs', 'Guestbook', 'ms'],
+    ['guestbookPerUser', 'Guestbook per user', undefined],
+    ['clubDecorVibe', 'Decor vibe', undefined],
   ]),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [

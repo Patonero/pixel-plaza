@@ -314,6 +314,7 @@ export class ProfileStore {
   private listGuestbookStmt: StatementSync;
   private addGuestbookStmt: StatementSync;
   private pruneGuestbookStmt: StatementSync;
+  private pruneGuestbookByUserStmt: StatementSync;
   private getEconomyStmt: StatementSync;
   private getActiveErrandStmt: StatementSync;
   private upsertEconomyStmt: StatementSync;
@@ -511,6 +512,11 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE guestbook_entries ADD COLUMN user_id TEXT;');
+    } catch {
+      // Column already exists
+    }
 
     this.getProfileStmt = this.db.prepare(
       'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
@@ -559,7 +565,10 @@ export class ProfileStore {
       'SELECT id, room_id, username, avatar_id, note, sticker, created_at FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20'
     );
     this.addGuestbookStmt = this.db.prepare(
-      'INSERT INTO guestbook_entries (id, room_id, username, avatar_id, note, sticker, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO guestbook_entries (id, room_id, username, avatar_id, note, sticker, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    this.pruneGuestbookByUserStmt = this.db.prepare(
+      'DELETE FROM guestbook_entries WHERE room_id = ? AND user_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?)'
     );
     this.pruneGuestbookStmt = this.db.prepare(
       'DELETE FROM guestbook_entries WHERE room_id = ? AND id NOT IN (SELECT id FROM guestbook_entries WHERE room_id = ? ORDER BY created_at DESC LIMIT 20)'
@@ -826,7 +835,8 @@ export class ProfileStore {
     }));
   }
 
-  addGuestbookEntry(entry: GuestbookEntry): GuestbookEntry[] {
+  /** One player keeps at most `guestbookPerUser` notes per room, so nobody can wipe a guestbook alone (#85). */
+  addGuestbookEntry(entry: GuestbookEntry, userId: string): GuestbookEntry[] {
     this.addGuestbookStmt.run(
       entry.id,
       entry.roomId,
@@ -834,8 +844,11 @@ export class ProfileStore {
       entry.avatarId,
       entry.note.slice(0, 80),
       entry.sticker,
-      entry.createdAt
+      entry.createdAt,
+      userId
     );
+    const cap = COMBAT_TUNING.limits.guestbookPerUser;
+    this.pruneGuestbookByUserStmt.run(entry.roomId, userId, entry.roomId, userId, cap);
     this.pruneGuestbookStmt.run(entry.roomId, entry.roomId);
     return this.listGuestbook(entry.roomId);
   }
@@ -2299,6 +2312,9 @@ export class ProfileStore {
       }
 
       const decor = parseClubDecor(row.decor_json);
+      // Vibe only for placing a different item; clears and repeats pay nothing (#85)
+      const vibeGain =
+        itemId !== 'none' && decor[slotId] !== itemId ? COMBAT_TUNING.limits.clubDecorVibe : 0;
       if (itemId === 'none') {
         delete decor[slotId];
       } else {
@@ -2308,7 +2324,7 @@ export class ProfileStore {
       const currentWeekKey = getCurrentVibeWeekKey();
       const baseVibe =
         row.vibe_week_key === currentWeekKey ? Math.max(0, Number(row.vibe_points) || 0) : 0;
-      const nextVibe = baseVibe + 2;
+      const nextVibe = baseVibe + vibeGain;
 
       this.updateClubDecorAndVibeStmt.run(JSON.stringify(decor), nextVibe, currentWeekKey, clubId);
       return { ok: true, decor, vibePoints: nextVibe };

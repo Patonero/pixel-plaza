@@ -2105,6 +2105,25 @@ export interface TradingHandler {
 }
 
 // Fixed dev save target; never derived from client input
+/** Message types outside the shared budget: they have their own limits or a per-round cap. */
+const UNBUDGETED_MESSAGES = new Set(['move', 'jam_note', 'sketch_stroke', 'dev_combat_tuning', 'dev_combat_tuning_save']);
+type LimitKey = keyof typeof COMBAT_TUNING.limits;
+const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
+  switch_room: 'roomSwitchCooldownMs',
+  loft_enter: 'roomSwitchCooldownMs',
+  club_enter_lounge: 'roomSwitchCooldownMs',
+  club_leave_lounge: 'roomSwitchCooldownMs',
+  dungeon_enter: 'roomSwitchCooldownMs',
+  dungeon_leave: 'roomSwitchCooldownMs',
+  emote: 'emoteCooldownMs',
+  jukebox: 'jukeboxCooldownMs',
+  profile: 'profileCooldownMs',
+  avatar: 'profileCooldownMs',
+  club_set_decor: 'clubDecorCooldownMs',
+  trade_request: 'tradeRequestCooldownMs',
+  sketch_clear: 'sketchClearCooldownMs',
+};
+
 const COMBAT_TUNING_FILE = fileURLToPath(new URL('../shared/combat-tuning.json', import.meta.url));
 
 export interface RoomManagerOptions {
@@ -2157,6 +2176,10 @@ export interface RoomManagerOptions {
 export class RoomManager {
   private rooms = new Map<string, PlazaRoom>();
   private loftEditLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
+  private lastRoomsUpdateAt = 0;
+  private roomsUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Per-connection message budget and cooldown stamps (#85) */
+  private msgRates = new Map<string, { tokens: number; at: number; perType: Map<string, { tokens: number; at: number }> }>();
   private playerRooms = new Map<string, string>();
   private options: RoomManagerOptions;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
@@ -2705,10 +2728,42 @@ export class RoomManager {
     if (!roomKey) return;
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'disconnected');
     this.playerRooms.delete(connectionId);
+    this.msgRates.delete(connectionId);
     const removed = this.getRoom(roomKey).removePlayer(connectionId);
     if (removed) this.storeCombatCarry(removed.user.id, roomKey, removed.combatCarry);
     this.cleanupIfEmptyInstance(roomKey);
     this.broadcastRoomsUpdate();
+  }
+
+  /** Shared token bucket plus per-type cooldowns. Bucket overflow drops silently; a cooldown hit says so. */
+  private allowMessage(connectionId: string, type: ClientMessage['type'], send: SendFn): boolean {
+    const now = Date.now();
+    const l = COMBAT_TUNING.limits;
+    let rate = this.msgRates.get(connectionId);
+    if (!rate) {
+      rate = { tokens: l.msgBurst, at: now, perType: new Map() };
+      this.msgRates.set(connectionId, rate);
+    }
+    if (!UNBUDGETED_MESSAGES.has(type) && !type.startsWith('combat_')) {
+      rate.tokens = Math.min(l.msgBurst, rate.tokens + ((now - rate.at) / 1000) * l.msgPerSec);
+      rate.at = now;
+      if (rate.tokens < 1) return false;
+      rate.tokens -= 1;
+    }
+    // Per-type bucket: `cooldownBurst` quick actions, then one per cooldown
+    const key = MESSAGE_COOLDOWNS[type];
+    if (key && l[key] > 0) {
+      const b = rate.perType.get(key) ?? { tokens: l.cooldownBurst, at: now };
+      b.tokens = Math.min(l.cooldownBurst, b.tokens + (now - b.at) / l[key]);
+      b.at = now;
+      rate.perType.set(key, b);
+      if (b.tokens < 1) {
+        send({ type: 'error', message: 'Slow down' });
+        return false;
+      }
+      b.tokens -= 1;
+    }
+    return true;
   }
 
   handleClientRawMessage(connectionId: string, rawText: string): void {
@@ -2721,6 +2776,7 @@ export class RoomManager {
 
     const msg = parseClientMessage(rawText, client.send);
     if (!msg) return;
+    if (!this.allowMessage(connectionId, msg.type, client.send)) return;
 
     if (msg.type === 'switch_room') {
       // Production ignores client coordinates and uses the server's door spawn (#81).
@@ -2814,6 +2870,8 @@ export class RoomManager {
   }
 
   stopAll(): void {
+    if (this.roomsUpdateTimer) clearTimeout(this.roomsUpdateTimer);
+    this.roomsUpdateTimer = null;
     for (const room of this.rooms.values()) {
       room.stopNpcLoop();
     }
@@ -2924,7 +2982,18 @@ export class RoomManager {
     }
   }
 
+  /** Leading edge now, then at most one trailing send per window (#85). */
   private broadcastRoomsUpdate(): void {
+    if (this.roomsUpdateTimer) return;
+    const wait = this.lastRoomsUpdateAt + COMBAT_TUNING.limits.roomsUpdateMs - Date.now();
+    if (wait > 0) {
+      this.roomsUpdateTimer = setTimeout(() => {
+        this.roomsUpdateTimer = null;
+        this.broadcastRoomsUpdate();
+      }, wait);
+      return;
+    }
+    this.lastRoomsUpdateAt = Date.now();
     const summaries = this.getRoomSummaries();
     const openLofts = this.options.lofts ? this.getOpenLofts() : undefined;
     for (const room of this.rooms.values()) {
