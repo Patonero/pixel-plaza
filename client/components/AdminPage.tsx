@@ -48,6 +48,7 @@ interface PlayerDetail {
   profile: { userId: string; username: string; provider: string; avatarId: string; statusText?: string | null };
   lastSeenAt: number | null;
   onlineRoom: string | null;
+  bannedAt: number | null;
   economy: Record<string, unknown>;
   combat: Record<string, unknown>;
   feedback: Array<{ id: string; category: string; message: string; createdAt: number; resolvedAt: number | null }>;
@@ -522,13 +523,29 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
 
   useEffect(() => setSelected(initialUserId), [initialUserId]);
 
+  const loadDetail = useCallback((userId: string) => {
+    getJson<PlayerDetail>(`/api/admin/players/${encodeURIComponent(userId)}`)
+      .then((d) => (setDetail(d), setError(null)))
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
   useEffect(() => {
     if (!selected) return;
     setDetail(null);
-    getJson<PlayerDetail>(`/api/admin/players/${encodeURIComponent(selected)}`)
-      .then((d) => (setDetail(d), setError(null)))
-      .catch((e: Error) => setError(e.message));
-  }, [selected]);
+    loadDetail(selected);
+  }, [selected, loadDetail]);
+
+  const moderate = async (action: 'kick' | 'ban', body?: { banned: boolean }) => {
+    if (!selected) return;
+    const res = await fetch(`/api/admin/players/${encodeURIComponent(selected)}/${action}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    if (!res.ok) return setError(`${res.status}`);
+    loadDetail(selected);
+  };
 
   const search = (event: React.FormEvent) => {
     event.preventDefault();
@@ -585,7 +602,24 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
               <Card label="Status" value={detail.onlineRoom ? 'Online' : 'Offline'} />
               <Card label="Room" value={detail.onlineRoom ?? '—'} />
               <Card label="Last seen" value={ago(detail.lastSeenAt)} />
-              <Card label="Account" value={detail.profile.provider} />
+              <Card label="Account" value={detail.bannedAt ? 'Banned' : detail.profile.provider} />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void moderate('kick')}
+                className="cursor-pointer rounded-xl border border-white/10 px-3 py-1 text-xs font-bold hover:bg-white/10"
+              >
+                Kick
+              </button>
+              <button
+                type="button"
+                onClick={() => void moderate('ban', { banned: !detail.bannedAt })}
+                className="cursor-pointer rounded-xl border border-rose-400/40 px-3 py-1 text-xs font-bold text-rose-200 hover:bg-rose-500/20"
+                data-admin-ban
+              >
+                {detail.bannedAt ? 'Unban' : 'Ban'}
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold uppercase text-slate-400">Id</span>

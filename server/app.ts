@@ -487,17 +487,18 @@ export function createPlazaServer(
     return c.body(null, 204);
   });
 
-  app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt, analytics));
+  const closeLiveSocket = (userId: string) => {
+    const live = liveSocketByUser.get(userId);
+    if (!live) return;
+    live.cleanup();
+    live.ws.close(WS_CLOSE_SIGNED_OUT, 'Signed out');
+  };
+  app.route('/api/admin', createAdminRouter(config, profiles, roomManager, metrics, startedAt, analytics, closeLiveSocket));
   app.route('/api/auth', createAuthRouter(
     config,
     profiles,
     (userId, provider) => analytics.track(userId, 'account_created', { provider }),
-    (userId) => {
-      const live = liveSocketByUser.get(userId);
-      if (!live) return;
-      live.cleanup();
-      live.ws.close(WS_CLOSE_SIGNED_OUT, 'Signed out');
-    }
+    closeLiveSocket
   ));
   app.route('/api/social', createSocialRouter(config, profiles, roomManager, (userId) =>
       analytics.track(userId, 'quest_done')

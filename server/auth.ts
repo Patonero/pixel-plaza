@@ -319,6 +319,9 @@ export function createAuthRouter(
       const displayName = discordDisplayName(discordUser.global_name, discordUser.username);
       const discordUserId = `discord-${discordUser.id}`;
       const saved = profiles.getProfile(discordUserId);
+      if (saved && profiles.getBannedAt(discordUserId) != null) {
+        return c.redirect(`${config.clientOrigin}/?auth=banned`);
+      }
 
       const user: AuthUser = {
         id: discordUserId,

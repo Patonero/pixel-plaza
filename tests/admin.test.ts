@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
-import type { AuthUser } from '../shared/protocol.js';
+import { WS_CLOSE_SIGNED_OUT, type AuthUser } from '../shared/protocol.js';
 
 const SECRET = 'admin-test-secret-0123456789';
 const user = (id: string, username: string): AuthUser => ({
@@ -190,5 +191,53 @@ describe('Obs-B: admin API', () => {
     };
     expect(stats.today).toMatchObject({ dau: 1, newPlayers: 1 });
     expect(Array.isArray(stats.days)).toBe(true);
+  });
+
+  it('kick revokes cookies and closes the socket; ban refuses every cookie until unban', async () => {
+    const srv = boot();
+    const cookieFor = (u: AuthUser) => ({
+      Cookie: `${SESSION_COOKIE_NAME}=${signSession(u, SECRET, Math.max(0, srv.profiles.getSessionVersion(u.id)))}`,
+    });
+    const signedIn = async (headers: Record<string, string>) =>
+      (await srv.app.request('/api/admin/me', { headers })).status === 200;
+    const act = (action: string, actor: AuthUser, body: unknown = {}) =>
+      srv.app.request(`/api/admin/players/${PLAYER.id}/${action}`, {
+        method: 'POST',
+        headers: { ...as(actor), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    expect((await act('kick', PLAYER)).status).toBe(403);
+    expect((await act('ban', PLAYER, { banned: true })).status).toBe(403);
+
+    await new Promise<void>((r) => srv.httpServer.listen(0, '127.0.0.1', r));
+    const port = (srv.httpServer.address() as { port: number }).port;
+    const before = cookieFor(PLAYER);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: before });
+    await new Promise((r) => ws.once('message', r));
+    const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)));
+
+    expect((await act('kick', ADMIN)).status).toBe(200);
+    expect(await closed).toBe(WS_CLOSE_SIGNED_OUT);
+    expect(await signedIn(before)).toBe(false);
+    expect(await signedIn(cookieFor(PLAYER))).toBe(true); // can sign in again
+
+    const preBan = cookieFor(PLAYER);
+    expect((await act('ban', ADMIN, { banned: true })).status).toBe(200);
+    expect(await signedIn(preBan)).toBe(false);
+    expect(await signedIn(cookieFor(PLAYER))).toBe(false);
+    const detail = (await (await get(srv, `/api/admin/players/${PLAYER.id}`, ADMIN)).json()) as { bannedAt: number | null };
+    expect(detail.bannedAt).toEqual(expect.any(Number));
+
+    expect((await act('ban', ADMIN, { banned: false })).status).toBe(200);
+    expect(await signedIn(preBan)).toBe(false); // unban does not revive old cookies
+    expect(await signedIn(cookieFor(PLAYER))).toBe(true);
+
+    const self = await srv.app.request(`/api/admin/players/${ADMIN.id}/ban`, {
+      method: 'POST',
+      headers: { ...as(ADMIN), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ banned: true }),
+    });
+    expect(self.status).toBe(400);
   });
 });

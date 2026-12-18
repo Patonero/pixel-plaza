@@ -71,6 +71,7 @@ import { TradeModal } from './components/TradeModal';
 const AUTH_NOTICES: Record<string, string> = {
   discord_not_configured: 'Discord sign-in unavailable.',
   discord_failed: 'Discord sign-in failed.',
+  banned: 'Account banned.',
 };
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];

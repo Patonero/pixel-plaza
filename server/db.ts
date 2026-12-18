@@ -523,6 +523,11 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE user_profiles ADD COLUMN banned_at INTEGER;');
+    } catch {
+      // Column already exists
+    }
 
     this.getProfileStmt = this.db.prepare(
       'SELECT user_id, provider, username, avatar_id, avatar_custom, status_text, name_color, updated_at FROM user_profiles WHERE user_id = ?'
@@ -1639,13 +1644,29 @@ export class ProfileStore {
     return Number(res.changes) > 0;
   }
 
-  /** Arrow property so routers can pass it as a SessionVersionLookup. No profile reads as 0. */
+  /** Arrow property so routers can pass it as a SessionVersionLookup. No profile reads as 0; banned reads as -1. */
   getSessionVersion = (userId: string): number => {
     const row = this.db
-      .prepare('SELECT session_version FROM user_profiles WHERE user_id = ?')
-      .get(userId) as { session_version: number } | undefined;
+      .prepare('SELECT session_version, banned_at FROM user_profiles WHERE user_id = ?')
+      .get(userId) as { session_version: number; banned_at: number | null } | undefined;
+    if (row?.banned_at != null) return -1;
     return Number(row?.session_version) || 0;
   };
+
+  getBannedAt(userId: string): number | null {
+    const row = this.db.prepare('SELECT banned_at FROM user_profiles WHERE user_id = ?').get(userId) as
+      | { banned_at: number | null }
+      | undefined;
+    return row?.banned_at ?? null;
+  }
+
+  /** Ban also bumps the session version, so an unban does not revive old cookies. False = no such profile. */
+  setBanned(userId: string, banned: boolean, now = Date.now()): boolean {
+    const res = this.db
+      .prepare('UPDATE user_profiles SET banned_at = ?, session_version = session_version + ? WHERE user_id = ?')
+      .run(banned ? now : null, banned ? 1 : 0, userId);
+    return Number(res.changes) > 0;
+  }
 
   /** Revokes every cookie signed before now (#84). */
   bumpSessionVersion(userId: string): void {
