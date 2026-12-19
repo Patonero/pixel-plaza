@@ -14,6 +14,22 @@ export const HEAD_ACCESSORY_OPTIONS = [
   { id: 'sprout-leaf', label: 'Sprout' },
   { id: 'cat-beanie', label: 'Beanie' },
   { id: 'headphones', label: 'Audio' },
+  { id: 'wizard-hat', label: 'Wizard' },
+  { id: 'cowboy-hat', label: 'Cowboy' },
+  { id: 'tricorne', label: 'Pirate' },
+  { id: 'viking-helmet', label: 'Viking' },
+  { id: 'royal-crown', label: 'Crown' },
+  { id: 'propeller-beanie', label: 'Propeller' },
+  { id: 'knight-helmet', label: 'Knight' },
+  { id: 'miner-helmet', label: 'Miner' },
+  { id: 'chef-toque', label: 'Chef' },
+  { id: 'straw-hat', label: 'Straw' },
+  { id: 'ninja-bandana', label: 'Ninja' },
+  { id: 'top-hat', label: 'Top Hat' },
+  { id: 'detective-cap', label: 'Detective' },
+  { id: 'astronaut-helmet', label: 'Astronaut' },
+  { id: 'santa-hat', label: 'Santa' },
+  { id: 'police-cap', label: 'Police' },
 ] as const;
 export type HeadAccessory = (typeof HEAD_ACCESSORY_OPTIONS)[number]['id'];
 export const HEAD_ACCESSORY_IDS = HEAD_ACCESSORY_OPTIONS.map((a) => a.id) as [
