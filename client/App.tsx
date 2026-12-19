@@ -1325,6 +1325,15 @@ export function App() {
           clubLounge={socket.clubLounge}
           onOpenClubModal={() => setClubModalOpen((prev) => !prev)}
           onLeaveClubLounge={socket.leaveClubLounge}
+          roomPlayers={socket.players}
+          party={socket.party}
+          pendingPartyInvite={socket.pendingPartyInvite}
+          combatState={socket.combatState}
+          onInviteToParty={socket.inviteToParty}
+          onRespondPartyInvite={socket.respondPartyInvite}
+          onLeaveParty={socket.leaveParty}
+          onKickFromParty={socket.kickFromParty}
+          onPromotePartyLeader={socket.promotePartyLeader}
           friends={friends}
           followingName={followingName}
           onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}

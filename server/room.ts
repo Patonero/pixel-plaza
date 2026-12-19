@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { CombatEngine, type CombatCarry, type DungeonEngineConfig } from './combatEngine.js';
+import type { PartyOnlinePlayer } from './party.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import { recordTick } from './observability.js';
@@ -1990,7 +1991,12 @@ export class PlazaRoom {
       case 'trade_lock':
       case 'trade_confirm':
       case 'trade_cancel':
-        // Handled by RoomManager / TradingManager
+      case 'party_invite':
+      case 'party_respond':
+      case 'party_leave':
+      case 'party_kick':
+      case 'party_promote':
+        // Handled by RoomManager / TradingManager / PartyManager
         break;
     }
   }
@@ -2139,6 +2145,14 @@ export interface TradingHandler {
   ): void;
 }
 
+export interface PartyHandler {
+  handleMessage(connectionId: string, msg: ClientMessage, now?: number): boolean;
+  handlePlayerConnected(connectionId: string, userId: string, now?: number): void;
+  handlePlayerDisconnected(connectionId: string, userId: string, now?: number): void;
+  handlePlayerRoomChanged(userId: string): void;
+  stop(): void;
+}
+
 // Fixed dev save target; never derived from client input
 /** Message types outside the shared budget: they have their own limits or a per-round cap. */
 const UNBUDGETED_MESSAGES = new Set(['move', 'jam_note', 'sketch_stroke', 'dev_combat_tuning', 'dev_combat_tuning_save']);
@@ -2156,6 +2170,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   avatar: 'profileCooldownMs',
   club_set_decor: 'clubDecorCooldownMs',
   trade_request: 'tradeRequestCooldownMs',
+  party_invite: 'partyInviteCooldownMs',
   sketch_clear: 'sketchClearCooldownMs',
 };
 
@@ -2220,6 +2235,7 @@ export class RoomManager {
   private options: RoomManagerOptions;
   private onPlayerAction?: (userId: string, action: PlayerActionEvent) => void;
   private tradingHandler?: TradingHandler;
+  private partyHandler?: PartyHandler;
   private combatCarry = new Map<string, { roomKey: string; at: number; carry: CombatCarry }>();
 
   constructor(options?: RoomManagerOptions) {
@@ -2257,6 +2273,63 @@ export class RoomManager {
 
   attachTradingHandler(handler: TradingHandler): void {
     this.tradingHandler = handler;
+  }
+
+  attachPartyHandler(handler: PartyHandler): void {
+    this.partyHandler = handler;
+  }
+
+  getPartyClientInfo(connectionId: string): PartyOnlinePlayer | null {
+    const roomKey = this.playerRooms.get(connectionId);
+    if (!roomKey) return null;
+    const room = this.getRoom(roomKey);
+    const client = room.getClient(connectionId);
+    if (!client) return null;
+    return {
+      connectionId,
+      userId: client.user.id,
+      username: client.player.username,
+      avatarId: client.player.avatarId,
+      provider: client.player.provider,
+      roomId: displayRoomId(roomKey),
+      inAdventureZone: room.combat !== null,
+      vitals: room.combat?.getPlayerVitals(connectionId) ?? null,
+      send: client.send,
+    };
+  }
+
+  getPartyUserInfo(userId: string): PartyOnlinePlayer | null {
+    const found = this.findUserRoom(userId);
+    if (!found) return null;
+    const connectionId = found.connectionIds[0];
+    if (!connectionId) return null;
+    return this.getPartyClientInfo(connectionId);
+  }
+
+  findOnlinePlayerByIdOrName(targetId?: string, targetName?: string): PartyOnlinePlayer | null {
+    if (targetId) {
+      const direct = this.getPartyClientInfo(targetId);
+      if (direct) return direct;
+      const resolved = accountIdFor(targetId);
+      if (resolved) {
+        const byAccount = this.getPartyUserInfo(resolved);
+        if (byAccount) return byAccount;
+      }
+      const baseId = targetId.split('#')[0] ?? targetId;
+      return this.getPartyUserInfo(baseId);
+    }
+    if (targetName) {
+      const needle = targetName.trim().toLowerCase();
+      if (!needle) return null;
+      for (const room of this.rooms.values()) {
+        for (const player of room.getHumanClients()) {
+          if (player.username.toLowerCase() === needle) {
+            return this.getPartyClientInfo(player.id);
+          }
+        }
+      }
+    }
+    return null;
   }
 
   getClientInfo(connectionId: string): {
@@ -2360,6 +2433,7 @@ export class RoomManager {
     });
     this.broadcastRoomsUpdate();
     send({ type: 'combat_tuning', overrides: getTuningOverrides() });
+    this.partyHandler?.handlePlayerConnected(connectionId, user.id);
     return connectionId;
   }
 
@@ -2413,6 +2487,7 @@ export class RoomManager {
       combatCarry: this.takeCombatCarry(removed.user.id, targetRoomKey),
     });
     this.broadcastRoomsUpdate();
+    this.partyHandler?.handlePlayerRoomChanged(removed.user.id);
     if (isValidRoomId(targetRoomKey)) {
       this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomKey });
     }
@@ -2773,7 +2848,10 @@ export class RoomManager {
     this.playerRooms.delete(connectionId);
     this.msgRates.delete(connectionId);
     const removed = this.getRoom(roomKey).removePlayer(connectionId);
-    if (removed) this.storeCombatCarry(removed.user.id, roomKey, removed.combatCarry);
+    if (removed) {
+      this.storeCombatCarry(removed.user.id, roomKey, removed.combatCarry);
+      this.partyHandler?.handlePlayerDisconnected(connectionId, removed.user.id);
+    }
     this.cleanupIfEmptyInstance(roomKey);
     this.broadcastRoomsUpdate();
   }
@@ -2920,12 +2998,20 @@ export class RoomManager {
       return;
     }
 
+    if (this.partyHandler?.handleMessage(connectionId, msg)) {
+      return;
+    }
+
     room.handleParsedMessage(connectionId, msg);
+    if (msg.type === 'profile' || msg.type === 'avatar') {
+      this.partyHandler?.handlePlayerRoomChanged(client.user.id);
+    }
   }
 
   stopAll(): void {
     if (this.roomsUpdateTimer) clearTimeout(this.roomsUpdateTimer);
     this.roomsUpdateTimer = null;
+    this.partyHandler?.stop();
     for (const room of this.rooms.values()) {
       room.stopNpcLoop();
     }

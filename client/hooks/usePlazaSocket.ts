@@ -50,6 +50,8 @@ import type {
   FishingVisualState,
   JukeboxTrackId,
   MarketStallState,
+  PartyInviteState,
+  PartyState,
   PlayerMoveDelta,
   PlayerState,
   RoomCelebrationState,
@@ -147,6 +149,8 @@ export interface PlazaSocketState {
   pendingClubInvite: ClubInviteState | null;
   clearClubInvite: () => void;
   activeTrade: TradeSessionState | null;
+  party: PartyState | null;
+  pendingPartyInvite: PartyInviteState | null;
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
@@ -180,6 +184,11 @@ export interface PlazaSocketState {
   lockTrade: (tradeId: string) => void;
   confirmTrade: (tradeId: string) => void;
   cancelTrade: (tradeId: string) => void;
+  inviteToParty: (target: { targetId?: string; targetName?: string }) => void;
+  respondPartyInvite: (partyId: string, accept: boolean) => void;
+  leaveParty: () => void;
+  kickFromParty: (targetId: string) => void;
+  promotePartyLeader: (targetId: string) => void;
   sendFishingState: (fishing: FishingVisualState | null) => void;
   sendNpcInteract: (npcId: string | null) => void;
   startBrew: (propId: string, recipeId: BrewRecipeId) => void;
@@ -283,6 +292,8 @@ export function usePlazaSocket(
     return () => window.clearTimeout(timer);
   }, [pendingClubInvite, clearClubInvite]);
   const [activeTrade, setActiveTrade] = useState<TradeSessionState | null>(null);
+  const [party, setParty] = useState<PartyState | null>(null);
+  const [pendingPartyInvite, setPendingPartyInvite] = useState<PartyInviteState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -309,6 +320,17 @@ export function usePlazaSocket(
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  useEffect(() => {
+    if (!pendingPartyInvite) return;
+    const remaining = pendingPartyInvite.expiresAt - serverNow();
+    if (remaining <= 0) {
+      setPendingPartyInvite(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setPendingPartyInvite(null), remaining);
+    return () => window.clearTimeout(timer);
+  }, [pendingPartyInvite]);
 
   useEffect(() => {
     if (!user) {
@@ -351,6 +373,8 @@ export function usePlazaSocket(
       setOpenLofts([]);
       setPendingTradeInvite(null);
       setActiveTrade(null);
+      setParty(null);
+      setPendingPartyInvite(null);
       return;
     }
 
@@ -836,6 +860,16 @@ export function usePlazaSocket(
             if (msg.reason === 'completed') soundEngine.playRewardChime();
             if (msg.message) showToast(msg.message);
             break;
+          case 'party_state':
+            setParty(msg.party);
+            break;
+          case 'party_invite':
+            soundEngine.playJoinChime();
+            setPendingPartyInvite(msg.invite);
+            break;
+          case 'party_invite_cleared':
+            setPendingPartyInvite((prev) => (prev?.partyId === msg.partyId ? null : prev));
+            break;
           case 'error':
             // Roll back an optimistic loft edit the server refused
             if (serverLoftRef.current && loftRoomRef.current) {
@@ -927,6 +961,19 @@ export function usePlazaSocket(
       lockTrade: (tradeId: string) => send({ type: 'trade_lock', tradeId }),
       confirmTrade: (tradeId: string) => send({ type: 'trade_confirm', tradeId }),
       cancelTrade: (tradeId: string) => send({ type: 'trade_cancel', tradeId }),
+      inviteToParty: (target: { targetId?: string; targetName?: string }) =>
+        send({
+          type: 'party_invite',
+          ...(target.targetId ? { targetId: target.targetId } : {}),
+          ...(target.targetName ? { targetName: target.targetName } : {}),
+        }),
+      respondPartyInvite: (partyId: string, accept: boolean) => {
+        setPendingPartyInvite((prev) => (prev?.partyId === partyId ? null : prev));
+        send({ type: 'party_respond', partyId, accept });
+      },
+      leaveParty: () => send({ type: 'party_leave' }),
+      kickFromParty: (targetId: string) => send({ type: 'party_kick', targetId }),
+      promotePartyLeader: (targetId: string) => send({ type: 'party_promote', targetId }),
       sendFishingState: (fishing: FishingVisualState | null) =>
         send({ type: 'fishing_state', fishing }),
       sendNpcInteract: (npcId: string | null) => send({ type: 'npc_interact', npcId }),
@@ -1043,6 +1090,8 @@ export function usePlazaSocket(
     pendingClubInvite,
     clearClubInvite,
     activeTrade,
+    party,
+    pendingPartyInvite,
     selfId,
     players,
     liveCoordsRef,

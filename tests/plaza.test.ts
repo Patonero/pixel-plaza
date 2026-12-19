@@ -38,6 +38,7 @@ import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
+import { PartyManager } from '../server/party.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
 import {
@@ -8268,5 +8269,345 @@ describe('Privacy and access (#84)', () => {
     } finally {
       void done();
     }
+  });
+});
+
+describe('Party system core (#98)', () => {
+  function setupPartyWorld(options?: { isProduction?: boolean }) {
+    const rm = new RoomManager({
+      enableNpcLoop: false,
+      isProduction: options?.isProduction ?? false,
+    });
+    const pm = new PartyManager(rm, { enableTimer: false });
+    rm.attachPartyHandler(pm);
+
+    const inboxes = new Map<string, ServerMessage[]>();
+    const add = (
+      id: string,
+      username: string,
+      opts?: { provider?: 'discord' | 'guest'; roomId?: 'sunbeam-plaza' | 'lantern-grove' | 'cozy-library' }
+    ) => {
+      const inbox: ServerMessage[] = [];
+      inboxes.set(id, inbox);
+      const user: AuthUser = {
+        id,
+        username,
+        provider: opts?.provider ?? 'guest',
+        avatarId: 'cosmo',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      };
+      const connId = rm.addPlayer(user, (m) => inbox.push(m), opts?.roomId ?? 'sunbeam-plaza');
+      return { connId, user, inbox };
+    };
+
+    const send = (connId: string, msg: object) => {
+      rm.handleClientRawMessage(connId, JSON.stringify(msg));
+    };
+
+    const lastPartyState = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'party_state');
+      return msg && msg.type === 'party_state' ? msg.party : undefined;
+    };
+
+    const lastInvite = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'party_invite');
+      return msg && msg.type === 'party_invite' ? msg.invite : undefined;
+    };
+
+    const lastError = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'error');
+      return msg && msg.type === 'error' ? msg.message : undefined;
+    };
+
+    return { rm, pm, add, send, lastPartyState, lastInvite, lastError };
+  }
+
+  it('registers party tuning knobs and partyInviteCooldownMs', () => {
+    expect(COMBAT_TUNING.party.maxSize).toBe(4);
+    expect(COMBAT_TUNING.party.inviteTimeoutMs).toBe(60_000);
+    expect(COMBAT_TUNING.party.offlineGraceMs).toBe(300_000);
+    expect(TUNING_KNOBS.some((k) => k.path === 'tuning.party.maxSize' && k.group === 'party')).toBe(true);
+    expect(TUNING_KNOBS.some((k) => k.path === 'tuning.party.inviteTimeoutMs' && k.group === 'party')).toBe(true);
+    expect(TUNING_KNOBS.some((k) => k.path === 'tuning.party.offlineGraceMs' && k.group === 'party')).toBe(true);
+    expect(
+      TUNING_KNOBS.some((k) => k.path === 'tuning.limits.partyInviteCooldownMs' && k.group === 'limits')
+    ).toBe(true);
+  });
+
+  it('handles invite by id and case-insensitive name, decline without lingering party, and accept', () => {
+    const { pm, add, send, lastPartyState, lastInvite } = setupPartyWorld();
+    const a = add('guest-a', 'Alice');
+    const b = add('guest-b', 'Bob');
+    const c = add('guest-c', 'Charlie');
+
+    // Invite by targetId -> decline -> no 1-person party lingers
+    send(a.connId, { type: 'party_invite', targetId: b.connId });
+    const inv1 = lastInvite(b.inbox);
+    expect(inv1).toBeDefined();
+    expect(inv1?.fromName).toBe('Alice');
+    expect(pm.getPartyForUser('guest-a')).toBeNull();
+
+    send(b.connId, { type: 'party_respond', partyId: inv1!.partyId, accept: false });
+    expect(b.inbox.some((m) => m.type === 'party_invite_cleared' && m.partyId === inv1!.partyId)).toBe(true);
+    expect(pm.getPartyForUser('guest-a')).toBeNull();
+    expect(pm.getPartyForUser('guest-b')).toBeNull();
+
+    // Invite by case-insensitive targetName -> accept -> creates party with Alice as leader
+    send(a.connId, { type: 'party_invite', targetName: 'bOb' });
+    const inv2 = lastInvite(b.inbox);
+    expect(inv2).toBeDefined();
+    send(b.connId, { type: 'party_respond', partyId: inv2!.partyId, accept: true });
+
+    const partyA = lastPartyState(a.inbox);
+    const partyB = lastPartyState(b.inbox);
+    expect(partyA).not.toBeNull();
+    expect(partyA?.leaderId).toBe(publicId('guest-a'));
+    expect(partyA?.members.map((m) => m.userId)).toEqual([publicId('guest-a'), publicId('guest-b')]);
+    expect(partyB?.id).toBe(partyA?.id);
+    expect(pm.getPartyMemberIds(partyA!.id)).toEqual(['guest-a', 'guest-b']);
+    expect(pm.getPartyById(partyA!.id)?.leaderId).toBe(publicId('guest-a'));
+
+    // Leader invites 3rd member
+    send(a.connId, { type: 'party_invite', targetName: 'charlie' });
+    expect(lastPartyState(a.inbox)?.pendingInvites).toHaveLength(1);
+    const inv3 = lastInvite(c.inbox)!;
+    send(c.connId, { type: 'party_respond', partyId: inv3.partyId, accept: true });
+    expect(lastPartyState(c.inbox)?.members.map((m) => m.userId)).toEqual([
+      publicId('guest-a'),
+      publicId('guest-b'),
+      publicId('guest-c'),
+    ]);
+    expect(lastPartyState(a.inbox)?.pendingInvites).toHaveLength(0);
+  });
+
+  it('expires invites after inviteTimeoutMs, counts pending invites toward maxSize, and limits 1 invite per target', () => {
+    vi.useFakeTimers();
+    const baseNow = 1_700_000_000_000;
+    vi.setSystemTime(baseNow);
+
+    const { pm, add, send, lastInvite, lastError } = setupPartyWorld();
+    COMBAT_TUNING.party.maxSize = 3;
+    const a = add('guest-a', 'Alice');
+    const b = add('guest-b', 'Bob');
+    const c = add('guest-c', 'Charlie');
+    const d = add('guest-d', 'Dana');
+    const e = add('guest-e', 'Eve');
+
+    // Solo Alice invites Bob and Charlie (1 + 2 pending = 3 == maxSize)
+    send(a.connId, { type: 'party_invite', targetId: b.connId });
+    send(a.connId, { type: 'party_invite', targetId: c.connId });
+
+    // Third simultaneous invite from solo Alice exceeds cap (pending invites count toward cap!)
+    send(a.connId, { type: 'party_invite', targetId: d.connId });
+    expect(lastError(a.inbox)).toBe('Party is full');
+
+    // One pending invite per target: Eve cannot also invite Bob while Alice's invite is pending
+    send(e.connId, { type: 'party_invite', targetId: b.connId });
+    expect(lastError(e.inbox)).toBe('Player already has an invite');
+
+    // Reject self, NPC, and offline targets
+    send(e.connId, { type: 'party_invite', targetId: e.connId });
+    expect(lastError(e.inbox)).toBe('Cannot invite yourself');
+    send(e.connId, { type: 'party_invite', targetId: 'npc-milo' });
+    expect(lastError(e.inbox)).toBe('Cannot invite townsfolk');
+    send(e.connId, { type: 'party_invite', targetName: 'NobodyOnline' });
+    expect(lastError(e.inbox)).toBe('Player is not online');
+
+    // Advance past 60_000ms invite timeout -> tick clears expired invites & frees cap slot
+    const invBob = lastInvite(b.inbox)!;
+    vi.setSystemTime(baseNow + COMBAT_TUNING.party.inviteTimeoutMs + 1);
+    pm.tick(Date.now());
+    expect(b.inbox.some((m) => m.type === 'party_invite_cleared' && m.partyId === invBob.partyId)).toBe(true);
+
+    // Expired invite cannot be accepted
+    send(b.connId, { type: 'party_respond', partyId: invBob.partyId, accept: true });
+    expect(lastError(b.inbox)).toBe('Party invite expired');
+
+    // Eve can now invite Bob since Alice's invite expired
+    send(e.connId, { type: 'party_invite', targetId: b.connId });
+    expect(lastInvite(b.inbox)?.fromId).toBe(publicId('guest-e'));
+  });
+
+  it('enforces #85 per-type cooldown on party_invite', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    const { add, send } = setupPartyWorld();
+    COMBAT_TUNING.limits.partyInviteCooldownMs = 2_000;
+    COMBAT_TUNING.limits.cooldownBurst = 1;
+
+    const a = add('guest-a', 'Alice');
+    const b = add('guest-b', 'Bob');
+    const c = add('guest-c', 'Charlie');
+
+    send(a.connId, { type: 'party_invite', targetId: b.connId });
+    expect(a.inbox.some((m) => m.type === 'error')).toBe(false);
+
+    // Immediate second invite hits per-type cooldown
+    send(a.connId, { type: 'party_invite', targetId: c.connId });
+    expect(a.inbox.some((m) => m.type === 'error' && m.message === 'Slow down')).toBe(true);
+
+    // After 2000ms cooldown passes, invite succeeds
+    vi.advanceTimersByTime(2_000);
+    a.inbox.length = 0;
+    send(a.connId, { type: 'party_invite', targetId: c.connId });
+    expect(a.inbox.some((m) => m.type === 'error')).toBe(false);
+    expect(c.inbox.some((m) => m.type === 'party_invite')).toBe(true);
+  });
+
+  it('enforces leader-only invite/kick/promote, allows anyone to leave, hands off leader, and disbands at 1 member', () => {
+    const { pm, add, send, lastPartyState, lastInvite, lastError } = setupPartyWorld();
+    const a = add('guest-a', 'Alice');
+    const b = add('guest-b', 'Bob');
+    const c = add('guest-c', 'Charlie');
+    const d = add('guest-d', 'Dana');
+
+    // Form 3-person party: Alice (leader), Bob, Charlie
+    send(a.connId, { type: 'party_invite', targetId: b.connId });
+    send(b.connId, { type: 'party_respond', partyId: lastInvite(b.inbox)!.partyId, accept: true });
+    send(a.connId, { type: 'party_invite', targetId: c.connId });
+    send(c.connId, { type: 'party_respond', partyId: lastInvite(c.inbox)!.partyId, accept: true });
+
+    // Non-leader Bob cannot invite, kick, or promote
+    send(b.connId, { type: 'party_invite', targetId: d.connId });
+    expect(lastError(b.inbox)).toBe('Only the party leader can invite');
+    send(b.connId, { type: 'party_kick', targetId: c.connId });
+    expect(lastError(b.inbox)).toBe('Only the party leader can kick');
+    send(b.connId, { type: 'party_promote', targetId: c.connId });
+    expect(lastError(b.inbox)).toBe('Only the party leader can promote');
+
+    // Leader cannot kick self
+    send(a.connId, { type: 'party_kick', targetId: a.connId });
+    expect(lastError(a.inbox)).toBe('Cannot kick yourself');
+
+    // Leader promotes Charlie -> Charlie becomes leader
+    send(a.connId, { type: 'party_promote', targetId: c.connId });
+    expect(lastPartyState(c.inbox)?.leaderId).toBe(publicId('guest-c'));
+
+    // Charlie (new leader) leaves -> earliest-joined online member (Alice) becomes leader
+    send(c.connId, { type: 'party_leave' });
+    expect(lastPartyState(c.inbox)).toBeNull();
+    expect(lastPartyState(a.inbox)?.leaderId).toBe(publicId('guest-a'));
+    expect(lastPartyState(a.inbox)?.members.map((m) => m.userId)).toEqual([
+      publicId('guest-a'),
+      publicId('guest-b'),
+    ]);
+
+    // Alice invites Dana (pending), then kicks Bob -> only Alice left -> party disbands and Dana's invite clears!
+    send(a.connId, { type: 'party_invite', targetId: d.connId });
+    const pendingId = lastInvite(d.inbox)!.partyId;
+    send(a.connId, { type: 'party_kick', targetId: b.connId });
+    expect(lastPartyState(b.inbox)).toBeNull();
+    expect(lastPartyState(a.inbox)).toBeNull();
+    expect(pm.getPartyForUser('guest-a')).toBeNull();
+    expect(d.inbox.some((m) => m.type === 'party_invite_cleared' && m.partyId === pendingId)).toBe(true);
+  });
+
+  it('keeps disconnected members offline, promotes earliest online member on leader drop, reconnects in grace, and removes after 5 min', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+
+    const { rm, pm, add, send, lastPartyState, lastInvite, lastError } = setupPartyWorld();
+    const a = add('guest-a', 'Alice');
+    const b = add('guest-b', 'Bob');
+    const c = add('guest-c', 'Charlie');
+
+    send(a.connId, { type: 'party_invite', targetId: b.connId });
+    vi.setSystemTime(t0 + 100);
+    send(b.connId, { type: 'party_respond', partyId: lastInvite(b.inbox)!.partyId, accept: true });
+
+    send(a.connId, { type: 'party_invite', targetId: c.connId });
+    vi.setSystemTime(t0 + 200);
+    send(c.connId, { type: 'party_respond', partyId: lastInvite(c.inbox)!.partyId, accept: true });
+
+    // Leader Alice drops -> Bob (earliest-joined online) immediately becomes leader, Alice stays offline
+    vi.setSystemTime(t0 + 1_000);
+    rm.removePlayer(a.connId);
+    const afterDrop = lastPartyState(b.inbox)!;
+    expect(afterDrop.leaderId).toBe(publicId('guest-b'));
+    expect(afterDrop.members.find((m) => m.userId === publicId('guest-a'))?.online).toBe(false);
+
+    // Bob cannot promote offline Alice
+    send(b.connId, { type: 'party_promote', targetId: publicId('guest-a') });
+    expect(lastError(b.inbox)).toBe('Player must be online to be promoted');
+
+    // Alice reconnects within 5 min grace -> stays in party, online = true
+    vi.setSystemTime(t0 + 1_000 + 60_000);
+    const a2 = add('guest-a', 'Alice');
+    const afterReconnect = lastPartyState(a2.inbox)!;
+    expect(afterReconnect.leaderId).toBe(publicId('guest-b'));
+    expect(afterReconnect.members.find((m) => m.userId === publicId('guest-a'))?.online).toBe(true);
+
+    // Charlie drops and stays offline past offlineGraceMs (300_000ms) -> removed by tick
+    const charlieDropAt = t0 + 100_000;
+    vi.setSystemTime(charlieDropAt);
+    rm.removePlayer(c.connId);
+    expect(lastPartyState(b.inbox)?.members).toHaveLength(3);
+
+    vi.setSystemTime(charlieDropAt + COMBAT_TUNING.party.offlineGraceMs - 1);
+    pm.tick(Date.now());
+    expect(lastPartyState(b.inbox)?.members).toHaveLength(3);
+
+    vi.setSystemTime(charlieDropAt + COMBAT_TUNING.party.offlineGraceMs);
+    pm.tick(Date.now());
+    expect(lastPartyState(b.inbox)?.members.map((m) => m.userId)).toEqual([
+      publicId('guest-a'),
+      publicId('guest-b'),
+    ]);
+
+    // Now Alice drops and times out -> only Bob remains -> party disbands!
+    const aliceDrop2 = charlieDropAt + COMBAT_TUNING.party.offlineGraceMs + 1000;
+    vi.setSystemTime(aliceDrop2);
+    rm.removePlayer(a2.connId);
+    vi.setSystemTime(aliceDrop2 + COMBAT_TUNING.party.offlineGraceMs);
+    pm.tick(Date.now());
+    expect(lastPartyState(b.inbox)).toBeNull();
+    expect(pm.getPartyForUser('guest-b')).toBeNull();
+  });
+
+  it('allows guests in production (no #83 guest block) and persists across zones with adventure HP vitals', () => {
+    const { rm, pm, add, send, lastPartyState, lastInvite } = setupPartyWorld({ isProduction: true });
+    const g1 = add('guest-prod-1', 'GuestOne', { provider: 'guest', roomId: 'sunbeam-plaza' });
+    const g2 = add('guest-prod-2', 'GuestTwo', { provider: 'guest', roomId: 'cozy-library' });
+
+    // Cross-room invite works for guests even in production!
+    send(g1.connId, { type: 'party_invite', targetName: 'GuestTwo' });
+    const inv = lastInvite(g2.inbox);
+    expect(inv).toBeDefined();
+    send(g2.connId, { type: 'party_respond', partyId: inv!.partyId, accept: true });
+
+    const initial = lastPartyState(g1.inbox)!;
+    expect(initial.members).toHaveLength(2);
+    expect(initial.members.find((m) => m.userId === publicId('guest-prod-1'))?.inAdventureZone).toBe(false);
+    expect(initial.members.find((m) => m.userId === publicId('guest-prod-1'))?.hp).toBeUndefined();
+
+    // GuestOne moves to Lantern Grove (adventure zone) -> party persists & reports HP vitals to GuestTwo in Cozy Library!
+    rm.switchRoom(g1.connId, 'lantern-grove');
+    const afterGrove = lastPartyState(g2.inbox)!;
+    expect(afterGrove.id).toBe(initial.id);
+    const m1 = afterGrove.members.find((m) => m.userId === publicId('guest-prod-1'))!;
+    expect(m1.roomId).toBe('lantern-grove');
+    expect(m1.inAdventureZone).toBe(true);
+    expect(m1.hp).toBeGreaterThan(0);
+    expect(m1.maxHp).toBeGreaterThan(0);
+    expect(m1.fainted).toBe(false);
+
+    // GuestTwo stays in Cozy Library -> still inAdventureZone === false with no HP fields
+    const m2 = afterGrove.members.find((m) => m.userId === publicId('guest-prod-2'))!;
+    expect(m2.inAdventureZone).toBe(false);
+    expect(m2.hp).toBeUndefined();
+
+    // Also persists when entering a Dungeon instance
+    const groveRoom = rm.getRoom('lantern-grove');
+    const gate = getRoomDefinition('lantern-grove').props.find((p) => p.kind === 'dungeon_gate')!;
+    groveRoom.getClient(g1.connId)!.player.x = gate.x;
+    groveRoom.getClient(g1.connId)!.player.y = gate.y;
+    const instId = rm.enterDungeon(g1.connId, 'sunken-crypt');
+    expect(instId).not.toBeNull();
+    const afterDungeon = pm.getPartyForUser('guest-prod-1')!;
+    expect(afterDungeon.members.find((m) => m.userId === publicId('guest-prod-1'))?.inAdventureZone).toBe(true);
+    expect(afterDungeon.members.find((m) => m.userId === publicId('guest-prod-1'))?.hp).toBeGreaterThan(0);
   });
 });

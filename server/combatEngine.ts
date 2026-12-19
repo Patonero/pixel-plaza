@@ -557,6 +557,16 @@ export class CombatEngine {
     };
   }
 
+  getPlayerVitals(connectionId: string): { hp: number; maxHp: number; fainted: boolean } | null {
+    const p = this.players.get(connectionId);
+    if (!p) return null;
+    return {
+      hp: Math.round(p.hp),
+      maxHp: Math.round(p.maxHp),
+      fainted: p.fainted,
+    };
+  }
+
   syncPlayerUnlocks(userId: string, unlockedGearIds: string[]): void {
     for (const p of this.players.values()) {
       if (p.userId !== userId) continue;

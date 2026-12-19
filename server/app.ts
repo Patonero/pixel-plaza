@@ -33,6 +33,7 @@ import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
 import { Analytics } from './analytics.js';
+import { PartyManager } from './party.js';
 import { TradingManager } from './trading.js';
 import { isValidRoomId, type RoomId } from '../shared/world.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
@@ -97,6 +98,7 @@ export interface PlazaServerInstance {
   wss: WebSocketServer;
   room: PlazaRoom;
   roomManager: RoomManager;
+  partyManager: PartyManager;
   profiles: ProfileStore;
   metrics: MetricsRegistry;
   analytics: Analytics;
@@ -322,6 +324,8 @@ export function createPlazaServer(
   });
   const trading = new TradingManager(profiles, roomManager);
   roomManager.attachTradingHandler(trading);
+  const partyManager = new PartyManager(roomManager);
+  roomManager.attachPartyHandler(partyManager);
   const room = roomManager.getDefaultRoom();
 
   app.use('*', async (c, next) => {
@@ -715,6 +719,7 @@ export function createPlazaServer(
     wss,
     room,
     roomManager,
+    partyManager,
     profiles,
     metrics,
     analytics,
