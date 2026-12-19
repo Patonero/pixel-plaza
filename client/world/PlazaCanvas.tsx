@@ -74,6 +74,7 @@ import {
   getRoomDefinition,
   getRoomSize,
   resolveCollisions,
+  resolveRoomTemplateId,
   type InteractiveProp,
   type RoomId,
   type WorldPoint,
@@ -498,6 +499,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let lastSendTime = 0;
     let portalCooldownUntil = performance.now() + 900;
     let lastRoomId: string = propsRef.current.roomId;
+    let lastTemplateId = resolveRoomTemplateId(lastRoomId);
     // Snap (not pan) the camera onto the player after join or a room switch
     let cameraSnapPending = true;
     let lastNearbyPropId: string | null = null;
@@ -2186,6 +2188,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         cameraSnapPending = true;
         resetLocalCombat(false);
         juice.reset();
+      }
+      // An arena swap keeps the room key but changes the layout under the player (#122)
+      const templateId = resolveRoomTemplateId(cur.roomId);
+      if (templateId !== lastTemplateId) {
+        lastTemplateId = templateId;
+        waypoints = [];
+        pendingPropInteractId = null;
+        cameraSnapPending = true;
       }
 
       const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
