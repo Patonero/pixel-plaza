@@ -1,4 +1,4 @@
-import type { AwardCardId, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
+import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -2276,6 +2276,9 @@ export interface DungeonRunState {
   merchantOffers: RunBuffId[];
   /** This room's event (#158), or null. */
   roomEvent: RoomEventId | null;
+  /** Current route-map node (#163) and its lighting. */
+  nodeId: string;
+  lightingPreset: LightingPreset;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;
   /** Cracked Wall hits left in this room; 0 = broken or none (#162). */

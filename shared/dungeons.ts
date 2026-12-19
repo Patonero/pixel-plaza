@@ -5,11 +5,44 @@
 import type { DungeonId, EnemyArchetype } from './combat.js';
 import type { DungeonArenaId } from './world.js';
 
-export const ROOM_KINDS = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss'] as const;
+export const ROOM_KINDS = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss', 'treasure', 'event', 'shop'] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
+/** Kinds a route-map act row can roll (#163); weights live in COMBAT_TUNING.dungeonRun.map.weights. */
+export const ACT_NODE_KINDS = ['combat', 'twist', 'elite', 'treasure', 'event', 'shop'] as const;
+export type ActNodeKind = (typeof ACT_NODE_KINDS)[number];
+/** Door plate / HUD label per node kind (1 word). */
+export const NODE_KIND_LABELS: Record<RoomKind, string> = {
+  intro: 'Start',
+  combat: 'Fight',
+  twist: 'Twist',
+  rest: 'Rest',
+  elite: 'Elite',
+  boss: 'Boss',
+  treasure: 'Chest',
+  event: 'Shrine',
+  shop: 'Shop',
+};
 
-/** Fixed 6-room cadence; index 3 is always the rest room. */
-export const RUN_CADENCE: readonly RoomKind[] = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss'];
+/**
+ * Route-map ladder (#163): one row per step. A fixed kind is a single merge node;
+ * an act row holds MAP_ACT_COLUMNS nodes, and every node links to every node of the next row.
+ */
+export type MapRowDef = { kind: 'intro' | 'rest' | 'elite' | 'boss' } | { act: 1 | 2 };
+export const MAP_ROWS: readonly MapRowDef[] = [
+  { kind: 'intro' },
+  { act: 1 },
+  { act: 1 },
+  { act: 1 },
+  { kind: 'rest' },
+  { act: 2 },
+  { act: 2 },
+  { act: 2 },
+  { kind: 'elite' },
+  { kind: 'boss' },
+];
+export const MAP_ACT_COLUMNS = 2;
+/** Clock and merchant: rest pauses the run clock; shop does not. */
+export const isMerchantKind = (kind: RoomKind): boolean => kind === 'rest' || kind === 'shop';
 
 export const LIGHTING_PRESETS = ['act1', 'act2', 'boss'] as const;
 export type LightingPreset = (typeof LIGHTING_PRESETS)[number];
@@ -25,7 +58,11 @@ export const SANCTUM_LIGHTING_TINTS: Record<LightingPreset, string> = {
   act2: '#1f0d26',
   boss: '#16061f',
 };
-export const LIGHTING_BY_ROOM: readonly LightingPreset[] = ['act1', 'act1', 'act1', 'act2', 'act2', 'boss'];
+/** Lighting from act and node kind (#163): Act 1 is blue, rest and Act 2 amber, the boss violet. */
+export function lightingFor(row: MapRowDef, kind: RoomKind): LightingPreset {
+  if (kind === 'boss') return 'boss';
+  return 'act' in row ? (row.act === 1 ? 'act1' : 'act2') : row.kind === 'intro' ? 'act1' : 'act2';
+}
 
 /** Post-run highlight cards (TDD 4.4), in allocation priority order. */
 export const AWARD_CARDS = [
@@ -181,8 +218,9 @@ export interface DungeonZoneDef {
   seedPrefix: string;
   /** Arena ids per room kind (#126 adds handcrafted arenas to the registry). */
   templates: Record<RoomKind, readonly DungeonArenaId[]>;
+  /** treasure/event/shop have no fight; they reuse open arenas */
   /** ENCOUNTERS ids per room kind; rest has none. */
-  encounters: Record<Exclude<RoomKind, 'rest'>, readonly string[]>;
+  encounters: Partial<Record<RoomKind, readonly string[]>>;
   twistMutators: readonly TwistMutatorId[];
   /** Room event pool per room kind (#158); kinds without a pool get no event. */
   roomEvents: Partial<Record<RoomKind, readonly RoomEventId[]>>;
@@ -219,6 +257,9 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['crypt-elite'],
       // The legacy Crypt layout (Warden circle) is the boss arena
       boss: ['sunken-crypt'],
+      treasure: ['crypt-hall-a', 'crypt-hall-b'],
+      event: ['crypt-twist'],
+      shop: ['crypt-rest'],
     },
     encounters: {
       intro: ['crypt-warmup'],
@@ -242,6 +283,9 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['sanctum-elite'],
       // The legacy Sanctum layout (Eclipse Dais) is the boss arena
       boss: ['eclipse-sanctum'],
+      treasure: ['sanctum-hall-a', 'sanctum-hall-b'],
+      event: ['sanctum-twist'],
+      shop: ['sanctum-rest'],
     },
     encounters: {
       intro: ['sanctum-warmup'],

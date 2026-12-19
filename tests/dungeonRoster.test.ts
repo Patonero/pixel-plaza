@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { ENEMY_ARCHETYPES, ENEMY_DEFS } from '../shared/combat.js';
-import { DUNGEON_ZONES, ENCOUNTERS, RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS } from '../shared/dungeons.js';
+import { jumpToKind } from './runHelpers.js';
 import { clearDungeonArena } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:roster-test';
@@ -40,7 +41,7 @@ describe('Crypt roster (#127)', () => {
       onEnemyDefeatedReward: () => {},
     });
     engine.addPlayer('c1', 'u1');
-    engine.dungeonRun!.jumpToRoom(RUN_CADENCE.indexOf('combat'), 1_000);
+    jumpToKind(engine.dungeonRun!, 'combat', 1_000);
     const internals = engine as unknown as Internals;
     internals.enemies.clear();
     internals.spawnEnemy({ spawnId: 'probe', enemyId, x: pos.x + 40, y: pos.y }, 1_000);

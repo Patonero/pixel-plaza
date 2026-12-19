@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { DUNGEON_DEFS } from '../shared/combat.js';
-import { DUNGEON_ZONES, LIGHTING_BY_ROOM } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, MAP_ROWS } from '../shared/dungeons.js';
 import {
   DUNGEON_ROOM_DEFINITIONS,
   PLAYER_RADIUS,
@@ -62,7 +62,7 @@ describe('dungeon arena swap', () => {
     expect(snap.players.find((p) => p.connectionId === 'c1')!.hp).toBe(hpBefore);
   });
 
-  it('syncs the run room index so the client picks the act lighting', () => {
+  it('syncs the node lighting so the client picks the act tint', () => {
     const engine = new CombatEngine({
       roomId: KEY,
       dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal' },
@@ -71,9 +71,9 @@ describe('dungeon arena swap', () => {
       broadcast: () => {},
       onEnemyDefeatedReward: () => {},
     });
-    expect(LIGHTING_BY_ROOM[getDungeonArena(KEY)!.roomIndex]).toBe('act1');
-    engine.dungeonRun!.jumpToRoom(LIGHTING_BY_ROOM.length - 1, 0);
-    expect(LIGHTING_BY_ROOM[getDungeonArena(KEY)!.roomIndex]).toBe('boss');
+    expect(getDungeonArena(KEY)!.lighting).toBe('act1');
+    engine.dungeonRun!.jumpToRoom(MAP_ROWS.length - 1, 0);
+    expect(getDungeonArena(KEY)!.lighting).toBe('boss');
   });
 
   it('blocks movement through a locked exit gate only', () => {

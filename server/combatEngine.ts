@@ -77,7 +77,7 @@ import {
   scalePlayerHeal,
   getRunBuffMult,
 } from '../shared/combatTuning.js';
-import { RUN_BUFF_IDS, type RunBuffId, type RunBuffStat } from '../shared/dungeons.js';
+import { MAP_ROWS, RUN_BUFF_IDS, type RunBuffId, type RunBuffStat } from '../shared/dungeons.js';
 import type { DungeonAdminCmd } from '../shared/protocol.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
@@ -783,6 +783,14 @@ export class CombatEngine {
         return n;
       },
       swapArena: (arenaId) => this.swapArena(arenaId),
+      spawnHearts: (at, count, now) => {
+        for (let i = 0; i < count; i++) this.spawnPickup('heart', at.x, at.y, (i * Math.PI * 2) / count, 18, COMBAT_TUNING.global.heartHeal, now);
+      },
+      chargeHpPct: (pct) => {
+        for (const p of this.players.values()) {
+          if (!p.fainted) p.hp = Math.max(1, p.hp - Math.round(p.maxHp * pct));
+        }
+      },
       livingPlayers: () =>
         this.getHumanPositions()
           .filter((h) => {
@@ -1016,11 +1024,7 @@ export class CombatEngine {
     const stats = computeCombatStats(player.loadout);
     const hasteFactor = this.getPlayerHasteFactor(player, stats, now);
     const aimAngleRad = this.resolveAimAngle(pos, aimX, aimY);
-    const loot = this.run?.hitWall(pos.x, pos.y);
-    if (loot) {
-      const n = COMBAT_TUNING.dungeonRun.crackedWall.lootHearts;
-      for (let i = 0; i < n; i++) this.spawnPickup('heart', loot.x, loot.y, (i * Math.PI * 2) / n, 18, COMBAT_TUNING.global.heartHeal, now);
-    }
+    this.run?.hitWall(pos.x, pos.y, now);
 
     // Clear any in-progress charge when issuing a primary attack
     player.chargingSince = null;
@@ -2437,6 +2441,8 @@ export class CombatEngine {
   restAtCampfire(connId: string, now: number = Date.now()): boolean {
     const player = this.players.get(connId);
     if (!player) return false;
+    // shortcut: shop nodes reuse the rest arena, so its fire is drawn but cold; give shops their own arena if players poke it
+    if (this.run?.room.kind === 'shop') return false;
     if (player.lastCampfireAt > 0 && now - player.lastCampfireAt < CAMPFIRE_COOLDOWN_MS) {
       return false;
     }
@@ -4108,7 +4114,7 @@ export class CombatEngine {
         p.invulnUntil = p.invulnUntil === Number.POSITIVE_INFINITY ? 0 : Number.POSITIVE_INFINITY;
         return `Invuln ${p.invulnUntil > now ? 'on' : 'off'}`;
       case 'warp_room': {
-        const count = run.generated.rooms.length;
+        const count = MAP_ROWS.length;
         const index = Number(arg) - 1;
         if (!Number.isInteger(index) || index < 0 || index >= count) return `Usage: warp_room 1-${count}`;
         run.jumpToRoom(index, now);

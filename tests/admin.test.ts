@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { MAP_ROWS } from '../shared/dungeons.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -317,7 +318,7 @@ describe('Obs-B: admin API', () => {
       expect(srv.roomManager.getRoom(instanceId).getHumanCount()).toBe(1);
 
       srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_admin_cmd', cmd: 'warp_room', arg: '5' }));
-      expect(inbox).toContainEqual({ type: 'admin_result', text: 'Room 5/6' });
+      expect(inbox).toContainEqual({ type: 'admin_result', text: `Room 5/${MAP_ROWS.length}` });
       expect(run.currentRoomIndex).toBe(4);
       expect((await post({ seed: 'NOPE' })).status).toBe(400);
       expect((await post({ runId: 'missing' })).status).toBe(404);
@@ -352,7 +353,7 @@ describe('Obs-B: admin API', () => {
     });
     try {
       engine.addPlayer('c1', PLAYER.id);
-      expect(engine.adminCommand('c1', 'warp_room', '5')).toBe('Room 5/6');
+      expect(engine.adminCommand('c1', 'warp_room', '5')).toBe(`Room 5/${MAP_ROWS.length}`);
       engine.dungeonRun!.wipe();
       expect(results).toHaveLength(1);
       expect(results[0]!.record).toMatchObject({ outcome: 'DEFEAT', isUnranked: true, godModeUsed: true });

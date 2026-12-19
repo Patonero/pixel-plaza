@@ -329,6 +329,15 @@ export const COMBAT_TUNING = {
     soloSecondWindInvulnMs: 2_000,
     wipePayoutRatioPerRoom: 0.12,
     merchantOfferCount: 3,
+    /** Route map (#163): act-row node kind weights (relative) and the node payoffs */
+    map: {
+      weights: { combat: 5, twist: 3, elite: 1, treasure: 1.5, event: 1.5, shop: 1 },
+      /** Treasure: chest shards to the pool and hearts at the room centre */
+      treasureShards: 20,
+      treasureHearts: 2,
+      /** Shrine: every living player pays this share of max HP for one free buff stack */
+      shrineHpCostPct: 0.25,
+    },
     /** Pause between a cleared wave and the next one */
     waveDelayMs: 1_200,
     /** Enemy move speed in a twist room with the hasted-elites mutator */
@@ -619,6 +628,19 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['hastedSpeedMult', 'Hasted speed', 'x', 3],
     ['secondWindPulseRadiusPx', 'Second wind radius', 'px'],
     ['secondWindKnockbackPx', 'Second wind push', 'px'],
+  ]),
+  ...knobs('route map', 'tuning.dungeonRun.map.weights', [
+    ['combat', 'Fight weight', 'x', 20],
+    ['twist', 'Twist weight', 'x', 20],
+    ['elite', 'Elite weight', 'x', 20],
+    ['treasure', 'Chest weight', 'x', 20],
+    ['event', 'Shrine weight', 'x', 20],
+    ['shop', 'Shop weight', 'x', 20],
+  ]),
+  ...knobs('route map', 'tuning.dungeonRun.map', [
+    ['treasureShards', 'Chest shards', undefined, 200],
+    ['treasureHearts', 'Chest hearts', undefined, 6],
+    ['shrineHpCostPct', 'Shrine HP cost', '%', 0.9],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

@@ -9,7 +9,8 @@ import type { PlayerRunStats } from '../server/dungeonRun.js';
 import { allocateAwards, anomalyFlags, rankForScore, rankPayoutMult, scoreRun } from '../server/dungeonScoring.js';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { RUN_CADENCE } from '../shared/dungeons.js';
+import { GENERATOR_VERSION, generateDungeon } from '../shared/dungeonGenerator.js';
+import { jumpToKind, nodeOfKind } from './runHelpers.js';
 import { STARTING_SUNBEAMS } from '../shared/economy.js';
 import { clearDungeonArena } from '../shared/world.js';
 
@@ -111,7 +112,7 @@ describe('dungeon run results & payouts (#130)', () => {
 
   function wipe(engine: CombatEngine): void {
     const run = engine.dungeonRun!;
-    run.jumpToRoom(RUN_CADENCE.indexOf('combat'), 0);
+    jumpToKind(run, 'combat', 0);
     run.livesRemaining = 0;
     const internals = engine as unknown as {
       players: Map<string, unknown>;
@@ -159,7 +160,7 @@ describe('dungeon run results & payouts (#130)', () => {
     const [result] = results;
     expect(result!.record.outcome).toBe('DEFEAT');
     expect(result!.record.rank).toBeNull();
-    expect(result!.record.wipeRoomIndex).toBe(RUN_CADENCE.indexOf('combat'));
+    expect(result!.record.wipeRoomIndex).toBe(nodeOfKind(generateDungeon({ seed: 'CRYPT-SCORE1', generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt', difficulty: 'normal' }), 'combat').row);
     expect(result!.players).toEqual([expect.objectContaining({ accountId: 'u1', deaths: 1 })]);
 
     const srv = boot();

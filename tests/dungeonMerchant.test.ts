@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { DEFAULT_COMBAT_LOADOUT, WEAPON_ABILITIES, computeCombatStats, getLoadoutStance } from '../shared/combat.js';
 import { COMBAT_TUNING, getHasteFactor, getWeaponAbilityTimings } from '../shared/combatTuning.js';
-import { RUN_BUFF_IDS, RUN_CADENCE } from '../shared/dungeons.js';
+import { RUN_BUFF_IDS } from '../shared/dungeons.js';
+import { jumpToKind, rowOf } from './runHelpers.js';
 import { clearDungeonArena } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:merchant-test';
 const T = COMBAT_TUNING.dungeonRun;
-const REST = RUN_CADENCE.indexOf('rest');
-const COMBAT = RUN_CADENCE.indexOf('combat');
+const REST = rowOf('rest');
 afterEach(() => clearDungeonArena(KEY));
 
 interface Internals {
@@ -36,7 +36,7 @@ function setup() {
 describe('Ember Shards & merchant (#128)', () => {
   it('a kill drops the tuned shards into the party pool', () => {
     const { engine, run, internals } = setup();
-    run.jumpToRoom(COMBAT, 1_000);
+    jumpToKind(run, 'combat', 1_000);
     internals.enemies.clear();
     internals.spawnEnemy({ spawnId: 'probe', enemyId: 'crypt-skitter', x: 640, y: 450 }, 1_000);
     internals.applyEnemyHit(internals.enemies.get('probe'), 'u1', 'c1', 'lantern-blade', 1e6, 600, 450, 0, 0, 0, false, 1_100);
@@ -46,9 +46,9 @@ describe('Ember Shards & merchant (#128)', () => {
 
   it('buys only offered buffs in the rest room, from the pool, up to the stack cap', () => {
     const { engine, run } = setup();
-    run.jumpToRoom(COMBAT, 1_000);
+    jumpToKind(run, 'combat', 1_000);
     run.emberShards = 10_000;
-    const offered = run.generated.rooms[REST]!.merchantOfferIds!;
+    const offered = run.generated.nodes.find((n) => n.row === REST)!.merchantOfferIds!;
     expect(offered).toHaveLength(T.merchantOfferCount);
     expect(engine.buyRunBuff('c1', offered[0]!)).toBe(false); // not in the rest room
 
@@ -74,7 +74,7 @@ describe('Ember Shards & merchant (#128)', () => {
 
   it('Keen Edge and Heavy Impact scale hit damage and poise by the tuned ratio', () => {
     const { run, internals } = setup();
-    run.jumpToRoom(COMBAT, 1_000);
+    jumpToKind(run, 'combat', 1_000);
     const hit = () => {
       internals.enemies.clear();
       internals.spawnEnemy({ spawnId: 'probe', enemyId: 'crypt-knight', x: 640, y: 450 }, 1_000);
@@ -92,7 +92,7 @@ describe('Ember Shards & merchant (#128)', () => {
 
   it('Arcane Cadence shortens ability cooldowns by the tuned ratio, and buffs end with the run', () => {
     const { engine, run, internals } = setup();
-    run.jumpToRoom(COMBAT, 1_000);
+    jumpToKind(run, 'combat', 1_000);
     internals.enemies.clear();
     run.players.get('u1')!.buffs = { 'arcane-cadence': 1 };
     const stance = getLoadoutStance(DEFAULT_COMBAT_LOADOUT);

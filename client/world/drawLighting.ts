@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { LIGHTING_BY_ROOM, LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
+import { LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
 import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena } from '@shared/world';
 
 /**
@@ -43,7 +43,7 @@ export function drawDungeonLighting(
 ): void {
   const slot = getDungeonArena(roomId);
   if (!slot) return;
-  const preset = LIGHTING_BY_ROOM[slot.roomIndex] ?? 'act1';
+  const preset = slot.lighting;
   const tune = COMBAT_TUNING.dungeonRun.lighting[preset];
   const mut = COMBAT_TUNING.dungeonRun.mutators;
   // Blackout mutator (#161): darker, smaller player lights; capped so telegraphs stay readable

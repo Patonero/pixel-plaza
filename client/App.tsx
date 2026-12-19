@@ -14,6 +14,7 @@ import {
 } from '@shared/codex';
 import { CHEER_REVIVE_RANGE, type CombatVfxEvent } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
+import { isMerchantKind } from '@shared/dungeons';
 import {
   COZY_ERRANDS,
   getErrandDef,
@@ -1666,7 +1667,7 @@ export function App() {
         />
       )}
 
-      {user && merchantOpen && socket.dungeon?.lifecycle === 'ACTIVE' && socket.dungeon.roomKind === 'rest' && (
+      {user && merchantOpen && socket.dungeon?.lifecycle === 'ACTIVE' && isMerchantKind(socket.dungeon.roomKind) && (
         <DungeonMerchantModal
           shards={socket.dungeon.emberShards}
           offers={socket.dungeon.merchantOffers}

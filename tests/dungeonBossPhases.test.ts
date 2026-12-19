@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { ENEMY_DEFS, ENV_CASTER_PREFIX } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { DUNGEON_ZONES, ENCOUNTERS, RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS } from '../shared/dungeons.js';
+import { rowOf } from './runHelpers.js';
 import { clearDungeonArena } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:phase-test';
@@ -46,7 +47,7 @@ describe('boss and elite phases (#160)', () => {
 
   it('a boss phase spawns its adds and stays shielded until they die; the last phase drops room hazards', () => {
     const { engine, internals, hit } = setup();
-    engine.dungeonRun!.jumpToRoom(RUN_CADENCE.indexOf('boss'), 1_000);
+    engine.dungeonRun!.jumpToRoom(rowOf('boss'), 1_000);
     engine.tick(0, 1_000 + COMBAT_TUNING.dungeonRun.waveDelayMs);
     const boss = [...internals.enemies.values()].find((e) => ENEMY_DEFS[e.enemyId]!.kind === 'boss')!;
     expect(boss).toBeDefined();
@@ -81,7 +82,7 @@ describe('boss and elite phases (#160)', () => {
 
   it('an elite at half HP calls its adds without a shield', () => {
     const { engine, internals, hit } = setup();
-    engine.dungeonRun!.jumpToRoom(RUN_CADENCE.indexOf('elite'), 1_000);
+    engine.dungeonRun!.jumpToRoom(rowOf('elite'), 1_000);
     for (let t = 1_000; t < 60_000; t += 1_200) {
       engine.tick(1_200, t);
       for (const e of internals.enemies.values()) if (e.alive && ENEMY_DEFS[e.enemyId]!.kind !== 'miniboss') e.alive = false;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../server/auth.js';
 import { RoomManager } from '../server/room.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { RUN_CADENCE } from '../shared/dungeons.js';
+import { jumpToKind } from './runHelpers.js';
 import { getRoomDefinition } from '../shared/world.js';
 
 const USER: AuthUser = {
@@ -17,7 +17,6 @@ const USER: AuthUser = {
 } as AuthUser;
 
 const T0 = 1_800_000_000_000;
-const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
 
 interface EngineInternals {
   players: Map<string, { hp: number; abilityCooldownEndsAt: Record<string, [number, number]> }>;
@@ -68,7 +67,7 @@ describe('dungeon empty-instance grace & reconnect (#123)', () => {
     const { conn, instanceId } = enterSoloRun(manager);
     const combat = manager.getRoom(instanceId).combat!;
     const run = combat.dungeonRun!;
-    run.jumpToRoom(COMBAT_ROOM, T0);
+    const fight = jumpToKind(run, 'combat', T0);
     vi.setSystemTime(T0 + COMBAT_TUNING.dungeonRun.waveDelayMs);
     combat.tick(50, T0 + COMBAT_TUNING.dungeonRun.waveDelayMs);
 
@@ -89,7 +88,7 @@ describe('dungeon empty-instance grace & reconnect (#123)', () => {
     const room = manager.getRoom(instanceId);
     expect(room.getClient(back)).toBeTruthy();
     expect(run.lifecycle).toBe('ACTIVE');
-    expect(run.currentRoomIndex).toBe(COMBAT_ROOM);
+    expect(run.room.id).toBe(fight.id);
     expect(combat.getPlayerVitals(back)?.hp).toBe(40);
     expect(run.players.get(USER.id)!.stats.kills).toBe(3);
     // N ms left before the pause is still N ms left after it

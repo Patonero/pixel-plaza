@@ -16,8 +16,8 @@ import {
   type RoomEventMarker,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
-import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
+import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_OFFERS: RunBuffId[] = [];
 const MARKER_MAX_Y = 610;
@@ -83,6 +83,10 @@ export interface DungeonRunHost {
   despawnEnemies(): void;
   spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): void;
   swapArena(arenaId: DungeonArenaId): void;
+  /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
+  spawnHearts(at: WorldPoint, count: number, now: number): void;
+  /** Shrine trade (#163): every living player loses this share of max HP, never below 1. */
+  chargeHpPct(pct: number): void;
   /** Living (not fainted) players in the instance, by account. */
   livingPlayers(): ReadonlyArray<{ accountId: string; x: number; y: number }>;
   presentAccountIds(): ReadonlySet<string>;
@@ -113,7 +117,7 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   const { spec } = generated;
   const zone = DUNGEON_ZONES[spec.dungeonId];
   const arena = DUNGEON_ROOM_DEFINITIONS[room.templateId].arena;
-  const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.index}`);
+  const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.id}`);
   const waves = encounter.waves.map((slots) => {
     const wave: PlannedSpawn[] = [];
     for (const slot of slots) {
@@ -142,7 +146,10 @@ export class DungeonRun {
   lifecycle: DungeonLifecycle = 'INTRO';
   /** Set on the first tick, so the intro clock starts with the room loop. */
   introEndsAt: number | null = null;
+  /** Path step (= map row) of the current node. */
   currentRoomIndex = 0;
+  /** Node ids walked so far, entry first (#163). */
+  readonly pathNodeIds: string[] = [];
   roomState: DungeonRoomState = 'LOCKED_COMBAT';
   activeElapsedMs = 0;
   readonly roomClearTimesMs: number[] = [];
@@ -194,10 +201,14 @@ export class DungeonRun {
     private readonly host: DungeonRunHost
   ) {
     this.generated = generateDungeon(spec);
+    this.node = getNode(this.generated, this.generated.entryId);
+    this.pathNodeIds.push(this.node.id);
   }
 
+  private node: GeneratedRoomNode;
+
   get room(): GeneratedRoomNode {
-    return this.generated.rooms[this.currentRoomIndex]!;
+    return this.node;
   }
 
   addPlayer(accountId: string, displayName: string): void {
@@ -266,21 +277,23 @@ export class DungeonRun {
 
   /**
    * A primary attack from (x, y): within reach of an intact Cracked Wall it takes one hit.
-   * Returns the loot point when this hit breaks the wall, so the engine drops hearts there once (#162).
+   * The breaking hit drops the loot once (#162).
    */
-  hitWall(x: number, y: number): WorldPoint | null {
-    if (this.lifecycle !== 'ACTIVE' || this.wallHitsLeft <= 0) return null;
+  hitWall(x: number, y: number, now: number): void {
+    if (this.lifecycle !== 'ACTIVE' || this.wallHitsLeft <= 0) return;
     const cw = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall;
-    if (!cw) return null;
+    if (!cw) return;
     const t = COMBAT_TUNING.dungeonRun.crackedWall;
     const { wall } = cw;
     const dx = x - Math.max(wall.x, Math.min(x, wall.x + wall.width));
     const dy = y - Math.max(wall.y, Math.min(y, wall.y + wall.height));
-    if (dx * dx + dy * dy > t.reachPx * t.reachPx) return null;
+    if (dx * dx + dy * dy > t.reachPx * t.reachPx) return;
     this.wallHitsLeft--;
-    if (this.wallHitsLeft === 0) this.emberShards += t.lootShards;
+    if (this.wallHitsLeft === 0) {
+      this.emberShards += t.lootShards;
+      this.host.spawnHearts(cw.loot, t.lootHearts, now);
+    }
     this.host.broadcastState();
-    return this.wallHitsLeft === 0 ? cw.loot : null;
   }
 
   /** A kill drops shards into the party pool, scaled by how many players are present. */
@@ -295,7 +308,7 @@ export class DungeonRun {
   buyBuff(accountId: string, buffId: RunBuffId): boolean {
     const snap = this.players.get(accountId);
     const offers = this.room.merchantOfferIds ?? NO_OFFERS;
-    if (!snap || this.lifecycle !== 'ACTIVE' || this.room.kind !== 'rest' || !offers.includes(buffId)) return false;
+    if (!snap || this.lifecycle !== 'ACTIVE' || !isMerchantKind(this.room.kind) || !offers.includes(buffId)) return false;
     const t = COMBAT_TUNING.dungeonRun.runBuffs[buffId];
     const stacks = snap.buffs[buffId] ?? 0;
     if (stacks >= t.maxStacks || this.emberShards < t.costShards) return false;
@@ -377,22 +390,36 @@ export class DungeonRun {
       this.tickReadyPad(now);
     } else if (this.roomState === 'CLEARED') {
       const gate = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGate;
-      if (gate && this.host.livingPlayers().some((p) => inRect(p, gate, 16))) this.enterRoom(this.currentRoomIndex + 1, now);
+      if (gate && this.host.livingPlayers().some((p) => inRect(p, gate, 16))) this.advance(now);
     }
   }
 
-  /** Skips the intro and enters a room directly (tests now, #132 god mode later). */
+  /** Skips the intro and enters the first node of a map row (dev jump, god-mode warp). */
   jumpToRoom(index: number, now: number): void {
-    if (index < 0 || index >= this.generated.rooms.length) return;
+    const node = this.generated.nodes.find((n) => n.row === index);
+    if (node) this.jumpToNode(node.id, now);
+  }
+
+  /** Skips the intro and enters a node directly (tests, dev tools). */
+  jumpToNode(id: string, now: number): void {
+    const node = this.generated.nodes.find((n) => n.id === id);
+    if (!node) return;
     this.lifecycle = 'ACTIVE';
     this.introEndsAt = null;
     this.lastTickAt ??= now;
     this.setLives();
-    this.enterRoom(index, now);
+    this.enterNode(node, now);
+  }
+
+  /** Leaves a finished room for the next node. */
+  private advance(now: number): void {
+    // shortcut: always takes the lowest column; the door vote replaces this in #164
+    const nextId = this.room.next[0];
+    if (nextId) this.enterNode(getNode(this.generated, nextId), now);
   }
 
   toState(instanceId: string): DungeonRunState {
-    const { spec, rooms } = this.generated;
+    const { spec } = this.generated;
     return {
       instanceId,
       dungeonId: spec.dungeonId,
@@ -402,7 +429,9 @@ export class DungeonRun {
       lifecycle: this.lifecycle,
       introEndsAt: this.lifecycle === 'INTRO' ? this.introEndsAt : null,
       roomIndex: this.currentRoomIndex,
-      roomCount: rooms.length,
+      roomCount: MAP_ROWS.length,
+      nodeId: this.room.id,
+      lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
       readyPadCount: this.readyPadCount,
@@ -414,7 +443,7 @@ export class DungeonRun {
       outcome: this.outcome,
       summary: this.lifecycle === 'SUMMARY' ? this.summary : null,
       emberShards: this.emberShards,
-      merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
+      merchantOffers: isMerchantKind(this.room.kind) ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
       roomEvent: this.room.roomEventId ?? null,
       mutator: this.room.mutatorId,
       wallHitsLeft: this.wallHitsLeft,
@@ -431,20 +460,23 @@ export class DungeonRun {
     if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
     if (this.roomState === 'CLEARED') return 'Exit Open';
     if (this.roomState === 'REST_READY_WAIT') return `Ready ${this.readyPadCount}/${this.host.livingPlayers().length}`;
-    return `Room ${this.currentRoomIndex + 1}/${this.generated.rooms.length}`;
+    return `Room ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
   }
 
   private beginActive(now: number): void {
     this.lifecycle = 'ACTIVE';
     this.introEndsAt = null;
     this.setLives();
-    this.enterRoom(0, now);
+    this.enterNode(getNode(this.generated, this.generated.entryId), now);
   }
 
-  private enterRoom(index: number, now: number): void {
-    this.currentRoomIndex = index;
-    // Room 0 is the arena the instance opened in
-    if (index > 0) this.host.swapArena(this.room.templateId);
+  private enterNode(node: GeneratedRoomNode, now: number): void {
+    const swap = node.id !== this.node.id || node.id !== this.generated.entryId;
+    this.node = node;
+    this.currentRoomIndex = node.row;
+    if (this.pathNodeIds[this.pathNodeIds.length - 1] !== node.id) this.pathNodeIds.push(node.id);
+    // The entry node is the arena the instance opened in
+    if (swap) this.host.swapArena(node.templateId);
     this.roomStartElapsedMs = this.activeElapsedMs;
     this.readyPadCount = 0;
     this.readyPadSince = null;
@@ -453,10 +485,14 @@ export class DungeonRun {
     if (this.room.mutatorId === 'frenzy' && this.waves.length > 1) this.waves.pop();
     this.waveIndex = -1;
     this.wallHitsLeft = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
-    this.startRoomEvent(index, now);
-    if (this.room.kind === 'rest') {
+    this.startRoomEvent(now);
+    if (isMerchantKind(this.room.kind)) {
       this.roomState = 'REST_READY_WAIT';
       this.nextWaveAt = null;
+    } else if (this.room.kind === 'treasure' || this.room.kind === 'event') {
+      this.nextWaveAt = null;
+      this.openFreeRoom(now);
+      return;
     } else {
       this.roomState = 'LOCKED_COMBAT';
       this.nextWaveAt = now + this.waveDelayMs();
@@ -483,11 +519,32 @@ export class DungeonRun {
     }
   }
 
-  private startRoomEvent(index: number, now: number): void {
+  /** Treasure and shrine nodes (#163): no fight; pay out on entry and open the exit. */
+  private openFreeRoom(now: number): void {
+    const t = COMBAT_TUNING.dungeonRun.map;
+    if (this.room.kind === 'treasure') {
+      this.emberShards += t.treasureShards;
+      const zone = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.enemyZones[0];
+      const at = zone ? { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 } : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
+      this.host.spawnHearts(at, t.treasureHearts, now);
+    } else {
+      // Shrine: pay HP, gain one stack of the node's buff (cap respected)
+      const buffId = this.room.merchantOfferIds?.[0];
+      this.host.chargeHpPct(t.shrineHpCostPct);
+      const living = new Set(this.host.livingPlayers().map((p) => p.accountId));
+      for (const snap of this.players.values()) {
+        if (!buffId || !living.has(snap.accountId)) continue;
+        snap.buffs[buffId] = Math.min(COMBAT_TUNING.dungeonRun.runBuffs[buffId].maxStacks, (snap.buffs[buffId] ?? 0) + 1);
+      }
+    }
+    this.clearRoom(now);
+  }
+
+  private startRoomEvent(now: number): void {
     const t = COMBAT_TUNING.dungeonRun.roomEvents;
     const { spec } = this.generated;
-    const event = this.room.kind === 'rest' ? null : this.room.roomEventId;
-    this.eventRng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `event|${index}`);
+    const event = isMerchantKind(this.room.kind) ? null : this.room.roomEventId;
+    this.eventRng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `event|${this.room.id}`);
     this.thiefId = null;
     this.nextSummonAt = null;
     this.occupiedMask = 0;
@@ -678,7 +735,7 @@ export class DungeonRun {
   private clearRoom(now: number): void {
     this.roomClearTimesMs.push(Math.round(this.activeElapsedMs - this.roomStartElapsedMs));
     this.roomState = 'CLEARED';
-    if (this.currentRoomIndex === this.generated.rooms.length - 1) {
+    if (this.room.id === this.generated.bossId) {
       this.lifecycle = 'SUMMARY';
       this.outcome = 'VICTORY';
       this.clearedAt = now;
@@ -705,7 +762,7 @@ export class DungeonRun {
     this.readyPadSince ??= now;
     if (now - this.readyPadSince >= COMBAT_TUNING.dungeonRun.readyPadHoldMs) {
       this.roomClearTimesMs.push(0);
-      this.enterRoom(this.currentRoomIndex + 1, now);
+      this.advance(now);
     }
   }
 }

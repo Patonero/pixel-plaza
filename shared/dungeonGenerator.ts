@@ -1,11 +1,15 @@
-/** Seeded 6-room run generator (#120). Pure: the same spec always yields the same dungeon. */
+/** Seeded route-map generator (#120, #163). Pure: the same spec always yields the same dungeon. */
 import type { DifficultyId, DungeonId } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
 import {
+  ACT_NODE_KINDS,
   DUNGEON_ZONES,
-  LIGHTING_BY_ROOM,
+  MAP_ACT_COLUMNS,
+  MAP_ROWS,
   RUN_BUFF_IDS,
-  RUN_CADENCE,
+  isMerchantKind,
+  lightingFor,
+  type ActNodeKind,
   type LightingPreset,
   type RoomEventId,
   type RoomKind,
@@ -29,19 +33,27 @@ export interface DungeonSeedSpec {
 }
 
 export interface GeneratedRoomNode {
-  index: number;
+  /** `<row>.<col>`; also names the node's own draw streams */
+  id: string;
+  row: number;
+  col: number;
   kind: RoomKind;
   templateId: DungeonArenaId;
   lightingPreset: LightingPreset;
   encounterId: string | null;
   mutatorId: TwistMutatorId | null;
   roomEventId: RoomEventId | null;
+  /** Merchant offers (rest, shop) or the shrine's buff (event, first entry) */
   merchantOfferIds?: RunBuffId[];
+  /** Node ids of the next row this node links to */
+  next: string[];
 }
 
 export interface GeneratedDungeon {
   spec: DungeonSeedSpec;
-  rooms: GeneratedRoomNode[];
+  nodes: GeneratedRoomNode[];
+  entryId: string;
+  bossId: string;
 }
 
 /** A fresh human-readable seed, e.g. CRYPT-7K4M9P. `rng` is injectable for tests. */
@@ -55,29 +67,89 @@ export function isValidDungeonSeed(seed: string): boolean {
   return new RegExp(`^[A-Z]{2,8}-[${SEED_ALPHABET}]{${SEED_BODY_LENGTH}}$`).test(seed);
 }
 
+const nodeId = (row: number, col: number): string => `${row}.${col}`;
+
+function weightedKind(rng: () => number, exclude: ReadonlySet<ActNodeKind>): ActNodeKind {
+  const weights = COMBAT_TUNING.dungeonRun.map.weights;
+  let total = 0;
+  for (const k of ACT_NODE_KINDS) if (!exclude.has(k)) total += Math.max(0, weights[k]);
+  let roll = rng() * total;
+  for (const k of ACT_NODE_KINDS) {
+    if (exclude.has(k)) continue;
+    roll -= Math.max(0, weights[k]);
+    if (roll < 0) return k;
+  }
+  return 'combat';
+}
+
+/**
+ * Act-row kinds from the `graph` stream. Rules: the nodes of a row differ, every row has a combat node,
+ * at most one elite in Act 1, and no treasure in two consecutive rows (every node links to both next nodes).
+ */
+function rollActKinds(rng: () => number): Map<number, ActNodeKind[]> {
+  const out = new Map<number, ActNodeKind[]>();
+  let act1Elites = 0;
+  let prevHadTreasure = false;
+  MAP_ROWS.forEach((row, r) => {
+    if (!('act' in row)) {
+      prevHadTreasure = false;
+      return;
+    }
+    const kinds: ActNodeKind[] = [];
+    for (let c = 0; c < MAP_ACT_COLUMNS; c++) {
+      const exclude = new Set<ActNodeKind>(kinds);
+      if (prevHadTreasure || kinds.includes('treasure')) exclude.add('treasure');
+      if (row.act === 1 && act1Elites >= 1) exclude.add('elite');
+      kinds.push(weightedKind(rng, exclude));
+    }
+    if (!kinds.includes('combat')) kinds[Math.floor(rng() * kinds.length)] = 'combat';
+    if (row.act === 1) act1Elites += kinds.filter((k) => k === 'elite').length;
+    prevHadTreasure = kinds.includes('treasure');
+    out.set(r, kinds);
+  });
+  return out;
+}
+
 export function generateDungeon(spec: DungeonSeedSpec): GeneratedDungeon {
   const zone = DUNGEON_ZONES[spec.dungeonId];
   const key = `${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`;
-  const layoutRng = createStream(key, 'layout');
-  const encounterRng = createStream(key, 'encounter');
-  const merchantRng = createStream(key, 'merchant');
-  const eventRng = createStream(key, 'event');
+  const actKinds = rollActKinds(createStream(key, 'graph'));
+  const nodes: GeneratedRoomNode[] = [];
+  const rowIds: string[][] = [];
 
-  const rooms = RUN_CADENCE.map((kind, index): GeneratedRoomNode => {
-    const room: GeneratedRoomNode = {
-      index,
-      kind,
-      templateId: pickOne(layoutRng, zone.templates[kind]),
-      lightingPreset: LIGHTING_BY_ROOM[index]!,
-      encounterId: kind === 'rest' ? null : pickOne(encounterRng, zone.encounters[kind]),
-      mutatorId: kind === 'twist' ? pickOne(encounterRng, zone.twistMutators) : null,
-      roomEventId: zone.roomEvents[kind]?.length ? pickOne(eventRng, zone.roomEvents[kind]!) : null,
-    };
-    if (kind === 'rest') {
-      room.merchantOfferIds = pickDistinct(merchantRng, RUN_BUFF_IDS, COMBAT_TUNING.dungeonRun.merchantOfferCount);
-    }
-    return room;
+  MAP_ROWS.forEach((rowDef, row) => {
+    const kinds: RoomKind[] = 'act' in rowDef ? actKinds.get(row)! : [rowDef.kind];
+    rowIds.push(kinds.map((_, col) => nodeId(row, col)));
+    kinds.forEach((kind, col) => {
+      // Each node draws from its own stream, so the path taken never shifts another node's content
+      const rng = createStream(key, `node|${nodeId(row, col)}`);
+      const encounters = zone.encounters[kind];
+      const events = zone.roomEvents[kind];
+      const node: GeneratedRoomNode = {
+        id: nodeId(row, col),
+        row,
+        col,
+        kind,
+        templateId: pickOne(rng, zone.templates[kind]),
+        lightingPreset: lightingFor(rowDef, kind),
+        encounterId: encounters?.length ? pickOne(rng, encounters) : null,
+        mutatorId: kind === 'twist' ? pickOne(rng, zone.twistMutators) : null,
+        roomEventId: events?.length ? pickOne(rng, events) : null,
+        next: [],
+      };
+      if (isMerchantKind(kind)) node.merchantOfferIds = pickDistinct(rng, RUN_BUFF_IDS, COMBAT_TUNING.dungeonRun.merchantOfferCount);
+      else if (kind === 'event') node.merchantOfferIds = [pickOne(rng, RUN_BUFF_IDS)];
+      nodes.push(node);
+    });
   });
+  for (const node of nodes) node.next = rowIds[node.row + 1] ?? [];
 
-  return { spec: { ...spec }, rooms };
+  return { spec: { ...spec }, nodes, entryId: rowIds[0]![0]!, bossId: rowIds[rowIds.length - 1]![0]! };
+}
+
+/** The node with this id; throws on an unknown id (a generator bug). */
+export function getNode(g: GeneratedDungeon, id: string): GeneratedRoomNode {
+  const node = g.nodes.find((n) => n.id === id);
+  if (!node) throw new Error(`unknown node ${id}`);
+  return node;
 }

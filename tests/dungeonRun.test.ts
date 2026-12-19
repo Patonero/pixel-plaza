@@ -4,9 +4,9 @@ import { planRoomWaves } from '../server/dungeonRun.js';
 import { ENEMY_DEFS, type DifficultyId } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
-import { standOnObjective } from './runHelpers.js';
+import { jumpToKind, rowOf, standOnObjective } from './runHelpers.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena, type ArenaRect } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:run-test';
@@ -42,8 +42,8 @@ function setup(difficulty: DifficultyId = 'normal') {
 
 const center = (r: ArenaRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
-describe('6-room dungeon run (#124)', () => {
-  it('runs all 6 rooms: exits stay locked until clear, rest pauses the clock, the Ready Pad needs everyone', () => {
+describe('dungeon run (#124, #163)', () => {
+  it('runs a full map path: exits stay locked until clear, rest pauses the clock, the Ready Pad needs everyone', () => {
     const { engine, positions, cleared, enemies, state } = setup();
     const arena = () => DUNGEON_ROOM_DEFINITIONS[state().arenaId].arena!;
     let t = 1_000;
@@ -57,13 +57,26 @@ describe('6-room dungeon run (#124)', () => {
     step(COMBAT_TUNING.dungeonRun.introSplashMs);
     expect(state().lifecycle).toBe('ACTIVE');
 
-    for (let room = 0; room < RUN_CADENCE.length; room++) {
+    const kinds: string[] = [];
+    for (let room = 0; room < MAP_ROWS.length; room++) {
       expect(state().roomIndex).toBe(room);
-      if (RUN_CADENCE[room] === 'rest') {
+      kinds.push(state().roomKind);
+      if (state().roomKind === 'treasure' || state().roomKind === 'event') {
+        // No fight: the exit opens on entry
+        expect(state().roomState).toBe('CLEARED');
+        expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
+        Object.assign(positions[0]!, center(arena().exitGate));
+        step(33);
+        Object.assign(positions[0]!, { x: 600, y: 160 });
+        continue;
+      }
+      if (isMerchantKind(state().roomKind)) {
         expect(state().roomState).toBe('REST_READY_WAIT');
         const elapsed = state().activeElapsedMs;
         step(5_000);
-        expect(state().activeElapsedMs).toBe(elapsed);
+        // Rest pauses the clock; a shop does not
+        if (state().roomKind === 'rest') expect(state().activeElapsedMs).toBe(elapsed);
+        else expect(state().activeElapsedMs).toBeGreaterThan(elapsed);
 
         Object.assign(positions[0]!, center(arena().readyPad!));
         step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 100);
@@ -111,7 +124,7 @@ describe('6-room dungeon run (#124)', () => {
       }
       expect(waves).toBeGreaterThan(0);
       expect(state().roomState).toBe('CLEARED');
-      if (room === RUN_CADENCE.length - 1) break;
+      if (room === MAP_ROWS.length - 1) break;
 
       expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
       Object.assign(positions[0]!, center(arena().exitGate));
@@ -122,7 +135,10 @@ describe('6-room dungeon run (#124)', () => {
     expect(state().clearedAt).not.toBeNull();
     expect(cleared).toEqual([['u1', 'u2', 'u3']]);
     expect(engine.isBossPulled()).toBe(true);
-    expect(engine.dungeonRun!.roomClearTimesMs).toHaveLength(RUN_CADENCE.length);
+    expect(engine.dungeonRun!.roomClearTimesMs).toHaveLength(MAP_ROWS.length);
+    expect(engine.dungeonRun!.pathNodeIds).toHaveLength(MAP_ROWS.length);
+    expect(kinds[rowOf('rest')]).toBe('rest');
+    expect(kinds.at(-1)).toBe('boss');
     expect(state().activeElapsedMs).toBeGreaterThan(0);
   });
 
@@ -130,18 +146,18 @@ describe('6-room dungeon run (#124)', () => {
     const spec = { seed: SEED, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt' as const, difficulty: 'normal' as const };
     const plan = (s: typeof spec) => {
       const g = generateDungeon(s);
-      return g.rooms.map((r) => planRoomWaves(g, r));
+      return g.nodes.map((r) => planRoomWaves(g, r));
     };
     expect(plan(spec)).toEqual(plan(spec));
     const seeds = Array.from({ length: 20 }, (_, i) => createDungeonSeed('sunken-crypt', mulberry32(i + 7)));
     expect(new Set(seeds.map((seed) => JSON.stringify(plan({ ...spec, seed })))).size).toBeGreaterThan(1);
 
     const { engine, enemies } = setup();
-    engine.dungeonRun!.jumpToRoom(1, 1_000);
+    const fight = jumpToKind(engine.dungeonRun!, 'combat', 1_000);
     engine.tick(0, 1_000 + COMBAT_TUNING.dungeonRun.waveDelayMs);
     // The priority-target event adds its thief after the planned wave
     const spawned = [...enemies().values()].map((e) => e.enemyId).filter((id) => id !== PRIORITY_TARGET_ENEMY_ID);
-    expect(spawned).toEqual(plan(spec)[1]![0]!.map((s) => s.enemyId));
+    expect(spawned).toEqual(planRoomWaves(generateDungeon(spec), fight)[0]!.map((s) => s.enemyId));
   });
 
   it('ends the intro early once every present player votes to skip', () => {
@@ -156,7 +172,7 @@ describe('6-room dungeon run (#124)', () => {
   it('only references defined encounters with stocked archetypes', () => {
     for (const zone of Object.values(DUNGEON_ZONES)) {
       for (const ids of Object.values(zone.encounters)) {
-        for (const id of ids) {
+        for (const id of ids ?? []) {
           const enc = ENCOUNTERS[id];
           expect(enc, id).toBeDefined();
           for (const slot of enc!.waves.flat()) expect(zone.roster[slot.archetype].length, `${id} ${slot.archetype}`).toBeGreaterThan(0);
