@@ -21,7 +21,13 @@ import {
   type WeaponAbilityDef,
   type WeaponArchetype,
   WEAPON_ABILITIES,
+  DIFFICULTY_IDS,
+  DUNGEON_DEFS,
+  DUNGEON_IDS,
+  type DifficultyId,
+  type DungeonId,
 } from './combat.js';
+import { RUN_BUFF_IDS, RUN_BUFFS, type RunBuffId } from './dungeons.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
 /** Mutable combat numbers. Read at call time so live tuning applies without restart. */
@@ -308,6 +314,44 @@ export const COMBAT_TUNING = {
     hpPerExtra: 0.6,
     dmgPerExtra: 0,
   },
+  /** Arcadey group dungeon runs (#120, docs/arcadey-group-dungeons-tdd.md 3.3) */
+  dungeonRun: {
+    emptyInstanceGraceMs: 60_000,
+    introSplashMs: 3_500,
+    readyPadHoldMs: 2_000,
+    downedBleedoutMs: 20_000,
+    reviveChannelMs: 2_500,
+    reviveRadiusPx: 64,
+    reviveHpRatio: 0.5,
+    soloSecondWindHpRatio: 0.6,
+    soloSecondWindInvulnMs: 2_000,
+    wipePayoutRatioPerRoom: 0.12,
+    merchantOfferCount: 3,
+    sharedLives: {
+      normal: { base: 2, perExtraPlayer: 1 },
+      'starlit-hard': { base: 1, perExtraPlayer: 1 },
+    } as Record<DifficultyId, { base: number; perExtraPlayer: number }>,
+    parTimeMs: {
+      'sunken-crypt': 780_000,
+      'eclipse-sanctum': 900_000,
+    } as Record<DungeonId, number>,
+    scoring: {
+      baseClearPoints: 1000,
+      deathPenalty: 150,
+      timeBonusPerSecUnderPar: 3,
+      rankS: 1350,
+      rankA: 1050,
+      rankB: 750,
+      rankBonusS: 0.15,
+      rankBonusA: 0.1,
+    },
+    runBuffs: {
+      'quick-hands': { delta: 0.15, maxStacks: 2, costShards: 30 },
+      'heavy-impact': { delta: 0.25, maxStacks: 2, costShards: 35 },
+      'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
+      'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
+    } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -493,6 +537,47 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['hpPerExtra', 'HP / extra', 'x', 2],
     ['dmgPerExtra', 'Dmg / extra', 'x', 2],
   ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun', [
+    ['emptyInstanceGraceMs', 'Empty grace', 'ms'],
+    ['introSplashMs', 'Intro splash', 'ms'],
+    ['readyPadHoldMs', 'Ready pad hold', 'ms'],
+    ['downedBleedoutMs', 'Bleedout', 'ms'],
+    ['reviveChannelMs', 'Revive channel', 'ms'],
+    ['reviveRadiusPx', 'Revive radius', 'px'],
+    ['reviveHpRatio', 'Revive HP', 'x', 1],
+    ['soloSecondWindHpRatio', 'Second wind HP', 'x', 1],
+    ['soloSecondWindInvulnMs', 'Second wind invuln', 'ms'],
+    ['wipePayoutRatioPerRoom', 'Wipe pay / room', 'x', 1],
+    ['merchantOfferCount', 'Merchant offers', undefined, RUN_BUFF_IDS.length],
+  ]),
+  ...DIFFICULTY_IDS.flatMap((d) =>
+    knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [
+      ['base', `Lives ${d}`, undefined, 10],
+      ['perExtraPlayer', `Lives / extra ${d}`, undefined, 5],
+    ])
+  ),
+  ...knobs(
+    'dungeon run',
+    'tuning.dungeonRun.parTimeMs',
+    DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
+  ),
+  ...knobs('dungeon run', 'tuning.dungeonRun.scoring', [
+    ['baseClearPoints', 'Clear points', undefined],
+    ['deathPenalty', 'Death penalty', undefined],
+    ['timeBonusPerSecUnderPar', 'Time bonus / s', undefined],
+    ['rankS', 'Rank S', undefined],
+    ['rankA', 'Rank A', undefined],
+    ['rankB', 'Rank B', undefined],
+    ['rankBonusS', 'S bonus', 'x', 1],
+    ['rankBonusA', 'A bonus', 'x', 1],
+  ]),
+  ...Object.values(RUN_BUFFS).flatMap((b) =>
+    knobs('dungeon run', `tuning.dungeonRun.runBuffs.${b.id}`, [
+      ['delta', `${b.label}`, 'x', 1],
+      ['maxStacks', `${b.label} stacks`, undefined, 5],
+      ['costShards', `${b.label} cost`, undefined],
+    ])
+  ),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),
   ...knobs('sword', 'tuning.sword', [
     ['comboWindowMs', 'Combo window', 'ms'],
