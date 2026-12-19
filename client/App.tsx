@@ -227,17 +227,23 @@ export function App() {
       .finally(() => setLoadingAuth(false));
   }, []);
 
-  const handleGuestLogin = useCallback(async (username: string, avatarId: AvatarId) => {
-    const res = await fetch('/api/auth/guest', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username || undefined, avatarId }),
-    });
-    if (!res.ok) return;
-    const data = (await res.json()) as { user: AuthUser };
-    setUser(data.user);
-    setAuthNotice(null);
-  }, []);
+  const handleGuestLogin = useCallback(
+    async (username: string, avatarId: AvatarId): Promise<string | null> => {
+      const res = await fetch('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username || undefined, avatarId }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as
+        | { user?: AuthUser; error?: string }
+        | null;
+      if (!res?.ok || !data?.user) return data?.error ?? 'Try again';
+      setUser(data.user);
+      setAuthNotice(null);
+      return null;
+    },
+    []
+  );
 
   const handleSelectAvatar = useCallback(
     async (avatarId: AvatarId) => {

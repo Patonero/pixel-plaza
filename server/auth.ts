@@ -12,10 +12,10 @@ import {
 } from '../shared/avatars.js';
 import { AvatarCustomSchema, type AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
-import type { ProfileStore } from './db.js';
+import { isUniqueConstraintError, type ProfileStore } from './db.js';
 import { logEvent } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
-import { normalizeUsername, usernameError } from '../shared/names.js';
+import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { sanitizeChatText } from './moderation.js';
 import {
   OAUTH_STATE_COOKIE_NAME,
@@ -28,8 +28,8 @@ import {
 } from './session.js';
 
 const GuestRequestSchema = z.object({
-  username: z.string().trim().min(1).max(20).optional(),
-  avatarId: z.enum(AVATAR_IDS).optional(),
+  username: z.string().optional(),
+  avatarId: z.string().optional(),
 });
 
 const AvatarUpdateSchema = z.object({
@@ -49,10 +49,10 @@ export const RENAME_WINDOW_MS = 10 * 60_000;
 const GUEST_ADJECTIVES = ['Sunny', 'Cozy', 'Breezy', 'Pixel', 'Starry', 'Mellow', 'Lucky'];
 const GUEST_NOUNS = ['Fox', 'Sprout', 'Cloud', 'Mochi', 'Otter', 'Panda', 'Spark'];
 
-/** First Discord name that passes the player-name rules after stripping disallowed characters (#86). */
+/** First Discord name that passes the player-name rules after normalizing spaces/chars (#86, #97). */
 function discordDisplayName(...candidates: Array<string | null | undefined>): string {
   for (const raw of candidates) {
-    const name = normalizeUsername((raw ?? '').normalize('NFKD').replace(/[^A-Za-z0-9_\- ]/g, ''));
+    const name = sanitizeUsernameSeed(raw ?? '');
     if (!usernameError(name)) return name;
   }
   return generateGuestName();
@@ -163,7 +163,15 @@ export function createAuthRouter(
     const desiredAvatar = parsed.success ? parsed.data.avatarId : undefined;
 
     const typedName = desiredName ? normalizeUsername(desiredName) : '';
-    const cleanName = typedName && !usernameError(typedName) ? typedName : generateGuestName();
+    let cleanName: string;
+    if (typedName) {
+      const error = usernameError(typedName);
+      if (error) return c.json({ error }, 400);
+      if (profiles.isUsernameTaken(typedName)) return c.json({ error: 'Name taken' }, 409);
+      cleanName = typedName;
+    } else {
+      cleanName = profiles.allocateUniqueUsername(generateGuestName());
+    }
 
     const user: AuthUser = {
       // Full UUID: 32-bit ids could collide and share an account (#83)
@@ -180,15 +188,20 @@ export function createAuthRouter(
       nameColor: 'default',
     };
 
-    profiles.upsertProfile({
-      userId: user.id,
-      provider: user.provider,
-      username: user.username,
-      avatarId: user.avatarId,
-      avatarCustom: null,
-      statusText: null,
-      nameColor: 'default',
-    });
+    try {
+      profiles.upsertProfile({
+        userId: user.id,
+        provider: user.provider,
+        username: user.username,
+        avatarId: user.avatarId,
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) return c.json({ error: 'Name taken' }, 409);
+      throw err;
+    }
     onAccountCreated?.(user.id, 'guest');
 
     commitSession(c, user);
@@ -228,6 +241,7 @@ export function createAuthRouter(
       if (next !== current) {
         const error = usernameError(next);
         if (error) return c.json({ error }, 400);
+        if (profiles.isUsernameTaken(next, user.id)) return c.json({ error: 'Name taken' }, 409);
         if (!renameLimiter.allow(user.id).ok) return c.json({ error: 'Try later' }, 429);
         username = next;
         logEvent(config.isProduction, 'info', 'profile_renamed', {
@@ -245,13 +259,18 @@ export function createAuthRouter(
           ? sanitizeChatText(parsed.data.statusText) || null
           : null;
 
-    return applyProfilePatch(c, user, {
-      avatarId: parsed.data.avatarId,
-      avatarCustom: parsed.data.avatarCustom,
-      statusText: normalizedStatus,
-      nameColor: parsed.data.nameColor,
-      username,
-    });
+    try {
+      return applyProfilePatch(c, user, {
+        avatarId: parsed.data.avatarId,
+        avatarCustom: parsed.data.avatarCustom,
+        statusText: normalizedStatus,
+        nameColor: parsed.data.nameColor,
+        username,
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) return c.json({ error: 'Name taken' }, 409);
+      throw err;
+    }
   });
 
   auth.get('/discord', (c) => {
@@ -316,16 +335,21 @@ export function createAuthRouter(
       if (!userRes.ok) return c.redirect(`${config.clientOrigin}/?auth=discord_failed`);
 
       const discordUser = (await userRes.json()) as DiscordUserResponse;
-      const displayName = discordDisplayName(discordUser.global_name, discordUser.username);
       const discordUserId = `discord-${discordUser.id}`;
       const saved = profiles.getProfile(discordUserId);
       if (saved && profiles.getBannedAt(discordUserId) != null) {
         return c.redirect(`${config.clientOrigin}/?auth=banned`);
       }
+      const displayName = saved
+        ? saved.username
+        : profiles.allocateUniqueUsername(
+            discordDisplayName(discordUser.global_name, discordUser.username),
+            discordUserId
+          );
 
       const user: AuthUser = {
         id: discordUserId,
-        username: saved?.username ?? displayName,
+        username: displayName,
         provider: 'discord',
         discordAvatarUrl: discordUser.avatar
           ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=64`

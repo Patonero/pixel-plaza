@@ -36,7 +36,7 @@ import { signSession, verifySession, SESSION_COOKIE_NAME } from '../server/sessi
 import { publicId } from '../server/publicIds.js';
 import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
-import { normalizeUsername, usernameError } from '../shared/names.js';
+import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
@@ -7358,11 +7358,13 @@ describe('character rename (#72)', () => {
     expect(usernameError('A')).toBe('Too short');
     expect(usernameError('x'.repeat(21))).toBe('Too long');
     expect(usernameError('Café')).toBe('Letters, numbers, - _');
+    expect(usernameError('Big Moss')).toBe('Letters, numbers, - _');
     expect(usernameError('xXfuckXx')).toBe('Not allowed');
     expect(usernameError('milo')).toBe('Name reserved');
-    expect(usernameError('Pixel Plaza')).toBe('Name reserved');
+    expect(usernameError('Pixel_Plaza')).toBe('Name reserved');
     expect(usernameError('Milos')).toBeNull();
-    expect(normalizeUsername('  Big   Moss ')).toBe('Big Moss');
+    expect(normalizeUsername('  Big   Moss ')).toBe('Big   Moss');
+    expect(sanitizeUsernameSeed('  Big   Moss! ')).toBe('Big_Moss');
   });
 
   it('renames over PATCH /profile; a stale cookie and a restart keep the new name', async () => {
@@ -7390,15 +7392,16 @@ describe('character rename (#72)', () => {
 
       expect((await patch({ username: 'Milo' })).status).toBe(400);
       expect((await patch({ username: 'x' })).status).toBe(400);
+      expect((await patch({ username: 'New Name' })).status).toBe(400);
 
-      const ok = await patch({ username: '  New  Name ' });
+      const ok = await patch({ username: '  New_Name ' });
       expect(ok.status).toBe(200);
-      expect(((await ok.json()) as { user: AuthUser }).user.username).toBe('New Name');
+      expect(((await ok.json()) as { user: AuthUser }).user.username).toBe('New_Name');
       expect(ok.headers.get('set-cookie') ?? '').toContain(`${SESSION_COOKIE_NAME}=`);
 
-      expect((await patch({ username: 'Third Name' })).status).toBe(429);
+      expect((await patch({ username: 'Third_Name' })).status).toBe(429);
       // Same name is a no-op, not a rate-limited rename.
-      expect((await patch({ username: 'New Name' })).status).toBe(200);
+      expect((await patch({ username: 'New_Name' })).status).toBe(200);
 
       // A later edit with the stale cookie must not write the old name back.
       const rude = await patch({ statusText: 'shit day' });
@@ -7414,7 +7417,7 @@ describe('character rename (#72)', () => {
       const me = (await (
         await srv.app.request('/api/auth/me', { headers: { Cookie: staleCookie } })
       ).json()) as { user: AuthUser | null };
-      expect(me.user?.username).toBe('New Name');
+      expect(me.user?.username).toBe('New_Name');
       expect(me.user?.statusText).toBe('hi');
     } finally {
       await srv?.close();
@@ -7444,7 +7447,7 @@ describe('character rename (#72)', () => {
           headers: { Cookie: 'pp_oauth_state=s' },
         });
       expect((await login()).status).toBe(302);
-      expect(srv.profiles.getProfile('discord-424242')?.username).toBe('Discord Name');
+      expect(srv.profiles.getProfile('discord-424242')?.username).toBe('Discord_Name');
 
       // #86: Discord names go through the player-name rules
       vi.stubGlobal(
@@ -7457,6 +7460,19 @@ describe('character rename (#72)', () => {
       );
       expect((await login()).status).toBe(302);
       expect(srv.profiles.getProfile('discord-777')?.username).not.toMatch(/admin/i);
+
+      // #97: Discord name collision adds numeric suffix
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) =>
+          url.includes('/oauth2/token')
+            ? new Response(JSON.stringify({ access_token: 'tok' }))
+            : new Response(JSON.stringify({ id: '888', username: 'dc2', global_name: 'discord name' }))
+        )
+      );
+      expect((await login()).status).toBe(302);
+      expect(srv.profiles.getProfile('discord-888')?.username).toBe('discord_name2');
+
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string) =>
@@ -7531,6 +7547,195 @@ describe('character rename (#72)', () => {
     expect(
       inboxB.some((m) => m.type === 'player_profile' && m.username === 'Again')
     ).toBe(false);
+  });
+
+  it('enforces unique case-insensitive names and no spaces across guest auth, HTTP rename, and WS rename (#97)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-unique-names-'));
+    const dbFile = path.join(tmpDir, 'unique.sqlite');
+    const srv = createPlazaServer(makeConfig(dbFile), {
+      enableNpcLoop: false,
+      staticDir: '/nonexistent',
+      databasePath: dbFile,
+    });
+    try {
+      const postGuest = (body: object) =>
+        srv.app.request('/api/auth/guest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+      // Spaces & invalid charset refused on guest creation
+      const spacedGuest = await postGuest({ username: 'Foo Bar' });
+      expect(spacedGuest.status).toBe(400);
+      expect(((await spacedGuest.json()) as { error: string }).error).toBe('Letters, numbers, - _');
+
+      const longGuest = await postGuest({ username: 'x'.repeat(21) });
+      expect(longGuest.status).toBe(400);
+      expect(((await longGuest.json()) as { error: string }).error).toBe('Too long');
+
+      // First guest claims 'alice'
+      const g1Res = await postGuest({ username: 'alice' });
+      expect(g1Res.status).toBe(200);
+      const g1Cookie = (g1Res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+      // Second guest cannot take 'ALICE' (case-insensitive 409)
+      const dupGuest = await postGuest({ username: 'ALICE' });
+      expect(dupGuest.status).toBe(409);
+      expect(((await dupGuest.json()) as { error: string }).error).toBe('Name taken');
+
+      // Second guest takes 'Bob'
+      const g2Res = await postGuest({ username: 'Bob' });
+      expect(g2Res.status).toBe(200);
+      const g2Cookie = (g2Res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+      const patchName = (cookie: string, username: string) =>
+        srv.app.request('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ username }),
+        });
+
+      // Bob tries to rename to 'ALICE' -> 409 Name taken, WITHOUT burning Bob's 10m cooldown
+      const takenRename = await patchName(g2Cookie, 'ALICE');
+      expect(takenRename.status).toBe(409);
+      expect(((await takenRename.json()) as { error: string }).error).toBe('Name taken');
+
+      // Bob can immediately rename to an available name 'Bobby'
+      const bobOk = await patchName(g2Cookie, 'Bobby');
+      expect(bobOk.status).toBe(200);
+      expect(((await bobOk.json()) as { user: AuthUser }).user.username).toBe('Bobby');
+
+      // Case-only self-rename: 'alice' -> 'Alice' is allowed
+      const selfCase = await patchName(g1Cookie, 'Alice');
+      expect(selfCase.status).toBe(200);
+      expect(((await selfCase.json()) as { user: AuthUser }).user.username).toBe('Alice');
+
+      // Bob's old name 'Bob' is now free for a new guest
+      const g3Res = await postGuest({ username: 'bob' });
+      expect(g3Res.status).toBe(200);
+      expect(((await g3Res.json()) as { user: AuthUser }).user.username).toBe('bob');
+
+      // allocateUniqueUsername adds numeric suffix on collision (including auto-generated guest names)
+      expect(srv.profiles.allocateUniqueUsername('Alice')).toBe('Alice2');
+      expect(srv.profiles.allocateUniqueUsername('x'.repeat(20))).toBe('x'.repeat(20));
+      srv.profiles.upsertProfile({
+        userId: 'discord-long20',
+        provider: 'discord',
+        username: 'x'.repeat(20),
+        avatarId: 'sprout',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      });
+      const suffixed20 = srv.profiles.allocateUniqueUsername('x'.repeat(20));
+      expect(suffixed20).toBe(`${'x'.repeat(19)}2`);
+      expect(suffixed20.length).toBe(20);
+
+      // WS rename checks uniqueness & spaces BEFORE burning wsRenameLimiter, and allows case-only self-rename
+      const inboxA: ServerMessage[] = [];
+      const inboxB: ServerMessage[] = [];
+      const room = new PlazaRoom({
+        enableNpcLoop: false,
+        isUsernameTaken: (name, excludeId) => srv.profiles.isUsernameTaken(name, excludeId),
+      });
+      const idA = room.addPlayer({ ...TEST_USER, id: 'ws-u1', username: 'cedar' }, (m) => inboxA.push(m));
+      room.addPlayer({ ...TEST_USER, id: 'ws-u2', username: 'Pine' }, (m) => inboxB.push(m));
+
+      room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'Bad Name' }));
+      expect(inboxA.at(-1)).toEqual({ type: 'error', message: 'Letters, numbers, - _' });
+
+      // Taken in DB ('Alice')
+      room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'alice' }));
+      expect(inboxA.at(-1)).toEqual({ type: 'error', message: 'Name taken' });
+
+      // Taken by live player in room ('Pine')
+      room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'pine' }));
+      expect(inboxA.at(-1)).toEqual({ type: 'error', message: 'Name taken' });
+
+      // Cooldown wasn't consumed: case-only self-rename 'cedar' -> 'Cedar' succeeds
+      room.handleClientRawMessage(idA, JSON.stringify({ type: 'profile', username: 'Cedar' }));
+      expect(inboxB.some((m) => m.type === 'player_profile' && m.id === idA && m.username === 'Cedar')).toBe(true);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('migrates legacy spaced and duplicate usernames idempotently before creating unique index (#97)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-name-migration-'));
+    const dbFile = path.join(tmpDir, 'legacy.sqlite');
+    try {
+      // Build a pre-#97 user_profiles table with spaces, case-insensitive duplicates, 20-char collisions, and bad names
+      const legacy = new DatabaseSync(dbFile);
+      legacy.exec(`
+        CREATE TABLE user_profiles (
+          user_id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          username TEXT NOT NULL,
+          avatar_id TEXT NOT NULL,
+          avatar_custom TEXT,
+          status_text TEXT,
+          name_color TEXT NOT NULL DEFAULT 'default',
+          updated_at INTEGER NOT NULL
+        );
+      `);
+      const ins = legacy.prepare(
+        "INSERT INTO user_profiles (user_id, provider, username, avatar_id, updated_at) VALUES (?, 'discord', ?, 'sprout', ?)"
+      );
+      ins.run('u1', 'Foo Bar', 100);
+      ins.run('u2', 'foo_bar', 200);
+      ins.run('u3', 'FOO   BAR', 300);
+      ins.run('u4', 'ExactMatch', 400);
+      ins.run('u5', 'exactmatch', 500);
+      ins.run('u6', '12345678901234567890', 600);
+      ins.run('u7', '12345678901234567890', 700);
+      ins.run('u8', '   ', 800);
+      ins.run('u9', 'Admin', 900);
+      legacy.close();
+
+      const store1 = new ProfileStore(dbFile);
+      const snapshot1 = ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9'].map((id) => [
+        id,
+        store1.getProfile(id)?.username,
+      ]);
+      expect(snapshot1).toEqual([
+        ['u1', 'Foo_Bar'],
+        ['u2', 'foo_bar2'],
+        ['u3', 'FOO_BAR3'],
+        ['u4', 'ExactMatch'],
+        ['u5', 'exactmatch2'],
+        ['u6', '12345678901234567890'],
+        ['u7', '12345678901234567892'],
+        ['u8', 'Player'],
+        ['u9', 'Player2'],
+      ]);
+
+      // Unique index rejects case-insensitive duplicate insert
+      expect(() =>
+        store1.upsertProfile({
+          userId: 'u10',
+          provider: 'guest',
+          username: 'FOO_BAR',
+          avatarId: 'sprout',
+          avatarCustom: null,
+          statusText: null,
+          nameColor: 'default',
+        })
+      ).toThrow(/UNIQUE constraint failed/i);
+      store1.close();
+
+      // Reopening is idempotent: all names remain identical
+      const store2 = new ProfileStore(dbFile);
+      const snapshot2 = ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9'].map((id) => [
+        id,
+        store2.getProfile(id)?.username,
+      ]);
+      expect(snapshot2).toEqual(snapshot1);
+      store2.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
