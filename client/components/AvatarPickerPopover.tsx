@@ -4,6 +4,7 @@ import {
   BACK_ITEM_OPTIONS,
   FACE_ACCESSORY_OPTIONS,
   HAIR_COLORS,
+  HAIR_STYLE_OPTIONS,
   HEAD_ACCESSORY_OPTIONS,
   NAME_COLORS,
   OUTFIT_COLORS,
@@ -282,6 +283,12 @@ export function AvatarPickerPopover({
             options={HAIR_COLORS}
             isSelected={(s) => resolved.hairColor === s.hex}
             onSelect={(s) => updateCustom({ hairColor: s.id })}
+          />
+          <OptionChipRow
+            label="Hairstyle"
+            options={HAIR_STYLE_OPTIONS}
+            value={resolved.hairStyle}
+            onSelect={(id) => updateCustom({ hairStyle: id })}
           />
 
           <OptionChipRow

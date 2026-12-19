@@ -616,8 +616,12 @@ async function main() {
     await page.getByRole('button', { name: 'Outfit color Teal' }).click();
     await page.getByRole('button', { name: 'Hair color Frost' }).click();
     await page.getByRole('button', { name: 'Head Beanie' }).click();
-    // P4.2 paper-doll: randomize all slots, then pin a back item
+    // P4.2 paper-doll: randomize all slots, then pin hairstyle + back item
     await page.getByRole('button', { name: /^Surprise Me$/i }).click();
+    await page.getByRole('button', { name: 'Hairstyle Twin Buns' }).click();
+    await page
+      .getByRole('button', { name: 'Hairstyle Twin Buns', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.getByRole('button', { name: 'Back Wings' }).click();
     await page
       .getByRole('button', { name: 'Back Wings', pressed: true })
@@ -674,6 +678,10 @@ async function main() {
       persistedStatus === 'Brave E2E verified!',
       `Expected persisted status "Brave E2E verified!", got "${persistedStatus}"`
     );
+    await page.getByRole('button', { name: /^Wardrobe$/i }).click();
+    await page
+      .getByRole('button', { name: 'Hairstyle Twin Buns', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.keyboard.press('Escape');
     console.log(
       `[e2e] 5. Reload persistence (SQLite profile, ${afterP25Brave} Sunbeams, pinned errand & Mute state) OK`
