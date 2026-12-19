@@ -196,6 +196,8 @@ interface CombatPlayerRuntime {
   pendingStrike: PendingStrike | null;
   /** When the current or last melee strike lands; remote clients draw the raise from it */
   strikeAt: number;
+  /** Server timestamp when this player last dealt or took combat damage; 0 if never */
+  lastCombatAt: number;
 }
 
 interface PendingStrike {
@@ -622,6 +624,7 @@ export class CombatEngine {
       shieldLoweredAt: 0,
       lastSwapAt: Number.NEGATIVE_INFINITY,
       lastShieldDamageAt: 0,
+      lastCombatAt: 0,
       lastBumpAt: 0,
       lastCampfireAt: 0,
       aimAngleRad: Math.PI / 2,
@@ -3139,6 +3142,7 @@ export class CombatEngine {
         fortuneFace: p.fortuneFace,
         heat: this.currentHeat(p, now),
         strikeAt: p.strikeAt,
+        lastCombatAt: p.lastCombatAt,
       });
     }
 
@@ -3342,14 +3346,13 @@ export class CombatEngine {
     zone?: 'blade' | 'haft' // Raven Glaive hit zone, echoed on the damage VFX
   ): void {
     // Single choke point for every player-to-enemy hit
+    const attacker = this.players.get(attackerConnId);
+    if (attacker) attacker.lastCombatAt = now;
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
     let fortuneMult = 1;
-    if (stance === 'raven-glaive' && weaponHit) {
-      const attacker = this.players.get(attackerConnId);
-      if (attacker && attacker.fortuneHits > 0) {
-        attacker.fortuneHits -= 1;
-        fortuneMult = attacker.fortuneMult;
-      }
+    if (stance === 'raven-glaive' && weaponHit && attacker && attacker.fortuneHits > 0) {
+      attacker.fortuneHits -= 1;
+      fortuneMult = attacker.fortuneMult;
     }
     dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult));
     enemy.taggedUsers.set(attackerUserId, stance);
@@ -3718,6 +3721,7 @@ export class CombatEngine {
       return true;
     }
 
+    target.lastCombatAt = now;
     let remaining = dmg;
 
     // Active Energy Shield absorption & Shield Break

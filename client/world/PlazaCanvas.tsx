@@ -611,12 +611,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       return COMBAT_STANCES[stance].accentColor;
     };
 
-    const findAvatarAt = (worldPt: WorldPoint): PlayerState | null => {
+    const findAvatarAt = (worldPt: WorldPoint, humansOnly = false): PlayerState | null => {
       const { players, selfId, hiddenPlayerIds } = propsRef.current;
       let closest: PlayerState | null = null;
       let bestDistSq = 24 * 24;
       for (const p of players) {
         if (p.id === selfId || hiddenPlayerIds?.has(p.id)) continue;
+        if (humansOnly && p.provider === 'npc') continue;
         const ent = entities.get(p.id);
         const px = ent?.x ?? p.x;
         const py = (ent?.y ?? p.y) - 6;
@@ -629,6 +630,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         }
       }
       return closest;
+    };
+
+    const findHumanAvatarAt = (worldPt: WorldPoint): PlayerState | null =>
+      findAvatarAt(worldPt, true);
+
+    const isSelfInCombat = (wallNow: number): boolean => {
+      const combat = getActiveCombatState(propsRef.current);
+      const selfCombat = getSelfCombatPlayer(propsRef.current, combat);
+      return Boolean(
+        selfCombat &&
+          selfCombat.lastCombatAt > 0 &&
+          wallNow - selfCombat.lastCombatAt < COMBAT_TUNING.party.inCombatMs
+      );
+    };
+
+    const shouldOpenCombatContextMenu = (
+      altKey: boolean,
+      worldPt: WorldPoint,
+      wallNow: number
+    ): PlayerState | null => {
+      if (altKey) return findAvatarAt(worldPt);
+      if (!isSelfInCombat(wallNow)) return findHumanAvatarAt(worldPt);
+      return null;
     };
 
     const findEnemyAt = (worldPt: WorldPoint): CombatEnemyState | null => {
@@ -1919,9 +1943,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       // Modal Spiral Knights Combat Controls (combat rooms only)
       if (inCombat) {
-        // Right-click hold -> Energy Shield (unless Alt is held for social context menu)
+        // Right-click: open menu on human player when out of combat (or Alt+RMB); otherwise raise shield
         if (e.button === 2) {
-          if (!e.altKey) {
+          if (!shouldOpenCombatContextMenu(e.altKey, worldPt, serverNow())) {
             e.preventDefault();
             localCombat.rmbHeld = true;
             raiseLocalShield(performance.now());
@@ -1938,7 +1962,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           return;
         }
 
-        // 2. Combat LMB: 0ms Predicted Primary Attack + Hold-to-Charge (NEVER A* walk, NEVER findAvatarAt!)
+        // 2. Left-click on another human player targets them without attacking
+        const hitPlayer = findHumanAvatarAt(worldPt);
+        if (hitPlayer) {
+          onSelectPlayer?.(hitPlayer);
+          return;
+        }
+
+        // 3. Combat LMB: 0ms Predicted Primary Attack + Hold-to-Charge (NEVER A* walk)
         e.preventDefault();
         const now = performance.now();
         const wallNow = serverNow();
@@ -2064,12 +2095,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       const inCombat = Boolean(getRoomDefinition(propsRef.current.roomId).combatEnabled);
       if (inCombat) {
         e.preventDefault();
-        if (e.altKey) {
-          const hit = findAvatarAt(screenToWorld(e.clientX, e.clientY));
-          if (hit) {
-            propsRef.current.onSelectPlayer?.(hit);
-            propsRef.current.onContextMenuPlayer?.(hit, e.clientX, e.clientY);
-          }
+        const hit = shouldOpenCombatContextMenu(
+          e.altKey,
+          screenToWorld(e.clientX, e.clientY),
+          serverNow()
+        );
+        if (hit) {
+          propsRef.current.onSelectPlayer?.(hit);
+          propsRef.current.onContextMenuPlayer?.(hit, e.clientX, e.clientY);
         }
         return;
       }
@@ -2760,15 +2793,23 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         rawHoveredStall !== null &&
         hoverWorld !== null &&
         isPointOnStallSign(hoverWorld, rawHoveredStall);
+      const hoveredCombatProp =
+        !previewMode && hoverWorld && inCombat
+          ? findCombatWorldPropAt(hoverWorld, cur.roomId)
+          : null;
       const hoveredAvatar =
-        !previewMode && hoverWorld && !inCombat && !hoveringStallSign
-          ? findAvatarAt(hoverWorld)
+        !previewMode && hoverWorld && !hoveringStallSign
+          ? inCombat
+            ? !hoveredCombatProp
+              ? findHumanAvatarAt(hoverWorld)
+              : null
+            : findAvatarAt(hoverWorld)
           : null;
       const hoveredStall = hoveredAvatar ? null : rawHoveredStall;
       const rawHoveredProp =
         !previewMode && hoverWorld
           ? inCombat
-            ? findCombatWorldPropAt(hoverWorld, cur.roomId)
+            ? hoveredCombatProp
             : !hoveredAvatar && !hoveredStall && !hoveredEnemy
               ? findPropAt(hoverWorld, cur.roomId)
               : null
@@ -2833,7 +2874,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           : loftHoverIndex >= 0
             ? 'pointer'
             : inCombat
-          ? hoveredProp
+          ? hoveredProp || hoveredAvatar
             ? 'pointer'
             : 'crosshair'
           : hoveredEnemy || hoveredAvatar || hoveredProp || hoveredStall

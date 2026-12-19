@@ -3,6 +3,7 @@ import { TREAT_GIFT_COST, type TreatKind } from '@shared/economy';
 import type { PlayerState } from '@shared/protocol';
 import {
   ArrowLeftRight,
+  Crown,
   Eye,
   EyeOff,
   Footprints,
@@ -12,7 +13,9 @@ import {
   MessageCircle,
   MoreHorizontal,
   UserCheck,
+  UserMinus,
   UserPlus,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -20,7 +23,7 @@ import {
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 
-export interface TargetFrameProps {
+export interface TargetActionProps {
   target: PlayerState;
   sunbeams?: number;
   canAddFriend: boolean;
@@ -30,6 +33,9 @@ export interface TargetFrameProps {
   isHidden: boolean;
   onTalkNpc?: () => void;
   onWave: () => void;
+  onInviteParty?: () => void;
+  onKickParty?: () => void;
+  onPromoteParty?: () => void;
   onGiftTreat?: (treat: TreatKind) => void;
   onTrade?: () => void;
   onVisitLoft?: () => void;
@@ -38,29 +44,17 @@ export interface TargetFrameProps {
   onToggleFollow: () => void;
   onToggleMute: () => void;
   onToggleHide: () => void;
+}
+
+export interface TargetFrameProps extends TargetActionProps {
+  contextMenuPos?: { x: number; y: number } | null;
+  onCloseContextMenu?: () => void;
   onClose: () => void;
 }
 
-export interface TargetContextMenuProps {
-  target: PlayerState;
+export interface TargetContextMenuProps extends TargetActionProps {
   x: number;
   y: number;
-  sunbeams?: number;
-  canAddFriend: boolean;
-  isFriend: boolean;
-  isFollowing: boolean;
-  isMuted: boolean;
-  isHidden: boolean;
-  onTalkNpc?: () => void;
-  onWave: () => void;
-  onGiftTreat?: (treat: TreatKind) => void;
-  onTrade?: () => void;
-  onVisitLoft?: () => void;
-  onClubInvite?: () => void;
-  onToggleFriend: () => void;
-  onToggleFollow: () => void;
-  onToggleMute: () => void;
-  onToggleHide: () => void;
   onClose: () => void;
 }
 
@@ -76,6 +70,9 @@ export function TargetContextMenu({
   isHidden,
   onTalkNpc,
   onWave,
+  onInviteParty,
+  onKickParty,
+  onPromoteParty,
   onGiftTreat,
   onTrade,
   onVisitLoft,
@@ -118,7 +115,15 @@ export function TargetContextMenu({
         ? prev
         : { left: nextLeft, top: nextTop }
     );
-  }, [x, y, isNpc, canAddFriend]);
+  }, [
+    x,
+    y,
+    isNpc,
+    canAddFriend,
+    Boolean(onInviteParty),
+    Boolean(onPromoteParty),
+    Boolean(onKickParty),
+  ]);
 
   const itemBtnClass =
     'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white';
@@ -183,6 +188,51 @@ export function TargetContextMenu({
             <Hand className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
             <span>Wave</span>
           </button>
+
+          {onInviteParty && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onInviteParty();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <Users className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <span>Invite</span>
+            </button>
+          )}
+
+          {onPromoteParty && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onPromoteParty();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>Promote</span>
+            </button>
+          )}
+
+          {onKickParty && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onKickParty();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <UserMinus className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+              <span>Kick</span>
+            </button>
+          )}
 
           {onGiftTreat && (
             <button
@@ -322,25 +372,12 @@ export function TargetContextMenu({
 }
 
 export function TargetFrame({
-  target,
-  sunbeams,
-  canAddFriend,
-  isFriend,
-  isFollowing,
-  isMuted,
-  isHidden,
-  onTalkNpc,
-  onWave,
-  onGiftTreat,
-  onTrade,
-  onVisitLoft,
-  onClubInvite,
-  onToggleFriend,
-  onToggleFollow,
-  onToggleMute,
-  onToggleHide,
+  contextMenuPos,
+  onCloseContextMenu,
   onClose,
+  ...actionProps
 }: TargetFrameProps) {
+  const { target, onTalkNpc, onWave } = actionProps;
   const frameRef = useRef<HTMLDivElement>(null);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 
@@ -348,14 +385,21 @@ export function TargetFrame({
     setMenuPos(null);
   }, [target.id]);
 
+  const activeMenuPos = contextMenuPos ?? menuPos;
+  const closeMenu = () => {
+    setMenuPos(null);
+    onCloseContextMenu?.();
+  };
+
   const isNpc = target.provider === 'npc';
   const statusText = target.statusText?.trim() || '';
 
   const openMenuBeneath = () => {
-    if (menuPos) {
-      setMenuPos(null);
+    if (activeMenuPos) {
+      closeMenu();
       return;
     }
+    onCloseContextMenu?.();
     const rect = frameRef.current?.getBoundingClientRect();
     if (rect) {
       setMenuPos({ x: rect.right - 176, y: rect.bottom + 6 });
@@ -370,6 +414,7 @@ export function TargetFrame({
         ref={frameRef}
         onContextMenu={(e) => {
           e.preventDefault();
+          onCloseContextMenu?.();
           setMenuPos({ x: e.clientX, y: e.clientY });
         }}
         className={`pointer-events-auto fixed left-1/2 top-3.5 z-25 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-2xl border bg-slate-900/92 py-1.5 pl-2 pr-2 shadow-2xl shadow-black/50 backdrop-blur-xl ${
@@ -454,28 +499,12 @@ export function TargetFrame({
         </div>
       </div>
 
-      {menuPos && (
+      {activeMenuPos && (
         <TargetContextMenu
-          target={target}
-          x={menuPos.x}
-          y={menuPos.y}
-          sunbeams={sunbeams}
-          canAddFriend={canAddFriend}
-          isFriend={isFriend}
-          isFollowing={isFollowing}
-          isMuted={isMuted}
-          isHidden={isHidden}
-          onTalkNpc={onTalkNpc}
-          onWave={onWave}
-          onGiftTreat={onGiftTreat}
-          onTrade={onTrade}
-          onVisitLoft={onVisitLoft}
-          onClubInvite={onClubInvite}
-          onToggleFriend={onToggleFriend}
-          onToggleFollow={onToggleFollow}
-          onToggleMute={onToggleMute}
-          onToggleHide={onToggleHide}
-          onClose={() => setMenuPos(null)}
+          {...actionProps}
+          x={activeMenuPos.x}
+          y={activeMenuPos.y}
+          onClose={closeMenu}
         />
       )}
     </>

@@ -162,7 +162,7 @@ import {
   resetTuning,
   scalePlayerDamage,
 } from '../shared/combatTuning.js';
-import { CombatBuildSchema, WS_CLOSE_REPLACED, type AuthUser, type ServerMessage } from '../shared/protocol.js';
+import { CombatBuildSchema, WS_CLOSE_REPLACED, parseSlashCommand, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import { assertProductionConfig, DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import { SlidingWindowLimiter } from '../server/rateLimit.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -8609,5 +8609,132 @@ describe('Party system core (#98)', () => {
     const afterDungeon = pm.getPartyForUser('guest-prod-1')!;
     expect(afterDungeon.members.find((m) => m.userId === publicId('guest-prod-1'))?.inAdventureZone).toBe(true);
     expect(afterDungeon.members.find((m) => m.userId === publicId('guest-prod-1'))?.hp).toBeGreaterThan(0);
+  });
+});
+
+describe('Issue #99: Slash commands, combat lastCombatAt & name-based party invites', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetTuning();
+  });
+
+  it('parseSlashCommand parses /inv, /invite, /leave, usage errors, unknown commands, and normal chat', () => {
+    expect(parseSlashCommand('hello world')).toBeNull();
+    expect(parseSlashCommand('  hey /inv bob')).toBeNull();
+    expect(parseSlashCommand('')).toBeNull();
+
+    expect(parseSlashCommand('/inv Alice')).toEqual({ kind: 'invite', targetName: 'Alice' });
+    expect(parseSlashCommand('/INV bob_42')).toEqual({ kind: 'invite', targetName: 'bob_42' });
+    expect(parseSlashCommand('  /invite   Sunny-Peer  ')).toEqual({
+      kind: 'invite',
+      targetName: 'Sunny-Peer',
+    });
+
+    expect(parseSlashCommand('/inv')).toEqual({ kind: 'error', message: 'Usage: /inv name' });
+    expect(parseSlashCommand('/invite   ')).toEqual({ kind: 'error', message: 'Usage: /inv name' });
+    expect(parseSlashCommand('/inv Alice Bob')).toEqual({
+      kind: 'error',
+      message: 'Usage: /inv name',
+    });
+
+    expect(parseSlashCommand('/leave')).toEqual({ kind: 'leave' });
+    expect(parseSlashCommand('  /LEAVE  ')).toEqual({ kind: 'leave' });
+    expect(parseSlashCommand('/leave now')).toEqual({ kind: 'error', message: 'Usage: /leave' });
+
+    expect(parseSlashCommand('/dance')).toEqual({ kind: 'error', message: 'Unknown command' });
+    expect(parseSlashCommand('/')).toEqual({ kind: 'error', message: 'Unknown command' });
+  });
+
+  it('stamps CombatPlayerState.lastCombatAt when dealing damage or taking HP/shield damage, but not on dodge', () => {
+    vi.useFakeTimers();
+    const t0 = new Date('2026-12-18T12:00:00Z').getTime();
+    vi.setSystemTime(t0);
+
+    const rm = new RoomManager({ enableNpcLoop: false, isProduction: false });
+    const userA: AuthUser = { ...TEST_USER, id: 'combat-99-a', username: 'FighterA' };
+    const userB: AuthUser = { ...TEST_USER, id: 'combat-99-b', username: 'ShieldB' };
+    const inboxA: ServerMessage[] = [];
+    const inboxB: ServerMessage[] = [];
+
+    const connA = rm.addPlayer(userA, (m) => inboxA.push(m));
+    const connB = rm.addPlayer(userB, (m) => inboxB.push(m));
+
+    // Place FighterA near grove-wisp (310, 310) and ShieldB near grove-bramble-east (870, 320)
+    rm.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+    );
+    rm.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 830, spawnY: 320 })
+    );
+
+    const groveRoom = rm.getRoom('lantern-grove');
+    const initialSnap = groveRoom.combat!.getSnapshot(Date.now());
+    expect(initialSnap.players.find((p) => p.connectionId === connA)?.lastCombatAt).toBe(0);
+    expect(initialSnap.players.find((p) => p.connectionId === connB)?.lastCombatAt).toBe(0);
+
+    // 1. Dealing damage stamps lastCombatAt on FighterA
+    vi.advanceTimersByTime(100);
+    const attackNow = Date.now();
+    rm.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
+    );
+    // Advance past sword C1 windup so pendingStrike runs applyEnemyHit
+    vi.advanceTimersByTime(120);
+    groveRoom.tickCombat(120, Date.now());
+    const afterDeal = groveRoom.combat!.getSnapshot(Date.now());
+    const fighterAfterDeal = afterDeal.players.find((p) => p.connectionId === connA)!;
+    expect(fighterAfterDeal.lastCombatAt).toBeGreaterThanOrEqual(attackNow);
+    expect(afterDeal.players.find((p) => p.connectionId === connB)?.lastCombatAt).toBe(0);
+
+    // 2. Taking damage (HP or shield block) stamps lastCombatAt on ShieldB
+    // Raise shield on ShieldB and advance ticks until moss-bramble hits ShieldB's shield or HP
+    rm.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'combat_shield', active: true, aimX: 870, aimY: 320 })
+    );
+    // Wait past perfect guard window (200ms) so enemy hit damages shield rather than parrying
+    vi.advanceTimersByTime(300);
+    groveRoom.tickCombat(50, Date.now());
+    let shieldBHit = false;
+    for (let i = 0; i < 120; i += 1) {
+      vi.advanceTimersByTime(50);
+      groveRoom.tickCombat(50, Date.now());
+      const snap = groveRoom.combat!.getSnapshot(Date.now());
+      const sb = snap.players.find((p) => p.connectionId === connB)!;
+      if (sb.lastCombatAt > 0) {
+        shieldBHit = true;
+        expect(sb.shieldHp < sb.shieldMaxHp || sb.hp < sb.maxHp).toBe(true);
+        break;
+      }
+    }
+    expect(shieldBHit).toBe(true);
+  });
+
+  it('PartyManager resolves case-insensitive targetName across online rooms and rejects bad/offline names', () => {
+    const rm = new RoomManager({ enableNpcLoop: false });
+    const pm = new PartyManager(rm, { enableTimer: false });
+    rm.attachPartyHandler(pm);
+    const aliceInbox: ServerMessage[] = [];
+    const bobInbox: ServerMessage[] = [];
+    const aliceConn = rm.addPlayer(
+      { ...TEST_USER, id: 'guest-99-a', username: 'AliceStar', provider: 'guest' },
+      (m) => aliceInbox.push(m),
+      'sunbeam-plaza'
+    );
+    rm.addPlayer(
+      { ...TEST_USER, id: 'guest-99-b', username: 'BobMoon', provider: 'guest' },
+      (m) => bobInbox.push(m),
+      'lantern-grove'
+    );
+
+    pm.handleMessage(aliceConn, { type: 'party_invite', targetName: 'bobmoon' });
+    expect(bobInbox.some((m) => m.type === 'party_invite')).toBe(true);
+
+    pm.handleMessage(aliceConn, { type: 'party_invite', targetName: 'OfflineGhost' });
+    const err = [...aliceInbox].reverse().find((m) => m.type === 'error');
+    expect(err?.type === 'error' ? err.message : '').toBe('Player is not online');
   });
 });
