@@ -2278,6 +2278,8 @@ export interface DungeonRunState {
   roomEvent: RoomEventId | null;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;
+  /** Cracked Wall hits left in this room; 0 = broken or none (#162). */
+  wallHitsLeft: number;
   /** Running event countdown (Survive, held Plates): when it ends (server clock); null otherwise. */
   eventEndsAt: number | null;
   /** Paused countdown (Plates not held): ms left; null otherwise (#159). */

@@ -1016,6 +1016,11 @@ export class CombatEngine {
     const stats = computeCombatStats(player.loadout);
     const hasteFactor = this.getPlayerHasteFactor(player, stats, now);
     const aimAngleRad = this.resolveAimAngle(pos, aimX, aimY);
+    const loot = this.run?.hitWall(pos.x, pos.y);
+    if (loot) {
+      const n = COMBAT_TUNING.dungeonRun.crackedWall.lootHearts;
+      for (let i = 0; i < n; i++) this.spawnPickup('heart', loot.x, loot.y, (i * Math.PI * 2) / n, 18, COMBAT_TUNING.global.heartHeal, now);
+    }
 
     // Clear any in-progress charge when issuing a primary attack
     player.chargingSince = null;

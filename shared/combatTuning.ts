@@ -368,6 +368,15 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Cracked Wall alcove (#162) */
+    crackedWall: {
+      /** Primary attacks within reachPx of the wall that break it */
+      hits: 6,
+      reachPx: 70,
+      /** Loot when it breaks */
+      lootShards: 12,
+      lootHearts: 2,
+    },
     /** Twist mutators (#161) */
     mutators: {
       /** Blackout: darkness alpha (capped below 1 so telegraphs stay readable) and light radius scale */
@@ -622,6 +631,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     'tuning.dungeonRun.parTimeMs',
     DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
   ),
+  ...knobs('dungeon run', 'tuning.dungeonRun.crackedWall', [
+    ['hits', 'Wall hits', undefined, 20],
+    ['reachPx', 'Wall reach', 'px'],
+    ['lootShards', 'Wall shards', undefined, 60],
+    ['lootHearts', 'Wall hearts', undefined, 6],
+  ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.mutators', [
     ['blackoutAlpha', 'Blackout alpha', 'x', 0.95],
     ['blackoutLightMult', 'Blackout light', 'x', 1],
