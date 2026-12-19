@@ -21,7 +21,16 @@ export const ROOM_IDS = [
 
 export type RoomId = (typeof ROOM_IDS)[number];
 // Dungeon arena registry: one entry per DUNGEON_ROOM_DEFINITIONS layout (#122)
-export const DUNGEON_ARENA_IDS = ['sunken-crypt', 'eclipse-sanctum'] as const;
+export const DUNGEON_ARENA_IDS = [
+  'sunken-crypt',
+  'eclipse-sanctum',
+  'crypt-intro',
+  'crypt-hall-a',
+  'crypt-hall-b',
+  'crypt-twist',
+  'crypt-rest',
+  'crypt-elite',
+] as const;
 export type DungeonArenaId = (typeof DUNGEON_ARENA_IDS)[number];
 export type RoomTemplateId = RoomId | DungeonArenaId | 'club-lounge' | 'home-loft';
 
@@ -134,6 +143,8 @@ export interface ArenaLayout {
   /** Collider while the room is locked; walking into it when open advances the run. */
   exitGate: RectObstacle;
   readyPad?: ArenaRect;
+  /** Rest-room merchant stand (#128). */
+  merchantSpot?: WorldPoint;
 }
 
 export interface RoomDefinition {
@@ -1034,6 +1045,141 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
   },
 };
 
+// Crypt run arenas (#126): one 1200x800 shell, spawns at the top centre, exit gate in the east wall.
+// Keep x > 1040 and y < 150 clear: the e2e walks blind along that band to the gate.
+const CRYPT_SPAWNS: readonly WorldPoint[] = [
+  { x: 570, y: 160 },
+  { x: 630, y: 160 },
+  { x: 570, y: 205 },
+  { x: 630, y: 205 },
+];
+const pillar = (id: string, x: number, y: number, radius = 24): Obstacle => ({ kind: 'circle', id, x, y, radius });
+const rubble = (id: string, x: number, y: number, width: number, height: number): Obstacle => ({
+  kind: 'rect',
+  id,
+  x,
+  y,
+  width,
+  height,
+});
+
+interface CryptArenaParts {
+  name: string;
+  zones: readonly ZoneDefinition[];
+  obstacles: readonly Obstacle[];
+  enemyZones: readonly ArenaRect[];
+  props?: readonly InteractiveProp[];
+  readyPad?: ArenaRect;
+  merchantSpot?: WorldPoint;
+}
+
+function cryptArena(id: DungeonArenaId, parts: CryptArenaParts): RoomDefinition {
+  return {
+    id,
+    name: parts.name,
+    tagline: 'Sunken Lantern Crypt',
+    backdropColor: '#0f172a',
+    accentColor: '#38bdf8',
+    mapPos: { col: 3, row: 2 },
+    outdoor: false,
+    combatEnabled: true,
+    instancedOnly: true,
+    defaultSpawn: { x: 600, y: 160 },
+    zones: parts.zones,
+    obstacles: parts.obstacles,
+    portals: [],
+    props: parts.props ?? [],
+    arena: {
+      playerSpawns: CRYPT_SPAWNS,
+      enemyZones: parts.enemyZones,
+      exitGate: { kind: 'rect', id: `${id}-exit-gate`, x: 1124, y: 360, width: 40, height: 120 },
+      readyPad: parts.readyPad,
+      merchantSpot: parts.merchantSpot,
+    },
+  };
+}
+
+const CRYPT_ARENAS = {
+  'crypt-intro': cryptArena('crypt-intro', {
+    name: 'Crypt Stair',
+    zones: [
+      { id: 'intro-landing', label: 'Lantern Landing', x: 470, y: 88, width: 260, height: 120, accent: '#f59e0b' },
+      { id: 'intro-hall', label: 'Outer Crypt', x: 260, y: 300, width: 680, height: 320, accent: '#38bdf8' },
+    ],
+    obstacles: [pillar('intro-pillar-w', 420, 420), pillar('intro-pillar-e', 780, 420)],
+    enemyZones: [{ x: 300, y: 330, width: 600, height: 270 }],
+    // No return portal: a mid-run walk-out would end the run; the HUD Exit button leaves
+    props: [{ id: 'intro-campfire', kind: 'dungeon_campfire', label: 'Checkpoint Fire', x: 525, y: 145, radius: 66 }],
+  }),
+  'crypt-hall-a': cryptArena('crypt-hall-a', {
+    name: 'Ossuary Nave',
+    zones: [{ id: 'nave', label: 'Ossuary Nave', x: 250, y: 260, width: 700, height: 360, accent: '#38bdf8' }],
+    obstacles: [
+      pillar('nave-n1', 330, 320),
+      pillar('nave-n2', 510, 320),
+      pillar('nave-n3', 690, 320),
+      pillar('nave-n4', 870, 320),
+      pillar('nave-s1', 330, 580),
+      pillar('nave-s2', 510, 580),
+      pillar('nave-s3', 690, 580),
+      pillar('nave-s4', 870, 580),
+    ],
+    enemyZones: [
+      { x: 280, y: 380, width: 640, height: 140 },
+      { x: 120, y: 620, width: 860, height: 110 },
+    ],
+  }),
+  'crypt-hall-b': cryptArena('crypt-hall-b', {
+    name: 'Fallen Gallery',
+    zones: [{ id: 'gallery', label: 'Fallen Gallery', x: 200, y: 260, width: 800, height: 360, accent: '#94a3b8' }],
+    obstacles: [
+      rubble('gallery-rubble-w', 260, 320, 220, 40),
+      rubble('gallery-rubble-e', 720, 520, 220, 40),
+      pillar('gallery-pillar', 600, 430, 34),
+    ],
+    enemyZones: [
+      { x: 240, y: 400, width: 300, height: 260 },
+      { x: 660, y: 280, width: 300, height: 200 },
+    ],
+  }),
+  'crypt-twist': cryptArena('crypt-twist', {
+    name: 'Rune Well',
+    zones: [{ id: 'well', label: 'Rune Well', x: 300, y: 270, width: 600, height: 350, accent: '#a78bfa' }],
+    obstacles: [
+      // Radius >= 50 draws as the rune well
+      pillar('well-core', 600, 470, 70),
+      pillar('well-nw', 450, 330, 18),
+      pillar('well-ne', 750, 330, 18),
+      pillar('well-sw', 450, 590, 18),
+      pillar('well-se', 750, 590, 18),
+    ],
+    enemyZones: [
+      { x: 300, y: 300, width: 160, height: 340 },
+      { x: 740, y: 300, width: 160, height: 340 },
+    ],
+  }),
+  'crypt-rest': cryptArena('crypt-rest', {
+    name: 'Lantern Shrine',
+    zones: [{ id: 'shrine', label: 'Lantern Shrine', x: 300, y: 260, width: 600, height: 360, accent: '#f59e0b' }],
+    obstacles: [pillar('shrine-w', 380, 470, 22), pillar('shrine-e', 820, 470, 22)],
+    enemyZones: [],
+    props: [{ id: 'shrine-campfire', kind: 'dungeon_campfire', label: 'Shrine Fire', x: 600, y: 330, radius: 66 }],
+    readyPad: { x: 540, y: 450, width: 120, height: 90 },
+    merchantSpot: { x: 420, y: 330 },
+  }),
+  'crypt-elite': cryptArena('crypt-elite', {
+    name: 'Warden Antechamber',
+    zones: [{ id: 'antechamber', label: 'Antechamber', x: 330, y: 280, width: 540, height: 340, accent: '#818cf8' }],
+    obstacles: [
+      pillar('ante-nw', 430, 330),
+      pillar('ante-ne', 770, 330),
+      pillar('ante-sw', 430, 600),
+      pillar('ante-se', 770, 600),
+    ],
+    enemyZones: [{ x: 470, y: 380, width: 260, height: 180 }],
+  }),
+} satisfies Record<Exclude<DungeonArenaId, 'sunken-crypt' | 'eclipse-sanctum'>, RoomDefinition>;
+
 export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = {
   'sunken-crypt': {
     id: 'sunken-crypt',
@@ -1154,6 +1300,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
       readyPad: { x: 540, y: 400, width: 120, height: 90 },
     },
   },
+  ...CRYPT_ARENAS,
 };
 
 export const CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = {
@@ -1683,6 +1830,36 @@ function smoothWaypoints(
     i = furthest + 1;
   }
   return out;
+}
+
+/** True when the nav grid connects the two points (flood fill); used by arena layout tests. */
+export function navReachable(roomId: string, from: WorldPoint, to: WorldPoint): boolean {
+  const walk = getWalkGrid(roomId);
+  const start = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
+  const goal = snapWalkable(walk, Math.floor(to.x / NAV_CELL), Math.floor(to.y / NAV_CELL));
+  if (!start || !goal) return false;
+  const { cells, cols, rows } = walk;
+  const seen = new Uint8Array(cols * rows);
+  const queue = [start[1] * cols + start[0]];
+  const goalIdx = goal[1] * cols + goal[0];
+  seen[queue[0]!] = 1;
+  for (let qi = 0; qi < queue.length; qi++) {
+    const idx = queue[qi]!;
+    if (idx === goalIdx) return true;
+    const c = idx % cols;
+    const r = (idx - c) / cols;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      const n = nr * cols + nc;
+      if (!seen[n] && !cells[n]) {
+        seen[n] = 1;
+        queue.push(n);
+      }
+    }
+  }
+  return false;
 }
 
 export function findPath(

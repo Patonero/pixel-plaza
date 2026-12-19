@@ -98,11 +98,12 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
     id: 'sunken-crypt',
     seedPrefix: 'CRYPT',
     templates: {
-      intro: ['sunken-crypt'],
-      combat: ['sunken-crypt'],
-      twist: ['sunken-crypt'],
-      rest: ['sunken-crypt'],
-      elite: ['sunken-crypt'],
+      intro: ['crypt-intro'],
+      combat: ['crypt-hall-a', 'crypt-hall-b'],
+      twist: ['crypt-twist'],
+      rest: ['crypt-rest'],
+      elite: ['crypt-elite'],
+      // The legacy Crypt layout (Warden circle) is the boss arena
       boss: ['sunken-crypt'],
     },
     encounters: {

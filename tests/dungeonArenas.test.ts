@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { DUNGEON_DEFS } from '../shared/combat.js';
-import { LIGHTING_BY_ROOM } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, LIGHTING_BY_ROOM } from '../shared/dungeons.js';
 import {
   DUNGEON_ROOM_DEFINITIONS,
   PLAYER_RADIUS,
@@ -38,7 +38,7 @@ describe('dungeon arena swap', () => {
     });
     engine.addPlayer('c1', 'u1');
     engine.addPlayer('c2', 'u2');
-    expect(resolveRoomTemplateId(KEY)).toBe('sunken-crypt');
+    expect(resolveRoomTemplateId(KEY)).toBe(DUNGEON_ZONES['sunken-crypt'].templates.intro[0]);
 
     // Earlier-arena leftovers that the swap must clear
     (engine as unknown as { spawnEnemy: (s: unknown, now: number) => void }).spawnEnemy(
