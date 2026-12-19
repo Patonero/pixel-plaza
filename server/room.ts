@@ -2248,10 +2248,17 @@ export class RoomManager {
   private partyDungeons = new Map<string, string>();
   private dungeonPartyIds = new Map<string, string>();
   private combatCarry = new Map<string, { roomKey: string; at: number; carry: CombatCarry }>();
+  /** Account id -> dungeon instance it is in; a reconnect routes straight back (#123). */
+  private activeDungeonByAccount = new Map<string, string>();
+  private graceSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options?: RoomManagerOptions) {
     this.options = options ?? {};
     this.onPlayerAction = options?.onPlayerAction;
+    if (options?.enableNpcLoop !== false) {
+      this.graceSweepTimer = setInterval(() => this.sweepDungeonGrace(), 1_000);
+      this.graceSweepTimer.unref?.();
+    }
     const lastBrewStartByUser = new Map<string, number>();
     for (const roomId of ROOM_IDS) {
       this.rooms.set(
@@ -2436,8 +2443,15 @@ export class RoomManager {
     const base = publicId(user.id);
     const connectionId = this.playerRooms.has(base) ? `${base}#${crypto.randomUUID().slice(0, 4)}` : base;
 
-    const room = this.getRoom(roomId);
-    this.playerRooms.set(connectionId, roomId);
+    // Reconnect mid-run: back into the same instance, not through joinPartyDungeon (boss-pull lock)
+    const runKey = this.activeDungeonByAccount.get(user.id);
+    const runRoom = runKey ? this.rooms.get(runKey) : undefined;
+    const roomKey: string =
+      runKey && runRoom && runRoom.getHumanCount() < this.getDungeonMaxPlayers() ? runKey : roomId;
+    if (runKey && roomKey !== runKey) this.activeDungeonByAccount.delete(user.id);
+
+    const room = this.getRoom(roomKey);
+    this.playerRooms.set(connectionId, roomKey);
     room.addPlayer(user, send, {
       connectionId,
       rooms: this.getRoomSummaries(),
@@ -2481,6 +2495,8 @@ export class RoomManager {
       }
     }
 
+    if (this.activeDungeonByAccount.get(userId) === instanceId) this.activeDungeonByAccount.delete(userId);
+
     if (disbanded) {
       this.partyDungeons.delete(partyId);
       this.dungeonPartyIds.delete(instanceId);
@@ -2490,11 +2506,16 @@ export class RoomManager {
     }
   }
 
-  private cleanupIfEmptyInstance(roomKey: string): void {
+  /** Deletes an empty instance; a dungeon run in progress pauses for the grace window instead (#123). */
+  private cleanupIfEmptyInstance(roomKey: string, force = false): void {
     const isLoft = roomKey.startsWith('home:');
     if (!roomKey.startsWith('dungeon:') && !roomKey.startsWith('club:') && !isLoft) return;
     const instance = this.rooms.get(roomKey);
     if (instance && instance.getHumanCount() === 0) {
+      if (!force && instance.combat?.pauseRun()) return;
+      for (const [accountId, key] of this.activeDungeonByAccount) {
+        if (key === roomKey) this.activeDungeonByAccount.delete(accountId);
+      }
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
       if (isLoft) clearLoftRoomDefinition(roomKey);
@@ -2507,6 +2528,17 @@ export class RoomManager {
         }
         this.broadcastPartyDungeonCleared(partyId, roomKey);
       }
+    }
+  }
+
+  /** Deletes dungeon instances that stayed empty for the whole grace window. */
+  sweepDungeonGrace(now: number = Date.now()): void {
+    const graceMs = COMBAT_TUNING.dungeonRun.emptyInstanceGraceMs;
+    for (const [key, room] of this.rooms) {
+      const run = room.combat?.dungeonRun;
+      if (!run || run.lifecycle !== 'PAUSED_GRACE' || room.getHumanCount() > 0) continue;
+      // shortcut: the run is dropped without an ABANDONED record; #130 writes run records
+      if (now - (run.emptySinceMs ?? now) >= graceMs) this.cleanupIfEmptyInstance(key, true);
     }
   }
 
@@ -2536,9 +2568,12 @@ export class RoomManager {
     this.tradingHandler?.handlePlayerRoomChangeOrDisconnect(connectionId, 'cancelled');
     const removed = currentRoom.removePlayer(connectionId);
     if (!removed) return false;
-    this.cleanupIfEmptyInstance(currentRoomKey);
+    // Walking out is a choice: only a disconnect (removePlayer) earns the grace window
+    this.cleanupIfEmptyInstance(currentRoomKey, true);
 
     this.storeCombatCarry(removed.user.id, currentRoomKey, removed.combatCarry);
+    if (targetRoomKey.startsWith('dungeon:')) this.activeDungeonByAccount.set(removed.user.id, targetRoomKey);
+    else if (currentRoomKey.startsWith('dungeon:')) this.activeDungeonByAccount.delete(removed.user.id);
 
     this.playerRooms.set(connectionId, targetRoomKey);
     nextRoom.addPlayer(removed.user, removed.send, {
@@ -2617,7 +2652,7 @@ export class RoomManager {
       : `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
 
     if (this.rooms.has(instanceId)) {
-      this.cleanupIfEmptyInstance(instanceId);
+      this.cleanupIfEmptyInstance(instanceId, true);
       if (this.rooms.has(instanceId)) {
         caller.send({ type: 'error', message: 'Dungeon already active' });
         return null;
@@ -2702,7 +2737,7 @@ export class RoomManager {
     }
 
     if (instance.getHumanCount() === 0) {
-      this.cleanupIfEmptyInstance(instanceId);
+      this.cleanupIfEmptyInstance(instanceId, true);
       return null;
     }
 
@@ -3183,6 +3218,8 @@ export class RoomManager {
   }
 
   stopAll(): void {
+    if (this.graceSweepTimer) clearInterval(this.graceSweepTimer);
+    this.graceSweepTimer = null;
     if (this.roomsUpdateTimer) clearTimeout(this.roomsUpdateTimer);
     this.roomsUpdateTimer = null;
     this.partyHandler?.stop();

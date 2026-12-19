@@ -86,7 +86,7 @@ import {
   type DungeonArenaId,
 } from '../shared/world.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
-import { DungeonRun, type DungeonRunHost } from './dungeonRun.js';
+import { DungeonRun, shiftTimestamps, type DungeonRunHost } from './dungeonRun.js';
 
 export interface HumanCombatPosition {
   connectionId: string;
@@ -614,6 +614,22 @@ export class CombatEngine {
     return this.run && this.dungeonConfig ? this.run.toState(this.dungeonConfig.instanceId) : null;
   }
 
+  /** Empty instance (#123): freeze the run. False when there is no run to keep (over, or not a dungeon). */
+  pauseRun(now: number = Date.now()): boolean {
+    return this.run?.pause(now) ?? false;
+  }
+
+  /** Ends a grace pause and shifts every absolute timer by the paused time. */
+  private resumeRun(now: number): void {
+    const dt = this.run?.resume(now) ?? 0;
+    if (dt <= 0) return;
+    for (const e of this.enemies.values()) shiftTimestamps(e, dt);
+    for (const p of this.players.values()) shiftTimestamps(p, dt);
+    for (const list of [this.telegraphs, this.projectiles, this.bombs, this.zones, this.pickups]) {
+      for (const item of list) shiftTimestamps(item, dt);
+    }
+  }
+
   /** Intro skip vote; the intro ends once every present player votes. */
   skipIntro(connId: string, now: number = Date.now()): boolean {
     const player = this.players.get(connId);
@@ -728,6 +744,11 @@ export class CombatEngine {
   }
 
   addPlayer(connectionId: string, userId: string, carry?: CombatCarry): void {
+    if (this.run) {
+      this.resumeRun(Date.now());
+      // A run never heals or resets cooldowns by leaving and returning
+      carry ??= this.run.players.get(userId)?.carry ?? undefined;
+    }
     const initial = this.getInitialCombatLoadout?.(userId);
     const unlockedGearIds = new Set<string>(STARTER_GEAR_IDS);
     if (initial?.unlockedGearIds) {
@@ -830,15 +851,17 @@ export class CombatEngine {
     this.players.delete(connectionId);
     this.scaleDownDungeonEnemiesOnLeave();
     this.rescaleIdleEnemies();
-    return p
-      ? {
-          hp: p.hp,
-          fainted: p.fainted,
-          faintRecoverAt: p.faintRecoverAt,
-          dodgeReadyAt: p.dodgeReadyAt,
-          abilityCooldownEndsAt: p.abilityCooldownEndsAt,
-        }
-      : null;
+    if (!p) return null;
+    const carry: CombatCarry = {
+      hp: p.hp,
+      fainted: p.fainted,
+      faintRecoverAt: p.faintRecoverAt,
+      dodgeReadyAt: p.dodgeReadyAt,
+      abilityCooldownEndsAt: p.abilityCooldownEndsAt,
+    };
+    const snap = this.run?.players.get(p.userId);
+    if (snap) snap.carry = structuredClone(carry);
+    return carry;
   }
 
   /** Runs a melee strike now, or queues it until its windup ends (resolved in tick). */
