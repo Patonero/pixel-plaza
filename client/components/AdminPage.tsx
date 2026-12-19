@@ -67,6 +67,8 @@ interface DungeonMetrics {
     abandons: number;
     avgRoomMs: number[];
     wipesByRoom: number[];
+    avgMsByKind: Record<string, number>;
+    wipesByKind: Record<string, number>;
   }>;
   anomalies: Array<{ runId: string; dungeonId: string; difficulty: string; flags: string[]; createdAt: number }>;
 }
@@ -743,6 +745,8 @@ function DungeonsTab() {
                 <th>Clear</th>
                 <th>Avg room</th>
                 <th>Wipes / room</th>
+                <th>Avg / kind</th>
+                <th>Wipes / kind</th>
               </tr>
             </thead>
             <tbody>
@@ -757,6 +761,8 @@ function DungeonsTab() {
                   <td>{Math.round((r.victories / Math.max(1, r.runs)) * 100)}%</td>
                   <td>{r.avgRoomMs.map(secs).join(' · ') || '—'}</td>
                   <td>{r.wipesByRoom.join(' · ') || '—'}</td>
+                  <td>{Object.entries(r.avgMsByKind).map(([k, ms]) => `${k} ${secs(ms)}`).join(' · ') || '—'}</td>
+                  <td>{Object.entries(r.wipesByKind).map(([k, n]) => `${k} ${n}`).join(' · ') || '—'}</td>
                 </tr>
               ))}
             </tbody>

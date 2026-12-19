@@ -19,7 +19,7 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
@@ -27,7 +27,7 @@ const MARKER_MAX_Y = 610;
 import { createStream, pickOne } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
-import { allocateAwards, rankForScore, scoreRun } from './dungeonScoring.js';
+import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
 
 export interface PlannedSpawn {
   enemyId: string;
@@ -166,6 +166,8 @@ export class DungeonRun {
   livesRemaining = 0;
   outcome: RunOutcome | null = null;
   summary: DungeonRunSummary | null = null;
+  /** Score from cleared node kinds and secrets found (#165). */
+  objectivePoints = 0;
   /** Party Ember Shard pool (#128); never persisted. */
   emberShards = 0;
   /** Any admin god-mode command used (#132): the run is recorded unranked and pays nothing. */
@@ -214,6 +216,11 @@ export class DungeonRun {
   }
 
   private readonly mapView: readonly RunMapNode[];
+
+  /** Node kinds along the path walked, parallel to pathNodeIds and roomClearTimesMs. */
+  pathKinds(): RoomKind[] {
+    return this.pathNodeIds.map((id) => getNode(this.generated, id).kind);
+  }
 
   private doorView(): RunDoor[] {
     const gates = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGates.length ?? 0;
@@ -307,6 +314,7 @@ export class DungeonRun {
     this.wallHitsLeft--;
     if (this.wallHitsLeft === 0) {
       this.emberShards += t.lootShards;
+      this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.secretPoints;
       this.host.spawnHearts(cw.loot, t.lootHearts, now);
     }
     this.host.broadcastState();
@@ -345,7 +353,7 @@ export class DungeonRun {
     this.ended = true;
     const snaps = Array.from(this.players.values());
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
-    const score = outcome === 'VICTORY' ? scoreRun(this.generated.spec.dungeonId, this.activeElapsedMs, deaths) : 0;
+    const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()), this.activeElapsedMs, deaths, this.objectivePoints) : 0;
     const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
     this.summary = {
       rank: outcome === 'VICTORY' ? rankForScore(score) : null,
@@ -753,6 +761,7 @@ export class DungeonRun {
 
   private clearRoom(now: number): void {
     this.roomClearTimesMs.push(Math.round(this.activeElapsedMs - this.roomStartElapsedMs));
+    this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.bonusObjectivePoints[this.room.kind];
     this.roomState = 'CLEARED';
     if (this.room.id === this.generated.bossId) {
       this.lifecycle = 'SUMMARY';

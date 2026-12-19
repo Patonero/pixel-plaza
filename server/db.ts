@@ -125,6 +125,10 @@ export interface DungeonRunRecord extends DungeonRunSpec {
   partySizePeak: number;
   roomsCleared: number;
   wipeRoomIndex: number | null;
+  /** Node kind the party wiped in (#165). */
+  wipeNodeKind: string | null;
+  /** Nodes walked, entry first; parallel to roomClearTimesMs (#165). */
+  path: Array<{ id: string; kind: string }>;
   roomClearTimesMs: number[];
   isUnranked: boolean;
   godModeUsed: boolean;
@@ -152,10 +156,13 @@ export interface DungeonMetricsRow {
   victories: number;
   defeats: number;
   abandons: number;
-  /** Mean clear time per room index over victories (rest rooms read 0). */
+  /** Mean clear time per map row over victories (rest rooms read 0). */
   avgRoomMs: number[];
-  /** Defeats per room index. */
+  /** Defeats per map row. */
   wipesByRoom: number[];
+  /** Mean clear time and defeats per node kind (#165); runs before path_json count by row only. */
+  avgMsByKind: Record<string, number>;
+  wipesByKind: Record<string, number>;
 }
 
 export interface DungeonAnomaly {
@@ -622,6 +629,13 @@ export class ProfileStore {
       CREATE INDEX IF NOT EXISTS idx_dungeon_runs_board_v
         ON dungeon_runs (dungeon_id, difficulty, generator_version, is_unranked, outcome, score DESC, active_elapsed_ms ASC);
     `);
+    for (const col of ['path_json TEXT', 'wipe_node_kind TEXT']) {
+      try {
+        this.db.exec(`ALTER TABLE dungeon_runs ADD COLUMN ${col};`);
+      } catch {
+        // Column already exists
+      }
+    }
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
     } catch {
@@ -1072,8 +1086,8 @@ export class ProfileStore {
         .prepare(
           `INSERT INTO dungeon_runs (run_id, dungeon_id, difficulty, seed, generator_version, outcome, rank, score,
              active_elapsed_ms, party_size_peak, rooms_cleared, wipe_room_index, room_clear_times_json,
-             is_unranked, god_mode_used, anomaly_flags_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             is_unranked, god_mode_used, anomaly_flags_json, created_at, path_json, wipe_node_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           run.runId,
@@ -1092,7 +1106,9 @@ export class ProfileStore {
           run.isUnranked ? 1 : 0,
           run.godModeUsed ? 1 : 0,
           run.anomalyFlags ? JSON.stringify(run.anomalyFlags) : null,
-          run.createdAt
+          run.createdAt,
+          run.path ? JSON.stringify(run.path) : null,
+          run.wipeNodeKind ?? null
         );
       const insertPlayer = this.db.prepare(
         `INSERT INTO dungeon_run_players (run_id, account_id, weapons_json, buffs_json, damage_dealt, kills,
@@ -1152,7 +1168,7 @@ export class ProfileStore {
   getDungeonMetrics(sinceMs: number): { rows: DungeonMetricsRow[]; anomalies: DungeonAnomaly[] } {
     const runs = this.db
       .prepare(
-        `SELECT dungeon_id, difficulty, outcome, wipe_room_index, room_clear_times_json FROM dungeon_runs
+        `SELECT dungeon_id, difficulty, outcome, wipe_room_index, room_clear_times_json, path_json, wipe_node_kind FROM dungeon_runs
          WHERE created_at >= ? AND is_unranked = 0 AND generator_version = ?`
       )
       .all(sinceMs, GENERATOR_VERSION) as Array<{
@@ -1161,32 +1177,58 @@ export class ProfileStore {
       outcome: DungeonRunOutcome;
       wipe_room_index: number | null;
       room_clear_times_json: string;
+      path_json: string | null;
+      wipe_node_kind: string | null;
     }>;
-    const byKey = new Map<string, DungeonMetricsRow & { roomSums: number[]; roomCounts: number[] }>();
+    type Acc = DungeonMetricsRow & { roomSums: number[]; roomCounts: number[]; kindSums: Record<string, number>; kindCounts: Record<string, number> };
+    const byKey = new Map<string, Acc>();
     for (const r of runs) {
       const key = `${r.dungeon_id}:${r.difficulty}`;
       let row = byKey.get(key);
       if (!row) {
-        row = { dungeonId: r.dungeon_id, difficulty: r.difficulty, runs: 0, victories: 0, defeats: 0, abandons: 0, avgRoomMs: [], wipesByRoom: [], roomSums: [], roomCounts: [] };
+        row = {
+          dungeonId: r.dungeon_id,
+          difficulty: r.difficulty,
+          runs: 0,
+          victories: 0,
+          defeats: 0,
+          abandons: 0,
+          avgRoomMs: [],
+          wipesByRoom: [],
+          avgMsByKind: {},
+          wipesByKind: {},
+          roomSums: [],
+          roomCounts: [],
+          kindSums: {},
+          kindCounts: {},
+        };
         byKey.set(key, row);
       }
       row.runs++;
       if (r.outcome === 'VICTORY') {
         row.victories++;
         const times = JSON.parse(r.room_clear_times_json) as number[];
+        const path = r.path_json ? (JSON.parse(r.path_json) as Array<{ kind: string }>) : [];
         times.forEach((ms, i) => {
           row!.roomSums[i] = (row!.roomSums[i] ?? 0) + ms;
           row!.roomCounts[i] = (row!.roomCounts[i] ?? 0) + 1;
+          const kind = path[i]?.kind;
+          if (kind) {
+            row!.kindSums[kind] = (row!.kindSums[kind] ?? 0) + ms;
+            row!.kindCounts[kind] = (row!.kindCounts[kind] ?? 0) + 1;
+          }
         });
       } else if (r.outcome === 'DEFEAT') {
         row.defeats++;
         if (r.wipe_room_index !== null) row.wipesByRoom[r.wipe_room_index] = (row.wipesByRoom[r.wipe_room_index] ?? 0) + 1;
+        if (r.wipe_node_kind) row.wipesByKind[r.wipe_node_kind] = (row.wipesByKind[r.wipe_node_kind] ?? 0) + 1;
       } else row.abandons++;
     }
-    const rows = Array.from(byKey.values(), ({ roomSums, roomCounts, ...row }) => ({
+    const rows = Array.from(byKey.values(), ({ roomSums, roomCounts, kindSums, kindCounts, ...row }) => ({
       ...row,
       avgRoomMs: Array.from(roomSums, (sum, i) => Math.round((sum ?? 0) / (roomCounts[i] || 1))),
       wipesByRoom: Array.from(row.wipesByRoom, (n) => n ?? 0),
+      avgMsByKind: Object.fromEntries(Object.entries(kindSums).map(([k, sum]) => [k, Math.round(sum / (kindCounts[k] || 1))])),
     }));
     const anomalies = (
       this.db

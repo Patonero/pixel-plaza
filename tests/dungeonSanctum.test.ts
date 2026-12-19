@@ -25,7 +25,7 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
       for (const id of ZONE.roster[archetype]) expect(ENEMY_DEFS[id]?.archetype, id).toBe(archetype);
     }
     expect(ZONE.encounters.boss).toEqual(['eclipse-archon']);
-    expect(COMBAT_TUNING.dungeonRun.parTimeMs['eclipse-sanctum']).toBeGreaterThan(0);
+    expect(COMBAT_TUNING.dungeonRun.nodeParMs.boss).toBeGreaterThan(0);
   });
 
   it('completes a full Sanctum run: Sanctum arenas on every node, Archon in the boss room, VICTORY with a rank', () => {
