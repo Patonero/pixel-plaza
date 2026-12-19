@@ -222,6 +222,7 @@ export interface PlazaSocketState {
   setShield: (active: boolean, aimX?: number, aimY?: number) => void;
   dodgeRoll: (dirX: number, dirY: number) => void;
   cheerRevive: (targetId: string) => void;
+  reviveChannel: (targetId: string | null) => void;
   switchStance: (stance: StanceId) => void;
   /** Q = slot 0, E = slot 1 of the active weapon */
   castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) => void;
@@ -829,7 +830,7 @@ export function usePlazaSocket(
           case 'dungeon_state': {
             const stageKey = dungeonStageKey(msg.dungeon);
             const stageChanged = dungeonStageRef.current !== stageKey;
-            if (msg.dungeon.lifecycle === 'SUMMARY' && stageChanged) {
+            if (msg.dungeon.outcome === 'VICTORY' && stageChanged) {
               soundEngine.playCelebrationChime();
             }
             dungeonStageRef.current = stageKey;
@@ -1042,6 +1043,7 @@ export function usePlazaSocket(
         }),
       dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
       cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
+      reviveChannel: (targetId: string | null) => send({ type: 'dungeon_revive_channel', targetId }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
       castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) =>
         send({ type: 'combat_ability', slot, aimX, aimY, ...(castNonce ? { castNonce } : {}) }),

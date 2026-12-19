@@ -1751,6 +1751,9 @@ export interface CombatPlayerState {
   loadout: CombatGearIds; // own build comes via combat_progress, not the 20Hz snapshot
   fainted: boolean;
   faintRecoverAt: number;
+  /** Dungeon revive channel (#129): the downed ally this player is reviving, and when it started. */
+  reviveTargetId: string | null;
+  reviveStartedAt: number;
   parryUntil: number;
   hasteUntil: number;
   snareUntil: number;
@@ -2043,7 +2046,13 @@ export interface DungeonRunState {
   clearedAt: number | null;
   /** The exit gate is open only while ACTIVE and CLEARED. */
   arenaId: DungeonArenaId;
+  /** Shared revive pool (#129). */
+  livesRemaining: number;
+  /** Set once the run reaches SUMMARY. */
+  outcome: RunOutcome | null;
 }
+
+export type RunOutcome = 'VICTORY' | 'DEFEAT';
 
 export interface CombatProgressionState {
   loadout: CombatLoadout;

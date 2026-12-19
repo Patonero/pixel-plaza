@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { CombatEngine } from '../server/combatEngine.js';
+import { wipePayoutSunbeams } from '../server/dungeonRun.js';
+import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS } from '../shared/combat.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import { RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getRoomDefinition } from '../shared/world.js';
+
+const KEY = 'dungeon:sunken-crypt:survival-test';
+const REST_ROOM = RUN_CADENCE.indexOf('rest');
+const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
+const T = COMBAT_TUNING.dungeonRun;
+
+afterEach(() => clearDungeonArena(KEY));
+
+type Pos = { connectionId: string; userId: string; username: string; x: number; y: number; facing: 'down' };
+interface Runtime {
+  hp: number;
+  maxHp: number;
+  fainted: boolean;
+  faintRecoverAt: number;
+  invulnUntil: number;
+  reviveTargetId: string | null;
+}
+interface Internals {
+  players: Map<string, Runtime>;
+  enemies: Map<string, { alive: boolean; x: number; y: number; vx: number; vy: number }>;
+  applyDamageToPlayer(target: Runtime, pos: Pos, dmg: number, caster: undefined, now: number): boolean;
+}
+
+function setup(count: number, opts: { roomId?: string; dungeon?: boolean } = {}) {
+  const positions: Pos[] = Array.from({ length: count }, (_, i) => ({
+    connectionId: `c${i + 1}`,
+    userId: `u${i + 1}`,
+    username: `Hero${i + 1}`,
+    x: 600 + i * 20,
+    y: 450,
+    facing: 'down',
+  }));
+  const wiped: Array<{ userIds: string[]; roomsCleared: number }> = [];
+  const dungeon = opts.dungeon ?? true;
+  const engine = new CombatEngine({
+    roomId: dungeon ? KEY : (opts.roomId ?? 'lantern-grove'),
+    dungeonConfig: dungeon ? { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: 'CRYPT-SURV01' } : undefined,
+    getHumanPositions: () => positions,
+    moveHuman: (connId, x, y) => Object.assign(positions.find((p) => p.connectionId === connId)!, { x, y }),
+    broadcast: () => {},
+    onEnemyDefeatedReward: () => {},
+    onDungeonWiped: (userIds, _d, _diff, roomsCleared) => wiped.push({ userIds, roomsCleared }),
+  });
+  for (const p of positions) engine.addPlayer(p.connectionId, p.userId);
+  const internals = engine as unknown as Internals;
+  const player = (id: string) => internals.players.get(id)!;
+  const down = (id: string, now: number) =>
+    internals.applyDamageToPlayer(player(id), positions.find((p) => p.connectionId === id)!, 99_999, undefined, now);
+  return { engine, positions, internals, player, down, wiped, run: engine.dungeonRun };
+}
+
+const lives = (players: number) => T.sharedLives.normal.base + T.sharedLives.normal.perExtraPlayer * (players - 1);
+
+describe('dungeon downed, revive, lives & wipe (#129)', () => {
+  it('a channel revives at exactly reviveChannelMs and spends 1 life', () => {
+    const { engine, player, down, run } = setup(2);
+    run!.jumpToRoom(REST_ROOM, 0);
+    expect(run!.livesRemaining).toBe(lives(2));
+    down('c2', 100);
+    expect(player('c2').fainted).toBe(true);
+    expect(player('c2').faintRecoverAt).toBe(100 + T.downedBleedoutMs);
+    expect(engine.isDowned('c2')).toBe(true);
+
+    expect(engine.setReviveChannel('c1', 'c2', 200)).toBe(true);
+    engine.tick(16, 200 + T.reviveChannelMs - 1);
+    expect(player('c2').fainted).toBe(true);
+    engine.tick(16, 200 + T.reviveChannelMs);
+    expect(player('c2').fainted).toBe(false);
+    expect(player('c2').hp).toBe(Math.round(player('c2').maxHp * T.reviveHpRatio));
+    expect(run!.livesRemaining).toBe(lives(2) - 1);
+    expect(run!.players.get('u1')!.stats.revives).toBe(1);
+  });
+
+  it('the channel breaks when the reviver leaves the radius', () => {
+    const { engine, positions, player, down, run } = setup(2);
+    run!.jumpToRoom(REST_ROOM, 0);
+    down('c2', 100);
+    engine.setReviveChannel('c1', 'c2', 200);
+    positions[0]!.x = positions[1]!.x + T.reviveRadiusPx + 5;
+    engine.tick(16, 300);
+    expect(player('c1').reviveTargetId).toBeNull();
+    engine.tick(16, 200 + T.reviveChannelMs);
+    expect(player('c2').fainted).toBe(true);
+    expect(run!.livesRemaining).toBe(lives(2));
+  });
+
+  it('bleedout auto-revives at the room entrance for a life; with no lives the player stays down', () => {
+    const { engine, positions, player, down, run } = setup(3);
+    run!.jumpToRoom(REST_ROOM, 0);
+    down('c2', 100);
+    engine.tick(16, 100 + T.downedBleedoutMs);
+    expect(player('c2').fainted).toBe(false);
+    const entrance = DUNGEON_ROOM_DEFINITIONS[run!.room.templateId].arena!.playerSpawns[0]!;
+    expect(Math.hypot(positions[1]!.x - entrance.x, positions[1]!.y - entrance.y)).toBeLessThan(40);
+    expect(run!.livesRemaining).toBe(lives(3) - 1);
+
+    run!.livesRemaining = 0;
+    down('c3', 1_000);
+    engine.tick(16, 1_000 + T.downedBleedoutMs);
+    expect(player('c3').fainted).toBe(true);
+    expect(run!.lifecycle).toBe('ACTIVE');
+  });
+
+  it('solo Second Wind: heal, invulnerability, knockback pulse, 1 life', () => {
+    const { engine, positions, internals, player, down, run } = setup(1);
+    run!.jumpToRoom(COMBAT_ROOM, 0);
+    engine.tick(16, T.waveDelayMs);
+    const enemy = [...internals.enemies.values()].find((e) => e.alive)!;
+    enemy.x = positions[0]!.x + 40;
+    enemy.y = positions[0]!.y;
+    enemy.vx = 0;
+
+    const now = T.waveDelayMs + 10;
+    down('c1', now);
+    const self = player('c1');
+    expect(self.fainted).toBe(false);
+    expect(self.hp).toBe(Math.round(self.maxHp * T.soloSecondWindHpRatio));
+    expect(self.invulnUntil).toBe(now + T.soloSecondWindInvulnMs);
+    expect(run!.livesRemaining).toBe(lives(1) - 1);
+    expect(enemy.vx).toBeGreaterThan(0);
+
+    const hp = self.hp;
+    down('c1', now + 1);
+    expect(self.hp).toBe(hp);
+  });
+
+  it('with 0 lives a wipe ends the run in DEFEAT and the payout matches the formula', () => {
+    const { engine, down, run, wiped } = setup(1);
+    run!.jumpToRoom(COMBAT_ROOM, 0);
+    run!.roomClearTimesMs.push(30_000, 0);
+    run!.livesRemaining = 0;
+    down('c1', 100);
+    engine.tick(16, 116);
+    expect(run!.lifecycle).toBe('SUMMARY');
+    expect(run!.outcome).toBe('DEFEAT');
+    expect(engine.getDungeonState()!.stageLabel).toBe('Defeat');
+    expect(wiped).toEqual([{ userIds: ['u1'], roomsCleared: 2 }]);
+
+    const base = Math.round(DUNGEON_DEFS['sunken-crypt'].clearSunbeams * DIFFICULTY_MODIFIERS.normal.rewardSunbeamsMult);
+    expect(wipePayoutSunbeams('sunken-crypt', 'normal', 2)).toBe(Math.floor(base * 2 * T.wipePayoutRatioPerRoom));
+    // Only once
+    engine.tick(16, 200);
+    expect(wiped.length).toBe(1);
+  });
+
+  it('overworld faint is unchanged: timed recovery and cheer revive still work', () => {
+    const { engine, player, down } = setup(2, { dungeon: false });
+    down('c2', 100);
+    expect(player('c2').fainted).toBe(true);
+    expect(player('c2').faintRecoverAt).toBe(100 + COMBAT_TUNING.global.faintRecoverMs);
+    expect(engine.isDowned('c2')).toBe(false);
+    expect(engine.cheerRevive('c1', 'c2', 200)).toBe(true);
+    expect(player('c2').fainted).toBe(false);
+
+    down('c1', 300);
+    engine.tick(16, 300 + COMBAT_TUNING.global.faintRecoverMs);
+    expect(player('c1').fainted).toBe(false);
+    expect(player('c1').hp).toBe(player('c1').maxHp);
+    expect(getRoomDefinition('lantern-grove').combatEnabled).toBe(true);
+  });
+
+  it('cheer revive is refused inside a run', () => {
+    const { engine, down, run } = setup(2);
+    run!.jumpToRoom(REST_ROOM, 0);
+    down('c2', 100);
+    expect(engine.cheerRevive('c1', 'c2', 200)).toBe(false);
+  });
+});

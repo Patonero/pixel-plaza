@@ -632,6 +632,7 @@ export function drawCombatForeground(
       }
 
       drawPlayerCombatOverlay(ctx, p, pos.x, pos.y, time, wallNow, drewEnergyShield);
+      if (p.fainted) drawDownedRings(ctx, combat.players, p, pos.x, pos.y, wallNow);
     }
   }
 
@@ -2602,6 +2603,41 @@ function drawBrokenShieldRing(
 }
 
 // === PLAYER COMBAT OVERLAY ===
+
+/** Dungeon downed state (#129): red bleedout arc, green revive-channel arc while an ally channels. */
+function drawDownedRings(
+  ctx: CanvasRenderingContext2D,
+  players: readonly CombatPlayerState[],
+  downed: CombatPlayerState,
+  x: number,
+  y: number,
+  wallNow: number
+): void {
+  const t = COMBAT_TUNING.dungeonRun;
+  const start = -Math.PI / 2;
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (downed.faintRecoverAt > wallNow) {
+    const left = Math.min(1, (downed.faintRecoverAt - wallNow) / t.downedBleedoutMs);
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y + 6, 26, start, start + left * Math.PI * 2);
+    ctx.stroke();
+  }
+  for (let i = 0; i < players.length; i++) {
+    const r = players[i]!;
+    if (r.reviveTargetId !== downed.connectionId) continue;
+    const done = Math.min(1, Math.max(0, (wallNow - r.reviveStartedAt) / t.reviveChannelMs));
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(x, y + 6, 33, start, start + done * Math.PI * 2);
+    ctx.stroke();
+    break;
+  }
+  ctx.restore();
+}
 
 function drawPlayerCombatOverlay(
   ctx: CanvasRenderingContext2D,

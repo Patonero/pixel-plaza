@@ -30,6 +30,7 @@ import {
   type ActivityMetricKind,
 } from './observability.js';
 import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
+import { wipePayoutSunbeams } from './dungeonRun.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
 import { Analytics } from './analytics.js';
@@ -280,9 +281,14 @@ export function createPlazaServer(
       const progress = profiles.setCombatActiveTitle(userId, title);
       roomManager.pushCombatProgress(userId, progress);
     },
-    onDungeonWiped: (userIds, dungeonId, difficulty) => {
+    onDungeonWiped: (userIds, dungeonId, difficulty, roomsCleared) => {
+      // Partial payout only: no gear, title or clear count; mastery XP was already earned per kill
+      const payout = wipePayoutSunbeams(dungeonId, difficulty, roomsCleared);
       for (const userId of userIds) {
-        analytics.track(userId, 'dungeon_wipe', { dungeonId, difficulty });
+        analytics.track(userId, 'dungeon_wipe', { dungeonId, difficulty, roomsCleared });
+        if (payout <= 0) continue;
+        const { economy, granted } = profiles.awardSunbeams(userId, payout);
+        roomManager.pushEconomyUpdate(userId, economy, `${DUNGEON_DEFS[dungeonId].name} · Defeat · +${granted} ☀`);
       }
     },
     onDungeonCleared: (userIds, dungeonId, difficulty) => {

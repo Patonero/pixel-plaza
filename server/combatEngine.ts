@@ -84,6 +84,7 @@ import {
   setDungeonArena,
   syncDungeonArena,
   type DungeonArenaId,
+  type WorldPoint,
 } from '../shared/world.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import { DungeonRun, shiftTimestamps, type DungeonRunHost } from './dungeonRun.js';
@@ -129,7 +130,7 @@ export interface CombatEngineOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
-  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -176,6 +177,10 @@ interface CombatPlayerRuntime {
   reloadingUntil: number;
   fainted: boolean;
   faintRecoverAt: number;
+  /** Dungeon Second Wind window (#129): no damage until then */
+  invulnUntil: number;
+  reviveTargetId: string | null;
+  reviveStartedAt: number;
   parryUntil: number;
   hasteUntil: number;
   snareUntil: number;
@@ -695,6 +700,15 @@ export class CombatEngine {
         syncDungeonArena(state);
         this.broadcast({ type: 'dungeon_state', dungeon: state });
       },
+      onRunWiped: () => {
+        if (!this.dungeonConfig || !this.run) return;
+        this.onDungeonWiped?.(
+          Array.from(new Set(Array.from(this.players.values(), (p) => p.userId))),
+          this.dungeonConfig.dungeonId,
+          this.dungeonConfig.difficulty,
+          this.run.roomsCleared
+        );
+      },
       onRunCleared: () => {
         if (!this.dungeonConfig) return;
         this.onDungeonCleared?.(
@@ -808,6 +822,9 @@ export class CombatEngine {
       reloadingUntil: 0,
       fainted: false,
       faintRecoverAt: 0,
+      invulnUntil: 0,
+      reviveTargetId: null,
+      reviveStartedAt: 0,
       parryUntil: 0,
       hasteUntil: 0,
       snareUntil: 0,
@@ -2212,7 +2229,8 @@ export class CombatEngine {
   cheerRevive(connId: string, targetId: string, now: number = Date.now()): boolean {
     const caster = this.players.get(connId);
     const target = this.players.get(targetId);
-    if (!caster || caster.fainted || !target || !target.fainted) return false;
+    // Runs revive through the channel and the shared lives pool (#129)
+    if (this.run || !caster || caster.fainted || !target || !target.fainted) return false;
 
     const humans = this.getHumanPositions();
     const casterPos = humans.find((h) => h.connectionId === connId);
@@ -2352,7 +2370,7 @@ export class CombatEngine {
         p.shieldBrokenUntil = 0;
       }
       if (p.fainted) {
-        if (!reviveFainted) continue;
+        if (!reviveFainted || this.run) continue;
         p.fainted = false;
         p.faintRecoverAt = 0;
         p.hp = Math.max(1, Math.min(p.maxHp, Math.round(p.maxHp * hpFraction)));
@@ -2413,93 +2431,8 @@ export class CombatEngine {
       stateChanged = true;
     }
 
-    // 1. Player upkeep: dungeon wipe reset, buffs, shield regen, reloads, charge ready, & faint recovery
-    if (this.dungeonConfig && this.players.size > 0) {
-      let allFainted = true;
-      for (const player of this.players.values()) {
-        if (!player.fainted) {
-          allFainted = false;
-          break;
-        }
-      }
-      if (allFainted) {
-        this.onDungeonWiped?.(
-          Array.from(new Set(Array.from(this.players.values(), (p) => p.userId))),
-          this.dungeonConfig.dungeonId,
-          this.dungeonConfig.difficulty
-        );
-        const spawn = getRoomDefinition(this.roomId).defaultSpawn;
-        for (const player of this.players.values()) {
-          player.fainted = false;
-          player.faintRecoverAt = 0;
-          player.hp = player.maxHp;
-          player.shield = 0;
-          player.shieldUntil = 0;
-          player.shieldHp = player.shieldMaxHp;
-          player.shieldActive = false;
-          player.shieldBrokenUntil = 0;
-          player.chargingSince = null;
-          player.chargeReadyAt = null;
-          player.chargeReadyNotified = false;
-          player.comboStep = 0;
-          player.comboExpiresAt = 0;
-          player.actionLockUntil = 0;
-          player.ammo = BLASTER_CONFIG.clipSize;
-          player.reloadingUntil = 0;
-          player.parryUntil = 0;
-          player.snareUntil = 0;
-          const resolved = resolveCollisions(spawn.x, spawn.y, PLAYER_RADIUS, this.roomId);
-          this.moveHuman(player.connectionId, resolved.x, resolved.y, 'down');
-          this.pushVfx(
-            {
-              kind: 'revive',
-              x: resolved.x,
-              y: resolved.y,
-              value: player.maxHp,
-              label: 'CHECKPOINT',
-              color: '#f59e0b',
-              targetId: player.connectionId,
-            },
-            now
-          );
-        }
-        this.telegraphs = [];
-        this.projectiles = [];
-        this.bombs = [];
-        this.zones = [];
-        this.pickups = [];
-        for (const enemy of this.enemies.values()) {
-          if (!enemy.alive) continue;
-          enemy.x = enemy.homeX;
-          enemy.y = enemy.homeY;
-          enemy.vx = 0;
-          enemy.vy = 0;
-          if (enemy.def.kind === 'boss') {
-            enemy.scaleLocked = false;
-          }
-          const partyCount = this.getAliveDungeonPartyCount();
-          enemy.scaledCount = enemy.scaleLocked
-            ? Math.min(enemy.scaledCount, partyCount)
-            : partyCount;
-          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, enemy.scaledCount);
-          enemy.hp = enemy.maxHp;
-          enemy.phaseIndex = 0;
-          enemy.patternIndex = 0;
-          enemy.stunUntil = 0;
-          enemy.poise = 0;
-          enemy.staggerImmuneUntil = 0;
-          enemy.snareUntil = 0;
-          enemy.snareAmount = 0;
-          enemy.markedUntil = 0;
-          this.clearFrostAndTaunt(enemy);
-          enemy.lastHitAt = 0;
-          enemy.aggroUntil = 0;
-          enemy.nextCastAt = now + 1000;
-          enemy.taggedUsers.clear();
-        }
-        stateChanged = true;
-      }
-    }
+    // 1. Player upkeep: run survival (revive channels, bleedout, wipe), buffs, shield regen, reloads, charge ready
+    if (this.run && this.players.size > 0 && this.tickRunSurvival(now)) stateChanged = true;
 
     const humans = this.getHumanPositions();
     const posByConn = new Map<string, HumanCombatPosition>(
@@ -2567,7 +2500,7 @@ export class CombatEngine {
           stateChanged = true;
         }
       }
-      if (player.fainted && now >= player.faintRecoverAt) {
+      if (!this.run && player.fainted && now >= player.faintRecoverAt) {
         player.fainted = false;
         player.faintRecoverAt = 0;
         player.hp = player.maxHp;
@@ -3263,6 +3196,8 @@ export class CombatEngine {
         loadout: { weaponId: p.loadout.weaponId, charmId: p.loadout.charmId, cloakId: p.loadout.cloakId },
         fainted: p.fainted,
         faintRecoverAt: p.faintRecoverAt,
+        reviveTargetId: p.reviveTargetId,
+        reviveStartedAt: p.reviveStartedAt,
         parryUntil: p.parryUntil,
         hasteUntil: p.hasteUntil,
         snareUntil: p.snareUntil,
@@ -3744,7 +3679,7 @@ export class CombatEngine {
       if (!target) continue;
       if (Math.hypot(h.x - bomb.x, h.y - bomb.y) > bomb.radius + PLAYER_RADIUS) continue;
       if (target.fainted) {
-        if (!bomb.charged) continue;
+        if (!bomb.charged || this.run) continue;
         target.fainted = false;
         target.faintRecoverAt = 0;
         target.hp = Math.max(
@@ -3819,6 +3754,7 @@ export class CombatEngine {
     if (now < target.warCryUntil) taken *= 1 - (WEAPON_ABILITIES['war-cry']?.damageReduction ?? 0);
     if (this.isBraced(target, now)) taken *= 1 - COMBAT_TUNING.hammer.braceReduction;
     dmg = Math.max(1, Math.round(dmg * taken));
+    if (target.invulnUntil > now) return true;
     if (target.dodgeIframeUntil > now) {
       this.pushVfx(
         {
@@ -3929,9 +3865,140 @@ export class CombatEngine {
       target.parryUntil = 0;
       target.heat = 0;
       target.braceUntil = 0;
+      target.reviveTargetId = null;
+      if (this.run) this.onRunPlayerDown(target, pos, now);
     }
 
     return false;
+  }
+
+  /** Run rules at 0 HP (TDD 4.3): solo spends a life on Second Wind, a party member goes DOWNED. */
+  private onRunPlayerDown(target: CombatPlayerRuntime, pos: HumanCombatPosition, now: number): void {
+    const run = this.run!;
+    const t = COMBAT_TUNING.dungeonRun;
+    const snap = run.players.get(target.userId);
+    if (snap) snap.stats.deaths++;
+    const solo = this.players.size === 1;
+    if (!solo) {
+      target.faintRecoverAt = now + t.downedBleedoutMs;
+      return;
+    }
+    // Solo with no lives stays down; the tick's wipe check ends the run
+    target.faintRecoverAt = 0;
+    if (!run.spendLife()) return;
+    this.reviveInRun(target, t.soloSecondWindHpRatio, null, 'SECOND WIND', now, pos);
+    target.invulnUntil = now + t.soloSecondWindInvulnMs;
+    const impulse = Math.min(MAX_KNOCKBACK_SPEED, t.secondWindKnockbackPx * KNOCKBACK_DECAY_RATE);
+    for (const enemy of this.enemies.values()) {
+      if (!enemy.alive) continue;
+      const dx = enemy.x - pos.x;
+      const dy = enemy.y - pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > t.secondWindPulseRadiusPx) continue;
+      const angle = dist >= 1 ? Math.atan2(dy, dx) : 0;
+      enemy.vx = Math.cos(angle) * impulse;
+      enemy.vy = Math.sin(angle) * impulse;
+    }
+  }
+
+  /** Brings a downed run player back; `spawn` moves them (room entrance), null keeps them in place. */
+  private reviveInRun(
+    target: CombatPlayerRuntime,
+    hpRatio: number,
+    spawn: WorldPoint | null,
+    label: string,
+    now: number,
+    at: WorldPoint
+  ): void {
+    target.fainted = false;
+    target.faintRecoverAt = 0;
+    target.hp = Math.max(1, Math.round(target.maxHp * hpRatio));
+    target.shieldBrokenUntil = 0;
+    target.snareUntil = 0;
+    let x = at.x;
+    let y = at.y;
+    if (spawn) {
+      const resolved = resolveCollisions(spawn.x, spawn.y, PLAYER_RADIUS, this.roomId);
+      x = resolved.x;
+      y = resolved.y;
+      this.moveHuman(target.connectionId, x, y, 'down');
+    }
+    this.pushVfx(
+      { kind: 'revive', x, y, value: target.hp, label, color: '#34d399', targetId: target.connectionId },
+      now
+    );
+  }
+
+  /** True for a downed player in a dungeon run; the room rejects their moves. */
+  isDowned(connId: string): boolean {
+    return Boolean(this.run && this.players.get(connId)?.fainted);
+  }
+
+  /** Starts (targetId) or stops (null) a revive channel on a downed ally in a run. */
+  setReviveChannel(connId: string, targetId: string | null, now: number = Date.now()): boolean {
+    const caster = this.players.get(connId);
+    if (!this.run || !caster) return false;
+    if (targetId === null) {
+      caster.reviveTargetId = null;
+      return true;
+    }
+    const target = this.players.get(targetId);
+    if (caster.fainted || !target?.fainted || targetId === connId || this.run.livesRemaining <= 0) return false;
+    if (!this.inReviveRange(connId, targetId)) return false;
+    caster.reviveTargetId = targetId;
+    caster.reviveStartedAt = now;
+    this.lastBroadcastAt = 0;
+    return true;
+  }
+
+  private inReviveRange(casterId: string, targetId: string): boolean {
+    const humans = this.getHumanPositions();
+    const a = humans.find((h) => h.connectionId === casterId);
+    const b = humans.find((h) => h.connectionId === targetId);
+    return Boolean(a && b && Math.hypot(a.x - b.x, a.y - b.y) <= COMBAT_TUNING.dungeonRun.reviveRadiusPx);
+  }
+
+  /** Channels, bleedouts and the wipe check for a run; replaces the overworld faint recovery. */
+  private tickRunSurvival(now: number): boolean {
+    const run = this.run!;
+    const t = COMBAT_TUNING.dungeonRun;
+    let changed = false;
+    for (const caster of this.players.values()) {
+      if (!caster.reviveTargetId) continue;
+      const target = this.players.get(caster.reviveTargetId);
+      if (caster.fainted || !target?.fainted || !this.inReviveRange(caster.connectionId, caster.reviveTargetId)) {
+        caster.reviveTargetId = null;
+        changed = true;
+        continue;
+      }
+      if (now - caster.reviveStartedAt < t.reviveChannelMs) continue;
+      caster.reviveTargetId = null;
+      changed = true;
+      if (!run.spendLife()) continue;
+      const pos = this.getHumanPositions().find((h) => h.connectionId === target.connectionId);
+      if (pos) this.reviveInRun(target, t.reviveHpRatio, null, 'REVIVED!', now, pos);
+      const snap = run.players.get(caster.userId);
+      if (snap) snap.stats.revives++;
+    }
+    for (const player of this.players.values()) {
+      if (!player.fainted || player.faintRecoverAt <= 0 || now < player.faintRecoverAt) continue;
+      // Bleedout: back at the room entrance for a life, or out for the room when the pool is empty
+      player.faintRecoverAt = 0;
+      changed = true;
+      if (!run.spendLife()) continue;
+      const def = getRoomDefinition(this.roomId);
+      const entrance = def.arena?.playerSpawns[0] ?? def.defaultSpawn;
+      this.reviveInRun(player, t.reviveHpRatio, entrance, 'RECOVERED', now, entrance);
+    }
+    let allDown = this.players.size > 0;
+    for (const player of this.players.values()) {
+      if (!player.fainted) {
+        allDown = false;
+        break;
+      }
+    }
+    if (allDown && run.wipe()) changed = true;
+    return changed;
   }
 
   private applyAbilityEffects(
@@ -4116,7 +4183,7 @@ export class CombatEngine {
             Boolean(effect.reviveFainted)
           )) {
             if (target.fainted) {
-              if (!effect.reviveFainted) continue;
+              if (!effect.reviveFainted || this.run) continue;
               target.fainted = false;
               target.faintRecoverAt = 0;
               target.hp = Math.max(

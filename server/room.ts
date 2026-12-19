@@ -721,7 +721,7 @@ export interface PlazaRoomOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
-  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
@@ -1365,6 +1365,8 @@ export class PlazaRoom {
 
     switch (msg.type) {
       case 'move': {
+        // Downed in a run: immobile until revived (#129)
+        if (this.combat?.isDowned(connectionId)) break;
         const now = Date.now();
         if (!client.movedInRoom) {
           client.movedInRoom = true;
@@ -1978,6 +1980,10 @@ export class PlazaRoom {
         this.combat?.skipIntro(connectionId);
         break;
       }
+      case 'dungeon_revive_channel': {
+        this.combat?.setReviveChannel(connectionId, msg.targetId);
+        break;
+      }
       case 'dungeon_campfire_rest': {
         this.combat?.restAtCampfire(connectionId);
         break;
@@ -2216,7 +2222,7 @@ export interface RoomManagerOptions {
     dungeonId: DungeonId,
     difficulty: DifficultyId
   ) => void;
-  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId) => void;
+  onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   getInitialClubBadge?: (userId: string) => ClubBadge | null;
   getClubLoungeSnapshot?: (
     clubId: string,

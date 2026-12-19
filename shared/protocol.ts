@@ -661,6 +661,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('dungeon_skip_intro'),
   }),
   z.object({
+    type: z.literal('dungeon_revive_channel'),
+    /** Downed ally to revive; null stops the channel. */
+    targetId: z.string().trim().min(1).max(64).nullable(),
+  }),
+  z.object({
     type: z.literal('dungeon_campfire_rest'),
   }),
   z.object({
