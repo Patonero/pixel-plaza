@@ -76,7 +76,8 @@ import {
   scalePlayerHeal,
   getRunBuffMult,
 } from '../shared/combatTuning.js';
-import type { RunBuffId, RunBuffStat } from '../shared/dungeons.js';
+import { RUN_BUFF_IDS, type RunBuffId, type RunBuffStat } from '../shared/dungeons.js';
+import type { DungeonAdminCmd } from '../shared/protocol.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
@@ -110,6 +111,8 @@ export interface DungeonEngineConfig {
   seed?: string;
   /** Replayed seeds: recorded, never paid or ranked (#130). */
   unranked?: boolean;
+  /** Admin clone (#132): stays unranked through Run Again. */
+  adminClone?: boolean;
 }
 
 /** Everything the host persists and pays when a run ends (#130). */
@@ -3983,7 +3986,7 @@ export class CombatEngine {
     if (!cfg || this.run?.lifecycle !== 'SUMMARY') return false;
     const seed = replaySeed ? this.run.generated.spec.seed : createDungeonSeed(cfg.dungeonId);
     cfg.seed = seed;
-    cfg.unranked = replaySeed;
+    cfg.unranked = replaySeed || Boolean(cfg.adminClone);
     this.run = new DungeonRun(
       { seed, generatorVersion: GENERATOR_VERSION, dungeonId: cfg.dungeonId, difficulty: cfg.difficulty },
       this.createRunHost()
@@ -3998,6 +4001,52 @@ export class CombatEngine {
     syncDungeonArena(state);
     this.broadcast({ type: 'dungeon_state', dungeon: state });
     return true;
+  }
+
+  /** God-mode tools (#132). The room already checked the admin allowlist; any use marks the run unranked. */
+  adminCommand(connectionId: string, cmd: DungeonAdminCmd, arg: string | undefined, now = Date.now()): string {
+    const run = this.run;
+    const p = this.players.get(connectionId);
+    if (!run || !p || !this.dungeonConfig) return 'Not in a dungeon';
+    run.godModeUsed = true;
+    switch (cmd) {
+      case 'toggle_invuln':
+        p.invulnUntil = p.invulnUntil === Number.POSITIVE_INFINITY ? 0 : Number.POSITIVE_INFINITY;
+        return `Invuln ${p.invulnUntil > now ? 'on' : 'off'}`;
+      case 'warp_room': {
+        const count = run.generated.rooms.length;
+        const index = Number(arg) - 1;
+        if (!Number.isInteger(index) || index < 0 || index >= count) return `Usage: warp_room 1-${count}`;
+        run.jumpToRoom(index, now);
+        return `Room ${index + 1}/${count}`;
+      }
+      case 'clear_room': {
+        let n = 0;
+        for (const e of this.enemies.values()) {
+          if (!e.alive) continue;
+          e.hp = 0;
+          this.handleEnemyDefeated(e, now);
+          n++;
+        }
+        return `Cleared ${n}`;
+      }
+      case 'grant_buff': {
+        const id = RUN_BUFF_IDS.find((b) => b === arg);
+        if (!id) return `Usage: grant_buff ${RUN_BUFF_IDS.join('|')}`;
+        const snap = run.players.get(p.userId);
+        if (!snap) return 'Not in the run';
+        snap.buffs[id] = Math.min(COMBAT_TUNING.dungeonRun.runBuffs[id].maxStacks, (snap.buffs[id] ?? 0) + 1);
+        return `${id} ${snap.buffs[id]}`;
+      }
+      case 'dump_state': {
+        const state = run.toState(this.dungeonConfig.instanceId);
+        return JSON.stringify({
+          ...state,
+          aliveEnemies: Array.from(this.enemies.values(), (e) => (e.alive ? e.def.id : null)).filter(Boolean),
+          players: Array.from(run.players.values(), (s) => ({ name: s.displayName, stats: s.stats, buffs: s.buffs })),
+        });
+      }
+    }
   }
 
   /** The instance is being deleted before the run ended (#130 ABANDONED record). */
@@ -4030,8 +4079,8 @@ export class CombatEngine {
         roomsCleared: run.roomsCleared,
         wipeRoomIndex: outcome === 'DEFEAT' ? run.currentRoomIndex : null,
         roomClearTimesMs: [...run.roomClearTimesMs],
-        isUnranked: Boolean(cfg.unranked),
-        godModeUsed: false,
+        isUnranked: Boolean(cfg.unranked) || run.godModeUsed,
+        godModeUsed: run.godModeUsed,
         anomalyFlags: anomalyFlags(run.roomClearTimesMs, run.activeElapsedMs, snaps),
         createdAt: Date.now(),
       },

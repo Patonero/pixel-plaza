@@ -143,6 +143,28 @@ export interface DungeonRunPlayerRecord {
   awardCardId: string | null;
 }
 
+/** Dungeon health for the admin page (#132); ranked runs only, so god mode and replays stay out. */
+export interface DungeonMetricsRow {
+  dungeonId: string;
+  difficulty: DifficultyId;
+  runs: number;
+  victories: number;
+  defeats: number;
+  abandons: number;
+  /** Mean clear time per room index over victories (rest rooms read 0). */
+  avgRoomMs: number[];
+  /** Defeats per room index. */
+  wipesByRoom: number[];
+}
+
+export interface DungeonAnomaly {
+  runId: string;
+  dungeonId: string;
+  difficulty: DifficultyId;
+  flags: string[];
+  createdAt: number;
+}
+
 export interface DungeonLeaderboardEntry {
   runId: string;
   score: number;
@@ -1125,6 +1147,62 @@ export class ProfileStore {
   }
 
   /** The spec needed to clone a past run (#121, admin seed cloning). */
+  getDungeonMetrics(sinceMs: number): { rows: DungeonMetricsRow[]; anomalies: DungeonAnomaly[] } {
+    const runs = this.db
+      .prepare(
+        `SELECT dungeon_id, difficulty, outcome, wipe_room_index, room_clear_times_json FROM dungeon_runs
+         WHERE created_at >= ? AND is_unranked = 0`
+      )
+      .all(sinceMs) as Array<{
+      dungeon_id: string;
+      difficulty: DifficultyId;
+      outcome: DungeonRunOutcome;
+      wipe_room_index: number | null;
+      room_clear_times_json: string;
+    }>;
+    const byKey = new Map<string, DungeonMetricsRow & { roomSums: number[]; roomCounts: number[] }>();
+    for (const r of runs) {
+      const key = `${r.dungeon_id}:${r.difficulty}`;
+      let row = byKey.get(key);
+      if (!row) {
+        row = { dungeonId: r.dungeon_id, difficulty: r.difficulty, runs: 0, victories: 0, defeats: 0, abandons: 0, avgRoomMs: [], wipesByRoom: [], roomSums: [], roomCounts: [] };
+        byKey.set(key, row);
+      }
+      row.runs++;
+      if (r.outcome === 'VICTORY') {
+        row.victories++;
+        const times = JSON.parse(r.room_clear_times_json) as number[];
+        times.forEach((ms, i) => {
+          row!.roomSums[i] = (row!.roomSums[i] ?? 0) + ms;
+          row!.roomCounts[i] = (row!.roomCounts[i] ?? 0) + 1;
+        });
+      } else if (r.outcome === 'DEFEAT') {
+        row.defeats++;
+        if (r.wipe_room_index !== null) row.wipesByRoom[r.wipe_room_index] = (row.wipesByRoom[r.wipe_room_index] ?? 0) + 1;
+      } else row.abandons++;
+    }
+    const rows = Array.from(byKey.values(), ({ roomSums, roomCounts, ...row }) => ({
+      ...row,
+      avgRoomMs: Array.from(roomSums, (sum, i) => Math.round((sum ?? 0) / (roomCounts[i] || 1))),
+      wipesByRoom: Array.from(row.wipesByRoom, (n) => n ?? 0),
+    }));
+    const anomalies = (
+      this.db
+        .prepare(
+          `SELECT run_id, dungeon_id, difficulty, anomaly_flags_json, created_at FROM dungeon_runs
+           WHERE created_at >= ? AND anomaly_flags_json IS NOT NULL ORDER BY created_at DESC LIMIT 20`
+        )
+        .all(sinceMs) as Array<{ run_id: string; dungeon_id: string; difficulty: DifficultyId; anomaly_flags_json: string; created_at: number }>
+    ).map((a) => ({
+      runId: a.run_id,
+      dungeonId: a.dungeon_id,
+      difficulty: a.difficulty,
+      flags: JSON.parse(a.anomaly_flags_json) as string[],
+      createdAt: a.created_at,
+    }));
+    return { rows, anomalies };
+  }
+
   getDungeonRunSpec(runId: string): DungeonRunSpec | null {
     const row = this.db
       .prepare('SELECT seed, generator_version, dungeon_id, difficulty FROM dungeon_runs WHERE run_id = ?')

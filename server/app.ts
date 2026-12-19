@@ -168,6 +168,7 @@ export function createPlazaServer(
   const roomManager = new RoomManager({
     enableNpcLoop: options?.enableNpcLoop ?? true,
     isProduction: config.isProduction,
+    isAdmin: (userId) => (config.adminUserIds ?? []).includes(userId),
     initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
     initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
     onRecordArcadeScore: (userId, username, score, gameId) =>

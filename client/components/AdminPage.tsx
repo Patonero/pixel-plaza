@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Users } from 'lucide-react';
+import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
 import type { DailyStats } from '@shared/analytics';
 
 interface Me {
@@ -54,7 +54,22 @@ interface PlayerDetail {
   feedback: Array<{ id: string; category: string; message: string; createdAt: number; resolvedAt: number | null }>;
 }
 
-type Tab = 'status' | 'stats' | 'feedback' | 'players';
+type Tab = 'status' | 'stats' | 'feedback' | 'players' | 'dungeons';
+
+interface DungeonMetrics {
+  days: number;
+  rows: Array<{
+    dungeonId: string;
+    difficulty: string;
+    runs: number;
+    victories: number;
+    defeats: number;
+    abandons: number;
+    avgRoomMs: number[];
+    wipesByRoom: number[];
+  }>;
+  anomalies: Array<{ runId: string; dungeonId: string; difficulty: string; flags: string[]; createdAt: number }>;
+}
 
 const getJson = async <T,>(url: string): Promise<T> => {
   const res = await fetch(url, { credentials: 'same-origin' });
@@ -663,11 +678,121 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
   );
 }
 
+/** Dungeon health and run cloning (#132); ranked runs only. */
+function DungeonsTab() {
+  const [data, setData] = useState<DungeonMetrics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cloneInput, setCloneInput] = useState('');
+  const [cloneResult, setCloneResult] = useState<string | null>(null);
+
+  useEffect(() => {
+    getJson<DungeonMetrics>('/api/admin/dungeons?days=7')
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  const clone = async (value: string) => {
+    const v = value.trim();
+    if (!v) return;
+    const body = /^[A-Za-z]{2,8}-/.test(v) ? { seed: v } : { runId: v };
+    const res = await fetch('/api/admin/dungeons/clone', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string; seed?: string; difficulty?: string };
+    setCloneResult(res.ok ? `Cloned ${json.seed} (${json.difficulty})` : (json.error ?? `${res.status}`));
+  };
+
+  if (error) return <p className="text-sm text-rose-300">Dungeons failed ({error})</p>;
+  if (!data) return <p className="text-sm text-slate-400">Loading…</p>;
+  const secs = (ms: number) => (ms > 0 ? `${Math.round(ms / 1000)}s` : '—');
+
+  return (
+    <div className="space-y-4">
+      <Panel title="Clone run">
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void clone(cloneInput);
+          }}
+        >
+          <input
+            value={cloneInput}
+            onChange={(e) => setCloneInput(e.target.value)}
+            placeholder="Seed or run id"
+            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <button type="submit" className="rounded-xl bg-sky-500 px-4 py-2 text-sm font-extrabold text-slate-950">
+            Clone
+          </button>
+        </form>
+        {cloneResult && <p className="mt-2 text-xs text-slate-300">{cloneResult}</p>}
+      </Panel>
+
+      <Panel title={`Runs · last ${data.days}d`}>
+        {data.rows.length === 0 ? (
+          <p className="text-sm text-slate-400">No ranked runs</p>
+        ) : (
+          <table className="w-full text-left text-xs tabular-nums text-slate-200">
+            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="py-1">Dungeon</th>
+                <th>Runs</th>
+                <th>Clear</th>
+                <th>Avg room</th>
+                <th>Wipes / room</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={`${r.dungeonId}:${r.difficulty}`} className="border-t border-white/5">
+                  <td className="py-1.5 font-bold text-white">
+                    {r.dungeonId} · {r.difficulty}
+                  </td>
+                  <td>
+                    {r.runs} ({r.abandons} left)
+                  </td>
+                  <td>{Math.round((r.victories / Math.max(1, r.runs)) * 100)}%</td>
+                  <td>{r.avgRoomMs.map(secs).join(' · ') || '—'}</td>
+                  <td>{r.wipesByRoom.join(' · ') || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+
+      <Panel title={`Anomalies · ${data.anomalies.length}`}>
+        {data.anomalies.length === 0 ? (
+          <p className="text-sm text-slate-400">None</p>
+        ) : (
+          <ul className="space-y-1 text-xs text-slate-200">
+            {data.anomalies.map((a) => (
+              <li key={a.runId} className="flex items-center gap-2">
+                <span className="font-bold text-amber-300">{a.flags.join(', ')}</span>
+                <span className="text-slate-400">
+                  {a.dungeonId} · {a.difficulty} · {ago(a.createdAt)}
+                </span>
+                <button type="button" onClick={() => void clone(a.runId)} className="ml-auto text-sky-300 hover:underline">
+                  Clone
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
 const TABS: Array<{ id: Tab; label: string; icon: typeof Activity }> = [
   { id: 'status', label: 'Status', icon: Activity },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
   { id: 'feedback', label: 'Feedback', icon: MessageSquare },
   { id: 'players', label: 'Players', icon: Users },
+  { id: 'dungeons', label: 'Dungeons', icon: Swords },
 ];
 
 export default function AdminPage() {
@@ -747,6 +872,7 @@ export default function AdminPage() {
         />
       )}
       {tab === 'players' && <PlayersTab initialUserId={playerId} />}
+      {tab === 'dungeons' && <DungeonsTab />}
     </div>
   );
 }
