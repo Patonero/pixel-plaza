@@ -62,6 +62,11 @@ export function drawDungeonLighting(
   for (let i = 0; i + 1 < lights.length; i += 2) cutLight(c, lights[i]!, lights[i + 1]!, tune.playerRadiusPx);
   const def = DUNGEON_ROOM_DEFINITIONS[slot.arenaId];
   for (let i = 0; i < def.props.length; i++) cutLight(c, def.props[i]!.x, def.props[i]!.y, tune.propRadiusPx);
+  // Event plates and braziers glow, so the objective never hides in the dark (#159)
+  for (let i = 0; i < slot.markers.length; i++) {
+    const m = slot.markers[i]!;
+    cutLight(c, m.x, m.y, m.lit ? tune.propRadiusPx * 0.8 : m.r * 2);
+  }
   const gate = def.arena?.exitGate;
   if (gate && !slot.gateLocked) cutLight(c, gate.x + gate.width / 2, gate.y + gate.height / 2, tune.gateRadiusPx);
 

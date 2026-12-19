@@ -5,6 +5,7 @@ import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { createDungeonSeed } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES, PRIORITY_TARGET_ENEMY_ID, RUN_CADENCE } from '../shared/dungeons.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, type ArenaRect } from '../shared/world.js';
+import { standOnObjective } from './runHelpers.js';
 
 const KEY = 'dungeon:eclipse-sanctum:sanctum-test';
 const ZONE = DUNGEON_ZONES['eclipse-sanctum'];
@@ -59,6 +60,7 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
         continue;
       }
       for (let guard = 0; guard < 200 && state().roomState === 'LOCKED_COMBAT'; guard++) {
+        standOnObjective(state(), [pos]);
         step(COMBAT_TUNING.dungeonRun.waveDelayMs);
         for (const e of enemies.values()) {
           if (!e.alive) continue;

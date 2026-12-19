@@ -13,14 +13,16 @@ import {
   type DungeonRunState,
   type DungeonRunSummary,
   type EnemyDef,
+  type RoomEventMarker,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_OFFERS: RunBuffId[] = [];
+const MARKER_MAX_Y = 610;
 import { createStream, pickOne } from '../shared/prng.js';
-import { DUNGEON_ROOM_DEFINITIONS, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
+import { DUNGEON_ROOM_DEFINITIONS, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
 import { allocateAwards, rankForScore, scoreRun } from './dungeonScoring.js';
 
@@ -178,6 +180,13 @@ export class DungeonRun {
   private thiefId: string | null = null;
   private nextSummonAt: number | null = null;
   private eventRng: () => number = Math.random;
+  /** Plates (paused countdown) and Braziers (lit count) (#159). */
+  private eventRemainingMs: number | null = null;
+  private eventProgress: { done: number; need: number } | null = null;
+  private markers: RoomEventMarker[] = [];
+  private eventCycleAt: number | null = null;
+  /** Braziers a player stood in last tick, so lighting fires on entry only. */
+  private occupiedMask = 0;
 
   constructor(
     spec: DungeonSeedSpec,
@@ -227,6 +236,7 @@ export class DungeonRun {
     if (this.eventEndsAt !== null) this.eventEndsAt += dt;
     if (this.nextPulseAt !== null) this.nextPulseAt += dt;
     if (this.nextSummonAt !== null) this.nextSummonAt += dt;
+    if (this.eventCycleAt !== null) this.eventCycleAt += dt;
     for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
     return dt;
   }
@@ -387,6 +397,10 @@ export class DungeonRun {
       merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
       roomEvent: this.room.roomEventId ?? null,
       eventEndsAt: this.eventEndsAt,
+      eventRemainingMs: this.eventRemainingMs,
+      eventProgress: this.eventProgress,
+      eventMarkers: this.markers,
+      eventCycleAt: this.eventCycleAt,
     };
   }
 
@@ -446,6 +460,16 @@ export class DungeonRun {
     this.eventRng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `event|${index}`);
     this.thiefId = null;
     this.nextSummonAt = null;
+    this.occupiedMask = 0;
+    this.eventRemainingMs = event === 'hold-plates' ? t.plateHoldMs : null;
+    this.eventCycleAt = event === 'brazier-order' ? now : null;
+    this.markers =
+      event === 'hold-plates'
+        ? this.placeMarkers('plate', t.plateCount, t.plateRadiusPx)
+        : event === 'brazier-order'
+          ? this.placeMarkers('brazier', t.brazierCount, t.brazierRadiusPx)
+          : [];
+    this.eventProgress = event === 'hold-plates' || event === 'brazier-order' ? { done: 0, need: event === 'hold-plates' ? Math.min(this.host.livingPlayers().length, this.markers.length) : this.markers.length } : null;
     this.eventEndsAt = event === 'survive' ? now + COMBAT_TUNING.dungeonRun.waveDelayMs + t.surviveMs : null;
     this.nextPulseAt = event === 'rune-pulse' ? now + COMBAT_TUNING.dungeonRun.waveDelayMs + t.pulseIntervalMs : null;
   }
@@ -482,22 +506,118 @@ export class DungeonRun {
       return false;
     }
     if (event === 'survive' && this.eventEndsAt !== null) {
-      if (now >= this.eventEndsAt) {
+      if (now >= this.eventEndsAt) return this.completeEvent(now);
+      this.tickWaveClock(now);
+      return true;
+    }
+    if (event === 'hold-plates' && this.eventProgress) {
+      const living = this.host.livingPlayers();
+      let held = 0;
+      let mask = 0;
+      for (let i = 0; i < this.markers.length; i++) {
+        const m = this.markers[i]!;
+        m.lit = living.some((p) => Math.hypot(p.x - m.x, p.y - m.y) <= m.r);
+        if (m.lit) {
+          held++;
+          mask |= 1 << i;
+        }
+      }
+      const need = Math.min(living.length, this.markers.length);
+      const holding = need > 0 && held >= need;
+      let changed = mask !== this.occupiedMask || need !== this.eventProgress.need;
+      this.occupiedMask = mask;
+      if (holding && this.eventEndsAt === null) {
+        this.eventEndsAt = now + (this.eventRemainingMs ?? t.plateHoldMs);
+        this.eventRemainingMs = null;
+        changed = true;
+      } else if (!holding && this.eventEndsAt !== null) {
+        this.eventRemainingMs = Math.max(0, this.eventEndsAt - now);
         this.eventEndsAt = null;
-        this.host.despawnEnemies();
-        this.clearRoom(now);
-        return true;
+        changed = true;
       }
-      if (this.nextWaveAt === null || (this.host.aliveEnemyCount() === 0 && this.nextWaveAt - now > COMBAT_TUNING.dungeonRun.waveDelayMs)) {
-        this.nextWaveAt = now + (this.nextWaveAt === null ? Math.max(500, t.surviveWaveIntervalMs) : COMBAT_TUNING.dungeonRun.waveDelayMs);
+      if (this.eventEndsAt !== null && now >= this.eventEndsAt) return this.completeEvent(now);
+      if (changed) {
+        this.eventProgress = { done: held, need };
+        this.host.broadcastState();
       }
-      if (now >= this.nextWaveAt) {
-        if (this.host.aliveEnemyCount() < t.maxAlive) this.spawnNextWave(now);
-        this.nextWaveAt = now + Math.max(500, t.surviveWaveIntervalMs);
+      this.tickWaveClock(now);
+      return true;
+    }
+    if (event === 'brazier-order' && this.eventProgress) {
+      const living = this.host.livingPlayers();
+      let mask = 0;
+      for (let i = 0; i < this.markers.length; i++) {
+        const m = this.markers[i]!;
+        if (!living.some((p) => Math.hypot(p.x - m.x, p.y - m.y) <= m.r)) continue;
+        mask |= 1 << i;
+        if (this.occupiedMask & (1 << i) || m.lit) continue;
+        if (m.order === this.eventProgress.done) {
+          m.lit = true;
+          this.eventProgress = { done: this.eventProgress.done + 1, need: this.eventProgress.need };
+          if (this.eventProgress.done >= this.eventProgress.need) return this.completeEvent(now);
+        } else {
+          // Wrong brazier: all go dark, the order replays and a swarmer joins
+          for (const b of this.markers) b.lit = false;
+          this.eventProgress = { done: 0, need: this.eventProgress.need };
+          this.eventCycleAt = now;
+          const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.swarmer;
+          if (pool.length > 0 && this.host.aliveEnemyCount() < t.maxAlive) {
+            const p = this.eventPoint();
+            this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: p.x, y: p.y }, 1, now);
+          }
+        }
+        this.host.broadcastState();
       }
+      this.occupiedMask = mask;
+      this.tickWaveClock(now);
       return true;
     }
     return false;
+  }
+
+  /** The event's objective is met: remaining enemies leave and the room opens. */
+  private completeEvent(now: number): boolean {
+    this.eventEndsAt = null;
+    this.eventRemainingMs = null;
+    this.host.despawnEnemies();
+    this.clearRoom(now);
+    return true;
+  }
+
+  /** Timed waves (Survive, Plates, Braziers): cycle the room's waves on a clock, capped by maxAlive. */
+  private tickWaveClock(now: number): void {
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    const delay = COMBAT_TUNING.dungeonRun.waveDelayMs;
+    if (this.nextWaveAt === null || (this.host.aliveEnemyCount() === 0 && this.nextWaveAt - now > delay)) {
+      this.nextWaveAt = now + (this.nextWaveAt === null ? Math.max(500, t.surviveWaveIntervalMs) : delay);
+    }
+    if (now >= this.nextWaveAt) {
+      if (this.host.aliveEnemyCount() < t.maxAlive) this.spawnNextWave(now);
+      this.nextWaveAt = now + Math.max(500, t.surviveWaveIntervalMs);
+    }
+  }
+
+  /** Seeded, non-overlapping marker spots clear of obstacles. */
+  private placeMarkers(kind: RoomEventMarker['kind'], count: number, r: number): RoomEventMarker[] {
+    const out: RoomEventMarker[] = [];
+    for (let tries = 0; out.length < count && tries < count * 20; tries++) {
+      const p = this.eventPoint();
+      const pos = resolveCollisions(p.x, p.y, r, this.room.templateId);
+      // The combat HUD covers the floor below about y 620
+      if (pos.y + r > MARKER_MAX_Y) continue;
+      if (out.some((m) => Math.hypot(m.x - pos.x, m.y - pos.y) < r * 2.6)) continue;
+      out.push({ kind, x: Math.round(pos.x), y: Math.round(pos.y), r, lit: false, order: out.length });
+    }
+    if (kind === 'brazier') {
+      // Seeded order: Fisher–Yates over the order values
+      const orders = out.map((m) => m.order);
+      for (let i = orders.length - 1; i > 0; i--) {
+        const j = Math.floor(this.eventRng() * (i + 1));
+        [orders[i], orders[j]] = [orders[j]!, orders[i]!];
+      }
+      out.forEach((m, i) => (m.order = orders[i]!));
+    }
+    return out;
   }
 
   /** A seeded point inside one of the arena's enemy zones (event spawns and runes). */

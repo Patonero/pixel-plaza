@@ -13,9 +13,9 @@ afterEach(() => clearDungeonArena(KEY));
 const spec = (seed: string) => ({ seed, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt' as const, difficulty: 'normal' as const });
 const SEEDS = Array.from({ length: 200 }, (_, i) => createDungeonSeed('sunken-crypt', mulberry32(i + 1)));
 
-/** A seed whose room 1 (combat) rolls the event. */
-function seedWithCombatEvent(event: RoomEventId): string {
-  const seed = SEEDS.find((s) => generateDungeon(spec(s)).rooms[1]!.roomEventId === event);
+/** A seed whose room (1 = combat, 2 = twist) rolls the event. */
+function seedWithEvent(event: RoomEventId, roomIndex: number): string {
+  const seed = SEEDS.find((s) => generateDungeon(spec(s)).rooms[roomIndex]!.roomEventId === event);
   if (!seed) throw new Error(`no seed rolls ${event}`);
   return seed;
 }
@@ -23,23 +23,24 @@ function seedWithCombatEvent(event: RoomEventId): string {
 type Enemy = { alive: boolean; enemyId: string };
 type Telegraph = { casterId: string; originX: number; originY: number };
 
-function setup(event: RoomEventId) {
-  const pos = { connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 160, facing: 'down' as const };
+function setup(event: RoomEventId, roomIndex = 1, players = 1) {
+  const all = Array.from({ length: players }, (_, i) => ({ connectionId: `c${i + 1}`, userId: `u${i + 1}`, username: `P${i + 1}`, x: 600, y: 160, facing: 'down' as const }));
+  const pos = all[0]!;
   const engine = new CombatEngine({
     roomId: KEY,
-    dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: seedWithCombatEvent(event) },
-    getHumanPositions: () => [pos],
-    moveHuman: (_c, x, y) => Object.assign(pos, { x, y }),
+    dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: seedWithEvent(event, roomIndex) },
+    getHumanPositions: () => all,
+    moveHuman: (c, x, y) => Object.assign(all.find((p) => p.connectionId === c)!, { x, y }),
     broadcast: () => {},
     onEnemyDefeatedReward: () => {},
   });
-  engine.addPlayer('c1', 'u1');
+  for (const p of all) engine.addPlayer(p.connectionId, p.userId);
   const internals = engine as unknown as { enemies: Map<string, Enemy>; telegraphs: Telegraph[] };
-  engine.dungeonRun!.jumpToRoom(1, 1_000);
+  engine.dungeonRun!.jumpToRoom(roomIndex, 1_000);
   let t = 1_000;
   const step = (ms: number) => engine.tick(ms, (t += ms));
   const alive = () => [...internals.enemies.values()].filter((e) => e.alive);
-  return { engine, pos, internals, step, alive, state: () => engine.getDungeonState()!, now: () => t };
+  return { engine, pos, all, internals, step, alive, state: () => engine.getDungeonState()!, now: () => t };
 }
 
 describe('room events (#158)', () => {
@@ -102,5 +103,78 @@ describe('room events (#158)', () => {
     const runes = internals.telegraphs.filter((tg) => tg.casterId.startsWith(ENV_CASTER_PREFIX));
     expect(runes).toHaveLength(t.pulsesPerVolley);
     expect(runes.some((tg) => tg.originX === pos.x && tg.originY === pos.y)).toBe(true);
+  });
+
+  it('Hold the Plates: plates sit clear of each other; the countdown runs only while enough plates are held', () => {
+    const { step, all, state, alive } = setup('hold-plates', 1, 2);
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    const plates = state().eventMarkers;
+    expect(plates).toHaveLength(t.plateCount);
+    for (const a of plates) for (const b of plates) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(2 * t.plateRadiusPx);
+    expect(state().eventProgress).toEqual({ done: 0, need: 2 });
+    // One of two players on a plate is not enough
+    Object.assign(all[0]!, { x: plates[0]!.x, y: plates[0]!.y });
+    step(1_000);
+    expect(state().eventEndsAt).toBeNull();
+    expect(state().eventProgress).toEqual({ done: 1, need: 2 });
+    Object.assign(all[1]!, { x: plates[1]!.x, y: plates[1]!.y });
+    step(33);
+    expect(state().eventEndsAt).not.toBeNull();
+    step(t.plateHoldMs / 2);
+    // Stepping off pauses the clock with the time left
+    Object.assign(all[1]!, { x: 600, y: 160 });
+    step(33);
+    expect(state().eventEndsAt).toBeNull();
+    const left = state().eventRemainingMs!;
+    expect(left).toBeGreaterThan(0);
+    expect(left).toBeLessThan(t.plateHoldMs);
+    step(5_000);
+    expect(state().eventRemainingMs).toBe(left);
+    Object.assign(all[1]!, { x: plates[2]!.x, y: plates[2]!.y });
+    step(33);
+    step(left + 50);
+    expect(state().roomState).toBe('CLEARED');
+    expect(alive()).toHaveLength(0);
+  });
+
+  it('Hold the Plates: a solo player needs one plate', () => {
+    const { step, pos, state } = setup('hold-plates');
+    expect(state().eventProgress?.need).toBe(1);
+    Object.assign(pos, { x: state().eventMarkers[0]!.x, y: state().eventMarkers[0]!.y });
+    step(33);
+    step(COMBAT_TUNING.dungeonRun.roomEvents.plateHoldMs + 50);
+    expect(state().roomState).toBe('CLEARED');
+  });
+
+  it('Brazier Order: the order is seeded; a wrong brazier resets, replays and spawns a swarmer; the right order opens the room', () => {
+    const { step, pos, state, alive } = setup('brazier-order', 2);
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    const braziers = state().eventMarkers;
+    expect(braziers).toHaveLength(t.brazierCount);
+    expect(braziers.map((b) => b.order).sort()).toEqual(braziers.map((_, i) => i));
+    const byOrder = (o: number) => state().eventMarkers.find((b) => b.order === o)!;
+    const away = { x: 600, y: 160 };
+    // First one right, then a wrong one
+    Object.assign(pos, { x: byOrder(0).x, y: byOrder(0).y });
+    step(33);
+    expect(state().eventProgress).toEqual({ done: 1, need: t.brazierCount });
+    Object.assign(pos, away);
+    step(33);
+    const cycleBefore = state().eventCycleAt;
+    const before = alive().length;
+    Object.assign(pos, { x: byOrder(2).x, y: byOrder(2).y });
+    step(33);
+    expect(state().eventProgress).toEqual({ done: 0, need: t.brazierCount });
+    expect(state().eventMarkers.every((b) => !b.lit)).toBe(true);
+    expect(state().eventCycleAt).toBeGreaterThan(cycleBefore!);
+    expect(alive().length).toBe(before + 1);
+    for (let o = 0; o < t.brazierCount; o++) {
+      Object.assign(pos, away);
+      step(33);
+      Object.assign(pos, { x: byOrder(o).x, y: byOrder(o).y });
+      step(33);
+    }
+    expect(state().roomState).toBe('CLEARED');
+    expect(alive()).toHaveLength(0);
   });
 });

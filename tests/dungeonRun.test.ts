@@ -6,6 +6,7 @@ import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, RUN_CADENCE } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
+import { standOnObjective } from './runHelpers.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena, type ArenaRect } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:run-test';
@@ -96,6 +97,7 @@ describe('6-room dungeon run (#124)', () => {
       let waves = 0;
       // Enough steps for a Survive room to time out (#158)
       for (let guard = 0; guard < 200 && state().roomState === 'LOCKED_COMBAT'; guard++) {
+        standOnObjective(state(), positions);
         step(COMBAT_TUNING.dungeonRun.waveDelayMs);
         let killed = 0;
         for (const e of enemies().values()) {

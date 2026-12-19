@@ -2258,8 +2258,26 @@ export interface DungeonRunState {
   merchantOffers: RunBuffId[];
   /** This room's event (#158), or null. */
   roomEvent: RoomEventId | null;
-  /** Survive event: when the room opens (server clock); null otherwise. */
+  /** Running event countdown (Survive, held Plates): when it ends (server clock); null otherwise. */
   eventEndsAt: number | null;
+  /** Paused countdown (Plates not held): ms left; null otherwise (#159). */
+  eventRemainingMs: number | null;
+  /** Objective counter (Plates held/needed, Braziers lit/total); null for events without one. */
+  eventProgress: { done: number; need: number } | null;
+  /** Plates and braziers in the room (#159); empty for other events. */
+  eventMarkers: RoomEventMarker[];
+  /** Braziers: when the order flash cycle (re)started (server clock); null otherwise. */
+  eventCycleAt: number | null;
+}
+
+/** A floor plate or brazier placed by a room event (#159). `order` is the brazier's place in the sequence. */
+export interface RoomEventMarker {
+  kind: 'plate' | 'brazier';
+  x: number;
+  y: number;
+  r: number;
+  lit: boolean;
+  order: number;
 }
 
 export interface DungeonRunSummaryPlayer {

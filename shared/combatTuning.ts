@@ -376,6 +376,13 @@ export const COMBAT_TUNING = {
       surviveWaveIntervalMs: 9_000,
       maxAlive: 12,
       thiefSummonIntervalMs: 6_000,
+      plateCount: 3,
+      plateRadiusPx: 46,
+      plateHoldMs: 20_000,
+      brazierCount: 4,
+      brazierRadiusPx: 34,
+      /** Client flash per brazier while the order replays */
+      brazierFlashStepMs: 650,
     },
     /** Environment hazards (#157): telegraphs fired by the room, and ground pools that hurt players */
     hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
@@ -609,6 +616,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['surviveWaveIntervalMs', 'Survive wave every', 'ms'],
     ['maxAlive', 'Max alive (events)', undefined, 30],
     ['thiefSummonIntervalMs', 'Thief summon every', 'ms'],
+    ['plateCount', 'Plates', undefined, 6],
+    ['plateRadiusPx', 'Plate radius', 'px'],
+    ['plateHoldMs', 'Plate hold', 'ms'],
+    ['brazierCount', 'Braziers', undefined, 6],
+    ['brazierRadiusPx', 'Brazier radius', 'px'],
+    ['brazierFlashStepMs', 'Brazier flash step', 'ms'],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.hazards', [
     ['poolDamagePerTick', 'Hazard pool dmg', 'hp'],
