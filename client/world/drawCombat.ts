@@ -58,6 +58,7 @@ const VFX_DURATION_MS = 900;
 const DEG_TO_RAD = Math.PI / 180;
 const RESPAWN_RING_DASH = [4, 4];
 const SAFE_RING_DASH = [5, 4];
+const NO_DASH: number[] = [];
 const BOSS_AURA_DASH = [7, 5];
 const BOMB_VORTEX_DASH = [8, 6];
 const SHIELD_BROKEN_DASH = [4, 4];
@@ -935,6 +936,14 @@ function drawEnemyBodyById(
     drawLanternStagBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
   } else if (enemy.enemyId === 'crypt-shade') {
     drawCryptShadeBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'crypt-skitter') {
+    drawBoneSkitterBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'crypt-brute') {
+    drawGraveBruteBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'crypt-hexer') {
+    drawHexLanternBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'crypt-knight') {
+    drawDrownedKnightBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
   } else if (enemy.enemyId === 'crypt-warden') {
     drawCryptWardenBody(ctx, enemy.radius, enemy.phaseIndex, time);
   } else if (enemy.enemyId === 'eclipse-archon') {
@@ -1508,6 +1517,168 @@ function drawLanternStagBody(
   ctx.beginPath();
   ctx.ellipse(0, -5.5, 3, 2, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** Crypt swarmer (#127): a scuttling bone-white skull on spindly legs. */
+function drawBoneSkitterBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
+  const step = Math.sin(time * 0.03);
+  ctx.strokeStyle = '#a8a29e';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const y = -2 + i * 4;
+    const kick = (i % 2 === 0 ? step : -step) * 3;
+    ctx.moveTo(-r * 0.5, y);
+    ctx.lineTo(-r * 1.15, y + 4 + kick);
+    ctx.moveTo(r * 0.5, y);
+    ctx.lineTo(r * 1.15, y + 4 - kick);
+  }
+  ctx.stroke();
+  ctx.fillStyle = '#f5f5f4';
+  ctx.beginPath();
+  ctx.ellipse(0, -1, r * 0.78, r * 0.68, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#57534e';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = '#1c1917';
+  ctx.beginPath();
+  ctx.arc(-r * 0.3, -r * 0.18, r * 0.2, 0, Math.PI * 2);
+  ctx.arc(r * 0.3, -r * 0.18, r * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fb7185';
+  ctx.beginPath();
+  ctx.arc(-r * 0.3, -r * 0.18, r * 0.07, 0, Math.PI * 2);
+  ctx.arc(r * 0.3, -r * 0.18, r * 0.07, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#57534e';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.3, r * 0.32);
+  ctx.lineTo(r * 0.3, r * 0.32);
+  ctx.stroke();
+}
+
+/** Crypt bruiser (#127): a hulking mossy gravestone golem. */
+function drawGraveBruteBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
+  const heave = Math.sin(time * 0.004) * 1.2;
+  ctx.fillStyle = '#44403c';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.95, 2 + heave, r * 0.32, r * 0.42, 0.3, 0, Math.PI * 2);
+  ctx.ellipse(r * 0.95, 2 - heave, r * 0.32, r * 0.42, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#78716c';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.78, r * 0.6);
+  ctx.lineTo(-r * 0.78, -r * 0.35);
+  ctx.quadraticCurveTo(-r * 0.78, -r * 1.05, 0, -r * 1.05);
+  ctx.quadraticCurveTo(r * 0.78, -r * 1.05, r * 0.78, -r * 0.35);
+  ctx.lineTo(r * 0.78, r * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(74, 222, 128, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.35, -r * 0.8, r * 0.34, r * 0.14, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#44403c';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.15, r * 0.1);
+  ctx.lineTo(r * 0.05, -r * 0.2);
+  ctx.lineTo(r * 0.25, r * 0.25);
+  ctx.stroke();
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(-r * 0.28, -r * 0.42, r * 0.1, 0, Math.PI * 2);
+  ctx.arc(r * 0.28, -r * 0.42, r * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Crypt disruptor (#127): a floating cracked lantern with a violet hex flame. */
+function drawHexLanternBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
+  const pulse = 0.7 + 0.3 * Math.sin(time * 0.008);
+  const spin = time * 0.0025;
+  ctx.fillStyle = `rgba(192, 132, 252, ${0.2 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(0, -2, r + 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(216, 180, 254, ${0.55 * pulse})`;
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash(SAFE_RING_DASH);
+  ctx.lineDashOffset = -spin * 20;
+  ctx.beginPath();
+  ctx.arc(0, -2, r + 4, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash(NO_DASH);
+  ctx.lineDashOffset = 0;
+  ctx.fillStyle = '#3b0764';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.55, -r * 0.6);
+  ctx.lineTo(r * 0.55, -r * 0.6);
+  ctx.lineTo(r * 0.7, r * 0.45);
+  ctx.lineTo(-r * 0.7, r * 0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#a855f7';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = `rgba(233, 213, 255, ${0.85 * pulse})`;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.45);
+  ctx.quadraticCurveTo(r * 0.32, 0, 0, r * 0.3);
+  ctx.quadraticCurveTo(-r * 0.32, 0, 0, -r * 0.45);
+  ctx.fill();
+  ctx.fillStyle = '#581c87';
+  ctx.fillRect(-r * 0.4, -r * 0.82, r * 0.8, r * 0.22);
+  ctx.strokeStyle = '#a855f7';
+  ctx.beginPath();
+  ctx.arc(0, -r * 0.9, r * 0.22, Math.PI, 0);
+  ctx.stroke();
+}
+
+/** Crypt elite (#127): a drowned knight in verdigris plate; the visor glows hotter in phase 2. */
+function drawDrownedKnightBody(ctx: CanvasRenderingContext2D, r: number, enraged: boolean, time: number): void {
+  const pulse = 0.75 + 0.25 * Math.sin(time * (enraged ? 0.012 : 0.006));
+  ctx.fillStyle = '#134e4a';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.85, -r * 0.2);
+  ctx.quadraticCurveTo(-r * 1.0, r * 0.7, -r * 0.5, r * 0.85);
+  ctx.lineTo(r * 0.5, r * 0.85);
+  ctx.quadraticCurveTo(r * 1.0, r * 0.7, r * 0.85, -r * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#0f766e';
+  ctx.beginPath();
+  ctx.ellipse(0, -r * 0.05, r * 0.72, r * 0.62, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#042f2e';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = '#2dd4bf';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.62, -r * 0.3, r * 0.3, r * 0.22, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(r * 0.62, -r * 0.3, r * 0.3, r * 0.22, 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#115e59';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.42, -r * 0.35);
+  ctx.quadraticCurveTo(-r * 0.45, -r * 1.1, 0, -r * 1.12);
+  ctx.quadraticCurveTo(r * 0.45, -r * 1.1, r * 0.42, -r * 0.35);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#042f2e';
+  ctx.stroke();
+  ctx.fillStyle = enraged ? `rgba(251, 113, 133, ${pulse})` : `rgba(94, 234, 212, ${pulse})`;
+  ctx.fillRect(-r * 0.3, -r * 0.78, r * 0.6, r * 0.12);
+  ctx.strokeStyle = '#99f6e4';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.12);
+  ctx.lineTo(0, -r * 1.4);
+  ctx.stroke();
 }
 
 function drawCryptShadeBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
