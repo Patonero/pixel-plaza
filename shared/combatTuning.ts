@@ -383,6 +383,8 @@ export const COMBAT_TUNING = {
       brazierRadiusPx: 34,
       /** Client flash per brazier while the order replays */
       brazierFlashStepMs: 650,
+      /** Boss last-phase room hazard cadence (#160) */
+      bossHazardIntervalMs: 4_500,
     },
     /** Environment hazards (#157): telegraphs fired by the room, and ground pools that hurt players */
     hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
@@ -622,6 +624,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['brazierCount', 'Braziers', undefined, 6],
     ['brazierRadiusPx', 'Brazier radius', 'px'],
     ['brazierFlashStepMs', 'Brazier flash step', 'ms'],
+    ['bossHazardIntervalMs', 'Boss hazard every', 'ms'],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.hazards', [
     ['poolDamagePerTick', 'Hazard pool dmg', 'hp'],

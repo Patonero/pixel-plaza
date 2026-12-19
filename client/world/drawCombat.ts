@@ -1195,6 +1195,27 @@ function drawEnemy(
     ctx.globalAlpha = 1;
   }
 
+  // Phase shield (#160): a pale bubble with a turning hex rim while its adds live
+  if (enemy.shielded) {
+    const sr = enemy.radius + 12;
+    const shimmer = 0.6 + 0.4 * Math.sin(time * 0.01);
+    ctx.fillStyle = `rgba(165, 180, 252, ${0.16 * shimmer})`;
+    ctx.beginPath();
+    ctx.arc(0, -2, sr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(199, 210, 254, ${0.55 + 0.35 * shimmer})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let k = 0; k <= 6; k++) {
+      const a = time * 0.0015 + (k * Math.PI) / 3;
+      const px = Math.cos(a) * sr;
+      const py = -2 + Math.sin(a) * sr;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
   // Stun stars (💫 + orbiting golden stars) when parried/stunned
   if (isStunned && !isFrozen) {
     const stunY = -enemy.radius - (isBoss ? 14 : 9);

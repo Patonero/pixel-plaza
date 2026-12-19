@@ -218,6 +218,13 @@ function playArcadeRound(
   vi.advanceTimersByTime(ARCADE_GAMES.find((g) => g.id === gameId)!.durationSec * 1000);
 }
 
+/** Marks every enemy but the boss dead, so a scripted boss fight is not held up by phase adds (#160). */
+function clearPhaseAdds(combat: CombatEngine, bossId: string): void {
+  for (const e of (combat as unknown as { enemies: Map<string, { enemyId: string; alive: boolean }> }).enemies.values()) {
+    if (e.enemyId !== bossId) e.alive = false;
+  }
+}
+
 describe('shared world & avatars', () => {
   it('seeds 6 distinct starter avatars and 6 curated name colors', () => {
     expect(AVATAR_PRESETS).toHaveLength(6);
@@ -6170,6 +6177,8 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       if (warden) {
         observedPhases.add(warden.phaseIndex);
         if (!warden.alive) break;
+        // Phase adds shield the boss (#160, covered in dungeonBossPhases.test); clear them here
+        if (warden.shielded) clearPhaseAdds(crypt.combat!, 'crypt-warden');
       }
       const aimX = warden?.x ?? wardenSpawned!.x;
       const aimY = warden?.y ?? wardenSpawned!.y;
@@ -6358,6 +6367,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     for (let i = 0; i < 800; i += 1) {
       const boss = latestCombatState(inbox)?.enemies.find((e) => e.enemyId === 'eclipse-archon');
       if (boss && !boss.alive) break;
+      if (boss?.shielded) clearPhaseAdds(sanctumRoom.combat!, 'eclipse-archon');
       const aimX = boss?.x ?? archon.x;
       const aimY = boss?.y ?? archon.y;
       srv.roomManager.handleClientRawMessage(

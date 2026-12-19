@@ -155,6 +155,8 @@ export interface CombatEngineOptions {
   random?: () => number;
 }
 
+/** Shielded enemies show the SHIELDED pop at most this often (#160) */
+const SHIELD_VFX_GAP_MS = 400;
 const STARTER_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
   (g) => g.id
 );
@@ -253,6 +255,12 @@ interface CombatEnemyRuntime {
   phaseIndex: number;
   patternIndex: number;
   nextCastAt: number;
+  /** Phase adds that must die before this enemy takes damage again (#160) */
+  shieldAddIds: string[];
+  /** Next last-phase room hazard (#160) */
+  nextHazardAt: number;
+  /** Last SHIELDED pop (#160) */
+  shieldVfxAt: number;
   stunUntil: number;
   /** Accumulated stagger as of lastHitAt; decays lazily (see currentPoise) */
   poise: number;
@@ -520,6 +528,9 @@ export class CombatEngine {
       phaseIndex: 0,
       patternIndex: 0,
       nextCastAt: now > 0 ? now + 800 : 0,
+      shieldAddIds: [],
+      nextHazardAt: 0,
+      shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
       staggerImmuneUntil: 0,
@@ -2963,6 +2974,11 @@ export class CombatEngine {
 
       const activePhase = enemy.def.phases[enemy.phaseIndex] ?? enemy.def.phases[0];
       if (!activePhase) continue;
+      if (this.run && activePhase.hazardAbilityId && now >= enemy.nextHazardAt && humans.length > 0) {
+        enemy.nextHazardAt = now + Math.max(500, COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs);
+        const target = humans[Math.floor(Math.random() * humans.length)]!;
+        this.spawnEnvTelegraph(activePhase.hazardAbilityId, target.x, target.y, 0, now);
+      }
       const effectivePattern = this.getEffectiveEnemyPattern(enemy);
 
       // Nearest living non-fainted human within aggroRange & leashRange (extended on damage-aggro)
@@ -3348,6 +3364,7 @@ export class CombatEngine {
         alive: e.alive,
         respawnAt: e.respawnAt,
         taggedCount: e.taggedUsers.size,
+        ...(this.isShielded(e) ? { shielded: true } : {}),
       });
     }
 
@@ -3520,6 +3537,13 @@ export class CombatEngine {
     // Single choke point for every player-to-enemy hit
     const attacker = this.players.get(attackerConnId);
     if (attacker) attacker.lastCombatAt = now;
+    if (this.isShielded(enemy)) {
+      if (now - enemy.shieldVfxAt >= SHIELD_VFX_GAP_MS) {
+        enemy.shieldVfxAt = now;
+        this.pushVfx({ kind: 'shield_block', x: enemy.x, y: enemy.y, value: 0, label: 'SHIELDED', color: '#a5b4fc' }, now);
+      }
+      return;
+    }
     this.lockBossScaleIfNeeded(enemy);
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
     let fortuneMult = 1;
@@ -4550,6 +4574,14 @@ export class CombatEngine {
     });
   }
 
+  /** Phase adds still alive (#160); the list empties once they are all dead. */
+  private isShielded(enemy: CombatEnemyRuntime): boolean {
+    if (enemy.shieldAddIds.length === 0) return false;
+    for (const id of enemy.shieldAddIds) if (this.enemies.get(id)?.alive) return true;
+    enemy.shieldAddIds.length = 0;
+    return false;
+  }
+
   private syncEnemyPhase(enemy: CombatEnemyRuntime, now?: number): boolean {
     const hpPct = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
     let nextPhaseIdx = 0;
@@ -4573,6 +4605,12 @@ export class CombatEngine {
       ) {
         this.spawnPickup('heart', enemy.x, enemy.y, 0.4, 34, COMBAT_TUNING.global.heartHeal, now);
         this.spawnPickup('heart', enemy.x, enemy.y, Math.PI + 0.4, 34, COMBAT_TUNING.global.heartHeal, now);
+      }
+      const phase = enemy.def.phases[nextPhaseIdx];
+      if (increased && now !== undefined && this.run && phase) {
+        const adds = phase.addWave ? this.run.spawnPhaseAdds(phase.addWave, now) : [];
+        if (phase.shieldUntilAddsDead) enemy.shieldAddIds = adds;
+        enemy.nextHazardAt = now + COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs;
       }
       return true;
     }
