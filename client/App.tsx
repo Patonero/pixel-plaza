@@ -1014,6 +1014,10 @@ export function App() {
         }
         return;
       }
+      if (cmd.kind === 'admin') {
+        socket.adminCommand(cmd.cmd, cmd.arg);
+        return;
+      }
       socket.showToast(cmd.message);
     },
     [socket, chatScope]

@@ -262,9 +262,13 @@ export interface PartyInviteState {
   expiresAt: number;
 }
 
+export const DUNGEON_ADMIN_CMDS = ['toggle_invuln', 'warp_room', 'clear_room', 'grant_buff', 'dump_state'] as const;
+export type DungeonAdminCmd = (typeof DUNGEON_ADMIN_CMDS)[number];
+
 export type SlashCommand =
   | { kind: 'invite'; targetName: string }
   | { kind: 'leave' }
+  | { kind: 'admin'; cmd: DungeonAdminCmd; arg?: string }
   | { kind: 'error'; message: string };
 
 /** Parse chat slash commands (/inv, /invite, /leave). Returns null for normal chat. */
@@ -282,6 +286,12 @@ export function parseSlashCommand(raw: string): SlashCommand | null {
   if (cmd === '/leave') {
     if (parts.length === 1) return { kind: 'leave' };
     return { kind: 'error', message: 'Usage: /leave' };
+  }
+  if (cmd === '/admin') {
+    const sub = (parts[1] ?? '').toLowerCase();
+    const adminCmd = DUNGEON_ADMIN_CMDS.find((c) => c === sub);
+    if (adminCmd && parts.length <= 3) return { kind: 'admin', cmd: adminCmd, ...(parts[2] ? { arg: parts[2] } : {}) };
+    return { kind: 'error', message: `Usage: /admin ${DUNGEON_ADMIN_CMDS.join('|')} [arg]` };
   }
   return { kind: 'error', message: 'Unknown command' };
 }
@@ -661,6 +671,14 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('dungeon_skip_intro'),
   }),
+  // Admin god-mode tools (#132); the server checks the admin allowlist, never the client
+  z
+    .object({
+      type: z.literal('dungeon_admin_cmd'),
+      cmd: z.enum(DUNGEON_ADMIN_CMDS),
+      arg: z.string().trim().max(32).optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('dungeon_buy_buff'),
@@ -963,4 +981,9 @@ export type ServerMessage =
   | {
     type: 'error';
     message: string;
+  }
+  | {
+    /** Reply to dungeon_admin_cmd (#132) */
+    type: 'admin_result';
+    text: string;
   };

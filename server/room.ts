@@ -7,7 +7,7 @@ import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonR
 import type { PartyOnlinePlayer } from './party.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
-import { recordTick } from './observability.js';
+import { logEvent, recordTick } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
 import { normalizeUsername, usernameError } from '../shared/names.js';
 import type { StoredLoft } from './db.js';
@@ -1997,6 +1997,7 @@ export class PlazaRoom {
       case 'dungeon_enter':
       case 'dungeon_leave':
       case 'dungeon_post_action':
+      case 'dungeon_admin_cmd':
       case 'club_enter_lounge':
       case 'club_leave_lounge':
       case 'club_set_decor':
@@ -2202,6 +2203,8 @@ const COMBAT_TUNING_FILE = fileURLToPath(new URL('../shared/combat-tuning.json',
 
 export interface RoomManagerOptions {
   enableNpcLoop?: boolean;
+  /** ADMIN_USER_IDS check for in-game admin commands (#132); absent = nobody is admin */
+  isAdmin?: (userId: string) => boolean;
   /** Dev combat tuning messages are accepted only when this is explicitly false. */
   isProduction?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
@@ -2625,6 +2628,50 @@ export class RoomManager {
     return entry.carry;
   }
 
+  private createDungeonInstance(
+    dungeonConfig: DungeonEngineConfig,
+    getPartyMemberIds?: () => Set<string> | null
+  ): PlazaRoom {
+    const { instanceId } = dungeonConfig;
+    return new PlazaRoom({
+      roomId: instanceId,
+      dungeonConfig,
+      getPartyMemberIds,
+      enableNpcLoop: this.options.enableNpcLoop,
+      getInitialHeldItem: this.options.getInitialHeldItem,
+      getInitialClubBadge: this.options.getInitialClubBadge,
+      onPlayerAction: this.options.onPlayerAction,
+      onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+      onCombatReward: this.options.onCombatReward,
+      getInitialCombatProgress: this.options.getInitialCombatProgress,
+      onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
+      onCombatSelectTitle: this.options.onCombatSelectTitle,
+      onDungeonCleared: (userIds, clearedDungeonId, clearedDifficulty) => {
+        const boundPartyId = this.dungeonPartyIds.get(instanceId);
+        if (boundPartyId) {
+          this.broadcastPartyDungeonCleared(boundPartyId, instanceId);
+        }
+        this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
+      },
+      onDungeonWiped: this.options.onDungeonWiped,
+      onDungeonRunEnded: this.options.onDungeonRunEnded,
+      isUsernameTaken: this.options.isUsernameTaken,
+    });
+  }
+
+  /** Admin clone (#132): a private, unranked instance on a pinned spec; the admin's live connection moves in. */
+  startAdminDungeon(userId: string, spec: { dungeonId: DungeonId; difficulty: DifficultyId; seed: string }): string | null {
+    const connectionId = this.findUserRoom(userId)?.connectionIds[0];
+    if (!connectionId) return null;
+    const instanceId = `dungeon:${spec.dungeonId}:admin-${crypto.randomUUID().slice(0, 8)}`;
+    this.rooms.set(instanceId, this.createDungeonInstance({ instanceId, ...spec, unranked: true, adminClone: true }));
+    if (!this.switchRoom(connectionId, instanceId)) {
+      this.cleanupIfEmptyInstance(instanceId, true);
+      return null;
+    }
+    return instanceId;
+  }
+
   enterDungeon(
     connectionId: string,
     dungeonId: DungeonId,
@@ -2702,41 +2749,17 @@ export class RoomManager {
       }
     }
 
-    const instance = new PlazaRoom({
-      roomId: instanceId,
-      dungeonConfig: {
-        instanceId,
-        dungeonId,
-        difficulty: resolvedDifficulty,
-      },
-      getPartyMemberIds: party
+    const instance = this.createDungeonInstance(
+      { instanceId, dungeonId, difficulty: resolvedDifficulty },
+      party
         ? () => {
             const boundPartyId = this.dungeonPartyIds.get(instanceId);
             if (!boundPartyId) return null;
             const ids = this.partyHandler?.getPartyMemberIds(boundPartyId);
             return ids && ids.length > 0 ? new Set(ids) : null;
           }
-        : undefined,
-      enableNpcLoop: this.options.enableNpcLoop,
-      getInitialHeldItem: this.options.getInitialHeldItem,
-      getInitialClubBadge: this.options.getInitialClubBadge,
-      onPlayerAction: this.options.onPlayerAction,
-      onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
-      onCombatReward: this.options.onCombatReward,
-      getInitialCombatProgress: this.options.getInitialCombatProgress,
-      onCombatLoadoutChanged: this.options.onCombatLoadoutChanged,
-      onCombatSelectTitle: this.options.onCombatSelectTitle,
-      onDungeonCleared: (userIds, clearedDungeonId, clearedDifficulty) => {
-        const boundPartyId = this.dungeonPartyIds.get(instanceId);
-        if (boundPartyId) {
-          this.broadcastPartyDungeonCleared(boundPartyId, instanceId);
-        }
-        this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
-      },
-      onDungeonWiped: this.options.onDungeonWiped,
-      onDungeonRunEnded: this.options.onDungeonRunEnded,
-      isUsernameTaken: this.options.isUsernameTaken,
-    });
+        : undefined
+    );
     this.rooms.set(instanceId, instance);
     if (party) {
       this.partyDungeons.set(party.id, instanceId);
@@ -3152,6 +3175,23 @@ export class RoomManager {
 
     if (msg.type === 'dungeon_leave') {
       this.leaveDungeon(connectionId);
+      return;
+    }
+
+    if (msg.type === 'dungeon_admin_cmd') {
+      // Trust boundary: the client slash parser is not a check
+      if (!this.options.isAdmin?.(client.user.id)) {
+        client.send({ type: 'error', message: 'Forbidden' });
+        return;
+      }
+      const text = this.getRoom(roomKey).combat?.adminCommand(connectionId, msg.cmd, msg.arg) ?? 'Not in a dungeon';
+      logEvent(this.options.isProduction === true, 'info', 'admin_dungeon_cmd', {
+        adminId: client.user.id,
+        roomKey,
+        cmd: msg.cmd,
+        arg: msg.arg ?? null,
+      });
+      client.send({ type: 'admin_result', text });
       return;
     }
 

@@ -1,5 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { DIFFICULTY_IDS, DUNGEON_DEFS, DUNGEON_IDS, type DifficultyId, type DungeonId } from '../shared/combat.js';
+import { GENERATOR_VERSION, isValidDungeonSeed } from '../shared/dungeonGenerator.js';
+import { DUNGEON_ZONES } from '../shared/dungeons.js';
 import type { AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { utcDay, type Analytics } from './analytics.js';
@@ -9,6 +12,11 @@ import type { RoomManager } from './room.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const ResolveSchema = z.object({ resolved: z.boolean() });
+const CloneSchema = z.union([
+  z.object({ runId: z.string().trim().min(1).max(64) }).strict(),
+  z.object({ seed: z.string().trim().toUpperCase().max(32), difficulty: z.enum(DIFFICULTY_IDS).optional() }).strict(),
+]);
+const DAY_MS = 86_400_000;
 const BanSchema = z.object({ banned: z.boolean() });
 
 /** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS. */
@@ -149,6 +157,33 @@ export function createAdminRouter(
       banned: parsed.data.banned,
     });
     return c.json({ ok: true });
+  });
+
+  admin.get('/dungeons', (c) => {
+    const days = Math.min(90, Math.max(1, Number(c.req.query('days') ?? 7) || 7));
+    return c.json({ days, ...profiles.getDungeonMetrics(Date.now() - days * DAY_MS) });
+  });
+
+  // Reproduce a run (#132): same spec in a private, unranked instance; the admin must be online in-game
+  admin.post('/dungeons/clone', async (c) => {
+    const parsed = CloneSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid payload' }, 400);
+    let spec: { seed: string; dungeonId: DungeonId; difficulty: DifficultyId };
+    if ('runId' in parsed.data) {
+      const stored = profiles.getDungeonRunSpec(parsed.data.runId);
+      if (!stored) return c.json({ error: 'Not found' }, 404);
+      if (stored.generatorVersion !== GENERATOR_VERSION) return c.json({ error: 'Generator changed' }, 409);
+      spec = { seed: stored.seed, dungeonId: stored.dungeonId as DungeonId, difficulty: stored.difficulty };
+    } else {
+      const { seed, difficulty } = parsed.data;
+      const dungeonId = DUNGEON_IDS.find((id) => seed.startsWith(`${DUNGEON_ZONES[id].seedPrefix}-`));
+      if (!dungeonId || !isValidDungeonSeed(seed)) return c.json({ error: 'Invalid seed' }, 400);
+      spec = { seed, dungeonId, difficulty: difficulty ?? DUNGEON_DEFS[dungeonId].defaultDifficulty };
+    }
+    const instanceId = roomManager.startAdminDungeon(c.get('admin').id, spec);
+    logEvent(config.isProduction, 'info', 'admin_dungeon_clone', { adminId: c.get('admin').id, ...spec, instanceId });
+    if (!instanceId) return c.json({ error: 'Join the game first' }, 409);
+    return c.json({ ok: true, instanceId, ...spec });
   });
 
   return admin;

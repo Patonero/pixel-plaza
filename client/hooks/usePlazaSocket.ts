@@ -63,6 +63,7 @@ import type {
   ClubInviteState,
   TradeSessionState,
   TreatGiftEvent,
+  DungeonAdminCmd,
 } from '@shared/protocol';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
 import {
@@ -226,6 +227,7 @@ export interface PlazaSocketState {
   reviveChannel: (targetId: string | null) => void;
   skipIntro: () => void;
   buyRunBuff: (buffId: RunBuffId) => void;
+  adminCommand: (cmd: DungeonAdminCmd, arg?: string) => void;
   dungeonPostAction: (action: 'again' | 'replay') => void;
   switchStance: (stance: StanceId) => void;
   /** Q = slot 0, E = slot 1 of the active weapon */
@@ -904,6 +906,11 @@ export function usePlazaSocket(
               prev?.instanceId === msg.instanceId ? null : prev
             );
             break;
+          case 'admin_result':
+            // Full text (dump_state JSON) goes to the console; the toast shows the start
+            console.info('[admin]', msg.text);
+            showToast(msg.text.length > 80 ? `${msg.text.slice(0, 80)}…` : msg.text);
+            break;
           case 'error':
             // Roll back an optimistic loft edit the server refused
             if (serverLoftRef.current && loftRoomRef.current) {
@@ -1050,6 +1057,8 @@ export function usePlazaSocket(
       reviveChannel: (targetId: string | null) => send({ type: 'dungeon_revive_channel', targetId }),
       skipIntro: () => send({ type: 'dungeon_skip_intro' }),
       buyRunBuff: (buffId: RunBuffId) => send({ type: 'dungeon_buy_buff', buffId }),
+      adminCommand: (cmd: DungeonAdminCmd, arg?: string) =>
+        send({ type: 'dungeon_admin_cmd', cmd, ...(arg ? { arg } : {}) }),
       dungeonPostAction: (action: 'again' | 'replay') => send({ type: 'dungeon_post_action', action }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
       castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) =>

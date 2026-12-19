@@ -151,6 +151,8 @@ export class DungeonRun {
   summary: DungeonRunSummary | null = null;
   /** Party Ember Shard pool (#128); never persisted. */
   emberShards = 0;
+  /** Any admin god-mode command used (#132): the run is recorded unranked and pays nothing. */
+  godModeUsed = false;
   /** Award per account, set at the end (the wire summary carries names only). */
   awards = new Map<string, AwardCardId>();
   private ended = false;

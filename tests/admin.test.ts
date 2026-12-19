@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
-import { WS_CLOSE_SIGNED_OUT, type AuthUser } from '../shared/protocol.js';
+import { WS_CLOSE_SIGNED_OUT, parseSlashCommand, type AuthUser, type ServerMessage } from '../shared/protocol.js';
+import { CombatEngine, type DungeonRunResult } from '../server/combatEngine.js';
+import type { DungeonRunRecord } from '../server/db.js';
+import { GENERATOR_VERSION, createDungeonSeed } from '../shared/dungeonGenerator.js';
+import { STARTING_SUNBEAMS } from '../shared/economy.js';
+import { clearDungeonArena } from '../shared/world.js';
 
 const SECRET = 'admin-test-secret-0123456789';
 const user = (id: string, username: string): AuthUser => ({
@@ -239,5 +244,129 @@ describe('Obs-B: admin API', () => {
       body: JSON.stringify({ banned: true }),
     });
     expect(self.status).toBe(400);
+  });
+  // --- #132 dungeon admin: clone, metrics, god mode ---
+  const runRecord = (runId: string, over: Partial<DungeonRunRecord> = {}): DungeonRunRecord => ({
+    runId,
+    seed: createDungeonSeed('sunken-crypt'),
+    generatorVersion: GENERATOR_VERSION,
+    dungeonId: 'sunken-crypt',
+    difficulty: 'normal',
+    outcome: 'VICTORY',
+    rank: 'A',
+    score: 1100,
+    activeElapsedMs: 600_000,
+    partySizePeak: 1,
+    roomsCleared: 6,
+    wipeRoomIndex: null,
+    roomClearTimesMs: [20_000, 60_000, 50_000, 0, 70_000, 90_000],
+    isUnranked: false,
+    godModeUsed: false,
+    anomalyFlags: null,
+    createdAt: Date.now(),
+    ...over,
+  });
+
+  it('rejects non-admins on the dungeon routes and on the dungeon_admin_cmd socket message', async () => {
+    const srv = boot();
+    expect((await get(srv, '/api/admin/dungeons', PLAYER)).status).toBe(403);
+    const clone = await srv.app.request('/api/admin/dungeons/clone', {
+      method: 'POST',
+      headers: { ...as(PLAYER), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seed: 'CRYPT-AAAAAA' }),
+    });
+    expect(clone.status).toBe(403);
+
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(PLAYER, (m) => inbox.push(m));
+    srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_admin_cmd', cmd: 'toggle_invuln' }));
+    expect(inbox.some((m) => m.type === 'admin_result')).toBe(false);
+    expect(inbox).toContainEqual({ type: 'error', message: 'Forbidden' });
+    expect(parseSlashCommand('/admin warp_room 3')).toEqual({ kind: 'admin', cmd: 'warp_room', arg: '3' });
+    expect(parseSlashCommand('/admin nope')).toMatchObject({ kind: 'error' });
+  });
+
+  it('clones a stored run into a private unranked instance on the same spec, and reports metrics', async () => {
+    const srv = boot();
+    const record = runRecord('run-to-clone');
+    srv.profiles.recordDungeonRun(record, []);
+    srv.profiles.recordDungeonRun(runRecord('run-wipe', { outcome: 'DEFEAT', rank: null, wipeRoomIndex: 4, roomsCleared: 4 }), []);
+    srv.profiles.recordDungeonRun(runRecord('run-god', { isUnranked: true, godModeUsed: true, anomalyFlags: ['fast-room'] }), []);
+
+    const post = (body: unknown) =>
+      srv.app.request('/api/admin/dungeons/clone', {
+        method: 'POST',
+        headers: { ...as(ADMIN), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await post({ runId: 'run-to-clone' })).status).toBe(409); // admin not in game
+
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(ADMIN, (m) => inbox.push(m));
+    const res = await post({ runId: 'run-to-clone' });
+    expect(res.status).toBe(200);
+    const { instanceId } = (await res.json()) as { instanceId: string };
+    try {
+      const run = srv.roomManager.getRoom(instanceId).combat!.dungeonRun!;
+      expect(run.generated.spec).toEqual({
+        seed: record.seed,
+        generatorVersion: record.generatorVersion,
+        dungeonId: record.dungeonId,
+        difficulty: record.difficulty,
+      });
+      expect(srv.roomManager.getRoom(instanceId).getHumanCount()).toBe(1);
+
+      srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_admin_cmd', cmd: 'warp_room', arg: '5' }));
+      expect(inbox).toContainEqual({ type: 'admin_result', text: 'Room 5/6' });
+      expect(run.currentRoomIndex).toBe(4);
+      expect((await post({ seed: 'NOPE' })).status).toBe(400);
+      expect((await post({ runId: 'missing' })).status).toBe(404);
+    } finally {
+      clearDungeonArena(instanceId);
+    }
+
+    const metrics = (await (await get(srv, '/api/admin/dungeons?days=7', ADMIN)).json()) as {
+      rows: Array<{ runs: number; victories: number; defeats: number; avgRoomMs: number[]; wipesByRoom: number[] }>;
+      anomalies: Array<{ runId: string; flags: string[] }>;
+    };
+    // The god-mode run is unranked: it stays out of the health rows, but its anomaly is listed
+    expect(metrics.rows).toEqual([
+      expect.objectContaining({ runs: 2, victories: 1, defeats: 1, avgRoomMs: record.roomClearTimesMs, wipesByRoom: [0, 0, 0, 0, 1] }),
+    ]);
+    expect(metrics.anomalies).toEqual([expect.objectContaining({ runId: 'run-god', flags: ['fast-room'] })]);
+  });
+
+  it('any god-mode command makes the run unranked and stops its payout', () => {
+    const srv = boot();
+    const KEY = 'dungeon:sunken-crypt:god-test';
+    const pos = { connectionId: 'c1', userId: PLAYER.id, username: 'Hero', x: 600, y: 450, facing: 'down' as const };
+    const results: DungeonRunResult[] = [];
+    const engine = new CombatEngine({
+      roomId: KEY,
+      dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: createDungeonSeed('sunken-crypt') },
+      getHumanPositions: () => [pos],
+      moveHuman: () => {},
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+      onDungeonRunEnded: (r) => results.push(r),
+    });
+    try {
+      engine.addPlayer('c1', PLAYER.id);
+      expect(engine.adminCommand('c1', 'warp_room', '5')).toBe('Room 5/6');
+      engine.dungeonRun!.wipe();
+      expect(results).toHaveLength(1);
+      expect(results[0]!.record).toMatchObject({ outcome: 'DEFEAT', isUnranked: true, godModeUsed: true });
+
+      const settle = (srv.roomManager as unknown as { options: { onDungeonRunEnded: (r: DungeonRunResult) => void } }).options
+        .onDungeonRunEnded;
+      // Same rooms cleared on both, so only the god-mode flag differs
+      const godRun = { ...results[0]!, record: { ...results[0]!.record, roomsCleared: 4 } };
+      settle(godRun);
+      expect(srv.profiles.getEconomy(PLAYER.id).sunbeams).toBe(STARTING_SUNBEAMS);
+      settle({ ...godRun, record: { ...godRun.record, runId: 'ranked-twin', isUnranked: false, godModeUsed: false } });
+      expect(srv.profiles.getEconomy(PLAYER.id).sunbeams).toBeGreaterThan(STARTING_SUNBEAMS);
+    } finally {
+      clearDungeonArena(KEY);
+    }
   });
 });
