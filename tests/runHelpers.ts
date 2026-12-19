@@ -7,11 +7,20 @@ import { DUNGEON_ROOM_DEFINITIONS } from '../shared/world.js';
 /** Trigger-pack arenas (#168) spawn on approach, not on the wave clock. */
 export const isPackRoom = (n: GeneratedRoomNode): boolean => Boolean(DUNGEON_ROOM_DEFINITIONS[n.templateId].arena?.packs);
 
+let packCursor = 0;
+
 /**
  * Test-only: moves players onto the room event's objective (#159), so kill-everything loops still finish
  * Plates and Braziers rooms. Plates: one player per plate. Braziers: the first player steps onto the next one.
+ * Trigger-pack rooms (#168): each call walks the first player into the next pack's trigger.
  */
 export function standOnObjective(state: DungeonRunState, positions: Array<{ x: number; y: number }>): void {
+  const packs = DUNGEON_ROOM_DEFINITIONS[state.arenaId].arena?.packs;
+  if (state.roomState === 'LOCKED_COMBAT' && packs) {
+    const t = packs[packCursor++ % packs.length]!.trigger;
+    Object.assign(positions[0]!, { x: t.x + t.width / 2, y: t.y + t.height / 2 });
+    return;
+  }
   const markers = state.eventMarkers;
   if (state.roomState !== 'LOCKED_COMBAT' || markers.length === 0) return;
   if (state.roomEvent === 'hold-plates') {
