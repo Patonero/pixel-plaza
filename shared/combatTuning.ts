@@ -22,12 +22,9 @@ import {
   type WeaponArchetype,
   WEAPON_ABILITIES,
   DIFFICULTY_IDS,
-  DUNGEON_DEFS,
-  DUNGEON_IDS,
   type DifficultyId,
-  type DungeonId,
 } from './combat.js';
-import { LIGHTING_PRESETS, RUN_BUFF_IDS, RUN_BUFFS, type LightingPreset, type RunBuffId, type RunBuffStat } from './dungeons.js';
+import { LIGHTING_PRESETS, ROOM_KINDS, RUN_BUFF_IDS, RUN_BUFFS, type LightingPreset, type RoomKind, type RunBuffId, type RunBuffStat } from './dungeons.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
 /** Mutable combat numbers. Read at call time so live tuning applies without restart. */
@@ -351,15 +348,30 @@ export const COMBAT_TUNING = {
       normal: { base: 2, perExtraPlayer: 1 },
       'starlit-hard': { base: 1, perExtraPlayer: 1 },
     } as Record<DifficultyId, { base: number; perExtraPlayer: number }>,
-    /** About 1.2x the target solo clear (active time, rest excluded); retune when room content changes (#155) */
-    parTimeMs: {
-      'sunken-crypt': 280_000,
-      'eclipse-sanctum': 295_000,
-    } as Record<DungeonId, number>,
+    /**
+     * Par per node kind (#165): a path's par is the sum over its nodes, so paths of different kinds compare fairly.
+     * About 1.2x the target solo time per kind (active time; rest is off the clock).
+     */
+    nodeParMs: {
+      intro: 40_000,
+      combat: 75_000,
+      twist: 80_000,
+      rest: 0,
+      elite: 95_000,
+      boss: 130_000,
+      treasure: 10_000,
+      event: 10_000,
+      shop: 25_000,
+    } as Record<RoomKind, number>,
     scoring: {
       baseClearPoints: 1000,
       deathPenalty: 150,
-      timeBonusPerSecUnderPar: 3,
+      /** Time bonus scales with the share of par saved (#165): this many points at 0 ms, 0 at par; fair across path lengths */
+      timeBonusMaxPoints: 700,
+      /** Points per cleared node kind (elite beaten, twist solved), so risky paths can pay off on the board (#165) */
+      bonusObjectivePoints: { intro: 0, combat: 0, twist: 40, rest: 0, elite: 60, boss: 0, treasure: 0, event: 0, shop: 0 } as Record<RoomKind, number>,
+      /** Points for breaking a Cracked Wall (secret found) */
+      secretPoints: 30,
       rankS: 1250,
       rankA: 1080,
       rankB: 850,
@@ -370,7 +382,11 @@ export const COMBAT_TUNING = {
     },
     /** Post-run sanity flags (TDD 4.5): stored on the run record, never auto-banned */
     anomaly: {
-      minPlausibleRoomMs: 4_000,
+      /** Per node kind; 0 = exempt (no fight to time) (#165) */
+      minPlausibleRoomMs: { intro: 4_000, combat: 4_000, twist: 4_000, rest: 0, elite: 4_000, boss: 4_000, treasure: 0, event: 0, shop: 0 } as Record<
+        RoomKind,
+        number
+      >,
       maxPlausibleDps: 600,
     },
     runBuffs: {
@@ -653,8 +669,18 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ),
   ...knobs(
     'dungeon run',
-    'tuning.dungeonRun.parTimeMs',
-    DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
+    'tuning.dungeonRun.nodeParMs',
+    ROOM_KINDS.map((k): KnobRow => [k, `Par ${k}`, 'ms'])
+  ),
+  ...knobs(
+    'dungeon run',
+    'tuning.dungeonRun.scoring.bonusObjectivePoints',
+    ROOM_KINDS.map((k): KnobRow => [k, `Objective pts ${k}`, undefined, 500])
+  ),
+  ...knobs(
+    'dungeon run',
+    'tuning.dungeonRun.anomaly.minPlausibleRoomMs',
+    ROOM_KINDS.map((k): KnobRow => [k, `Min room time ${k}`, 'ms'])
   ),
   ...knobs('dungeon run', 'tuning.dungeonRun.crackedWall', [
     ['hits', 'Wall hits', undefined, 20],
@@ -692,16 +718,16 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('dungeon run', 'tuning.dungeonRun.scoring', [
     ['baseClearPoints', 'Clear points', undefined],
     ['deathPenalty', 'Death penalty', undefined],
-    ['timeBonusPerSecUnderPar', 'Time bonus / s', undefined],
+    ['timeBonusMaxPoints', 'Time bonus max', undefined, 3000],
     ['rankS', 'Rank S', undefined],
     ['rankA', 'Rank A', undefined],
     ['rankB', 'Rank B', undefined],
     ['rankBonusS', 'S bonus', 'x', 1],
     ['rankBonusA', 'A bonus', 'x', 1],
     ['clearMasteryXp', 'Clear mastery XP', undefined],
+    ['secretPoints', 'Secret pts', undefined, 500],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.anomaly', [
-    ['minPlausibleRoomMs', 'Min room time', 'ms'],
     ['maxPlausibleDps', 'Max DPS', undefined],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.emberShards', [

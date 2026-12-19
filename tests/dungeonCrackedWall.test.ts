@@ -77,6 +77,7 @@ describe('Cracked Wall (#162)', () => {
     pos.x = outside.x;
     pos.y = outside.y;
     const shards = engine.getDungeonState()!.emberShards;
+    const points = engine.dungeonRun!.objectivePoints;
     const pickupsBefore = internals.pickups.length;
     let now = 3_000;
     for (let i = 0; i < t.hits + 2; i++) {
@@ -86,6 +87,8 @@ describe('Cracked Wall (#162)', () => {
     const state = engine.getDungeonState()!;
     expect(state.wallHitsLeft).toBe(0);
     expect(state.emberShards).toBe(shards + t.lootShards);
+    // Secret found: objective points for the board (#165)
+    expect(engine.dungeonRun!.objectivePoints).toBe(points + COMBAT_TUNING.dungeonRun.scoring.secretPoints);
     expect(internals.pickups.length).toBe(pickupsBefore + t.lootHearts);
     expect(getDungeonArena(KEY)!.wallHitsLeft).toBe(0);
 

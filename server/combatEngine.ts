@@ -4164,6 +4164,7 @@ export class CombatEngine {
     const stanceByAccount: Record<string, StanceId> = {};
     for (const [accountId, p] of presentByAccount) stanceByAccount[accountId] = getLoadoutStance(p.loadout);
     const { spec } = run.generated;
+    const kinds = run.pathKinds();
     this.onDungeonRunEnded({
       record: {
         runId: crypto.randomUUID(),
@@ -4178,10 +4179,12 @@ export class CombatEngine {
         partySizePeak: run.partySizePeak,
         roomsCleared: run.roomsCleared,
         wipeRoomIndex: outcome === 'DEFEAT' ? run.currentRoomIndex : null,
+        wipeNodeKind: outcome === 'DEFEAT' ? run.room.kind : null,
+        path: run.pathNodeIds.map((id, i) => ({ id, kind: kinds[i]! })),
         roomClearTimesMs: [...run.roomClearTimesMs],
         isUnranked: Boolean(cfg.unranked) || run.godModeUsed,
         godModeUsed: run.godModeUsed,
-        anomalyFlags: anomalyFlags(run.roomClearTimesMs, run.activeElapsedMs, snaps),
+        anomalyFlags: anomalyFlags(run.roomClearTimesMs, kinds, run.activeElapsedMs, snaps),
         createdAt: Date.now(),
       },
       players: snaps.map((s) => ({

@@ -6,10 +6,11 @@ import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { CombatEngine, type DungeonRunResult } from '../server/combatEngine.js';
 import { DEFAULT_DEV_SESSION_SECRET, type AppConfig } from '../server/config.js';
 import type { PlayerRunStats } from '../server/dungeonRun.js';
-import { allocateAwards, anomalyFlags, rankForScore, rankPayoutMult, scoreRun } from '../server/dungeonScoring.js';
+import { allocateAwards, anomalyFlags, pathParMs, rankForScore, rankPayoutMult, scoreRun } from '../server/dungeonScoring.js';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, generateDungeon } from '../shared/dungeonGenerator.js';
+import { MAP_ROWS, type RoomKind } from '../shared/dungeons.js';
 import { jumpToKind, nodeOfKind } from './runHelpers.js';
 import { STARTING_SUNBEAMS } from '../shared/economy.js';
 import { clearDungeonArena } from '../shared/world.js';
@@ -26,21 +27,36 @@ const stats = (s: Partial<PlayerRunStats>): PlayerRunStats => ({
 });
 
 describe('dungeon scoring (#130)', () => {
-  it('rank means something: a clean clear at the target time (par / 1.2) is not S, a much faster one is (#155)', () => {
-    for (const dungeonId of Object.keys(R.parTimeMs) as Array<keyof typeof R.parTimeMs>) {
-      const target = R.parTimeMs[dungeonId] / 1.2;
-      expect(rankForScore(scoreRun(dungeonId, target, 0)), dungeonId).not.toBe('S');
-      expect(rankForScore(scoreRun(dungeonId, target * 0.7, 0)), dungeonId).toBe('S');
-      expect(rankForScore(scoreRun(dungeonId, 120_000, 0)), dungeonId).toBe('S');
+  it('rank means something on every path: a clean clear at the target time (par / 1.2) is not S, a much faster one is (#155, #165)', () => {
+    for (const seed of ['CRYPT-7K4M9P', 'CRYPT-SCORE1', 'CRYPT-22AB34']) {
+      const g = generateDungeon({ seed, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt', difficulty: 'normal' });
+      for (const col of [0, 1]) {
+        const kinds = MAP_ROWS.map((_, row) => {
+          const nodes = g.nodes.filter((n) => n.row === row);
+          return (nodes[col] ?? nodes[0]!).kind;
+        });
+        const par = pathParMs(kinds);
+        const target = par / 1.2;
+        expect(rankForScore(scoreRun(par, target, 0)), `${seed} col ${col}`).not.toBe('S');
+        expect(rankForScore(scoreRun(par, target * 0.7, 0)), `${seed} col ${col}`).toBe('S');
+      }
     }
   });
 
-  it('scores from tuning: base + time under par − deaths, then S/A/B/C thresholds', () => {
-    const par = R.parTimeMs['sunken-crypt'];
-    expect(scoreRun('sunken-crypt', par - 100_000, 2)).toBe(
-      Math.round(R.scoring.baseClearPoints + 100 * R.scoring.timeBonusPerSecUnderPar - 2 * R.scoring.deathPenalty)
-    );
-    expect(scoreRun('sunken-crypt', par + 60_000, 0)).toBe(R.scoring.baseClearPoints);
+  it('par is the sum of the node-kind pars, so different paths get different par (#165)', () => {
+    const a: RoomKind[] = ['intro', 'combat', 'twist', 'rest', 'boss'];
+    const b: RoomKind[] = ['intro', 'treasure', 'event', 'rest', 'boss'];
+    expect(pathParMs(a)).toBe(a.reduce((n, k) => n + R.nodeParMs[k], 0));
+    expect(pathParMs(a)).not.toBe(pathParMs(b));
+  });
+
+  it('scores from tuning: base + share of par saved + objective points − deaths, then S/A/B/C thresholds', () => {
+    const par = pathParMs(['intro', 'combat', 'elite', 'boss']);
+    expect(scoreRun(par, par / 2, 2)).toBe(Math.round(R.scoring.baseClearPoints + 0.5 * R.scoring.timeBonusMaxPoints - 2 * R.scoring.deathPenalty));
+    expect(scoreRun(par, par + 60_000, 0)).toBe(R.scoring.baseClearPoints);
+    // Objective points (elite beaten, secret found) add straight to the score
+    const pts = R.scoring.bonusObjectivePoints.elite + R.scoring.secretPoints;
+    expect(scoreRun(par, par + 60_000, 0, pts)).toBe(R.scoring.baseClearPoints + pts);
     expect(rankForScore(R.scoring.rankS)).toBe('S');
     expect(rankForScore(R.scoring.rankS - 1)).toBe('A');
     expect(rankForScore(R.scoring.rankA - 1)).toBe('B');
@@ -68,10 +84,14 @@ describe('dungeon scoring (#130)', () => {
   });
 
   it('flags implausible room times and DPS from tuning', () => {
-    expect(anomalyFlags([0, R.anomaly.minPlausibleRoomMs], 60_000, [{ stats: stats({}) }])).toBeNull();
-    expect(anomalyFlags([R.anomaly.minPlausibleRoomMs - 1], 60_000, [{ stats: stats({}) }])).toEqual(['fast-room']);
+    const min = R.anomaly.minPlausibleRoomMs;
+    expect(anomalyFlags([0, min.combat], ['rest', 'combat'], 60_000, [{ stats: stats({}) }])).toBeNull();
+    expect(anomalyFlags([min.combat - 1], ['combat'], 60_000, [{ stats: stats({}) }])).toEqual(['fast-room']);
+    // Chest and shrine have no fight to time: exempt like rest (#165)
+    expect(min.treasure).toBe(0);
+    expect(anomalyFlags([1, 1], ['treasure', 'event'], 60_000, [{ stats: stats({}) }])).toBeNull();
     const dps = stats({ damageDealt: (R.anomaly.maxPlausibleDps + 1) * 60 });
-    expect(anomalyFlags([], 60_000, [{ stats: dps }])).toEqual(['dps-ceiling']);
+    expect(anomalyFlags([], [], 60_000, [{ stats: dps }])).toEqual(['dps-ceiling']);
   });
 });
 

@@ -2,15 +2,21 @@
  * Dungeon run scoring (#130, TDD 4.4/4.5): pure functions over run stats. Every number comes from
  * COMBAT_TUNING.dungeonRun, so tuning changes never break the rules here.
  */
-import type { DungeonId } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { AWARD_CARDS, type AwardCardId, type RunRank } from '../shared/dungeons.js';
+import { AWARD_CARDS, type AwardCardId, type RoomKind, type RunRank } from '../shared/dungeons.js';
 import type { PlayerRunStats } from './dungeonRun.js';
 
-export function scoreRun(dungeonId: DungeonId, activeElapsedMs: number, totalDeaths: number): number {
+/** A path's par (#165): the sum of the node-kind pars along it. */
+export function pathParMs(kinds: readonly RoomKind[]): number {
+  let sum = 0;
+  for (const k of kinds) sum += COMBAT_TUNING.dungeonRun.nodeParMs[k];
+  return sum;
+}
+
+export function scoreRun(parMs: number, activeElapsedMs: number, totalDeaths: number, objectivePoints = 0): number {
   const s = COMBAT_TUNING.dungeonRun.scoring;
-  const underParSec = Math.max(0, (COMBAT_TUNING.dungeonRun.parTimeMs[dungeonId] - activeElapsedMs) / 1000);
-  return Math.max(0, Math.round(s.baseClearPoints + underParSec * s.timeBonusPerSecUnderPar - totalDeaths * s.deathPenalty));
+  const savedShare = parMs > 0 ? Math.max(0, (parMs - activeElapsedMs) / parMs) : 0;
+  return Math.max(0, Math.round(s.baseClearPoints + savedShare * s.timeBonusMaxPoints + objectivePoints - totalDeaths * s.deathPenalty));
 }
 
 export function rankForScore(score: number): RunRank {
@@ -56,15 +62,20 @@ export function allocateAwards(players: ReadonlyArray<{ id: string; stats: Playe
   return out;
 }
 
+/** `roomKinds[i]` is the node kind of `roomClearTimesMs[i]`; kinds with a 0 minimum are exempt (#165). */
 export function anomalyFlags(
   roomClearTimesMs: readonly number[],
+  roomKinds: readonly RoomKind[],
   activeElapsedMs: number,
   players: ReadonlyArray<{ stats: PlayerRunStats }>
 ): string[] | null {
   const a = COMBAT_TUNING.dungeonRun.anomaly;
   const flags: string[] = [];
-  // Rest rooms record 0: they have no fight to time
-  if (roomClearTimesMs.some((ms) => ms > 0 && ms < a.minPlausibleRoomMs)) flags.push('fast-room');
+  const fast = roomClearTimesMs.some((ms, i) => {
+    const min = roomKinds[i] ? a.minPlausibleRoomMs[roomKinds[i]] : 0;
+    return ms > 0 && min > 0 && ms < min;
+  });
+  if (fast) flags.push('fast-room');
   const seconds = Math.max(1, activeElapsedMs / 1000);
   if (players.some((p) => p.stats.damageDealt / seconds > a.maxPlausibleDps)) flags.push('dps-ceiling');
   return flags.length > 0 ? flags : null;

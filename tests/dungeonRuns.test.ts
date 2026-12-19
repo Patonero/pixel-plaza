@@ -18,6 +18,8 @@ function run(overrides: Partial<DungeonRunRecord> = {}): DungeonRunRecord {
     partySizePeak: 2,
     roomsCleared: 6,
     wipeRoomIndex: null,
+    wipeNodeKind: null,
+    path: [],
     roomClearTimesMs: [1, 2, 3, 4, 5, 6],
     isUnranked: false,
     godModeUsed: false,
@@ -58,6 +60,35 @@ describe('dungeon run records (#121)', () => {
         difficulty: 'normal',
       });
       expect(store.getDungeonRunSpec('missing')).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it('aggregates metrics by node kind from path_json; rows written before it still read by row (#165)', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      store.upsertProfile({ ...base, userId: 'discord-a', username: 'Alice' });
+      const path = [
+        { id: '0.0', kind: 'intro' },
+        { id: '1.1', kind: 'combat' },
+        { id: '2.0', kind: 'combat' },
+      ];
+      store.recordDungeonRun(run({ runId: 'r-new', roomClearTimesMs: [10_000, 60_000, 80_000], path }), [player('discord-a')]);
+      store.recordDungeonRun(
+        run({ runId: 'r-wipe', outcome: 'DEFEAT', rank: null, wipeRoomIndex: 2, wipeNodeKind: 'combat', roomClearTimesMs: [10_000, 60_000], path }),
+        [player('discord-a')]
+      );
+      // An old row: no path_json, no wipe_node_kind
+      const old = run({ runId: 'r-old', roomClearTimesMs: [20_000, 40_000, 40_000] }) as Partial<DungeonRunRecord>;
+      delete old.path;
+      delete old.wipeNodeKind;
+      store.recordDungeonRun(old as DungeonRunRecord, [player('discord-a')]);
+
+      const [row] = store.getDungeonMetrics(0).rows;
+      expect(row).toMatchObject({ runs: 3, victories: 2, defeats: 1, avgRoomMs: [15_000, 50_000, 60_000], wipesByRoom: [0, 0, 1] });
+      expect(row!.avgMsByKind).toEqual({ intro: 10_000, combat: 70_000 });
+      expect(row!.wipesByKind).toEqual({ combat: 1 });
     } finally {
       store.close();
     }
