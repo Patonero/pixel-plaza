@@ -628,7 +628,7 @@ export function drawAvatarSprite(
   }
 
   // Face slot under head slot (beanie brim / headphones sit over goggles & visors)
-  drawAccessory(ctx, preset.faceAccessory, opts.facing, opts.time);
+  drawFaceAccessory(ctx, preset.faceAccessory, opts.facing, preset.hairColor, opts.time);
   drawAccessory(ctx, preset.headAccessory, opts.facing, opts.time);
 
   // Combat weapon-in-hand (suppresses social heldItemId in combat rooms)
@@ -2163,9 +2163,1048 @@ function drawPrestigeShimmerTrail(
   ctx.restore();
 }
 
+function heartPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number): void {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + s * 0.92);
+  ctx.bezierCurveTo(
+    cx - s * 1.18,
+    cy + s * 0.24,
+    cx - s * 1.18,
+    cy - s * 0.74,
+    cx - s * 0.5,
+    cy - s * 0.82
+  );
+  ctx.bezierCurveTo(
+    cx - s * 0.14,
+    cy - s * 0.86,
+    cx,
+    cy - s * 0.56,
+    cx,
+    cy - s * 0.34
+  );
+  ctx.bezierCurveTo(
+    cx,
+    cy - s * 0.56,
+    cx + s * 0.14,
+    cy - s * 0.86,
+    cx + s * 0.5,
+    cy - s * 0.82
+  );
+  ctx.bezierCurveTo(
+    cx + s * 1.18,
+    cy - s * 0.74,
+    cx + s * 1.18,
+    cy + s * 0.24,
+    cx,
+    cy + s * 0.92
+  );
+  ctx.closePath();
+}
+
+function aviatorLensPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  side: -1 | 1
+): void {
+  ctx.beginPath();
+  ctx.moveTo(cx - side * 3.1, cy - 2.2);
+  ctx.quadraticCurveTo(cx + side * 0.4, cy - 2.6, cx + side * 3.7, cy - 1.9);
+  ctx.bezierCurveTo(
+    cx + side * 4.3,
+    cy - 0.1,
+    cx + side * 3.9,
+    cy + 3.2,
+    cx + side * 1.1,
+    cy + 3.4
+  );
+  ctx.bezierCurveTo(
+    cx - side * 1.7,
+    cy + 3.5,
+    cx - side * 3.4,
+    cy + 1.1,
+    cx - side * 3.1,
+    cy - 2.2
+  );
+  ctx.closePath();
+}
+
+function drawHandlebarMustache(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  hairColor: string
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 1.1 / scale;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(0, -1.0);
+  ctx.bezierCurveTo(1.7, -2.5, 4.4, -1.8, 5.7, -0.5);
+  ctx.quadraticCurveTo(7.0, 0.2, 7.6, -1.4);
+  ctx.bezierCurveTo(8.5, -0.1, 7.8, 1.8, 5.4, 1.8);
+  ctx.bezierCurveTo(3.2, 1.8, 1.3, 1.2, 0, 0.45);
+  ctx.bezierCurveTo(-1.3, 1.2, -3.2, 1.8, -5.4, 1.8);
+  ctx.bezierCurveTo(-7.8, 1.8, -8.5, -0.1, -7.6, -1.4);
+  ctx.quadraticCurveTo(-7.0, 0.2, -5.7, -0.5);
+  ctx.bezierCurveTo(-4.4, -1.8, -1.7, -2.5, 0, -1.0);
+  ctx.closePath();
+  fillOutlined(ctx, hairColor);
+
+  ctx.strokeStyle = HAIR_SHADOW;
+  ctx.lineWidth = 0.85 / scale;
+  ctx.beginPath();
+  ctx.moveTo(-5.4, 1.05);
+  ctx.quadraticCurveTo(-2.6, 1.25, -0.55, 0.25);
+  ctx.moveTo(5.4, 1.05);
+  ctx.quadraticCurveTo(2.6, 1.25, 0.55, 0.25);
+  ctx.stroke();
+
+  ctx.strokeStyle = HAIR_HIGHLIGHT;
+  ctx.lineWidth = 1.0 / scale;
+  ctx.beginPath();
+  ctx.moveTo(-4.4, -0.7);
+  ctx.quadraticCurveTo(-2.3, -1.55, -0.85, -0.65);
+  ctx.moveTo(0.85, -0.65);
+  ctx.quadraticCurveTo(2.3, -1.55, 4.4, -0.7);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawFaceAccessory(
+  ctx: CanvasRenderingContext2D,
+  accessory: FaceAccessory,
+  facing: Direction,
+  hairColor: string,
+  time: number
+): void {
+  if (accessory === 'none') return;
+  const shiftX = facing === 'left' ? -2.6 : facing === 'right' ? 2.6 : 0;
+  const eyeShiftX = facing === 'left' ? -3 : facing === 'right' ? 3 : 0;
+  const ey = -12.5;
+
+  switch (accessory) {
+    case 'star-visor': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+      roundRectPath(ctx, -9 + shiftX, -16, 18, 6.2, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'goggles': {
+      ctx.save();
+      ctx.fillStyle = '#78350f';
+      roundRectPath(ctx, -12, -22, 24, 3.2, 1.5);
+      ctx.fill();
+      if (facing !== 'up') {
+        ctx.fillStyle = '#fde68a';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(-4.5 + shiftX * 0.6, -20.5, 3.6, 0, Math.PI * 2);
+        ctx.arc(4.5 + shiftX * 0.6, -20.5, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'glasses': {
+      // Upgraded Round Glasses (teal rim, cool translucent lenses, crisp specular highlight)
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.lineCap = 'round';
+      const lx = -4.25 + shiftX;
+      const rx = 4.25 + shiftX;
+      const r = 3.45;
+
+      // Short side temple stubs
+      ctx.strokeStyle = '#142930';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(Math.max(-11.8, lx - r - 1.5), ey - 0.1);
+      ctx.lineTo(lx - r + 0.2, ey - 0.1);
+      ctx.moveTo(rx + r - 0.2, ey - 0.1);
+      ctx.lineTo(Math.min(11.8, rx + r + 1.5), ey - 0.1);
+      ctx.stroke();
+      ctx.strokeStyle = '#3c7a82';
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      // Cool translucent glass fill
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.30)';
+      ctx.beginPath();
+      ctx.arc(lx, ey, r, 0, Math.PI * 2);
+      ctx.moveTo(rx + r, ey);
+      ctx.arc(rx, ey, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dark outer rim + teal inner rim
+      ctx.strokeStyle = '#142930';
+      ctx.lineWidth = 2.25;
+      ctx.beginPath();
+      ctx.arc(lx, ey, r, 0, Math.PI * 2);
+      ctx.moveTo(rx + r, ey);
+      ctx.arc(rx, ey, r, 0, Math.PI * 2);
+      ctx.moveTo(lx + r - 0.1, ey - 0.2);
+      ctx.quadraticCurveTo(shiftX, ey - 1.1, rx - r + 0.1, ey - 0.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#3c7a82';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Crisp curved white specular highlights
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(lx, ey, r - 1.15, Math.PI * 1.1, Math.PI * 1.48);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey, r - 1.15, Math.PI * 1.1, Math.PI * 1.48);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'shades': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.fillStyle = '#0f172a';
+      roundRectPath(ctx, -8.2 + shiftX, -14.6, 7, 4.4, 1.6);
+      ctx.fill();
+      roundRectPath(ctx, 1.2 + shiftX, -14.6, 7, 4.4, 1.6);
+      ctx.fill();
+      ctx.fillRect(-1.4 + shiftX, -13.6, 2.8, 1.1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(-7 + shiftX, -13.8, 2.2, 1);
+      ctx.fillRect(2.4 + shiftX, -13.8, 2.2, 1);
+      ctx.restore();
+      break;
+    }
+    case 'pixel-shades': {
+      if (facing === 'up') break;
+      ctx.save();
+      const p = 1.05;
+      const ox = shiftX;
+      const oy = -14.8;
+      // Stepped 8-bit black silhouette
+      ctx.fillStyle = '#0b0f17';
+      ctx.fillRect(ox - 9.5 * p, oy, 19 * p, 1.25 * p);
+      // Left lens stepped rows
+      ctx.fillRect(ox - 8.5 * p, oy + 1.1 * p, 7 * p, 1.15 * p);
+      ctx.fillRect(ox - 7.5 * p, oy + 2.15 * p, 5 * p, 1.15 * p);
+      ctx.fillRect(ox - 6.5 * p, oy + 3.2 * p, 3 * p, 1.1 * p);
+      // Right lens stepped rows
+      ctx.fillRect(ox + 1.5 * p, oy + 1.1 * p, 7 * p, 1.15 * p);
+      ctx.fillRect(ox + 2.5 * p, oy + 2.15 * p, 5 * p, 1.15 * p);
+      ctx.fillRect(ox + 3.5 * p, oy + 3.2 * p, 3 * p, 1.1 * p);
+
+      // Iconic white 8-bit diagonal reflection blocks on both lenses
+      ctx.fillStyle = '#ffffff';
+      // Left lens glints
+      ctx.fillRect(ox - 7.5 * p, oy + 1.15 * p, p, p);
+      ctx.fillRect(ox - 6.5 * p, oy + 2.2 * p, p, p);
+      ctx.fillRect(ox - 5.5 * p, oy + 3.25 * p, p, p);
+      ctx.fillRect(ox - 5.5 * p, oy + 1.15 * p, p, p);
+      ctx.fillRect(ox - 4.5 * p, oy + 2.2 * p, p, p);
+      // Right lens glints
+      ctx.fillRect(ox + 2.5 * p, oy + 1.15 * p, p, p);
+      ctx.fillRect(ox + 3.5 * p, oy + 2.2 * p, p, p);
+      ctx.fillRect(ox + 4.5 * p, oy + 3.25 * p, p, p);
+      ctx.fillRect(ox + 4.5 * p, oy + 1.15 * p, p, p);
+      ctx.fillRect(ox + 5.5 * p, oy + 2.2 * p, p, p);
+      ctx.restore();
+      break;
+    }
+    case 'star-shades': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      const lx = -4.5 + shiftX;
+      const rx = 4.5 + shiftX;
+
+      // Golden bridge
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(lx + 2.4, ey - 0.2);
+      ctx.lineTo(rx - 2.4, ey - 0.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Left & right golden 5-point star frames + dark charcoal star lenses
+      for (let side = -1; side <= 1; side += 2) {
+        const cx = side < 0 ? lx : rx;
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.05;
+        starPath(ctx, cx, ey, 4.95);
+        fillOutlined(ctx, '#facc15');
+
+        ctx.strokeStyle = '#a16207';
+        ctx.lineWidth = 0.55;
+        starPath(ctx, cx, ey, 3.3);
+        fillOutlined(ctx, '#2b313e');
+
+        // Upper-left star lens highlight
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 0.75;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 1.35, ey - 0.7);
+        ctx.lineTo(cx - 0.2, ey - 1.55);
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'monocle': {
+      if (facing === 'up') break;
+      ctx.save();
+      const cx = 4.2 + shiftX;
+      const r = 3.6;
+
+      // Delicate beaded gold chain draping down to right cheek/collar
+      const attachX = cx + r + 0.45;
+      const attachY = ey + 0.3;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(69, 26, 3, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(attachX, attachY + 0.6);
+      ctx.quadraticCurveTo(attachX + 0.35, attachY + 3.6, attachX - 0.2, attachY + 7.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = '#713f12';
+      ctx.lineWidth = 0.45;
+      for (let i = 0; i < 4; i++) {
+        const by = attachY + 1.7 + i * 1.65;
+        const bx = attachX + (i === 1 || i === 2 ? 0.15 : -0.05);
+        ctx.beginPath();
+        ctx.arc(bx, by, 0.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Outer attachment eyelet ring
+      ctx.strokeStyle = '#713f12';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.arc(attachX, attachY, 0.9, 0, Math.PI * 2);
+      fillOutlined(ctx, '#facc15');
+
+      // Cool translucent glass lens
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.45)';
+      ctx.beginPath();
+      ctx.arc(cx, ey, r - 0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Diagonal glass sheen & upper-left white specular crescent
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(cx - 1.8, ey + 1.5);
+      ctx.lineTo(cx + 1.5, ey - 1.8);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(cx, ey, r - 1.35, Math.PI * 1.1, Math.PI * 1.52);
+      ctx.stroke();
+
+      // Bold gold outer rim
+      ctx.strokeStyle = '#713f12';
+      ctx.lineWidth = 2.35;
+      ctx.beginPath();
+      ctx.arc(cx, ey, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fef9c3';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.arc(cx, ey, r, Math.PI * 1.15, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'eye-patch': {
+      ctx.save();
+      ctx.lineCap = 'round';
+
+      // Clip diagonal strap cleanly to head circle silhouette
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, -14, 12.25, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      if (facing === 'up') {
+        ctx.moveTo(12.2, -10.4);
+        ctx.lineTo(-10.5, -21.2);
+      } else {
+        ctx.moveTo(-12.2, -10.4);
+        ctx.lineTo(10.8, -21.2);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#2d333d';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+
+      if (facing !== 'up') {
+        const px = -4.1 + shiftX;
+        const py = ey + 0.25;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(-0.16);
+
+        // Matte dark shield-shaped eye patch over left eye
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(-3.6, -1.7);
+        ctx.quadraticCurveTo(0, -2.5, 3.6, -1.7);
+        ctx.bezierCurveTo(4.4, 0.4, 3.2, 3.2, 0.2, 3.3);
+        ctx.bezierCurveTo(-3.1, 3.3, -4.3, 0.6, -3.6, -1.7);
+        ctx.closePath();
+        fillOutlined(ctx, '#282d36');
+
+        // Subtle matte top sheen & lower contour
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(-2.3, -1.1);
+        ctx.quadraticCurveTo(0, -1.65, 2.2, -1.1);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'cyber-visor': {
+      ctx.save();
+      const pulse = 0.86 + 0.14 * Math.sin(time * 0.005);
+
+      if (facing === 'up') {
+        // Sleek wrap band across back of head
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, -14, 12.4, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.fillStyle = '#0369a1';
+        ctx.fillRect(-13, -14.8, 26, 3.6);
+        ctx.fillStyle = `rgba(103, 232, 249, ${0.55 * pulse})`;
+        ctx.fillRect(-13, -13.4, 26, 0.9);
+        ctx.restore();
+
+        // Metallic side bracket caps
+        ctx.strokeStyle = '#0c4a6e';
+        ctx.lineWidth = 0.85;
+        roundRectPath(ctx, -13.0, -15.3, 2.5, 4.6, 1.0);
+        fillOutlined(ctx, '#38bdf8');
+        roundRectPath(ctx, 10.5, -15.3, 2.5, 4.6, 1.0);
+        fillOutlined(ctx, '#38bdf8');
+        ctx.restore();
+        break;
+      }
+
+      const vsx = facing === 'left' ? -1.8 : facing === 'right' ? 1.8 : 0;
+      const lx = Math.max(-11.8, -10.2 + vsx);
+      const rx = Math.min(11.8, 10.2 + vsx);
+      const midX = (lx + rx) * 0.5;
+
+      // Soft outer cyan halo (allocation-free layered stroke, no slow shadowBlur)
+      ctx.beginPath();
+      ctx.moveTo(lx, -15.3);
+      ctx.quadraticCurveTo(midX, -13.9, rx, -15.3);
+      ctx.lineTo(rx - 0.3, -10.1);
+      ctx.quadraticCurveTo(midX, -8.5, lx + 0.3, -10.1);
+      ctx.closePath();
+
+      ctx.strokeStyle = `rgba(34, 211, 238, ${0.26 * pulse})`;
+      ctx.lineWidth = 4.4;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Metallic cyan-blue side brackets
+      ctx.strokeStyle = '#0c4a6e';
+      ctx.lineWidth = 0.9;
+      roundRectPath(ctx, lx - 1.5, -15.4, 2.5, 5.2, 1.1);
+      fillOutlined(ctx, '#38bdf8');
+      roundRectPath(ctx, rx - 1.0, -15.4, 2.5, 5.2, 1.1);
+      fillOutlined(ctx, '#38bdf8');
+
+      // Curved translucent cyan visor body
+      ctx.beginPath();
+      ctx.moveTo(lx, -15.3);
+      ctx.quadraticCurveTo(midX, -13.9, rx, -15.3);
+      ctx.lineTo(rx - 0.3, -10.1);
+      ctx.quadraticCurveTo(midX, -8.5, lx + 0.3, -10.1);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.80)';
+      ctx.fill();
+      ctx.strokeStyle = '#0369a1';
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+
+      // Glowing pale-cyan center light bar
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(186, 230, 253, ${0.9 * pulse})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(lx + 1.8, -12.7);
+      ctx.quadraticCurveTo(midX, -11.3, rx - 1.8, -12.7);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.95 * pulse})`;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'heart-shades': {
+      if (facing === 'up') break;
+      ctx.save();
+      const lx = -4.4 + shiftX;
+      const rx = 4.4 + shiftX;
+
+      // Red bridge & outer hinge nubs
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(lx + 3.0, ey - 0.6);
+      ctx.lineTo(rx - 3.0, ey - 0.6);
+      ctx.moveTo(Math.max(-11.8, lx - 4.7), ey - 0.7);
+      ctx.lineTo(lx - 3.5, ey - 0.7);
+      ctx.moveTo(rx + 3.5, ey - 0.7);
+      ctx.lineTo(Math.min(11.8, rx + 4.7), ey - 0.7);
+      ctx.stroke();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      for (let side = -1; side <= 1; side += 2) {
+        const cx = side < 0 ? lx : rx;
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 1.05;
+        ctx.lineJoin = 'round';
+        heartPath(ctx, cx, ey + 0.1, 4.1);
+        fillOutlined(ctx, '#e03131');
+
+        heartPath(ctx, cx, ey + 0.15, 2.85);
+        ctx.fillStyle = '#5c1420';
+        ctx.fill();
+
+        // Crisp white heart lobe glint
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(cx - 1.25, ey - 0.65, 0.95, Math.PI * 1.05, Math.PI * 1.6);
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'aviators': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const lx = -4.5 + shiftX;
+      const rx = 4.5 + shiftX;
+
+      // Thin gold double bridge (top brow bar + lower nose bridge)
+      ctx.strokeStyle = '#713f12';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(lx + 0.6, ey - 2.6);
+      ctx.lineTo(rx - 0.6, ey - 2.6);
+      ctx.moveTo(lx + 3.0, ey - 1.2);
+      ctx.quadraticCurveTo(shiftX, ey - 1.8, rx - 3.0, ey - 1.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 0.95;
+      ctx.stroke();
+
+      // Left & right teardrop lenses
+      for (let side = -1; side <= 1; side += 2) {
+        const s = side as -1 | 1;
+        const cx = s < 0 ? lx : rx;
+
+        aviatorLensPath(ctx, cx, ey, s);
+        ctx.fillStyle = '#1e252a';
+        ctx.fill();
+
+        // Clipped darker upper tint + crisp diagonal reflection band
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = 'rgba(10, 15, 24, 0.42)';
+        ctx.fillRect(cx - 5, ey - 3.5, 10, 2.8);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(cx - 3.4, ey + 3.2);
+        ctx.lineTo(cx + 0.5, ey - 3.2);
+        ctx.lineTo(cx + 1.65, ey - 3.2);
+        ctx.lineTo(cx - 2.25, ey + 3.2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 1.1, ey + 2.8);
+        ctx.lineTo(cx + 2.3, ey - 2.4);
+        ctx.stroke();
+        ctx.restore();
+
+        // Gold wire rim
+        aviatorLensPath(ctx, cx, ey, s);
+        ctx.strokeStyle = '#713f12';
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.95;
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'mustache': {
+      if (facing === 'up') break;
+      drawHandlebarMustache(ctx, eyeShiftX, -9.2, 0.94, hairColor);
+      break;
+    }
+    case 'nose-bandaid': {
+      if (facing === 'up') break;
+      ctx.save();
+      ctx.translate(eyeShiftX, -10.85);
+      ctx.strokeStyle = '#6b4423';
+      ctx.lineWidth = 0.78;
+
+      // Two crossed tan adhesive strips at -45 deg and +45 deg (fits cleanly between eyes)
+      for (let i = 0; i < 2; i++) {
+        ctx.save();
+        ctx.rotate(i === 0 ? -Math.PI / 4 : Math.PI / 4);
+        roundRectPath(ctx, -2.95, -1.05, 5.9, 2.1, 0.95);
+        fillOutlined(ctx, i === 0 ? '#e3b282' : '#ecc094');
+
+        // Tiny breathable dot perforations on outer wings
+        ctx.fillStyle = '#9a6738';
+        ctx.beginPath();
+        ctx.arc(-2.15, -0.35, 0.22, 0, Math.PI * 2);
+        ctx.arc(-2.15, 0.35, 0.22, 0, Math.PI * 2);
+        ctx.arc(-1.5, 0, 0.22, 0, Math.PI * 2);
+        ctx.arc(2.15, -0.35, 0.22, 0, Math.PI * 2);
+        ctx.arc(2.15, 0.35, 0.22, 0, Math.PI * 2);
+        ctx.arc(1.5, 0, 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Lighter center gauze pad
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = '#c48f5c';
+      ctx.lineWidth = 0.58;
+      roundRectPath(ctx, -1.05, -1.05, 2.1, 2.1, 0.35);
+      fillOutlined(ctx, '#f9e0c3');
+      ctx.restore();
+      break;
+    }
+    case '3d-glasses': {
+      if (facing === 'up') break;
+      ctx.save();
+      const ox = shiftX;
+      ctx.lineJoin = 'round';
+
+      // Crisp white retro paper 3D frame with curved nose-bridge cutout
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(ox - 9.2, -15.3);
+      ctx.lineTo(ox + 9.2, -15.3);
+      ctx.lineTo(ox + 8.9, -10.1);
+      ctx.quadraticCurveTo(ox + 8.8, -9.5, ox + 8.1, -9.5);
+      ctx.lineTo(ox + 2.0, -9.5);
+      ctx.quadraticCurveTo(ox + 1.1, -9.6, ox + 0.85, -10.8);
+      ctx.quadraticCurveTo(ox, -11.4, ox - 0.85, -10.8);
+      ctx.quadraticCurveTo(ox - 1.1, -9.6, ox - 2.0, -9.5);
+      ctx.lineTo(ox - 8.1, -9.5);
+      ctx.quadraticCurveTo(ox - 8.8, -9.5, ox - 8.9, -10.1);
+      ctx.closePath();
+      fillOutlined(ctx, '#f8fafc');
+
+      // Left red lens
+      ctx.strokeStyle = '#991b1b';
+      ctx.lineWidth = 0.65;
+      roundRectPath(ctx, ox - 8.0, -14.3, 6.6, 3.8, 0.85);
+      fillOutlined(ctx, 'rgba(239, 68, 68, 0.84)');
+
+      // Right cyan-blue lens
+      ctx.strokeStyle = '#0369a1';
+      ctx.lineWidth = 0.65;
+      roundRectPath(ctx, ox + 1.4, -14.3, 6.6, 3.8, 0.85);
+      fillOutlined(ctx, 'rgba(14, 165, 233, 0.84)');
+
+      // Subtle glossy diagonal specular lines
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 0.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ox - 6.8, -11.4);
+      ctx.lineTo(ox - 4.7, -13.6);
+      ctx.moveTo(ox + 2.6, -11.4);
+      ctx.lineTo(ox + 4.7, -13.6);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'hero-mask': {
+      ctx.save();
+      if (facing === 'up') {
+        // Crimson tie band across back of head + neat knot & trailing tails
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, -14, 12.3, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-13, -13.7, 26, 2.4);
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(-13, -13.7);
+        ctx.lineTo(13, -13.7);
+        ctx.moveTo(-13, -11.3);
+        ctx.lineTo(13, -11.3);
+        ctx.stroke();
+        ctx.restore();
+
+        // Center knot & short ribbon tails
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 0.85;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-0.6, -12.0);
+        ctx.lineTo(-4.2, -8.8);
+        ctx.lineTo(-2.4, -8.0);
+        ctx.lineTo(0, -11.2);
+        ctx.lineTo(2.4, -8.0);
+        ctx.lineTo(4.2, -8.8);
+        ctx.lineTo(0.6, -12.0);
+        ctx.closePath();
+        fillOutlined(ctx, '#dc2626');
+
+        ctx.beginPath();
+        ctx.arc(0, -12.4, 1.55, 0, Math.PI * 2);
+        fillOutlined(ctx, '#ef4444');
+        ctx.restore();
+        break;
+      }
+
+      // Align eye cutouts straight over the avatar's actual eyes (-4 + eyeShiftX, +4 + eyeShiftX)
+      const ex = eyeShiftX;
+      const wingL = Math.max(-12.2, ex - 10.6);
+      const wingR = Math.min(12.2, ex + 10.6);
+      const cheekL = Math.max(-11.6, ex - 9.4);
+      const cheekR = Math.min(11.6, ex + 9.4);
+
+      ctx.beginPath();
+      // Outer winged domino silhouette
+      ctx.moveTo(ex, -13.9);
+      ctx.quadraticCurveTo(ex + 5.2, -15.4, wingR, -16.6);
+      ctx.quadraticCurveTo(cheekR + 0.5, -13.0, cheekR, -10.8);
+      ctx.quadraticCurveTo(ex + 6.4, -8.8, ex + 3.2, -9.6);
+      ctx.quadraticCurveTo(ex + 1.2, -10.3, ex, -10.9);
+      ctx.quadraticCurveTo(ex - 1.2, -10.3, ex - 3.2, -9.6);
+      ctx.quadraticCurveTo(ex - 6.4, -8.8, cheekL, -10.8);
+      ctx.quadraticCurveTo(cheekL - 0.5, -13.0, wingL, -16.6);
+      ctx.quadraticCurveTo(ex - 5.2, -15.4, ex, -13.9);
+      ctx.closePath();
+
+      // Left almond eye cutout centered on (-4 + ex, -12.5)
+      const lx = ex - 4.0;
+      ctx.moveTo(lx - 2.5, ey - 0.35);
+      ctx.quadraticCurveTo(lx - 0.2, ey - 2.25, lx + 2.35, ey + 0.1);
+      ctx.quadraticCurveTo(lx - 0.1, ey + 2.15, lx - 2.5, ey - 0.35);
+      ctx.closePath();
+
+      // Right almond eye cutout centered on (+4 + ex, -12.5)
+      const rx = ex + 4.0;
+      ctx.moveTo(rx + 2.5, ey - 0.35);
+      ctx.quadraticCurveTo(rx + 0.2, ey - 2.25, rx - 2.35, ey + 0.1);
+      ctx.quadraticCurveTo(rx + 0.1, ey + 2.15, rx + 2.5, ey - 0.35);
+      ctx.closePath();
+
+      ctx.fillStyle = '#dc2626';
+      ctx.fill('evenodd');
+
+      // Crisp crimson-dark outline around outer mask and eye cutouts
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 0.95;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Subtle top brow specular sheen
+      ctx.strokeStyle = 'rgba(254, 202, 202, 0.36)';
+      ctx.lineWidth = 0.85;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - 2.4, -14.7);
+      ctx.quadraticCurveTo(ex - 6.0, -15.3, wingL + 1.4, -15.9);
+      ctx.moveTo(ex + 2.4, -14.7);
+      ctx.quadraticCurveTo(ex + 6.0, -15.3, wingR - 1.4, -15.9);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'swim-goggles': {
+      ctx.save();
+      // Cobalt rubber strap clipped to head circle
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, -14, 12.35, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = '#2563eb';
+      ctx.fillRect(-13, -13.9, 26, 2.8);
+      ctx.strokeStyle = '#1e3a8a';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-13, -13.9);
+      ctx.lineTo(13, -13.9);
+      ctx.moveTo(-13, -11.1);
+      ctx.lineTo(13, -11.1);
+      ctx.stroke();
+      ctx.restore();
+
+      if (facing === 'up') {
+        // Back strap adjuster clip
+        ctx.strokeStyle = '#1e3a8a';
+        ctx.lineWidth = 0.85;
+        roundRectPath(ctx, -2.2, -14.3, 4.4, 3.6, 0.9);
+        fillOutlined(ctx, '#60a5fa');
+        ctx.restore();
+        break;
+      }
+
+      const ox = shiftX;
+      const lx = -4.2 + ox;
+      const rx = 4.2 + ox;
+
+      // Molded cobalt-blue rubber goggle frame with arched nose bridge
+      ctx.strokeStyle = '#1e3a8a';
+      ctx.lineWidth = 1.1;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(lx - 4.5, ey - 1.5);
+      ctx.quadraticCurveTo(lx, ey - 4.0, ox, ey - 2.9);
+      ctx.quadraticCurveTo(rx, ey - 4.0, rx + 4.5, ey - 1.5);
+      ctx.bezierCurveTo(rx + 5.2, ey + 1.4, rx + 3.4, ey + 3.5, rx, ey + 3.4);
+      ctx.quadraticCurveTo(ox + 1.5, ey + 3.2, ox + 1.0, ey + 1.7);
+      ctx.quadraticCurveTo(ox, ey + 0.9, ox - 1.0, ey + 1.7);
+      ctx.quadraticCurveTo(ox - 1.5, ey + 3.2, lx, ey + 3.4);
+      ctx.bezierCurveTo(lx - 3.4, ey + 3.5, lx - 5.2, ey + 1.4, lx - 4.5, ey - 1.5);
+      ctx.closePath();
+      fillOutlined(ctx, '#2563eb');
+
+      // Icy sky-blue translucent lenses + curved white glare
+      for (let side = -1; side <= 1; side += 2) {
+        const cx = side < 0 ? lx : rx;
+        ctx.strokeStyle = '#1d4ed8';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.ellipse(cx, ey + 0.1, 3.15, 2.25, 0, 0, Math.PI * 2);
+        fillOutlined(ctx, 'rgba(186, 230, 253, 0.78)');
+
+        // Soft lower sky tint
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(cx, ey + 0.8, 2.4, 1.0, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp curved white specular glare
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.lineWidth = 0.9;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx - 0.3, ey + 0.1, 1.85, Math.PI * 1.08, Math.PI * 1.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'clown-nose': {
+      if (facing === 'up') break;
+      ctx.save();
+      const nx = eyeShiftX;
+      const ny = -10.8;
+      const nr = 3.05;
+
+      // Glossy bright red round nose
+      ctx.beginPath();
+      ctx.arc(nx, ny, nr, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+
+      // Deeper crimson lower shading crescent clipped to nose sphere
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = '#b91c1c';
+      ctx.beginPath();
+      ctx.arc(nx + 0.9, ny + 1.1, nr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(nx - 0.45, ny - 0.55, nr * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Crisp outline
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(nx, ny, nr, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Bright glossy white specular oval
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.beginPath();
+      ctx.ellipse(nx - 0.95, ny - 1.1, 1.05, 0.62, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'rosy-blush': {
+      if (facing === 'up') break;
+      ctx.save();
+      const by = -9.4;
+      for (let side = -1; side <= 1; side += 2) {
+        const bx = side * 6.5 + eyeShiftX * 0.72;
+        // Soft outer pink glow
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 3.85, 2.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Prominent cute pink oval cheek blush
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.84)';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 3.15, 1.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3 crisp light-pink slanted hatch strokes (///) inside each cheek
+        ctx.strokeStyle = 'rgba(255, 241, 242, 0.86)';
+        ctx.lineWidth = 0.78;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bx - 1.45, by + 0.7);
+        ctx.lineTo(bx - 0.65, by - 0.75);
+        ctx.moveTo(bx - 0.3, by + 0.75);
+        ctx.lineTo(bx + 0.5, by - 0.75);
+        ctx.moveTo(bx + 0.85, by + 0.7);
+        ctx.lineTo(bx + 1.65, by - 0.75);
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'bushy-beard': {
+      if (facing === 'up') break;
+      const cx = facing === 'left' ? -2.0 : facing === 'right' ? 2.0 : 0;
+      const sx = facing === 'down' ? 1 : 0.9;
+
+      ctx.save();
+      ctx.translate(cx, 0);
+      ctx.scale(sx, 1);
+      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.lineWidth = 1.15 / sx;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Lush scalloped full beard framing the lower cheeks and chin
+      ctx.beginPath();
+      ctx.moveTo(-10.8, -12.0);
+      ctx.quadraticCurveTo(-11.4, -8.5, -10.5, -5.8);
+      ctx.quadraticCurveTo(-10.4, -2.5, -7.2, -1.9);
+      ctx.quadraticCurveTo(-6.1, 0.6, -3.1, 0.6);
+      ctx.quadraticCurveTo(0, 3.1, 3.1, 0.6);
+      ctx.quadraticCurveTo(6.1, 0.6, 7.2, -1.9);
+      ctx.quadraticCurveTo(10.4, -2.5, 10.5, -5.8);
+      ctx.quadraticCurveTo(11.4, -8.5, 10.8, -12.0);
+      ctx.quadraticCurveTo(8.7, -8.6, 5.4, -9.2);
+      ctx.quadraticCurveTo(2.4, -9.8, 0, -9.4);
+      ctx.quadraticCurveTo(-2.4, -9.8, -5.4, -9.2);
+      ctx.quadraticCurveTo(-8.7, -8.6, -10.8, -12.0);
+      ctx.closePath();
+      fillOutlined(ctx, hairColor);
+
+      // Soft sculpted beard volume shadows & glossy tuft highlights
+      ctx.strokeStyle = HAIR_SHADOW;
+      ctx.lineWidth = 1.0 / sx;
+      ctx.beginPath();
+      ctx.moveTo(-6.6, -3.4);
+      ctx.quadraticCurveTo(-4.8, -1.5, -3.4, -2.6);
+      ctx.moveTo(6.6, -3.4);
+      ctx.quadraticCurveTo(4.8, -1.5, 3.4, -2.6);
+      ctx.moveTo(-1.8, -1.4);
+      ctx.quadraticCurveTo(0, 0.8, 1.8, -1.4);
+      ctx.stroke();
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.1 / sx;
+      ctx.beginPath();
+      ctx.moveTo(-8.4, -6.2);
+      ctx.quadraticCurveTo(-7.2, -4.4, -5.5, -4.8);
+      ctx.moveTo(8.4, -6.2);
+      ctx.quadraticCurveTo(7.2, -4.4, 5.5, -4.8);
+      ctx.stroke();
+      ctx.restore();
+
+      // Cozy mouth peek tucked beneath integrated handlebar mustache
+      ctx.save();
+      ctx.fillStyle = '#2d1610';
+      ctx.beginPath();
+      ctx.ellipse(cx, -7.2, 1.65, 0.75, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      drawHandlebarMustache(ctx, cx, -8.8, 0.84, hairColor);
+      break;
+    }
+  }
+}
+
 function drawAccessory(
   ctx: CanvasRenderingContext2D,
-  accessory: HeadAccessory | FaceAccessory,
+  accessory: HeadAccessory,
   facing: Direction,
   time: number
 ): void {
@@ -2193,18 +3232,6 @@ function drawAccessory(
       ctx.restore();
       break;
     }
-    case 'star-visor': {
-      if (facing === 'up') break;
-      ctx.save();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
-      roundRectPath(ctx, -9 + shiftX, -16, 18, 6.2, 3);
-      ctx.fill();
-      ctx.strokeStyle = '#e0f2fe';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-      break;
-    }
     case 'cat-beanie': {
       ctx.save();
       ctx.fillStyle = '#fb7185';
@@ -2227,53 +3254,6 @@ function drawAccessory(
       ctx.fillStyle = '#fff1f2';
       roundRectPath(ctx, -12, -23, 24, 4.5, 2.2);
       ctx.fill();
-      ctx.restore();
-      break;
-    }
-    case 'goggles': {
-      ctx.save();
-      ctx.fillStyle = '#78350f';
-      roundRectPath(ctx, -12, -22, 24, 3.2, 1.5);
-      ctx.fill();
-      if (facing !== 'up') {
-        ctx.fillStyle = '#fde68a';
-        ctx.strokeStyle = '#b45309';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(-4.5 + shiftX * 0.6, -20.5, 3.6, 0, Math.PI * 2);
-        ctx.arc(4.5 + shiftX * 0.6, -20.5, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
-      break;
-    }
-    case 'glasses': {
-      if (facing === 'up') break;
-      ctx.save();
-      ctx.strokeStyle = '#0f766e';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(-4.2 + shiftX, -12.5, 3.4, 0, Math.PI * 2);
-      ctx.arc(4.2 + shiftX, -12.5, 3.4, 0, Math.PI * 2);
-      ctx.moveTo(-0.8 + shiftX, -12.5);
-      ctx.lineTo(0.8 + shiftX, -12.5);
-      ctx.stroke();
-      ctx.restore();
-      break;
-    }
-    case 'shades': {
-      if (facing === 'up') break;
-      ctx.save();
-      ctx.fillStyle = '#0f172a';
-      roundRectPath(ctx, -8.2 + shiftX, -14.6, 7, 4.4, 1.6);
-      ctx.fill();
-      roundRectPath(ctx, 1.2 + shiftX, -14.6, 7, 4.4, 1.6);
-      ctx.fill();
-      ctx.fillRect(-1.4 + shiftX, -13.6, 2.8, 1.1);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.fillRect(-7 + shiftX, -13.8, 2.2, 1);
-      ctx.fillRect(2.4 + shiftX, -13.8, 2.2, 1);
       ctx.restore();
       break;
     }

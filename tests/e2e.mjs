@@ -633,10 +633,10 @@ async function main() {
       `[e2e] 3f. P2.5 Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel (BraveE2E ${beforeSketchBrave} -> ${afterP25Brave}, SunnyPeer ${beforeSketchPeer} -> ${afterP25Peer} Sunbeams), 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE OK`
     );
 
-    // 4. Open top-right Look popover -> test Wardrobe sub-tabs (Hair / Outfit / Hats) + Mint name color + status line + toggle Mute
+    // 4. Open top-right Look popover -> test Wardrobe sub-tabs (Hair / Face / Outfit / Hats) + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     await page.getByRole('button', { name: /^Wardrobe$/i }).click();
-    // P4.2 paper-doll: randomize all slots, then pin Hair / Outfit / Hats across sub-tabs
+    // P4.2 paper-doll: randomize all slots, then pin Hair / Face / Outfit / Hats across sub-tabs
     await page.getByRole('button', { name: /^Surprise Me$/i }).click();
     // Default Hair sub-tab
     await page.getByRole('button', { name: /^Hair$/i, pressed: true }).waitFor({ timeout: 3000 });
@@ -656,6 +656,21 @@ async function main() {
     );
     await page.waitForTimeout(200);
     await saveShot(page, 'e2e-wardrobe-hair.png');
+
+    // Face sub-tab
+    await page.getByRole('button', { name: /^Face$/i }).click();
+    await page.getByRole('button', { name: /^Face$/i, pressed: true }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Face Pixel' }).click();
+    await page
+      .getByRole('button', { name: 'Face Pixel', pressed: true })
+      .waitFor({ timeout: 3000 });
+    const faceChatBox = await bottomChatInput.boundingBox();
+    assert(
+      faceChatBox && vp && faceChatBox.y >= 0 && faceChatBox.y + faceChatBox.height <= vp.height,
+      `Bottom chat input must sit fully inside viewport while Wardrobe Face tab is open (box=${JSON.stringify(faceChatBox)}, vp=${JSON.stringify(vp)})`
+    );
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-wardrobe-face.png');
 
     // Outfit sub-tab
     await page.getByRole('button', { name: /^Outfit$/i }).click();
@@ -726,6 +741,10 @@ async function main() {
     await page.getByRole('button', { name: /^Wardrobe$/i }).click();
     await page
       .getByRole('button', { name: 'Hairstyle Twin Buns', pressed: true })
+      .waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: /^Face$/i }).click();
+    await page
+      .getByRole('button', { name: 'Face Pixel', pressed: true })
       .waitFor({ timeout: 3000 });
     await page.keyboard.press('Escape');
     console.log(

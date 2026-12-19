@@ -43,6 +43,21 @@ export const FACE_ACCESSORY_OPTIONS = [
   { id: 'goggles', label: 'Goggles' },
   { id: 'star-visor', label: 'Visor' },
   { id: 'shades', label: 'Shades' },
+  { id: 'pixel-shades', label: 'Pixel' },
+  { id: 'star-shades', label: 'Stars' },
+  { id: 'monocle', label: 'Monocle' },
+  { id: 'eye-patch', label: 'Eye Patch' },
+  { id: 'cyber-visor', label: 'Cyber' },
+  { id: 'heart-shades', label: 'Hearts' },
+  { id: 'aviators', label: 'Aviators' },
+  { id: 'mustache', label: 'Mustache' },
+  { id: 'nose-bandaid', label: 'Band-Aid' },
+  { id: '3d-glasses', label: '3D' },
+  { id: 'hero-mask', label: 'Hero Mask' },
+  { id: 'swim-goggles', label: 'Swim' },
+  { id: 'clown-nose', label: 'Clown Nose' },
+  { id: 'rosy-blush', label: 'Blush' },
+  { id: 'bushy-beard', label: 'Beard' },
 ] as const;
 export type FaceAccessory = (typeof FACE_ACCESSORY_OPTIONS)[number]['id'];
 export const FACE_ACCESSORY_IDS = FACE_ACCESSORY_OPTIONS.map((a) => a.id) as [
@@ -321,15 +336,17 @@ export function sanitizeAvatarCustom(raw: unknown): AvatarCustomization | null {
   if (isOneOf(obj.backItem, BACK_ITEM_IDS)) out.backItem = obj.backItem;
   if (isOneOf(obj.headAccessory, HEAD_ACCESSORY_IDS)) out.headAccessory = obj.headAccessory;
   if (isOneOf(obj.faceAccessory, FACE_ACCESSORY_IDS)) out.faceAccessory = obj.faceAccessory;
-  // Legacy single slot: 'none' cleared both slots; otherwise fill whichever slot owns the id.
+  // Legacy single slot: only pre-P4.2 ids migrate; 'none' cleared both slots.
   const legacy = obj.accessory;
-  if (legacy === 'none') {
-    out.headAccessory ??= 'none';
-    out.faceAccessory ??= 'none';
-  } else if (isOneOf(legacy, HEAD_ACCESSORY_IDS)) {
-    out.headAccessory ??= legacy;
-  } else if (isOneOf(legacy, FACE_ACCESSORY_IDS)) {
-    out.faceAccessory ??= legacy;
+  if (isOneOf(legacy, LEGACY_ACCESSORY_IDS)) {
+    if (legacy === 'none') {
+      out.headAccessory ??= 'none';
+      out.faceAccessory ??= 'none';
+    } else if (isOneOf(legacy, HEAD_ACCESSORY_IDS)) {
+      out.headAccessory ??= legacy;
+    } else if (isOneOf(legacy, FACE_ACCESSORY_IDS)) {
+      out.faceAccessory ??= legacy;
+    }
   }
   return Object.keys(out).length > 0 ? out : null;
 }
