@@ -68,13 +68,12 @@ export interface EncounterDef {
 
 const w = (archetype: EnemyArchetype, count: number): EncounterSlot => ({ archetype, count });
 
-// shortcut: placeholder compositions on the current enemies; #127 expands rosters and waves
 export const ENCOUNTERS: Record<string, EncounterDef> = {
-  'crypt-warmup': { waves: [[w('swarmer', 2)]] },
-  'crypt-shade-pack': { waves: [[w('ranged', 2), w('swarmer', 1)], [w('ranged', 1), w('bruiser', 1)]] },
-  'crypt-mixed-pack': { waves: [[w('bruiser', 1), w('swarmer', 2)], [w('ranged', 1), w('bruiser', 1), w('swarmer', 1)]] },
-  'crypt-hazard-pack': { waves: [[w('swarmer', 2), w('ranged', 1)], [w('bruiser', 2)]] },
-  'crypt-elite-pack': { waves: [[w('elite', 1), w('swarmer', 2)]] },
+  'crypt-warmup': { waves: [[w('swarmer', 3)]] },
+  'crypt-shade-pack': { waves: [[w('ranged', 2), w('swarmer', 2)], [w('ranged', 1), w('bruiser', 1), w('disruptor', 1)]] },
+  'crypt-mixed-pack': { waves: [[w('bruiser', 1), w('swarmer', 3)], [w('disruptor', 1), w('ranged', 1), w('swarmer', 2)]] },
+  'crypt-hazard-pack': { waves: [[w('swarmer', 3), w('disruptor', 1)], [w('bruiser', 2), w('ranged', 1)]] },
+  'crypt-elite-pack': { waves: [[w('swarmer', 2), w('disruptor', 1)], [w('elite', 1), w('swarmer', 2)]] },
   'crypt-warden': { waves: [], boss: true },
   'sanctum-warmup': { waves: [[w('swarmer', 2)]] },
   'sanctum-wisp-pack': { waves: [[w('swarmer', 3)], [w('ranged', 2), w('swarmer', 1)]] },
@@ -96,7 +95,15 @@ export interface DungeonZoneDef {
   roster: Record<EnemyArchetype, readonly string[]>;
 }
 
-// shortcut: both zones share the current enemies until #127/#133
+const CRYPT_ROSTER: Record<EnemyArchetype, readonly string[]> = {
+  swarmer: ['crypt-skitter'],
+  bruiser: ['crypt-brute'],
+  ranged: ['crypt-shade'],
+  disruptor: ['crypt-hexer'],
+  elite: ['crypt-knight'],
+};
+
+// shortcut: Sanctum borrows the Grove enemies until #133
 const PLACEHOLDER_ROSTER: Record<EnemyArchetype, readonly string[]> = {
   swarmer: ['grove-wisp'],
   bruiser: ['moss-bramble'],
@@ -126,7 +133,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       boss: ['crypt-warden'],
     },
     twistMutators: ['hasted-elites'],
-    roster: PLACEHOLDER_ROSTER,
+    roster: CRYPT_ROSTER,
   },
   'eclipse-sanctum': {
     id: 'eclipse-sanctum',
