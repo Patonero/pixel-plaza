@@ -368,6 +368,15 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Room events (#158) */
+    roomEvents: {
+      pulseIntervalMs: 3_500,
+      pulsesPerVolley: 3,
+      surviveMs: 45_000,
+      surviveWaveIntervalMs: 9_000,
+      maxAlive: 12,
+      thiefSummonIntervalMs: 6_000,
+    },
     /** Environment hazards (#157): telegraphs fired by the room, and ground pools that hurt players */
     hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
     /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
@@ -593,6 +602,14 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     'tuning.dungeonRun.parTimeMs',
     DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
   ),
+  ...knobs('dungeon run', 'tuning.dungeonRun.roomEvents', [
+    ['pulseIntervalMs', 'Rune pulse every', 'ms'],
+    ['pulsesPerVolley', 'Rune pulses / volley', undefined, 8],
+    ['surviveMs', 'Survive time', 'ms'],
+    ['surviveWaveIntervalMs', 'Survive wave every', 'ms'],
+    ['maxAlive', 'Max alive (events)', undefined, 30],
+    ['thiefSummonIntervalMs', 'Thief summon every', 'ms'],
+  ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.hazards', [
     ['poolDamagePerTick', 'Hazard pool dmg', 'hp'],
     ['poolTickMs', 'Hazard pool tick', 'ms'],

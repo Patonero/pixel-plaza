@@ -61,6 +61,23 @@ export const RUN_BUFFS: Record<RunBuffId, RunBuffDef> = {
 export const TWIST_MUTATOR_IDS = ['hasted-elites'] as const;
 export type TwistMutatorId = (typeof TWIST_MUTATOR_IDS)[number];
 
+/** Room events (#158): one seeded hook per combat-type room; each id needs a run effect in server/dungeonRun.ts. */
+export const ROOM_EVENT_IDS = ['rune-pulse', 'survive', 'priority-target'] as const;
+export type RoomEventId = (typeof ROOM_EVENT_IDS)[number];
+/** HUD chip label per event (1–2 words). */
+export const ROOM_EVENT_LABELS: Record<RoomEventId, string> = {
+  'rune-pulse': 'Rune Pulse',
+  survive: 'Survive',
+  'priority-target': 'Thief',
+};
+/** Enemy spawned by the priority-target event; killing it clears the room. */
+export const PRIORITY_TARGET_ENEMY_ID = 'lantern-thief';
+const RUN_ROOM_EVENTS: Partial<Record<RoomKind, readonly RoomEventId[]>> = {
+  combat: ['rune-pulse', 'survive', 'priority-target'],
+  twist: ['rune-pulse', 'survive'],
+  elite: ['rune-pulse'],
+};
+
 export interface EncounterSlot {
   archetype: EnemyArchetype;
   count: number;
@@ -154,6 +171,8 @@ export interface DungeonZoneDef {
   /** ENCOUNTERS ids per room kind; rest has none. */
   encounters: Record<Exclude<RoomKind, 'rest'>, readonly string[]>;
   twistMutators: readonly TwistMutatorId[];
+  /** Room event pool per room kind (#158); kinds without a pool get no event. */
+  roomEvents: Partial<Record<RoomKind, readonly RoomEventId[]>>;
   /** Enemy ids per archetype the director draws from. */
   roster: Record<EnemyArchetype, readonly string[]>;
 }
@@ -196,6 +215,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       boss: ['crypt-warden'],
     },
     twistMutators: ['hasted-elites'],
+    roomEvents: RUN_ROOM_EVENTS,
     roster: CRYPT_ROSTER,
   },
   'eclipse-sanctum': {
@@ -218,6 +238,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       boss: ['eclipse-archon'],
     },
     twistMutators: ['hasted-elites'],
+    roomEvents: RUN_ROOM_EVENTS,
     roster: SANCTUM_ROSTER,
   },
 };
