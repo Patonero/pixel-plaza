@@ -42,6 +42,7 @@ export interface CombatBarProps {
   onEquipGear: (slot: GearSlot, gearId: string) => void;
   onSelectTitle?: (title: string | null) => void;
   onCheerRevive: (targetId: string) => void;
+  reviveLabel: string;
 }
 
 const DEFAULT_COMBAT_BUILD = createDefaultCombatBuild();
@@ -142,6 +143,7 @@ export function CombatBar({
   onEquipGear,
   onSelectTitle,
   onCheerRevive,
+  reviveLabel,
 }: CombatBarProps) {
   const [gearOpen, setGearOpen] = useState(false);
   const [hudShieldHeld, setHudShieldHeld] = useState(false);
@@ -808,7 +810,7 @@ export function CombatBar({
           >
             <span>✨</span>
             <span className="max-w-[110px] truncate">
-              Cheer {nearbyFaintedAlly.username}
+              {reviveLabel} {nearbyFaintedAlly.username}
             </span>
           </button>
         )}

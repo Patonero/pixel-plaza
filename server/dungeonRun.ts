@@ -3,8 +3,12 @@
  * The run decides progression; the CombatEngine (host) spawns, swaps arenas and broadcasts.
  */
 import {
+  DIFFICULTY_MODIFIERS,
   DUNGEON_DEFS,
+  type DifficultyId,
+  type DungeonId,
   type DungeonLifecycle,
+  type RunOutcome,
   type DungeonRoomState,
   type DungeonRunState,
 } from '../shared/combat.js';
@@ -70,6 +74,13 @@ export interface DungeonRunHost {
   presentAccountIds(): ReadonlySet<string>;
   broadcastState(): void;
   onRunCleared(): void;
+  onRunWiped(): void;
+}
+
+/** Wipe payout (TDD 4.3): floor(clear base x rooms cleared x ratio); same base as a full clear. */
+export function wipePayoutSunbeams(dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number): number {
+  const base = Math.round(DUNGEON_DEFS[dungeonId].clearSunbeams * DIFFICULTY_MODIFIERS[difficulty].rewardSunbeamsMult);
+  return Math.floor(base * roomsCleared * COMBAT_TUNING.dungeonRun.wipePayoutRatioPerRoom);
 }
 
 function inRect(p: WorldPoint, r: ArenaRect, pad = 0): boolean {
@@ -123,6 +134,10 @@ export class DungeonRun {
   clearedAt: number | null = null;
   /** When the last player left; set only in PAUSED_GRACE. */
   emptySinceMs: number | null = null;
+  /** Shared revive pool, fixed from the party size when ACTIVE starts (#129). */
+  livesRemaining = 0;
+  outcome: RunOutcome | null = null;
+  private livesSet = false;
 
   private resumeLifecycle: DungeonLifecycle = 'ACTIVE';
   private waves: PlannedSpawn[][] = [];
@@ -181,6 +196,34 @@ export class DungeonRun {
     return dt;
   }
 
+  get roomsCleared(): number {
+    return this.roomClearTimesMs.length;
+  }
+
+  spendLife(): boolean {
+    if (this.livesRemaining <= 0) return false;
+    this.livesRemaining--;
+    this.host.broadcastState();
+    return true;
+  }
+
+  /** Everyone is down: the run ends in DEFEAT. False if it already ended. */
+  wipe(): boolean {
+    if (this.lifecycle === 'SUMMARY') return false;
+    this.lifecycle = 'SUMMARY';
+    this.outcome = 'DEFEAT';
+    this.host.broadcastState();
+    this.host.onRunWiped();
+    return true;
+  }
+
+  private setLives(): void {
+    if (this.livesSet) return;
+    this.livesSet = true;
+    const lives = COMBAT_TUNING.dungeonRun.sharedLives[this.generated.spec.difficulty];
+    this.livesRemaining = lives.base + lives.perExtraPlayer * Math.max(0, this.host.presentAccountIds().size - 1);
+  }
+
   /** Intro ends early once every present player has voted. */
   voteSkipIntro(accountId: string, now: number): boolean {
     if (this.lifecycle !== 'INTRO') return false;
@@ -225,6 +268,7 @@ export class DungeonRun {
     this.lifecycle = 'ACTIVE';
     this.introEndsAt = null;
     this.lastTickAt ??= now;
+    this.setLives();
     this.enterRoom(index, now);
   }
 
@@ -247,12 +291,14 @@ export class DungeonRun {
       stageLabel: this.stageLabel(),
       clearedAt: this.clearedAt,
       arenaId: this.room.templateId,
+      livesRemaining: this.livesRemaining,
+      outcome: this.outcome,
     };
   }
 
   private stageLabel(): string {
     if (this.lifecycle === 'INTRO') return 'Get Ready';
-    if (this.lifecycle === 'SUMMARY') return 'Victory!';
+    if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
     if (this.roomState === 'CLEARED') return 'Exit Open';
     if (this.roomState === 'REST_READY_WAIT') return `Ready ${this.readyPadCount}/${this.host.livingPlayers().length}`;
     return `Room ${this.currentRoomIndex + 1}/${this.generated.rooms.length}`;
@@ -261,6 +307,7 @@ export class DungeonRun {
   private beginActive(now: number): void {
     this.lifecycle = 'ACTIVE';
     this.introEndsAt = null;
+    this.setLives();
     this.enterRoom(0, now);
   }
 
@@ -295,6 +342,7 @@ export class DungeonRun {
     this.roomState = 'CLEARED';
     if (this.currentRoomIndex === this.generated.rooms.length - 1) {
       this.lifecycle = 'SUMMARY';
+      this.outcome = 'VICTORY';
       this.clearedAt = now;
       this.host.broadcastState();
       this.host.onRunCleared();

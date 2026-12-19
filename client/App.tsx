@@ -1160,7 +1160,10 @@ export function App() {
     if (!selfCoord) return null;
 
     let closest: { connectionId: string; username: string } | null = null;
-    let bestDistSq = CHEER_REVIVE_RANGE * CHEER_REVIVE_RANGE;
+    // Runs revive by channel within reviveRadiusPx and only while the lives pool has a life (#129)
+    if (socket.dungeon && socket.dungeon.livesRemaining <= 0) return null;
+    const range = socket.dungeon ? COMBAT_TUNING.dungeonRun.reviveRadiusPx : CHEER_REVIVE_RANGE;
+    let bestDistSq = range * range;
     for (const cp of socket.combatState.players) {
       if (!cp.fainted || cp.connectionId === socket.selfId) continue;
       const otherPlayer = socket.players.find((p) => p.id === cp.connectionId);
@@ -1182,6 +1185,7 @@ export function App() {
     isCombatRoom,
     selfCombatPlayer?.fainted,
     socket.combatState,
+    socket.dungeon,
     socket.liveCoordsRef,
     socket.players,
     socket.selfId,
@@ -1492,7 +1496,8 @@ export function App() {
           }
           onEquipGear={socket.equipCombatGear}
           onSelectTitle={socket.selectCombatTitle}
-          onCheerRevive={socket.cheerRevive}
+          onCheerRevive={socket.dungeon ? socket.reviveChannel : socket.cheerRevive}
+          reviveLabel={socket.dungeon ? 'Revive' : 'Cheer'}
         />
       )}
 
