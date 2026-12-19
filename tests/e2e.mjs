@@ -1294,8 +1294,9 @@ async function main() {
     await partyPeerPage.goto(`${BASE_URL}/?room=lantern-grove`, { waitUntil: 'networkidle' });
     await partyPeerPage.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 8000 });
 
-    // BraveE2E Prime (at the gate) invites SunnyPeer (at Grove spawn, away from gate)
+    // BraveE2E_Prime (at the gate) invites SunnyPeer (at Grove spawn, away from gate)
     await page.getByRole('button', { name: /Lantern Grove/i }).first().click();
+    await page.getByRole('button', { name: /^Rooms$/i }).click();
     const partyDungeonInviteBtn = page.getByRole('button', { name: 'Party invite SunnyPeer' });
     await partyDungeonInviteBtn.waitFor({ timeout: 5000 });
     await partyDungeonInviteBtn.click();

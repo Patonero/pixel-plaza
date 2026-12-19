@@ -38,6 +38,7 @@ import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
+import { CombatEngine } from '../server/combatEngine.js';
 import { PartyManager } from '../server/party.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
@@ -9024,5 +9025,405 @@ describe('Party Dungeons (#100)', () => {
     send(p3.connId, { type: 'dungeon_join_party', instanceId });
     expect(lastError(p3.inbox)).toBe('Dungeon is full');
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
+  });
+});
+
+describe('Party Enemy Scaling (#101)', () => {
+  beforeEach(() => {
+    resetTuning();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetTuning();
+  });
+
+  function setupScalingWorld() {
+    const rm = new RoomManager({ enableNpcLoop: false, isProduction: false });
+    const pm = new PartyManager(rm, { enableTimer: false });
+    rm.attachPartyHandler(pm);
+    const gate = getRoomDefinition('lantern-grove').props.find((p) => p.kind === 'dungeon_gate')!;
+
+    const add = (
+      id: string,
+      username: string,
+      roomId: 'sunbeam-plaza' | 'lantern-grove' = 'lantern-grove',
+      atGate = false
+    ) => {
+      const inbox: ServerMessage[] = [];
+      const user: AuthUser = {
+        id,
+        username,
+        provider: 'guest',
+        avatarId: 'cosmo',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      };
+      const connId = rm.addPlayer(user, (m) => inbox.push(m), roomId);
+      if (atGate && roomId === 'lantern-grove') {
+        const client = rm.getRoom('lantern-grove').getClient(connId)!;
+        client.player.x = gate.x;
+        client.player.y = gate.y;
+      }
+      return { connId, user, inbox };
+    };
+
+    const send = (connId: string, msg: object) => {
+      rm.handleClientRawMessage(connId, JSON.stringify(msg));
+    };
+
+    const formParty = (
+      leader: ReturnType<typeof add>,
+      members: Array<ReturnType<typeof add>>
+    ): string => {
+      let partyId = '';
+      for (const m of members) {
+        send(leader.connId, { type: 'party_invite', targetId: m.connId });
+        const inv = [...m.inbox].reverse().find((x) => x.type === 'party_invite');
+        if (!inv || inv.type !== 'party_invite') throw new Error('Expected party_invite');
+        partyId = inv.invite.partyId;
+        send(m.connId, { type: 'party_respond', partyId, accept: true });
+      }
+      return partyId;
+    };
+
+    return { rm, pm, gate, add, send, formParty };
+  }
+
+  it('registers tuning.party.hpPerExtra and tuning.party.dmgPerExtra under Party and removes superseded partyHpDungeon', () => {
+    const hpKnob = TUNING_KNOBS.find((k) => k.path === 'tuning.party.hpPerExtra');
+    const dmgKnob = TUNING_KNOBS.find((k) => k.path === 'tuning.party.dmgPerExtra');
+    expect(hpKnob).toBeDefined();
+    expect(hpKnob?.group).toBe('party');
+    expect(dmgKnob).toBeDefined();
+    expect(dmgKnob?.group).toBe('party');
+    expect(COMBAT_TUNING.party.hpPerExtra).toBe(0.6);
+    expect(COMBAT_TUNING.party.dmgPerExtra).toBe(0);
+    expect(TUNING_KNOBS.some((k) => k.path === 'tuning.scaling.partyHpDungeon')).toBe(false);
+    expect(TUNING_KNOBS.some((k) => k.path === 'tuning.scaling.partyHpOverworld')).toBe(true);
+  });
+
+  it('scales dungeon HP for 1, 2, 3, and 4 alive party members without changing solo tuning', () => {
+    const baseShadeHp = ENEMY_DEFS['crypt-shade']!.maxHp;
+    const baseArchonHp = ENEMY_DEFS['eclipse-archon']!.maxHp;
+    const hardMult = DIFFICULTY_MODIFIERS['starlit-hard'].hpScale;
+
+    for (const partySize of [1, 2, 3, 4]) {
+      const { rm, add, send, formParty } = setupScalingWorld();
+      const players = Array.from({ length: partySize }, (_, idx) =>
+        add(`sc-${partySize}-${idx}`, `Hero${partySize}_${idx}`, 'lantern-grove', true)
+      );
+      const leader = players[0]!;
+      const partyId = partySize > 1 ? formParty(leader, players.slice(1)) : null;
+
+      send(leader.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt', difficulty: 'normal' });
+      const cryptId = rm.getClientInfo(leader.connId)!.roomId;
+      if (partyId) expect(cryptId).toBe(`dungeon:sunken-crypt:${partyId}`);
+
+      const expectedMult = 1 + COMBAT_TUNING.party.hpPerExtra * (partySize - 1);
+      const shades = rm.getRoom(cryptId).combat!.getSnapshot().enemies;
+      expect(shades.length).toBeGreaterThan(0);
+      for (const shade of shades) {
+        expect(shade.maxHp).toBe(Math.round(baseShadeHp * expectedMult));
+        expect(shade.hp).toBe(shade.maxHp);
+      }
+
+      // Leave crypt and verify Eclipse Sanctum boss HP too
+      for (const p of players) send(p.connId, { type: 'dungeon_leave' });
+      for (const p of players) {
+        const c = rm.getRoom('lantern-grove').getClient(p.connId)!;
+        const gate = getRoomDefinition('lantern-grove').props.find((pr) => pr.kind === 'dungeon_gate')!;
+        c.player.x = gate.x;
+        c.player.y = gate.y;
+      }
+
+      send(leader.connId, {
+        type: 'dungeon_enter',
+        dungeonId: 'eclipse-sanctum',
+        difficulty: 'starlit-hard',
+      });
+      const sanctumId = rm.getClientInfo(leader.connId)!.roomId;
+      const boss = rm
+        .getRoom(sanctumId)
+        .combat!.getSnapshot()
+        .enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+      expect(boss.maxHp).toBe(Math.round(baseArchonHp * hardMult * expectedMult));
+      if (partySize === 1) {
+        expect(boss.maxHp).toBe(Math.round(baseArchonHp * hardMult));
+      }
+    }
+  });
+
+  it('locks trash HP at spawn so late joiners never scale trash up, while boss uses present alive members', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
+
+    const { rm, add, send, formParty } = setupScalingWorld();
+    const p1 = add('tr-1', 'Leader', 'lantern-grove', true);
+    const p2 = add('tr-2', 'GateMate', 'lantern-grove', true);
+    const p3 = add('tr-3', 'LateMate', 'sunbeam-plaza', false);
+
+    const partyId = formParty(p1, [p2, p3]);
+    send(p1.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt', difficulty: 'normal' });
+    const instanceId = `dungeon:sunken-crypt:${partyId}`;
+    const room = rm.getRoom(instanceId);
+
+    const baseShadeHp = ENEMY_DEFS['crypt-shade']!.maxHp;
+    const expected2pShadeHp = Math.round(baseShadeHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
+    const initialShades = room.combat!.getSnapshot().enemies;
+    expect(initialShades.every((e) => e.maxHp === expected2pShadeHp)).toBe(true);
+
+    // Late joiner p3 enters while trash is still alive and idle -> trash MUST NOT scale up
+    send(p3.connId, { type: 'dungeon_join_party', instanceId });
+    expect(room.getHumanCount()).toBe(3);
+
+    // Even after ticking while idle, trash remains locked at 2p HP
+    vi.advanceTimersByTime(1500);
+    room.combat!.tick(50, Date.now());
+    const afterJoinShades = room.combat!.getSnapshot().enemies;
+    expect(afterJoinShades.every((e) => e.maxHp === expected2pShadeHp)).toBe(true);
+    expect(afterJoinShades.every((e) => e.hp === expected2pShadeHp)).toBe(true);
+  });
+
+  it('locks boss scaling at pull (counting late joiners before pull, never scaling up after pull)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
+
+    const { rm, add, send, formParty } = setupScalingWorld();
+    const p1 = add('bs-1', 'Leader', 'lantern-grove', true);
+    const p2 = add('bs-2', 'EarlyJoin', 'sunbeam-plaza', false);
+    const p3 = add('bs-3', 'OutsideMate', 'sunbeam-plaza', false);
+
+    const partyId = formParty(p1, [p2, p3]);
+    send(p1.connId, { type: 'dungeon_enter', dungeonId: 'eclipse-sanctum', difficulty: 'normal' });
+    const instanceId = `dungeon:eclipse-sanctum:${partyId}`;
+    const room = rm.getRoom(instanceId);
+
+    const baseBossHp = ENEMY_DEFS['eclipse-archon']!.maxHp;
+    const hp1p = Math.round(baseBossHp * 1);
+    const hp2p = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
+
+    // Only p1 is inside (p2 and p3 are outside in sunbeam-plaza) -> n = 1
+    let boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(hp1p);
+
+    // p2 joins BEFORE pull -> unpulled boss reflects n = 2 (p3 still outside is NOT counted)
+    send(p2.connId, { type: 'dungeon_join_party', instanceId });
+    boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(hp2p);
+    expect(boss.hp).toBe(hp2p);
+    expect(room.isDungeonBossPulled()).toBe(false);
+
+    // p1 pulls boss -> boss locks at n = 2
+    const c1 = room.getClient(p1.connId)!;
+    c1.player.x = boss.x;
+    c1.player.y = boss.y - 36;
+    send(p1.connId, { type: 'combat_attack', aimX: boss.x, aimY: boss.y });
+    vi.advanceTimersByTime(300);
+    room.combat!.tick(50, Date.now());
+    expect(room.isDungeonBossPulled()).toBe(true);
+
+    boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(hp2p);
+    expect(boss.hp).toBeLessThan(hp2p);
+  });
+
+  it('scales down mid-fight on leave while preserving HP % and never scales back up', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
+
+    const { rm, add, send, formParty } = setupScalingWorld();
+    const p1 = add('sd-1', 'Leader', 'lantern-grove', true);
+    const p2 = add('sd-2', 'MemberTwo', 'lantern-grove', true);
+    const p3 = add('sd-3', 'MemberThree', 'lantern-grove', true);
+
+    const partyId = formParty(p1, [p2, p3]);
+    send(p1.connId, { type: 'dungeon_enter', dungeonId: 'eclipse-sanctum', difficulty: 'normal' });
+    const instanceId = `dungeon:eclipse-sanctum:${partyId}`;
+    const room = rm.getRoom(instanceId);
+
+    const baseBossHp = ENEMY_DEFS['eclipse-archon']!.maxHp;
+    const hp3p = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 2));
+    const hp2p = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
+    const hp1p = Math.round(baseBossHp * 1);
+
+    let boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(hp3p);
+
+    // Pull and chip boss down to roughly half HP
+    const c1 = room.getClient(p1.connId)!;
+    c1.player.x = boss.x;
+    c1.player.y = boss.y - 34;
+    COMBAT_TUNING.global.playerDamageMult = 25;
+    send(p1.connId, { type: 'combat_attack', aimX: boss.x, aimY: boss.y });
+    vi.advanceTimersByTime(300);
+    room.combat!.tick(50, Date.now());
+    COMBAT_TUNING.global.playerDamageMult = 1;
+
+    boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    const hpBeforeFirstLeave = boss.hp;
+    expect(hpBeforeFirstLeave).toBeGreaterThan(0);
+    expect(hpBeforeFirstLeave).toBeLessThan(hp3p);
+
+    // Member 3 leaves the dungeon mid-fight -> scales down to 2p keeping HP %
+    send(p3.connId, { type: 'dungeon_leave' });
+    boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    const expectedHp2p = Math.max(
+      1,
+      Math.min(hp2p, Math.round((hpBeforeFirstLeave / hp3p) * hp2p))
+    );
+    expect(boss.maxHp).toBe(hp2p);
+    expect(boss.hp).toBe(expectedHp2p);
+
+    // Member 2 leaves party (evicted to gate) -> scales down to 1p keeping HP %
+    const hpBeforeSecondLeave = boss.hp;
+    send(p2.connId, { type: 'party_leave' });
+    boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    const expectedHp1p = Math.max(
+      1,
+      Math.min(hp1p, Math.round((hpBeforeSecondLeave / hp2p) * hp1p))
+    );
+    expect(boss.maxHp).toBe(hp1p);
+    expect(boss.hp).toBe(expectedHp1p);
+  });
+
+  it('excludes fainted members inside the instance when locking boss scale and never scales up on revive', () => {
+    const partyIds = new Set(['u1', 'u2', 'u3']);
+    const bossSpawn = DUNGEON_DEFS['eclipse-sanctum'].bossSpawn;
+    const positions = [
+      { connectionId: 'c1', userId: 'u1', username: 'Alive1', x: bossSpawn.x, y: bossSpawn.y - 34, facing: 'down' as const },
+      { connectionId: 'c2', userId: 'u2', username: 'Fainted2', x: bossSpawn.x - 100, y: bossSpawn.y, facing: 'down' as const },
+      { connectionId: 'c3', userId: 'u3', username: 'Alive3', x: bossSpawn.x + 100, y: bossSpawn.y, facing: 'down' as const },
+    ];
+    const engine = new CombatEngine({
+      roomId: 'dungeon:eclipse-sanctum:test-faint',
+      dungeonConfig: {
+        instanceId: 'dungeon:eclipse-sanctum:test-faint',
+        dungeonId: 'eclipse-sanctum',
+        difficulty: 'normal',
+      },
+      getPartyMemberIds: () => partyIds,
+      getHumanPositions: () => positions,
+      moveHuman: () => {},
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+    });
+
+    const now = 10_000;
+    const baseBossHp = ENEMY_DEFS['eclipse-archon']!.maxHp;
+    const expected2pHp = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
+
+    // Add 2 alive party members + 1 fainted party member inside the instance
+    engine.addPlayer('c1', 'u1');
+    engine.addPlayer('c2', 'u2', {
+      hp: 0,
+      fainted: true,
+      faintRecoverAt: now + 500,
+      dodgeReadyAt: 0,
+      abilityCooldownEndsAt: {
+        'lantern-blade': [0, 0],
+        starbow: [0, 0],
+        'hearth-mender': [0, 0],
+        'frost-staff': [0, 0],
+        'ember-axe': [0, 0],
+        'raven-glaive': [0, 0],
+        cindermaw: [0, 0],
+      },
+    });
+    engine.addPlayer('c3', 'u3');
+
+    // Before pull: only 2 alive party members -> boss is 2p HP (fainted u2 NOT counted)
+    let boss = engine.getSnapshot(now).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(expected2pHp);
+
+    // Pull boss with c1 -> locks at n = 2
+    engine.attackPrimary('c1', boss.x, boss.y, now);
+    engine.tick(50, now + 200);
+    boss = engine.getSnapshot(now + 200).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(expected2pHp);
+    expect(boss.hp).toBeLessThan(expected2pHp);
+
+    // Fainted u2 recovers mid-fight (now 3 alive inside) -> boss MUST NOT scale up!
+    engine.tick(50, now + 600);
+    expect(engine.getPlayerVitals('c2')?.fainted).toBe(false);
+    boss = engine.getSnapshot(now + 600).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(expected2pHp);
+
+    // Even if c3 leaves while u2 is alive (2 alive remain, not < locked 2), boss stays at 2p
+    engine.removePlayer('c3');
+    boss = engine.getSnapshot(now + 650).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(expected2pHp);
+
+    // When u2 also leaves (1 alive remains < locked 2), boss scales down to 1p keeping HP %
+    const hpBefore = boss.hp;
+    engine.removePlayer('c2');
+    boss = engine.getSnapshot(now + 700).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    expect(boss.maxHp).toBe(baseBossHp);
+    expect(boss.hp).toBe(Math.max(1, Math.min(baseBossHp, Math.round((hpBefore / expected2pHp) * baseBossHp))));
+  });
+
+  it('scales dungeon enemy damage with tuning.party.dmgPerExtra and keeps solo/default damage unchanged', () => {
+    const runHitDamage = (partySize: number, dmgPerExtra: number, leaveAfterPull = 0): number => {
+      resetTuning();
+      COMBAT_TUNING.party.dmgPerExtra = dmgPerExtra;
+      const bossSpawn = DUNGEON_DEFS['eclipse-sanctum'].bossSpawn;
+      const partyIds = new Set(Array.from({ length: partySize }, (_, i) => `du-${i}`));
+      const positions = Array.from({ length: partySize }, (_, i) => ({
+        connectionId: `dc-${i}`,
+        userId: `du-${i}`,
+        username: `DmgHero${i}`,
+        x: i === 0 ? bossSpawn.x : bossSpawn.x + 500,
+        y: i === 0 ? bossSpawn.y + 30 : bossSpawn.y + 500,
+        facing: 'up' as const,
+      }));
+      const engine = new CombatEngine({
+        roomId: 'dungeon:eclipse-sanctum:dmg-test',
+        dungeonConfig: {
+          instanceId: 'dungeon:eclipse-sanctum:dmg-test',
+          dungeonId: 'eclipse-sanctum',
+          difficulty: 'normal',
+          initialPartyCount: partySize,
+        },
+        getPartyMemberIds: () => partyIds,
+        getHumanPositions: () => positions,
+        moveHuman: () => {},
+        broadcast: () => {},
+        onEnemyDefeatedReward: () => {},
+      });
+      for (const p of positions) engine.addPlayer(p.connectionId, p.userId);
+
+      // Tick to start boss telegraph (locks boss at partySize)
+      let t = 5_000;
+      engine.tick(50, t);
+      const tg = engine.getSnapshot(t).telegraphs[0];
+      expect(tg).toBeDefined();
+
+      // Optionally have members leave mid-telegraph before hit resolves
+      for (let i = 0; i < leaveAfterPull; i += 1) {
+        const removed = positions.pop()!;
+        engine.removePlayer(removed.connectionId);
+      }
+
+      const hpBefore = engine.getPlayerVitals('dc-0')!.hp;
+      t = tg!.resolvesAt + 10;
+      engine.tick(50, t);
+      const hpAfter = engine.getPlayerVitals('dc-0')!.hp;
+      return hpBefore - hpAfter;
+    };
+
+    // Default dmgPerExtra = 0: 1p and 3p deal identical damage
+    const soloDefault = runHitDamage(1, 0);
+    const trioDefault = runHitDamage(3, 0);
+    expect(soloDefault).toBeGreaterThan(0);
+    expect(trioDefault).toBe(soloDefault);
+
+    // Non-zero dmgPerExtra = 0.5: solo unchanged, 3p deals 2x, leaving 1 mid-fight drops to 1.5x
+    const soloWithKnob = runHitDamage(1, 0.5);
+    const trioWithKnob = runHitDamage(3, 0.5);
+    const duoAfterLeave = runHitDamage(3, 0.5, 1);
+    expect(soloWithKnob).toBe(soloDefault);
+    expect(trioWithKnob).toBe(Math.round(soloDefault * 2));
+    expect(duoAfterLeave).toBe(Math.round(soloDefault * 1.5));
   });
 });

@@ -681,6 +681,7 @@ export interface PlazaRoomOptions {
   roomName?: string;
   getLoftState?: (viewerUserId: string) => LoftState | null;
   dungeonConfig?: DungeonEngineConfig;
+  getPartyMemberIds?: () => ReadonlySet<string> | null;
   clubConfig?: { clubId: string; initialName: string };
   enableNpcLoop?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
@@ -818,6 +819,7 @@ export class PlazaRoom {
       ? new CombatEngine({
           roomId: this.roomId,
           dungeonConfig: options?.dungeonConfig,
+          getPartyMemberIds: options?.getPartyMemberIds,
           getHumanPositions: () =>
             Array.from(this.clients.values(), (c) => ({
               connectionId: c.connectionId,
@@ -2659,7 +2661,16 @@ export class RoomManager {
         instanceId,
         dungeonId,
         difficulty: resolvedDifficulty,
+        initialPartyCount: memberConnIds.length,
       },
+      getPartyMemberIds: party
+        ? () => {
+            const boundPartyId = this.dungeonPartyIds.get(instanceId);
+            if (!boundPartyId) return null;
+            const ids = this.partyHandler?.getPartyMemberIds(boundPartyId);
+            return ids && ids.length > 0 ? new Set(ids) : null;
+          }
+        : undefined,
       enableNpcLoop: this.options.enableNpcLoop,
       getInitialHeldItem: this.options.getInitialHeldItem,
       getInitialClubBadge: this.options.getInitialClubBadge,
