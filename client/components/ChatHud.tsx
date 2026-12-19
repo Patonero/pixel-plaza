@@ -4,6 +4,7 @@ import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars
 import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
 import type { CombatSnapshotState, DungeonRunState } from '@shared/combat';
 import { MUTATOR_LABELS, NODE_KIND_LABELS, ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
+import { RunMap } from './RunMap';
 import type { TileFlipState } from '@shared/minigames';
 import { serverNow } from '../serverClock';
 import {
@@ -242,6 +243,9 @@ export function ChatHud({
   onPromotePartyLeader,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
+  const [runMapOpen, setRunMapOpen] = useState(false);
+  // The full route map only opens where nobody is fighting: the intro line-up and the rest room (#166)
+  const runMapAllowed = Boolean(dungeon && (dungeon.lifecycle === 'INTRO' || (dungeon.lifecycle === 'ACTIVE' && dungeon.roomKind === 'rest')));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pocketOpen, setPocketOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
@@ -370,7 +374,8 @@ export function ChatHud({
       if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.toLowerCase() === 'm') {
           e.preventDefault();
-          onOpenAtlas();
+          if (runMapAllowed) setRunMapOpen((open) => !open);
+          else onOpenAtlas();
           return;
         }
         if (e.key.toLowerCase() === 'l' && onOpenQuestJournal) {
@@ -389,7 +394,7 @@ export function ChatHud({
 
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
-  }, [onSendEmote, onOpenAtlas, onOpenQuestJournal, isCombatRoom]);
+  }, [onSendEmote, onOpenAtlas, onOpenQuestJournal, isCombatRoom, runMapAllowed]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -904,6 +909,13 @@ export function ChatHud({
               </span>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Route map (#166): collapsed strip top-right; M expands it in the intro and rest room */}
+      {dungeon && dungeon.lifecycle !== 'SUMMARY' && dungeon.map.length > 0 && (
+        <div className={`pointer-events-none fixed right-4 z-20 ${runMapOpen && runMapAllowed ? 'top-[104px]' : 'top-[68px]'}`}>
+          <RunMap map={dungeon.map} pathNodeIds={dungeon.pathNodeIds} nodeId={dungeon.nodeId} expanded={runMapOpen && runMapAllowed} />
         </div>
       )}
 

@@ -19,7 +19,7 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
@@ -483,7 +483,7 @@ export class DungeonRun {
     if (this.lifecycle === 'INTRO') return 'Get Ready';
     if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
     if (this.roomState === 'CLEARED') return this.room.next.length > 1 ? 'Pick a Door' : 'Exit Open';
-    return `Room ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
+    return `Act ${actOfRow(this.currentRoomIndex)} · ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
   }
 
   private beginActive(now: number): void {

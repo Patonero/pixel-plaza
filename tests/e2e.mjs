@@ -1338,7 +1338,8 @@ async function main() {
     assert(Date.now() - skipAt < 2000, 'Space should skip the intro');
 
     // #124/#163 map run: clear room 1, walk out the east exit, arrive on row 2 (a fight, chest, shrine or shop)
-    await dungeonPill.getByText('Room 1/10').waitFor({ timeout: 8000 });
+    await dungeonPill.getByText('Act 1 · 1/10').waitFor({ timeout: 8000 });
+    await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
     await attackBtn.waitFor({ timeout: 4000 });
     // The 1200x800 crypt fits the 1280px viewport: screen = world + (40, 0)
     const fightStart = Date.now();
@@ -1390,6 +1391,14 @@ async function main() {
     for (const start = Date.now(); live.dungeon?.roomKind !== 'rest'; await page.waitForTimeout(100)) {
       assert(Date.now() - start < 6000, 'Dev jump should reach the rest room');
     }
+    // #166 M expands the route map in the rest room only
+    await page.keyboard.press('m');
+    const routeMap = page.getByRole('img', { name: 'Route map' });
+    for (const start = Date.now(); (await routeMap.getAttribute('width')) !== '520'; await page.waitForTimeout(100)) {
+      assert(Date.now() - start < 3000, 'M should expand the route map in the rest room');
+    }
+    await saveShot(page, 'e2e-166-map.png');
+    await page.keyboard.press('m');
     assert(live.dungeon.emberShards > 0, 'Room 1 kills should drop Ember Shards');
     await page.waitForTimeout(400);
     await page.mouse.click(420 + 40, 330); // Ember Merchant prop
@@ -1410,7 +1419,7 @@ async function main() {
     devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01 } });
     await page.waitForTimeout(200);
     devSend({ type: 'dev_dungeon_jump', roomIndex: live.dungeon.roomCount - 1 });
-    await dungeonPill.getByText(`Room ${live.dungeon.roomCount}/${live.dungeon.roomCount}`).waitFor({ timeout: 6000 });
+    await dungeonPill.getByText(`Act 2 · ${live.dungeon.roomCount}/${live.dungeon.roomCount}`).waitFor({ timeout: 6000 });
     const bossStart = Date.now();
     while (live.dungeon?.lifecycle !== 'SUMMARY') {
       assert(Date.now() - bossStart < 30000, 'Boss room should clear within 30s');

@@ -53,6 +53,12 @@ export const MAP_ROWS: readonly MapRowDef[] = [
   { kind: 'boss' },
 ];
 export const MAP_ACT_COLUMNS = 2;
+/** Act shown in the HUD for a map row (#166): the intro opens Act 1; the rest room starts Act 2. */
+export function actOfRow(row: number): 1 | 2 {
+  const def = MAP_ROWS[row];
+  if (def && 'act' in def) return def.act;
+  return row < MAP_ROWS.findIndex((r) => 'kind' in r && r.kind === 'rest') ? 1 : 2;
+}
 /** Clock and merchant: rest pauses the run clock; shop does not. */
 export const isMerchantKind = (kind: RoomKind): boolean => kind === 'rest' || kind === 'shop';
 
