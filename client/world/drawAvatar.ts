@@ -548,6 +548,10 @@ export function drawAvatarSprite(
   // Paper-doll back item: behind the torso unless facing away
   drawBackItem(ctx, preset, opts.facing, false, opts.isMoving && !opts.seated, opts.time, opts.x);
 
+  const hairMoving = opts.isMoving && !opts.seated;
+  // Back hair layer (behind torso & head when facing front/side)
+  drawHairBack(ctx, preset.hairStyle, preset, opts.facing, hairMoving, opts.walkPhase, opts.time);
+
   // Outfit torso
   ctx.fillStyle = preset.bodyColor;
   roundRectPath(ctx, -11.5, -6, 23, 17, 7);
@@ -575,10 +579,6 @@ export function drawAvatarSprite(
   ctx.arc(-12, 2 - footSwing * 0.4, 3.2, 0, Math.PI * 2);
   ctx.arc(12, 2 + footSwing * 0.4, 3.2, 0, Math.PI * 2);
   ctx.fill();
-
-  const hairMoving = opts.isMoving && !opts.seated;
-  // Back hair layer (sits naturally over shoulders/collar, behind the head)
-  drawHairBack(ctx, preset.hairStyle, preset, opts.facing, hairMoving, opts.walkPhase, opts.time);
 
   // Head
   ctx.fillStyle = preset.skinColor;
@@ -2514,8 +2514,8 @@ function drawBraidStrand(
 }
 
 /**
- * Behind-the-head hair volume drawn after torso/hands and before the head circle.
- * Only renders when facing !== 'up' (up-facing back hair is rendered in drawHairFront).
+ * Behind-the-head hair volume drawn behind the torso and head when facing !== 'up'
+ * (up-facing back hair is rendered in drawHairFront).
  */
 function drawHairBack(
   ctx: CanvasRenderingContext2D,
