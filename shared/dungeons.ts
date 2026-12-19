@@ -62,19 +62,21 @@ export const TWIST_MUTATOR_IDS = ['hasted-elites'] as const;
 export type TwistMutatorId = (typeof TWIST_MUTATOR_IDS)[number];
 
 /** Room events (#158): one seeded hook per combat-type room; each id needs a run effect in server/dungeonRun.ts. */
-export const ROOM_EVENT_IDS = ['rune-pulse', 'survive', 'priority-target'] as const;
+export const ROOM_EVENT_IDS = ['rune-pulse', 'survive', 'priority-target', 'hold-plates', 'brazier-order'] as const;
 export type RoomEventId = (typeof ROOM_EVENT_IDS)[number];
 /** HUD chip label per event (1–2 words). */
 export const ROOM_EVENT_LABELS: Record<RoomEventId, string> = {
   'rune-pulse': 'Rune Pulse',
   survive: 'Survive',
   'priority-target': 'Thief',
+  'hold-plates': 'Plates',
+  'brazier-order': 'Braziers',
 };
 /** Enemy spawned by the priority-target event; killing it clears the room. */
 export const PRIORITY_TARGET_ENEMY_ID = 'lantern-thief';
 const RUN_ROOM_EVENTS: Partial<Record<RoomKind, readonly RoomEventId[]>> = {
-  combat: ['rune-pulse', 'survive', 'priority-target'],
-  twist: ['rune-pulse', 'survive'],
+  combat: ['rune-pulse', 'survive', 'priority-target', 'hold-plates'],
+  twist: ['rune-pulse', 'survive', 'hold-plates', 'brazier-order'],
   elite: ['rune-pulse'],
 };
 

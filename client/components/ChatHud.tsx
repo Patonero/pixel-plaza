@@ -40,6 +40,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  CircleDot,
   Coffee,
   Compass,
   Crosshair,
@@ -944,7 +945,7 @@ export function ChatHud({
               {dungeon.stageLabel}
             </span>
             {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
-              <RoomEventChip event={dungeon.roomEvent} endsAt={dungeon.eventEndsAt} />
+              <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
             )}
             {dungeon.lifecycle === 'ACTIVE' && (
               <span
@@ -1467,10 +1468,22 @@ export function ChatHud({
   );
 }
 
-const ROOM_EVENT_ICONS: Record<RoomEventId, typeof Zap> = { 'rune-pulse': Zap, survive: Hourglass, 'priority-target': Crosshair };
+const ROOM_EVENT_ICONS: Record<RoomEventId, typeof Zap> = {
+  'rune-pulse': Zap,
+  survive: Hourglass,
+  'priority-target': Crosshair,
+  'hold-plates': CircleDot,
+  'brazier-order': Flame,
+};
 
-/** Room event chip (#158); Survive shows its countdown instead of the label. */
-function RoomEventChip({ event, endsAt }: { event: RoomEventId; endsAt: number | null }) {
+const fmtClock = (ms: number) => {
+  const sec = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+};
+
+/** Room event chip (#158, #159): label, countdown, or objective counter. */
+function RoomEventChip({ dungeon, event }: { dungeon: DungeonRunState; event: RoomEventId }) {
+  const endsAt = dungeon.eventEndsAt;
   const [, setTick] = useState(0);
   useEffect(() => {
     if (endsAt === null) return;
@@ -1479,9 +1492,11 @@ function RoomEventChip({ event, endsAt }: { event: RoomEventId; endsAt: number |
   }, [endsAt]);
   const Icon = ROOM_EVENT_ICONS[event];
   let text = ROOM_EVENT_LABELS[event];
-  if (endsAt !== null) {
-    const sec = Math.max(0, Math.ceil((endsAt - serverNow()) / 1000));
-    text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  const clockMs = endsAt !== null ? endsAt - serverNow() : dungeon.eventRemainingMs;
+  if (clockMs !== null) text = fmtClock(clockMs);
+  if (dungeon.eventProgress) {
+    const count = `${dungeon.eventProgress.done}/${dungeon.eventProgress.need}`;
+    text = clockMs !== null ? `${count} · ${text}` : count;
   }
   return (
     <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-amber-200 ring-1 ring-amber-300/40">

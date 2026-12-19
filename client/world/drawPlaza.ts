@@ -36,7 +36,9 @@ import {
   type RectObstacle,
   type RoomDefinition,
 } from '@shared/world';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import { RUN_CADENCE } from '@shared/dungeons';
+import { serverNow } from '../serverClock';
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
@@ -352,6 +354,7 @@ export function drawRoomGround(
     const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
     drawArenaExitGate(ctx, time, layout?.exitGate, arena.gateLocked);
     if (layout?.readyPad && RUN_CADENCE[arena.roomIndex] === 'rest') drawReadyPad(ctx, time, layout.readyPad);
+    if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
   }
 
   const roomDef = getRoomDefinition(tpl);
@@ -2505,6 +2508,71 @@ function drawCryptArenaAnimated(ctx: CanvasRenderingContext2D, time: number, def
       0,
       Math.PI * 2
     );
+    ctx.fill();
+  }
+}
+
+/** Room event plates and braziers (#159). Unlit braziers flash in their order while the cycle replays. */
+function drawEventMarkers(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  markers: readonly { kind: 'plate' | 'brazier'; x: number; y: number; r: number; lit: boolean; order: number }[],
+  cycleAt: number | null
+): void {
+  const step = Math.max(100, COMBAT_TUNING.dungeonRun.roomEvents.brazierFlashStepMs);
+  let braziers = 0;
+  for (let i = 0; i < markers.length; i++) if (markers[i]!.kind === 'brazier') braziers++;
+  const period = (braziers + 2) * step;
+  const phase = cycleAt === null ? -1 : (serverNow() - cycleAt) % period;
+  const flashOrder = phase >= 0 && phase < braziers * step ? Math.floor(phase / step) : -1;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 0.006);
+  for (let i = 0; i < markers.length; i++) {
+    const m = markers[i]!;
+    if (m.kind === 'plate') {
+      ctx.fillStyle = m.lit ? 'rgba(52, 211, 153, 0.28)' : 'rgba(15, 23, 42, 0.6)';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = m.lit ? '#34d399' : `rgba(251, 191, 36, ${0.55 + 0.4 * pulse})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      // Rune diamond in the middle
+      const d = m.r * 0.38;
+      ctx.fillStyle = m.lit ? '#a7f3d0' : 'rgba(251, 191, 36, 0.7)';
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y - d);
+      ctx.lineTo(m.x + d, m.y);
+      ctx.lineTo(m.x, m.y + d);
+      ctx.lineTo(m.x - d, m.y);
+      ctx.closePath();
+      ctx.fill();
+      continue;
+    }
+    const flashing = !m.lit && m.order === flashOrder;
+    // Stone bowl
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + m.r * 0.55, m.r * 0.9, m.r * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + m.r * 0.15, m.r * 0.75, m.r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = flashing ? '#fef3c7' : '#64748b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Flame: tall when lit, a burst while flashing, an ember otherwise
+    const h = m.lit ? m.r * 1.15 : flashing ? m.r * 1.4 : m.r * 0.35;
+    const flick = Math.sin(time * 0.02 + i) * m.r * 0.08;
+    ctx.fillStyle = flashing ? 'rgba(254, 243, 199, 0.45)' : m.lit ? 'rgba(251, 146, 60, 0.3)' : 'rgba(251, 146, 60, 0.12)';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y - h * 0.4, h * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = flashing ? '#fef9c3' : m.lit ? '#fb923c' : '#9a3412';
+    ctx.beginPath();
+    ctx.moveTo(m.x - m.r * 0.35, m.y);
+    ctx.quadraticCurveTo(m.x + flick, m.y - h * 1.6, m.x + m.r * 0.35, m.y);
+    ctx.closePath();
     ctx.fill();
   }
 }

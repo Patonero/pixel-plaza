@@ -1,5 +1,5 @@
 import { CLUB_DECOR_SLOTS } from './clubs.js';
-import type { DungeonRunState } from './combat.js';
+import type { DungeonRunState, RoomEventMarker } from './combat.js';
 import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
@@ -1579,11 +1579,22 @@ interface DungeonArenaSlot {
   gateLocked: boolean;
   /** Run room index; picks the client lighting preset (#125) */
   roomIndex: number;
+  /** Room event plates and braziers, and the brazier flash cycle start (#159) */
+  markers: readonly RoomEventMarker[];
+  markerCycleAt: number | null;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
+const NO_MARKERS: readonly RoomEventMarker[] = [];
 
-export function setDungeonArena(roomKey: string, arenaId: DungeonArenaId, gateLocked: boolean, roomIndex = 0): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex });
+export function setDungeonArena(
+  roomKey: string,
+  arenaId: DungeonArenaId,
+  gateLocked: boolean,
+  roomIndex = 0,
+  markers: readonly RoomEventMarker[] = NO_MARKERS,
+  markerCycleAt: number | null = null
+): void {
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1596,13 +1607,16 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
-  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'>
+  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'> &
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt'>>
 ): void {
   setDungeonArena(
     state.instanceId,
     state.arenaId,
     state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED',
-    state.roomIndex
+    state.roomIndex,
+    state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' ? (state.eventMarkers ?? NO_MARKERS) : NO_MARKERS,
+    state.eventCycleAt ?? null
   );
 }
 
