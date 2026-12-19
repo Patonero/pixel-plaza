@@ -166,6 +166,7 @@ export class DungeonRun {
   private livesSet = false;
 
   private resumeLifecycle: DungeonLifecycle = 'ACTIVE';
+  private wallHitsLeft = 0;
   private waves: PlannedSpawn[][] = [];
   private waveIndex = -1;
   private nextWaveAt: number | null = null;
@@ -261,6 +262,25 @@ export class DungeonRun {
     this.host.broadcastState();
     this.host.onRunWiped();
     return true;
+  }
+
+  /**
+   * A primary attack from (x, y): within reach of an intact Cracked Wall it takes one hit.
+   * Returns the loot point when this hit breaks the wall, so the engine drops hearts there once (#162).
+   */
+  hitWall(x: number, y: number): WorldPoint | null {
+    if (this.lifecycle !== 'ACTIVE' || this.wallHitsLeft <= 0) return null;
+    const cw = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall;
+    if (!cw) return null;
+    const t = COMBAT_TUNING.dungeonRun.crackedWall;
+    const { wall } = cw;
+    const dx = x - Math.max(wall.x, Math.min(x, wall.x + wall.width));
+    const dy = y - Math.max(wall.y, Math.min(y, wall.y + wall.height));
+    if (dx * dx + dy * dy > t.reachPx * t.reachPx) return null;
+    this.wallHitsLeft--;
+    if (this.wallHitsLeft === 0) this.emberShards += t.lootShards;
+    this.host.broadcastState();
+    return this.wallHitsLeft === 0 ? cw.loot : null;
   }
 
   /** A kill drops shards into the party pool, scaled by how many players are present. */
@@ -397,6 +417,7 @@ export class DungeonRun {
       merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
       roomEvent: this.room.roomEventId ?? null,
       mutator: this.room.mutatorId,
+      wallHitsLeft: this.wallHitsLeft,
       eventEndsAt: this.eventEndsAt,
       eventRemainingMs: this.eventRemainingMs,
       eventProgress: this.eventProgress,
@@ -431,6 +452,7 @@ export class DungeonRun {
     // Frenzy: one wave fewer, at a faster cadence (#161)
     if (this.room.mutatorId === 'frenzy' && this.waves.length > 1) this.waves.pop();
     this.waveIndex = -1;
+    this.wallHitsLeft = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
     this.startRoomEvent(index, now);
     if (this.room.kind === 'rest') {
       this.roomState = 'REST_READY_WAIT';

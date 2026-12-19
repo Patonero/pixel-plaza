@@ -292,6 +292,55 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   return offscreen;
 }
 
+/** Cracked Wall (#162): masonry with glowing cracks that spread per hit; rubble once broken. */
+function drawCrackedWall(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  w: { x: number; y: number; width: number; height: number },
+  hitsLeft: number
+): void {
+  if (hitsLeft <= 0) {
+    ctx.fillStyle = '#475569';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.arc(w.x + 4 + ((i * 7) % 14), w.y + 10 + i * 15, 3 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  const total = COMBAT_TUNING.dungeonRun.crackedWall.hits;
+  const damage = total > 0 ? 1 - hitsLeft / total : 0;
+  ctx.fillStyle = '#3f4a5c';
+  roundRectPath(ctx, w.x, w.y, w.width, w.height, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Brick courses
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let by = w.y + 13; by < w.y + w.height; by += 13) {
+    ctx.moveTo(w.x + 1, by);
+    ctx.lineTo(w.x + w.width - 1, by);
+  }
+  ctx.stroke();
+  // Amber cracks: always one, more as it takes hits
+  const pulse = 0.55 + 0.45 * Math.sin(time * 0.006);
+  ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.45 * pulse})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  const cracks = 1 + Math.round(damage * 4);
+  for (let i = 0; i < cracks; i++) {
+    const cy = w.y + 8 + ((i * 29) % (w.height - 16));
+    ctx.moveTo(w.x + 2, cy);
+    ctx.lineTo(w.x + w.width * 0.5, cy + 6);
+    ctx.lineTo(w.x + w.width - 3, cy + 1);
+    ctx.lineTo(w.x + w.width * 0.6, cy + 13);
+  }
+  ctx.stroke();
+}
+
 function drawArenaExitGate(
   ctx: CanvasRenderingContext2D,
   time: number,
@@ -353,6 +402,7 @@ export function drawRoomGround(
   if (arena) {
     const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
     drawArenaExitGate(ctx, time, layout?.exitGate, arena.gateLocked);
+    if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
     if (layout?.readyPad && RUN_CADENCE[arena.roomIndex] === 'rest') drawReadyPad(ctx, time, layout.readyPad);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
   }

@@ -154,6 +154,8 @@ export interface ArenaLayout {
   readyPad?: ArenaRect;
   /** Rest-room merchant stand (#128). */
   merchantSpot?: WorldPoint;
+  /** Breakable wall closing a west alcove; loot spawns at `loot` when it breaks (#162). */
+  crackedWall?: { wall: RectObstacle; loot: WorldPoint };
 }
 
 export interface RoomDefinition {
@@ -1080,7 +1082,12 @@ interface CryptArenaParts {
   props?: readonly InteractiveProp[];
   readyPad?: ArenaRect;
   merchantSpot?: WorldPoint;
+  /** West-wall alcove behind a Cracked Wall (#162) */
+  alcove?: boolean;
 }
+
+// West-wall alcove: two static arms and a breakable wall close an 78x80 pocket (#162)
+const alcoveArms = (id: string): Obstacle[] => [rubble(`${id}-alcove-n`, 36, 372, 96, 18), rubble(`${id}-alcove-s`, 36, 470, 96, 18)];
 
 interface RunArenaTheme {
   tagline: string;
@@ -1101,7 +1108,7 @@ function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaT
     instancedOnly: true,
     defaultSpawn: { x: 600, y: 160 },
     zones: parts.zones,
-    obstacles: parts.obstacles,
+    obstacles: parts.alcove ? [...parts.obstacles, ...alcoveArms(id)] : parts.obstacles,
     portals: [],
     props: parts.props ?? [],
     arena: {
@@ -1110,6 +1117,9 @@ function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaT
       exitGate: { kind: 'rect', id: `${id}-exit-gate`, x: 1124, y: 360, width: 40, height: 120 },
       readyPad: parts.readyPad,
       merchantSpot: parts.merchantSpot,
+      ...(parts.alcove
+        ? { crackedWall: { wall: { kind: 'rect' as const, id: `${id}-cracked-wall`, x: 114, y: 390, width: 18, height: 80 }, loot: { x: 74, y: 430 } } }
+        : {}),
     },
   };
 }
@@ -1146,6 +1156,7 @@ const CRYPT_ARENAS = {
   }),
   'crypt-hall-b': cryptArena('crypt-hall-b', {
     name: 'Fallen Gallery',
+    alcove: true,
     zones: [{ id: 'gallery', label: 'Fallen Gallery', x: 200, y: 260, width: 800, height: 360, accent: '#94a3b8' }],
     obstacles: [
       rubble('gallery-rubble-w', 260, 320, 220, 40),
@@ -1160,6 +1171,7 @@ const CRYPT_ARENAS = {
   // #156: a choke-lane hall; two broken walls split the room into north, middle and south lanes
   'crypt-hall-c': cryptArena('crypt-hall-c', {
     name: 'Bone Aisles',
+    alcove: true,
     zones: [{ id: 'aisles', label: 'Bone Aisles', x: 230, y: 255, width: 740, height: 365, accent: '#7dd3fc' }],
     obstacles: [
       rubble('aisles-n-w', 270, 350, 280, 34),
@@ -1246,6 +1258,7 @@ const SANCTUM_ARENAS = {
     ],
   }),
   'sanctum-hall-b': sanctumArena('sanctum-hall-b', {
+    alcove: true,
     name: 'Shattered Nave',
     zones: [{ id: 'shattered', label: 'Shattered Nave', x: 200, y: 250, width: 800, height: 370, accent: '#a78bfa' }],
     obstacles: [
@@ -1260,6 +1273,7 @@ const SANCTUM_ARENAS = {
   }),
   // #156: a stepped gallery; three offset slabs make a diagonal of cover from north-west to south-east
   'sanctum-hall-c': sanctumArena('sanctum-hall-c', {
+    alcove: true,
     name: 'Comet Gallery',
     zones: [{ id: 'comet', label: 'Comet Gallery', x: 220, y: 255, width: 760, height: 365, accent: '#fde047' }],
     obstacles: [
@@ -1584,6 +1598,8 @@ interface DungeonArenaSlot {
   markerCycleAt: number | null;
   /** Blackout mutator: the client darkens the room (#161) */
   blackout: boolean;
+  /** Cracked Wall hits left; 0 = broken or none (#162) */
+  wallHitsLeft: number;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
@@ -1595,9 +1611,10 @@ export function setDungeonArena(
   roomIndex = 0,
   markers: readonly RoomEventMarker[] = NO_MARKERS,
   markerCycleAt: number | null = null,
-  blackout = false
+  blackout = false,
+  wallHitsLeft = 0
 ): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt, blackout });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt, blackout, wallHitsLeft });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1611,7 +1628,7 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -1620,7 +1637,8 @@ export function syncDungeonArena(
     state.roomIndex,
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' ? (state.eventMarkers ?? NO_MARKERS) : NO_MARKERS,
     state.eventCycleAt ?? null,
-    state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' && state.mutator === 'blackout'
+    state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' && state.mutator === 'blackout',
+    state.wallHitsLeft ?? 0
   );
 }
 
@@ -1628,6 +1646,12 @@ function getLockedGate(roomKey: string): RectObstacle | null {
   const slot = dungeonArenas.get(roomKey);
   if (!slot?.gateLocked) return null;
   return DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.exitGate ?? null;
+}
+
+function getIntactWall(roomKey: string): RectObstacle | null {
+  const slot = dungeonArenas.get(roomKey);
+  if (!slot || slot.wallHitsLeft <= 0) return null;
+  return DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.crackedWall?.wall ?? null;
 }
 
 // Compiled per-instance loft definitions (home:<userId>); server and client both fill this
@@ -1694,14 +1718,16 @@ export function resolveCollisions(
   roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
-  // shortcut: the locked gate blocks movement only; walk grid and line of sight ignore it until a run needs it
+  // Dynamic colliders (locked gate, Cracked Wall) also feed the walk grid and line of sight (#162)
   const lockedGate = getLockedGate(roomId);
-  const obstacleCount = obstacles.length + (lockedGate ? 1 : 0);
+  const wall = getIntactWall(roomId);
+  const obstacleCount = obstacles.length + 2;
   let { x, y } = clampToWorld(targetX, targetY, roomId);
 
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < obstacleCount; i++) {
-      const obs = i < obstacles.length ? obstacles[i] : lockedGate!;
+      const obs = i < obstacles.length ? obstacles[i]! : i === obstacles.length ? lockedGate : wall;
+      if (!obs) continue;
       if (obs.kind === 'circle') {
         const dx = x - obs.x;
         const dy = y - obs.y;
@@ -1856,20 +1882,26 @@ function isPointBlocked(
     return true;
   }
   for (const obs of getRoomDefinition(roomId).obstacles) {
-    if (obs.kind === 'circle') {
-      const dx = x - obs.x;
-      const dy = y - obs.y;
-      const minDist = obs.radius + radius;
-      if (dx * dx + dy * dy < minDist * minDist) return true;
-    } else {
-      const cx = Math.max(obs.x, Math.min(x, obs.x + obs.width));
-      const cy = Math.max(obs.y, Math.min(y, obs.y + obs.height));
-      const dx = x - cx;
-      const dy = y - cy;
-      if (dx * dx + dy * dy < radius * radius) return true;
-    }
+    if (obstacleBlocks(obs, x, y, radius)) return true;
   }
-  return false;
+  const gate = getLockedGate(roomId);
+  if (gate && obstacleBlocks(gate, x, y, radius)) return true;
+  const wall = getIntactWall(roomId);
+  return wall !== null && obstacleBlocks(wall, x, y, radius);
+}
+
+function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: number): boolean {
+  if (obs.kind === 'circle') {
+    const dx = x - obs.x;
+    const dy = y - obs.y;
+    const minDist = obs.radius + radius;
+    return dx * dx + dy * dy < minDist * minDist;
+  }
+  const cx = Math.max(obs.x, Math.min(x, obs.x + obs.width));
+  const cy = Math.max(obs.y, Math.min(y, obs.y + obs.height));
+  const dx = x - cx;
+  const dy = y - cy;
+  return dx * dx + dy * dy < radius * radius;
 }
 
 export function hasLineOfSight(
@@ -1896,11 +1928,16 @@ export function hasLineOfSight(
 }
 
 function getWalkGrid(roomId: string): WalkGrid {
-  // Lofts differ per instance, so they cache per room id
-  const key = roomId.startsWith('home:') ? roomId : resolveRoomTemplateId(roomId);
+  // Lofts differ per instance, so they cache per room id; dungeon arenas per template and collider state (#162)
+  const slot = dungeonArenas.get(roomId);
+  const key = roomId.startsWith('home:')
+    ? roomId
+    : slot
+      ? `${slot.arenaId}|${getLockedGate(roomId) ? 1 : 0}${getIntactWall(roomId) ? 1 : 0}`
+      : resolveRoomTemplateId(roomId);
   const cached = walkGridCache.get(key);
   if (cached) return cached;
-  const { width, height } = getRoomSize(key);
+  const { width, height } = getRoomSize(roomId);
   const cols = Math.floor(width / NAV_CELL);
   const rows = Math.floor(height / NAV_CELL);
   const cells = new Uint8Array(cols * rows);
@@ -1909,7 +1946,7 @@ function getWalkGrid(roomId: string): WalkGrid {
       cells[r * cols + c] = isPointBlocked(
         c * NAV_CELL + NAV_CELL / 2,
         r * NAV_CELL + NAV_CELL / 2,
-        key
+        roomId
       )
         ? 1
         : 0;
