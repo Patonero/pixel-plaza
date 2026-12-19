@@ -2015,7 +2015,8 @@ export interface CombatBombState {
 export interface CombatZoneState {
   id: string;
   ownerId: string;
-  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path' | 'raven-call' | 'crater-of-doom';
+  /** 'hazard-pool' is a room hazard (#157): it hurts and slows players, never enemies */
+  abilityId: 'healing-mist' | 'gravity-well' | 'glacial-path' | 'raven-call' | 'crater-of-doom' | 'hazard-pool';
   x: number;
   y: number;
   radius: number;
@@ -2032,6 +2033,9 @@ export interface CombatPickupState {
   spawnedAt: number;
   expiresAt: number;
 }
+
+/** Caster id prefix for telegraphs the room fires (#157); they resolve without a live caster. */
+export const ENV_CASTER_PREFIX = 'env:';
 
 export interface ActiveTelegraphState {
   id: string;

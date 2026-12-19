@@ -9,6 +9,7 @@ import {
   DEFAULT_COMBAT_LOADOUT,
   DIFFICULTY_MODIFIERS,
   ENEMY_DEFS,
+  ENV_CASTER_PREFIX,
   GLAIVE_COMBO_STEPS,
   HAMMER_COMBO_STEPS,
   PICKUP_COLLECT_RADIUS,
@@ -677,6 +678,47 @@ export class CombatEngine {
   }
 
   /** Moves the instance into another arena in place: hazards go, players keep HP and runtime. */
+  /** Room-fired telegraph (#157): resolves through the enemy pipeline (difficulty-scaled, evade and parry apply). */
+  spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): boolean {
+    const ability = COMBAT_ABILITIES[abilityId];
+    if (!ability) return false;
+    this.telegraphs.push({
+      id: `tg-${++this.telegraphSeq}`,
+      abilityId,
+      casterId: `${ENV_CASTER_PREFIX}${abilityId}`,
+      casterIsEnemy: true,
+      shape: ability.shape,
+      originX: x,
+      originY: y,
+      aimAngleRad,
+      range: ability.range,
+      radius: ability.radius,
+      ...(ability.innerRadius !== undefined ? { innerRadius: ability.innerRadius } : {}),
+      ...(ability.width !== undefined ? { width: ability.width } : {}),
+      startedAt: now,
+      resolvesAt: now + ability.telegraphMs,
+      visual: ability.visual,
+    });
+    return true;
+  }
+
+  /** Ground pool that damages and snares players inside it every tick (#157). */
+  spawnHazardZone(x: number, y: number, radius: number, durationMs: number, now: number): void {
+    this.zones.push({
+      id: `zone-${++this.zoneSeq}`,
+      ownerId: ENV_CASTER_PREFIX,
+      abilityId: 'hazard-pool',
+      x,
+      y,
+      radius,
+      startedAt: now,
+      endsAt: now + durationMs,
+      healPerTick: 0,
+      damagePerTick: COMBAT_TUNING.dungeonRun.hazards.poolDamagePerTick,
+      nextTickAt: now,
+    });
+  }
+
   swapArena(arenaId: DungeonArenaId): void {
     if (!this.dungeonConfig) return;
     this.enemies.clear();
@@ -2738,6 +2780,20 @@ export class CombatEngine {
           }
           continue;
         }
+        if (zone.abilityId === 'hazard-pool') {
+          const hz = COMBAT_TUNING.dungeonRun.hazards;
+          for (; zone.nextTickAt < zone.endsAt && now >= zone.nextTickAt; zone.nextTickAt += Math.max(50, hz.poolTickMs)) {
+            for (const h of humans) {
+              const target = this.players.get(h.connectionId);
+              if (!target || target.fainted) continue;
+              if (Math.hypot(h.x - zone.x, h.y - zone.y) > zone.radius + PLAYER_RADIUS) continue;
+              if (!this.applyDamageToPlayer(target, h, zone.damagePerTick, undefined, now)) {
+                target.snareUntil = Math.max(target.snareUntil, now + hz.poolSnareMs);
+              }
+            }
+          }
+          continue;
+        }
         if (zone.abilityId === 'raven-call') {
           const raven = WEAPON_ABILITIES['raven-call'];
           const owner = this.players.get(zone.ownerId);
@@ -2806,7 +2862,7 @@ export class CombatEngine {
       for (const tg of ready) {
         const ability = COMBAT_ABILITIES[tg.abilityId];
         if (!ability) continue;
-        if (tg.casterIsEnemy) {
+        if (tg.casterIsEnemy && !tg.casterId.startsWith(ENV_CASTER_PREFIX)) {
           const casterEnemy = this.enemies.get(tg.casterId);
           if (!casterEnemy || !casterEnemy.alive) continue;
         }

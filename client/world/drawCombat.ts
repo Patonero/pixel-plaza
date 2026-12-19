@@ -147,6 +147,32 @@ function drawMarkReticle(
   ctx.restore();
 }
 
+const HAZARD_DASH = [6, 6];
+/** Room hazard pool (#157): a red pool with a crawling dashed rim; it hurts players, so it reads like a telegraph. */
+function drawHazardPool(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, time: number, fade: number): void {
+  const pulse = 0.75 + 0.25 * Math.sin(time * 0.008);
+  ctx.save();
+  ctx.globalAlpha = fade * 0.26 * pulse;
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.18;
+  ctx.fillStyle = '#7f1d1d';
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade * 0.85;
+  ctx.strokeStyle = '#fca5a5';
+  ctx.lineWidth = 2;
+  ctx.setLineDash(HAZARD_DASH);
+  ctx.lineDashOffset = -time * 0.02;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** Ground zone: Healing Mist (green pulse + rising motes) or Gravity Well (purple spiral + inward motes). */
 function drawZone(
   ctx: CanvasRenderingContext2D,
@@ -169,6 +195,10 @@ function drawZone(
   }
   if (zone.abilityId === 'crater-of-doom') {
     drawBurningPit(ctx, zone.x, zone.y, r, seed, time, fade);
+    return;
+  }
+  if (zone.abilityId === 'hazard-pool') {
+    drawHazardPool(ctx, zone.x, zone.y, r, time, fade);
     return;
   }
   const mist = zone.abilityId === 'healing-mist';
