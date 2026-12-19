@@ -44,7 +44,7 @@ const center = (r: ArenaRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 
 describe('6-room dungeon run (#124)', () => {
   it('runs all 6 rooms: exits stay locked until clear, rest pauses the clock, the Ready Pad needs everyone', () => {
     const { engine, positions, cleared, enemies, state } = setup();
-    const arena = DUNGEON_ROOM_DEFINITIONS['sunken-crypt'].arena!;
+    const arena = () => DUNGEON_ROOM_DEFINITIONS[state().arenaId].arena!;
     let t = 1_000;
     const step = (ms: number) => {
       t += ms;
@@ -64,13 +64,13 @@ describe('6-room dungeon run (#124)', () => {
         step(5_000);
         expect(state().activeElapsedMs).toBe(elapsed);
 
-        Object.assign(positions[0]!, center(arena.readyPad!));
+        Object.assign(positions[0]!, center(arena().readyPad!));
         step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 100);
         step(100);
         expect(state().roomIndex).toBe(room);
         expect(state().readyPadCount).toBe(1);
 
-        for (const p of positions) Object.assign(p, center(arena.readyPad!));
+        for (const p of positions) Object.assign(p, center(arena().readyPad!));
         step(33);
         step(COMBAT_TUNING.dungeonRun.readyPadHoldMs);
         continue;
@@ -79,7 +79,7 @@ describe('6-room dungeon run (#124)', () => {
       expect(state().roomState).toBe('LOCKED_COMBAT');
       expect(getDungeonArena(KEY)?.gateLocked).toBe(true);
       // Standing in a locked exit does nothing
-      Object.assign(positions[0]!, center(arena.exitGate));
+      Object.assign(positions[0]!, center(arena().exitGate));
       step(33);
       expect(state().roomIndex).toBe(room);
 
@@ -109,7 +109,7 @@ describe('6-room dungeon run (#124)', () => {
       if (room === RUN_CADENCE.length - 1) break;
 
       expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
-      Object.assign(positions[0]!, center(arena.exitGate));
+      Object.assign(positions[0]!, center(arena().exitGate));
       step(33);
     }
 

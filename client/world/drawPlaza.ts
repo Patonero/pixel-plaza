@@ -34,7 +34,9 @@ import {
   type InteractiveProp,
   type PortalDefinition,
   type RectObstacle,
+  type RoomDefinition,
 } from '@shared/world';
+import { RUN_CADENCE } from '@shared/dungeons';
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
@@ -277,6 +279,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'lantern-grove') drawLanternGroveStatic(octx);
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
+  else if (tpl.startsWith('crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else if (tpl === 'home-loft') drawLoftStatic(octx);
   else drawPlazaStatic(octx);
@@ -328,6 +331,7 @@ export function drawRoomGround(
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
+  else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(
       ctx,
@@ -342,7 +346,11 @@ export function drawRoomGround(
   else drawPlazaAnimated(ctx, time);
 
   const arena = getDungeonArena(roomId);
-  if (arena) drawArenaExitGate(ctx, time, DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena?.exitGate, arena.gateLocked);
+  if (arena) {
+    const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
+    drawArenaExitGate(ctx, time, layout?.exitGate, arena.gateLocked);
+    if (layout?.readyPad && RUN_CADENCE[arena.roomIndex] === 'rest') drawReadyPad(ctx, time, layout.readyPad);
+  }
 
   const roomDef = getRoomDefinition(tpl);
 
@@ -2110,7 +2118,7 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
 
 // === SUNKEN LANTERN CRYPT (TIER 2 INSTANCED DUNGEON) ===
 
-function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
+function drawCryptShell(ctx: CanvasRenderingContext2D): void {
   // Deep mossy slate crypt backdrop
   const floorGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
   floorGrad.addColorStop(0, '#0c1526');
@@ -2177,6 +2185,48 @@ function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
     ctx.fillRect(WORLD_WIDTH - 31, y - 6, 3, 12);
     ctx.fillRect(WORLD_WIDTH - 34, y - 2, 9, 4);
   }
+}
+
+function drawCryptPillar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.54)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 7, r + 4, r * 0.74, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Octagonal carved stone column base
+  drawOctagonPath(ctx, x, y, r);
+  ctx.fillStyle = '#334155';
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Moss accent patch
+  ctx.fillStyle = '#15803d';
+  ctx.beginPath();
+  ctx.arc(x - r * 0.42, y + r * 0.34, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner engraved cap & cyan lantern crystal socket
+  drawOctagonPath(ctx, x, y, r * 0.58);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(x - 1, y - 1, r * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
+  drawCryptShell(ctx);
 
   // Glowing northern sanctuary alcove (Campfire Checkpoint zone: 470..730, 88..208)
   ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
@@ -2246,41 +2296,7 @@ function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
   // 4 carved stone crypt pillars at exact obstacle coordinates
   for (let i = 0; i < SUNKEN_CRYPT_PILLARS.length; i++) {
     const p = SUNKEN_CRYPT_PILLARS[i]!;
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.54)';
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 7, p.r + 4, p.r * 0.74, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Octagonal carved stone column base
-    drawOctagonPath(ctx, p.x, p.y, p.r);
-    ctx.fillStyle = '#334155';
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    // Moss accent patch
-    ctx.fillStyle = '#15803d';
-    ctx.beginPath();
-    ctx.arc(p.x - p.r * 0.42, p.y + p.r * 0.34, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner engraved cap & cyan lantern crystal socket
-    drawOctagonPath(ctx, p.x, p.y, p.r * 0.58);
-    ctx.fillStyle = '#0f172a';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * 0.26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.arc(p.x - 1, p.y - 1, p.r * 0.12, 0, Math.PI * 2);
-    ctx.fill();
+    drawCryptPillar(ctx, p.x, p.y, p.r);
   }
 }
 
@@ -2327,6 +2343,140 @@ function drawSunkenCryptAnimated(
     ctx.arc(mx, my, 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+// === CRYPT RUN ARENAS (#126): one shell, layout from RoomDefinition data ===
+
+/** Circles this big are rune wells, not pillars. */
+const RUNE_WELL_MIN_RADIUS = 50;
+
+function drawRubbleBlock(ctx: CanvasRenderingContext2D, o: { x: number; y: number; width: number; height: number }): void {
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
+  roundRectPath(ctx, o.x + 3, o.y + 7, o.width, o.height, 6);
+  ctx.fill();
+  ctx.fillStyle = '#334155';
+  roundRectPath(ctx, o.x, o.y, o.width, o.height, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Broken block seams and moss
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let bx = o.x + 34; bx < o.x + o.width - 10; bx += 46) {
+    ctx.moveTo(bx, o.y + 3);
+    ctx.lineTo(bx - 6, o.y + o.height - 3);
+  }
+  ctx.stroke();
+  ctx.fillStyle = '#15803d';
+  ctx.beginPath();
+  ctx.arc(o.x + 14, o.y + o.height - 8, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawRuneWell(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(x, y, r + 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  const well = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+  well.addColorStop(0, '#4c1d95');
+  well.addColorStop(1, '#020617');
+  ctx.fillStyle = well;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(x, y, r + 26, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
+  drawCryptShell(ctx);
+  for (const z of def.zones) {
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = z.accent;
+    roundRectPath(ctx, z.x, z.y, z.width, z.height, 16);
+    ctx.fill();
+    ctx.globalAlpha = 0.3;
+    ctx.strokeStyle = z.accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  const spot = def.arena?.merchantSpot;
+  if (spot) {
+    // Merchant rug (#128 puts the stall here)
+    ctx.fillStyle = 'rgba(180, 83, 9, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(spot.x, spot.y + 6, 46, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  for (const o of def.obstacles) {
+    if (o.kind === 'rect') drawRubbleBlock(ctx, o);
+    else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
+    else drawCryptPillar(ctx, o.x, o.y, o.radius);
+  }
+}
+
+function drawCryptArenaAnimated(ctx: CanvasRenderingContext2D, time: number, def: RoomDefinition): void {
+  const obstacles = def.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i]!;
+    if (o.kind !== 'circle') continue;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 0.0048 + i * 1.5);
+    if (o.radius >= RUNE_WELL_MIN_RADIUS) {
+      ctx.strokeStyle = `rgba(196, 181, 253, ${0.35 * pulse})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.radius * 0.7, time * 0.0012, time * 0.0012 + Math.PI * 1.2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.radius + 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  for (let i = 0; i < CRYPT_MOTES.length; i++) {
+    const m = CRYPT_MOTES[i]!;
+    const glow = 0.28 + 0.72 * Math.abs(Math.sin(time * 0.003 + m.phase));
+    ctx.fillStyle = m.cyan ? `rgba(224, 242, 254, ${0.7 * glow})` : `rgba(199, 210, 254, ${0.7 * glow})`;
+    ctx.beginPath();
+    ctx.arc(
+      m.x + Math.sin(time * m.speed + m.phase) * m.driftX,
+      m.y + Math.cos(time * m.speed * 0.8 + m.phase) * m.driftY,
+      1.8,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+}
+
+function drawReadyPad(ctx: CanvasRenderingContext2D, time: number, pad: { x: number; y: number; width: number; height: number }): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 0.004);
+  ctx.save();
+  ctx.fillStyle = `rgba(52, 211, 153, ${0.1 + 0.08 * pulse})`;
+  roundRectPath(ctx, pad.x, pad.y, pad.width, pad.height, 12);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(110, 231, 183, ${0.55 + 0.3 * pulse})`;
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([9, 7]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
 }
 
 // === ECLIPSE SANCTUM (TIER 3 STARLIT HARD MODE ARENA) ===
