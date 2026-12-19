@@ -27,7 +27,9 @@ describe('Crypt roster (#127)', () => {
     }
   });
 
-  it.each(Object.values(ROSTER).flat())('%s spawns, telegraphs an attack and dies', (enemyId) => {
+  // Every run roster enemy, both zones (#133 adds the Sanctum)
+  const ALL_ROSTER = [...new Set(Object.values(DUNGEON_ZONES).flatMap((z) => Object.values(z.roster).flat()))];
+  it.each(ALL_ROSTER)('%s spawns, telegraphs an attack and dies', (enemyId) => {
     const pos = { connectionId: 'c1', userId: 'u1', username: 'Hero', x: 600, y: 450, facing: 'down' as const };
     const engine = new CombatEngine({
       roomId: KEY,

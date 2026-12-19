@@ -30,6 +30,12 @@ export const DUNGEON_ARENA_IDS = [
   'crypt-twist',
   'crypt-rest',
   'crypt-elite',
+  'sanctum-intro',
+  'sanctum-hall-a',
+  'sanctum-hall-b',
+  'sanctum-twist',
+  'sanctum-rest',
+  'sanctum-elite',
 ] as const;
 export type DungeonArenaId = (typeof DUNGEON_ARENA_IDS)[number];
 export type RoomTemplateId = RoomId | DungeonArenaId | 'club-lounge' | 'home-loft';
@@ -1074,13 +1080,19 @@ interface CryptArenaParts {
   merchantSpot?: WorldPoint;
 }
 
-function cryptArena(id: DungeonArenaId, parts: CryptArenaParts): RoomDefinition {
+interface RunArenaTheme {
+  tagline: string;
+  backdropColor: string;
+  accentColor: string;
+}
+const CRYPT_THEME: RunArenaTheme = { tagline: 'Sunken Lantern Crypt', backdropColor: '#0f172a', accentColor: '#38bdf8' };
+const SANCTUM_THEME: RunArenaTheme = { tagline: 'Eclipse Sanctum', backdropColor: '#130b24', accentColor: '#c084fc' };
+
+function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaTheme = CRYPT_THEME): RoomDefinition {
   return {
     id,
     name: parts.name,
-    tagline: 'Sunken Lantern Crypt',
-    backdropColor: '#0f172a',
-    accentColor: '#38bdf8',
+    ...theme,
     mapPos: { col: 3, row: 2 },
     outdoor: false,
     combatEnabled: true,
@@ -1182,7 +1194,91 @@ const CRYPT_ARENAS = {
     ],
     enemyZones: [{ x: 470, y: 380, width: 260, height: 180 }],
   }),
-} satisfies Record<Exclude<DungeonArenaId, 'sunken-crypt' | 'eclipse-sanctum'>, RoomDefinition>;
+} satisfies Record<Extract<DungeonArenaId, `crypt-${string}`>, RoomDefinition>;
+
+// Sanctum run arenas (#133): same 1200x800 shell, spawns and east exit gate as the Crypt; circles draw as obelisks
+const sanctumArena = (id: DungeonArenaId, parts: CryptArenaParts) => cryptArena(id, parts, SANCTUM_THEME);
+const SANCTUM_ARENAS = {
+  'sanctum-intro': sanctumArena('sanctum-intro', {
+    name: 'Starlit Approach',
+    zones: [
+      { id: 'approach-landing', label: 'Starlit Landing', x: 470, y: 88, width: 260, height: 120, accent: '#facc15' },
+      { id: 'approach-court', label: 'Outer Court', x: 260, y: 300, width: 680, height: 320, accent: '#c084fc' },
+    ],
+    obstacles: [pillar('approach-ob-w', 400, 440), pillar('approach-ob-e', 800, 440)],
+    enemyZones: [{ x: 300, y: 330, width: 600, height: 270 }],
+    props: [{ id: 'approach-campfire', kind: 'dungeon_campfire', label: 'Starlit Fire', x: 525, y: 145, radius: 66 }],
+  }),
+  'sanctum-hall-a': sanctumArena('sanctum-hall-a', {
+    name: 'Orrery Walk',
+    // Zones stay above y 620 so labels and spawns clear the combat HUD
+    zones: [{ id: 'orrery', label: 'Orrery Walk', x: 230, y: 250, width: 740, height: 370, accent: '#c084fc' }],
+    obstacles: [
+      pillar('orrery-1', 360, 320),
+      pillar('orrery-2', 600, 290),
+      pillar('orrery-3', 840, 320),
+      pillar('orrery-4', 360, 550),
+      pillar('orrery-5', 600, 580),
+      pillar('orrery-6', 840, 550),
+    ],
+    enemyZones: [
+      { x: 280, y: 370, width: 640, height: 150 },
+      { x: 120, y: 300, width: 120, height: 280 },
+    ],
+  }),
+  'sanctum-hall-b': sanctumArena('sanctum-hall-b', {
+    name: 'Shattered Nave',
+    zones: [{ id: 'shattered', label: 'Shattered Nave', x: 200, y: 250, width: 800, height: 370, accent: '#a78bfa' }],
+    obstacles: [
+      rubble('shattered-w', 280, 520, 200, 40),
+      rubble('shattered-e', 720, 320, 200, 40),
+      pillar('shattered-core', 600, 450, 30),
+    ],
+    enemyZones: [
+      { x: 240, y: 280, width: 320, height: 200 },
+      { x: 640, y: 400, width: 320, height: 200 },
+    ],
+  }),
+  'sanctum-twist': sanctumArena('sanctum-twist', {
+    name: 'Eclipse Well',
+    zones: [{ id: 'eclipse-well', label: 'Eclipse Well', x: 300, y: 270, width: 600, height: 350, accent: '#facc15' }],
+    obstacles: [
+      // Radius >= 50 draws as the well
+      pillar('ewell-core', 600, 460, 64),
+      pillar('ewell-n', 600, 300, 18),
+      pillar('ewell-w', 420, 460, 18),
+      pillar('ewell-e', 780, 460, 18),
+    ],
+    enemyZones: [
+      { x: 300, y: 530, width: 600, height: 70 },
+      { x: 300, y: 300, width: 180, height: 140 },
+      { x: 720, y: 300, width: 180, height: 140 },
+    ],
+  }),
+  'sanctum-rest': sanctumArena('sanctum-rest', {
+    name: 'Moonlit Cloister',
+    zones: [{ id: 'cloister', label: 'Moonlit Cloister', x: 300, y: 260, width: 600, height: 360, accent: '#facc15' }],
+    obstacles: [pillar('cloister-w', 380, 470, 22), pillar('cloister-e', 820, 470, 22)],
+    enemyZones: [],
+    props: [
+      { id: 'cloister-campfire', kind: 'dungeon_campfire', label: 'Starlit Fire', x: 600, y: 330, radius: 66 },
+      { id: 'cloister-merchant', kind: 'dungeon_merchant', label: 'Ember Merchant', x: 420, y: 330, radius: 34 },
+    ],
+    readyPad: { x: 540, y: 450, width: 120, height: 90 },
+    merchantSpot: { x: 420, y: 330 },
+  }),
+  'sanctum-elite': sanctumArena('sanctum-elite', {
+    name: 'Archon Vestibule',
+    zones: [{ id: 'vestibule', label: 'Vestibule', x: 330, y: 280, width: 540, height: 340, accent: '#c084fc' }],
+    obstacles: [
+      pillar('vest-n', 600, 320),
+      pillar('vest-w', 420, 470),
+      pillar('vest-e', 780, 470),
+      pillar('vest-s', 600, 610),
+    ],
+    enemyZones: [{ x: 470, y: 380, width: 260, height: 180 }],
+  }),
+} satisfies Record<Extract<DungeonArenaId, `sanctum-${string}`>, RoomDefinition>;
 
 export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = {
   'sunken-crypt': {
@@ -1266,21 +1362,8 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
       { kind: 'circle', id: 'eclipse-obelisk-sw', x: 365, y: 615, radius: 24 },
       { kind: 'circle', id: 'eclipse-obelisk-se', x: 835, y: 615, radius: 24 },
     ],
-    portals: [
-      {
-        id: 'eclipse-exit',
-        label: '↑ Return to Lantern Grove',
-        targetRoomId: 'lantern-grove',
-        x: 600,
-        y: 66,
-        width: 175,
-        height: 44,
-        spawnX: 985,
-        spawnY: 455,
-        accent: '#34d399',
-        edge: 'top',
-      },
-    ],
+    // Boss arena of the Sanctum run (#133): no return portal, the HUD Exit button leaves
+    portals: [],
     props: [
       {
         id: 'eclipse-campfire',
@@ -1291,7 +1374,6 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
         radius: 66,
       },
     ],
-    // shortcut: placeholder anchors on the legacy layout, replace with real arenas in #133
     arena: {
       playerSpawns: [
         { x: 570, y: 160 },
@@ -1305,6 +1387,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
     },
   },
   ...CRYPT_ARENAS,
+  ...SANCTUM_ARENAS,
 };
 
 export const CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = {
