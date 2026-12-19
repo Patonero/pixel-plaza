@@ -3,7 +3,7 @@ import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
 import type { CombatSnapshotState, DungeonRunState } from '@shared/combat';
-import { ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
+import { MUTATOR_LABELS, ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
 import type { TileFlipState } from '@shared/minigames';
 import { serverNow } from '../serverClock';
 import {
@@ -946,6 +946,12 @@ export function ChatHud({
             </span>
             {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
               <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
+            )}
+            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.mutator && (
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-300/40">
+                <Sparkles className="h-3 w-3" />
+                {MUTATOR_LABELS[dungeon.mutator]}
+              </span>
             )}
             {dungeon.lifecycle === 'ACTIVE' && (
               <span

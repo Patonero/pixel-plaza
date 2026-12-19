@@ -45,21 +45,25 @@ export function drawDungeonLighting(
   if (!slot) return;
   const preset = LIGHTING_BY_ROOM[slot.roomIndex] ?? 'act1';
   const tune = COMBAT_TUNING.dungeonRun.lighting[preset];
-  if (tune.alpha <= 0) return;
+  const mut = COMBAT_TUNING.dungeonRun.mutators;
+  // Blackout mutator (#161): darker, smaller player lights; capped so telegraphs stay readable
+  const alpha = slot.blackout ? Math.min(0.95, Math.max(tune.alpha, mut.blackoutAlpha)) : tune.alpha;
+  const playerRadius = slot.blackout ? tune.playerRadiusPx * mut.blackoutLightMult : tune.playerRadiusPx;
+  if (alpha <= 0) return;
   const c = ensureLayer(width, height);
   if (!c || !falloff) return;
 
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalCompositeOperation = 'source-over';
   c.clearRect(0, 0, width, height);
-  c.globalAlpha = tune.alpha;
+  c.globalAlpha = alpha;
   c.fillStyle = (roomId.startsWith('dungeon:eclipse-sanctum:') ? SANCTUM_LIGHTING_TINTS : LIGHTING_TINTS)[preset];
   c.fillRect(0, 0, width, height);
 
   c.globalAlpha = 1;
   c.globalCompositeOperation = 'destination-out';
   c.fillStyle = falloff;
-  for (let i = 0; i + 1 < lights.length; i += 2) cutLight(c, lights[i]!, lights[i + 1]!, tune.playerRadiusPx);
+  for (let i = 0; i + 1 < lights.length; i += 2) cutLight(c, lights[i]!, lights[i + 1]!, playerRadius);
   const def = DUNGEON_ROOM_DEFINITIONS[slot.arenaId];
   for (let i = 0; i < def.props.length; i++) cutLight(c, def.props[i]!.x, def.props[i]!.y, tune.propRadiusPx);
   // Event plates and braziers glow, so the objective never hides in the dark (#159)

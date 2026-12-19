@@ -58,8 +58,15 @@ export const RUN_BUFFS: Record<RunBuffId, RunBuffDef> = {
 };
 
 /** Mutators the twist room can roll; each id needs a server effect (#124). */
-export const TWIST_MUTATOR_IDS = ['hasted-elites'] as const;
+export const TWIST_MUTATOR_IDS = ['hasted-elites', 'blackout', 'volatile', 'frenzy'] as const;
 export type TwistMutatorId = (typeof TWIST_MUTATOR_IDS)[number];
+/** HUD chip label per mutator (#161). */
+export const MUTATOR_LABELS: Record<TwistMutatorId, string> = {
+  'hasted-elites': 'Hasted',
+  blackout: 'Blackout',
+  volatile: 'Volatile',
+  frenzy: 'Frenzy',
+};
 
 /** Room events (#158): one seeded hook per combat-type room; each id needs a run effect in server/dungeonRun.ts. */
 export const ROOM_EVENT_IDS = ['rune-pulse', 'survive', 'priority-target', 'hold-plates', 'brazier-order'] as const;
@@ -220,7 +227,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['crypt-elite-pack'],
       boss: ['crypt-warden'],
     },
-    twistMutators: ['hasted-elites'],
+    twistMutators: TWIST_MUTATOR_IDS,
     roomEvents: RUN_ROOM_EVENTS,
     roster: CRYPT_ROSTER,
   },
@@ -243,7 +250,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['sanctum-elite-pack'],
       boss: ['eclipse-archon'],
     },
-    twistMutators: ['hasted-elites'],
+    twistMutators: TWIST_MUTATOR_IDS,
     roomEvents: RUN_ROOM_EVENTS,
     roster: SANCTUM_ROSTER,
   },

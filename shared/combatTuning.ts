@@ -368,6 +368,17 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Twist mutators (#161) */
+    mutators: {
+      /** Blackout: darkness alpha (capped below 1 so telegraphs stay readable) and light radius scale */
+      blackoutAlpha: 0.82,
+      blackoutLightMult: 0.75,
+      /** Volatile: a hazard pool where an enemy dies */
+      volatilePoolRadiusPx: 50,
+      volatilePoolMs: 2_500,
+      /** Frenzy: wave delay scale; the room also drops its last wave */
+      frenzyWaveDelayMult: 0.5,
+    },
     /** Room events (#158) */
     roomEvents: {
       pulseIntervalMs: 3_500,
@@ -611,6 +622,13 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     'tuning.dungeonRun.parTimeMs',
     DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
   ),
+  ...knobs('dungeon run', 'tuning.dungeonRun.mutators', [
+    ['blackoutAlpha', 'Blackout alpha', 'x', 0.95],
+    ['blackoutLightMult', 'Blackout light', 'x', 1],
+    ['volatilePoolRadiusPx', 'Volatile pool radius', 'px'],
+    ['volatilePoolMs', 'Volatile pool time', 'ms'],
+    ['frenzyWaveDelayMult', 'Frenzy wave delay', 'x', 1],
+  ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.roomEvents', [
     ['pulseIntervalMs', 'Rune pulse every', 'ms'],
     ['pulsesPerVolley', 'Rune pulses / volley', undefined, 8],
