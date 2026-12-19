@@ -1,5 +1,5 @@
 import { CLUB_DECOR_SLOTS } from './clubs.js';
-import type { DungeonRunState, RoomEventMarker } from './combat.js';
+import type { DungeonRunState, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
@@ -150,9 +150,11 @@ export interface ArenaRect {
 export interface ArenaLayout {
   playerSpawns: readonly WorldPoint[];
   enemyZones: readonly ArenaRect[];
-  /** Collider while the room is locked; walking into it when open advances the run. */
-  exitGate: RectObstacle;
-  readyPad?: ArenaRect;
+  /**
+   * East exit doors (#164): door i leads to column i of the next map row. Colliders while the room is locked,
+   * and always for a door with no node behind it; walking into an open door votes for it.
+   */
+  exitGates: readonly RectObstacle[];
   /** Rest-room merchant stand (#128). */
   merchantSpot?: WorldPoint;
   /** Breakable wall closing a west alcove; loot spawns at `loot` when it breaks (#162). */
@@ -1081,7 +1083,6 @@ interface CryptArenaParts {
   obstacles: readonly Obstacle[];
   enemyZones: readonly ArenaRect[];
   props?: readonly InteractiveProp[];
-  readyPad?: ArenaRect;
   merchantSpot?: WorldPoint;
   /** West-wall alcove behind a Cracked Wall (#162) */
   alcove?: boolean;
@@ -1115,8 +1116,10 @@ function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaT
     arena: {
       playerSpawns: CRYPT_SPAWNS,
       enemyZones: parts.enemyZones,
-      exitGate: { kind: 'rect', id: `${id}-exit-gate`, x: 1124, y: 360, width: 40, height: 120 },
-      readyPad: parts.readyPad,
+      exitGates: [
+        { kind: 'rect', id: `${id}-exit-n`, x: 1124, y: 250, width: 40, height: 120 },
+        { kind: 'rect', id: `${id}-exit-s`, x: 1124, y: 450, width: 40, height: 120 },
+      ],
       merchantSpot: parts.merchantSpot,
       ...(parts.alcove
         ? { crackedWall: { wall: { kind: 'rect' as const, id: `${id}-cracked-wall`, x: 114, y: 390, width: 18, height: 80 }, loot: { x: 74, y: 430 } } }
@@ -1212,7 +1215,6 @@ const CRYPT_ARENAS = {
       { id: 'shrine-campfire', kind: 'dungeon_campfire', label: 'Shrine Fire', x: 600, y: 330, radius: 66 },
       { id: 'shrine-merchant', kind: 'dungeon_merchant', label: 'Ember Merchant', x: 420, y: 330, radius: 34 },
     ],
-    readyPad: { x: 540, y: 450, width: 120, height: 90 },
     merchantSpot: { x: 420, y: 330 },
   }),
   'crypt-elite': cryptArena('crypt-elite', {
@@ -1315,7 +1317,6 @@ const SANCTUM_ARENAS = {
       { id: 'cloister-campfire', kind: 'dungeon_campfire', label: 'Starlit Fire', x: 600, y: 330, radius: 66 },
       { id: 'cloister-merchant', kind: 'dungeon_merchant', label: 'Ember Merchant', x: 420, y: 330, radius: 34 },
     ],
-    readyPad: { x: 540, y: 450, width: 120, height: 90 },
     merchantSpot: { x: 420, y: 330 },
   }),
   'sanctum-elite': sanctumArena('sanctum-elite', {
@@ -1388,8 +1389,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
         { x: 630, y: 205 },
       ],
       enemyZones: [{ x: 250, y: 245, width: 700, height: 225 }],
-      exitGate: { kind: 'rect', id: 'crypt-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
-      readyPad: { x: 540, y: 400, width: 120, height: 90 },
+      exitGates: [{ kind: 'rect', id: 'crypt-exit-gate', x: 1124, y: 360, width: 40, height: 120 }],
     },
   },
   'eclipse-sanctum': {
@@ -1433,8 +1433,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
         { x: 630, y: 205 },
       ],
       enemyZones: [{ x: 290, y: 240, width: 620, height: 455 }],
-      exitGate: { kind: 'rect', id: 'eclipse-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
-      readyPad: { x: 540, y: 400, width: 120, height: 90 },
+      exitGates: [{ kind: 'rect', id: 'eclipse-exit-gate', x: 1124, y: 360, width: 40, height: 120 }],
     },
   },
   ...CRYPT_ARENAS,
@@ -1602,9 +1601,15 @@ interface DungeonArenaSlot {
   blackout: boolean;
   /** Cracked Wall hits left; 0 = broken or none (#162) */
   wallHitsLeft: number;
+  /** Open doors (#164): the next node behind door i and how many players stand in it */
+  doors: readonly RunDoor[];
+  /** Living players the door vote needs, and the plurality deadline */
+  doorNeed: number;
+  doorVoteEndsAt: number | null;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
+const NO_DOORS: readonly RunDoor[] = [];
 
 export function setDungeonArena(
   roomKey: string,
@@ -1615,9 +1620,12 @@ export function setDungeonArena(
   markers: readonly RoomEventMarker[] = NO_MARKERS,
   markerCycleAt: number | null = null,
   blackout = false,
-  wallHitsLeft = 0
+  wallHitsLeft = 0,
+  doors: readonly RunDoor[] = NO_DOORS,
+  doorNeed = 0,
+  doorVoteEndsAt: number | null = null
 ): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1631,7 +1639,7 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomKind' | 'lightingPreset'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -1642,20 +1650,26 @@ export function syncDungeonArena(
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' ? (state.eventMarkers ?? NO_MARKERS) : NO_MARKERS,
     state.eventCycleAt ?? null,
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' && state.mutator === 'blackout',
-    state.wallHitsLeft ?? 0
+    state.wallHitsLeft ?? 0,
+    state.lifecycle === 'ACTIVE' && state.roomState === 'CLEARED' ? (state.doors ?? NO_DOORS) : NO_DOORS,
+    state.doorNeed ?? 0,
+    state.doorVoteEndsAt ?? null
   );
 }
 
-function getLockedGate(roomKey: string): RectObstacle | null {
-  const slot = dungeonArenas.get(roomKey);
-  if (!slot?.gateLocked) return null;
-  return DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.exitGate ?? null;
-}
+/** Dynamic colliders per arena: exit doors 0..1 (#164), then the Cracked Wall (#162). */
+const DYNAMIC_SLOTS = 3;
 
-function getIntactWall(roomKey: string): RectObstacle | null {
+function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
   const slot = dungeonArenas.get(roomKey);
-  if (!slot || slot.wallHitsLeft <= 0) return null;
-  return DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.crackedWall?.wall ?? null;
+  if (!slot) return null;
+  const arena = DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena;
+  if (!arena) return null;
+  if (i < DYNAMIC_SLOTS - 1) {
+    const gate = arena.exitGates[i];
+    return gate && (slot.gateLocked || i >= slot.doors.length) ? gate : null;
+  }
+  return slot.wallHitsLeft > 0 ? (arena.crackedWall?.wall ?? null) : null;
 }
 
 // Compiled per-instance loft definitions (home:<userId>); server and client both fill this
@@ -1723,14 +1737,12 @@ export function resolveCollisions(
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
   // Dynamic colliders (locked gate, Cracked Wall) also feed the walk grid and line of sight (#162)
-  const lockedGate = getLockedGate(roomId);
-  const wall = getIntactWall(roomId);
-  const obstacleCount = obstacles.length + 2;
+  const obstacleCount = obstacles.length + DYNAMIC_SLOTS;
   let { x, y } = clampToWorld(targetX, targetY, roomId);
 
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < obstacleCount; i++) {
-      const obs = i < obstacles.length ? obstacles[i]! : i === obstacles.length ? lockedGate : wall;
+      const obs = i < obstacles.length ? obstacles[i]! : dynamicObstacle(roomId, i - obstacles.length);
       if (!obs) continue;
       if (obs.kind === 'circle') {
         const dx = x - obs.x;
@@ -1888,10 +1900,17 @@ function isPointBlocked(
   for (const obs of getRoomDefinition(roomId).obstacles) {
     if (obstacleBlocks(obs, x, y, radius)) return true;
   }
-  const gate = getLockedGate(roomId);
-  if (gate && obstacleBlocks(gate, x, y, radius)) return true;
-  const wall = getIntactWall(roomId);
-  return wall !== null && obstacleBlocks(wall, x, y, radius);
+  for (let i = 0; i < DYNAMIC_SLOTS; i++) {
+    const obs = dynamicObstacle(roomId, i);
+    if (obs && obstacleBlocks(obs, x, y, radius)) return true;
+  }
+  return false;
+}
+
+function dynamicMask(roomKey: string): number {
+  let mask = 0;
+  for (let i = 0; i < DYNAMIC_SLOTS; i++) if (dynamicObstacle(roomKey, i)) mask |= 1 << i;
+  return mask;
 }
 
 function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: number): boolean {
@@ -1937,7 +1956,7 @@ function getWalkGrid(roomId: string): WalkGrid {
   const key = roomId.startsWith('home:')
     ? roomId
     : slot
-      ? `${slot.arenaId}|${getLockedGate(roomId) ? 1 : 0}${getIntactWall(roomId) ? 1 : 0}`
+      ? `${slot.arenaId}|${dynamicMask(roomId)}`
       : resolveRoomTemplateId(roomId);
   const cached = walkGridCache.get(key);
   if (cached) return cached;

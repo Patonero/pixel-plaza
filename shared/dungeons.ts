@@ -10,6 +10,18 @@ export type RoomKind = (typeof ROOM_KINDS)[number];
 /** Kinds a route-map act row can roll (#163); weights live in COMBAT_TUNING.dungeonRun.map.weights. */
 export const ACT_NODE_KINDS = ['combat', 'twist', 'elite', 'treasure', 'event', 'shop'] as const;
 export type ActNodeKind = (typeof ACT_NODE_KINDS)[number];
+/** Door plate / map icon per node kind (#164, #166). */
+export const NODE_KIND_ICONS: Record<RoomKind, string> = {
+  intro: '🕯️',
+  combat: '⚔️',
+  twist: '🌀',
+  rest: '🔥',
+  elite: '💀',
+  boss: '👑',
+  treasure: '🎁',
+  event: '⛩️',
+  shop: '🛒',
+};
 /** Door plate / HUD label per node kind (1 word). */
 export const NODE_KIND_LABELS: Record<RoomKind, string> = {
   intro: 'Start',

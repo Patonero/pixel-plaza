@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DUNGEON_ZONES, ROOM_KINDS } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, MAP_ACT_COLUMNS, ROOM_KINDS } from '../shared/dungeons.js';
 import {
   DUNGEON_ARENA_IDS,
   DUNGEON_ROOM_DEFINITIONS,
@@ -20,21 +20,19 @@ describe('dungeon arena layouts (#126)', () => {
     for (const z of arena.enemyZones) {
       expect(navReachable(id, origin, { x: z.x + z.width / 2, y: z.y + z.height / 2 })).toBe(true);
     }
-    const gate = arena.exitGate;
-    expect(navReachable(id, origin, { x: gate.x - 8, y: gate.y + gate.height / 2 })).toBe(true);
-    if (arena.readyPad) {
-      const pad = arena.readyPad;
-      expect(navReachable(id, origin, { x: pad.x + pad.width / 2, y: pad.y + pad.height / 2 })).toBe(true);
+    expect(arena.exitGates.length).toBeGreaterThan(0);
+    for (const gate of arena.exitGates) {
+      expect(navReachable(id, origin, { x: gate.x - 8, y: gate.y + gate.height / 2 })).toBe(true);
     }
   });
 
-  it('every zone template exists; rest arenas have a Ready Pad', () => {
+  it('every zone template exists; non-boss arenas have a door per map column', () => {
     for (const zone of Object.values(DUNGEON_ZONES)) {
       for (const kind of ROOM_KINDS) {
         expect(zone.templates[kind].length).toBeGreaterThan(0);
         for (const id of zone.templates[kind]) {
           expect(DUNGEON_ROOM_DEFINITIONS[id].arena).toBeTruthy();
-          if (kind === 'rest') expect(DUNGEON_ROOM_DEFINITIONS[id].arena!.readyPad).toBeTruthy();
+          if (kind !== 'boss') expect(DUNGEON_ROOM_DEFINITIONS[id].arena!.exitGates).toHaveLength(MAP_ACT_COLUMNS);
         }
       }
     }

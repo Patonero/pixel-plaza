@@ -14,11 +14,14 @@ import {
   type DungeonRunSummary,
   type EnemyDef,
   type RoomEventMarker,
+  type RunDoor,
+  type RunMapNode,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, isMerchantKind, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
 
+const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
 const MARKER_MAX_Y = 610;
 import { createStream, pickOne } from '../shared/prng.js';
@@ -44,7 +47,8 @@ export interface PlayerRunStats {
 export interface PlayerRunSnapshot {
   accountId: string;
   displayName: string;
-  joinedAtRoomIndex: number;
+  /** Path step when the player first joined. */
+  joinedAtStep: number;
   /** Filled by #130 scoring. */
   stats: PlayerRunStats;
   /** Combat state at the last leave or disconnect; restored on rejoin (#123). */
@@ -155,7 +159,6 @@ export class DungeonRun {
   readonly roomClearTimesMs: number[] = [];
   partySizePeak = 0;
   readonly players = new Map<string, PlayerRunSnapshot>();
-  readyPadCount = 0;
   clearedAt: number | null = null;
   /** When the last player left; set only in PAUSED_GRACE. */
   emptySinceMs: number | null = null;
@@ -178,7 +181,11 @@ export class DungeonRun {
   private waveIndex = -1;
   private nextWaveAt: number | null = null;
   private roomStartElapsedMs = 0;
-  private readyPadSince: number | null = null;
+  // Door vote (#164); reset on every room entry
+  private doorCounts: number[] = [];
+  private doorHoldGate = -1;
+  private doorHoldSince: number | null = null;
+  private doorVoteEndsAt: number | null = null;
   private readonly skipVotes = new Set<string>();
   private lastTickAt: number | null = null;
   // Room event runtime (#158); reset on every room entry
@@ -203,6 +210,14 @@ export class DungeonRun {
     this.generated = generateDungeon(spec);
     this.node = getNode(this.generated, this.generated.entryId);
     this.pathNodeIds.push(this.node.id);
+    this.mapView = this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
+  }
+
+  private readonly mapView: readonly RunMapNode[];
+
+  private doorView(): RunDoor[] {
+    const gates = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGates.length ?? 0;
+    return this.room.next.slice(0, gates).map((id, i) => ({ kind: getNode(this.generated, id).kind, count: this.doorCounts[i] ?? 0 }));
   }
 
   private node: GeneratedRoomNode;
@@ -216,7 +231,7 @@ export class DungeonRun {
       this.players.set(accountId, {
         accountId,
         displayName,
-        joinedAtRoomIndex: this.currentRoomIndex,
+        joinedAtStep: this.currentRoomIndex,
         stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0 },
         carry: null,
         buffs: {},
@@ -243,7 +258,8 @@ export class DungeonRun {
     this.emptySinceMs = null;
     if (this.introEndsAt !== null) this.introEndsAt += dt;
     if (this.nextWaveAt !== null) this.nextWaveAt += dt;
-    if (this.readyPadSince !== null) this.readyPadSince += dt;
+    if (this.doorHoldSince !== null) this.doorHoldSince += dt;
+    if (this.doorVoteEndsAt !== null) this.doorVoteEndsAt += dt;
     if (this.lastTickAt !== null) this.lastTickAt += dt;
     if (this.eventEndsAt !== null) this.eventEndsAt += dt;
     if (this.nextPulseAt !== null) this.nextPulseAt += dt;
@@ -386,11 +402,8 @@ export class DungeonRun {
           this.clearRoom(now);
         }
       }
-    } else if (this.roomState === 'REST_READY_WAIT') {
-      this.tickReadyPad(now);
     } else if (this.roomState === 'CLEARED') {
-      const gate = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGate;
-      if (gate && this.host.livingPlayers().some((p) => inRect(p, gate, 16))) this.advance(now);
+      this.tickDoors(now);
     }
   }
 
@@ -411,10 +424,9 @@ export class DungeonRun {
     this.enterNode(node, now);
   }
 
-  /** Leaves a finished room for the next node. */
-  private advance(now: number): void {
-    // shortcut: always takes the lowest column; the door vote replaces this in #164
-    const nextId = this.room.next[0];
+  /** Leaves a finished room through door `gate` (column `gate` of the next row). */
+  private advance(gate: number, now: number): void {
+    const nextId = this.room.next[gate];
     if (nextId) this.enterNode(getNode(this.generated, nextId), now);
   }
 
@@ -431,10 +443,14 @@ export class DungeonRun {
       roomIndex: this.currentRoomIndex,
       roomCount: MAP_ROWS.length,
       nodeId: this.room.id,
+      map: this.mapView,
+      pathNodeIds: this.pathNodeIds,
+      doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? this.doorView() : NO_DOORS,
+      doorNeed: this.host.livingPlayers().length,
+      doorVoteEndsAt: this.doorVoteEndsAt,
       lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
-      readyPadCount: this.readyPadCount,
       activeElapsedMs: Math.round(this.activeElapsedMs),
       stageLabel: this.stageLabel(),
       clearedAt: this.clearedAt,
@@ -458,8 +474,7 @@ export class DungeonRun {
   private stageLabel(): string {
     if (this.lifecycle === 'INTRO') return 'Get Ready';
     if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
-    if (this.roomState === 'CLEARED') return 'Exit Open';
-    if (this.roomState === 'REST_READY_WAIT') return `Ready ${this.readyPadCount}/${this.host.livingPlayers().length}`;
+    if (this.roomState === 'CLEARED') return this.room.next.length > 1 ? 'Pick a Door' : 'Exit Open';
     return `Room ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
   }
 
@@ -478,8 +493,10 @@ export class DungeonRun {
     // The entry node is the arena the instance opened in
     if (swap) this.host.swapArena(node.templateId);
     this.roomStartElapsedMs = this.activeElapsedMs;
-    this.readyPadCount = 0;
-    this.readyPadSince = null;
+    this.doorCounts = node.next.map(() => 0);
+    this.doorHoldGate = -1;
+    this.doorHoldSince = null;
+    this.doorVoteEndsAt = null;
     this.waves = planRoomWaves(this.generated, this.room);
     // Frenzy: one wave fewer, at a faster cadence (#161)
     if (this.room.mutatorId === 'frenzy' && this.waves.length > 1) this.waves.pop();
@@ -487,8 +504,10 @@ export class DungeonRun {
     this.wallHitsLeft = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
     this.startRoomEvent(now);
     if (isMerchantKind(this.room.kind)) {
-      this.roomState = 'REST_READY_WAIT';
+      // Rest and shop open at once: the door vote is the ready check
       this.nextWaveAt = null;
+      this.clearRoom(now);
+      return;
     } else if (this.room.kind === 'treasure' || this.room.kind === 'event') {
       this.nextWaveAt = null;
       this.openFreeRoom(now);
@@ -747,22 +766,54 @@ export class DungeonRun {
     this.host.broadcastState();
   }
 
-  private tickReadyPad(now: number): void {
-    const pad = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.readyPad;
+  /**
+   * Door vote (#164). Solo: walking into a door takes it. A party: everyone living in one door for readyPadHoldMs
+   * takes it; otherwise, once anyone stands in a door, the plurality wins after doorVoteTimeoutMs (tie: lower column).
+   */
+  private tickDoors(now: number): void {
+    const gates = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGates ?? [];
+    const doors = Math.min(this.room.next.length, gates.length);
+    if (doors === 0) return;
     const living = this.host.livingPlayers();
-    const count = pad ? living.filter((p) => inRect(p, pad)).length : 0;
-    if (count !== this.readyPadCount) {
-      this.readyPadCount = count;
-      this.host.broadcastState();
+    let changed = false;
+    let total = 0;
+    let full = -1;
+    for (let i = 0; i < doors; i++) {
+      let n = 0;
+      for (const p of living) if (inRect(p, gates[i]!, 16)) n++;
+      if (n !== this.doorCounts[i]) {
+        this.doorCounts[i] = n;
+        changed = true;
+      }
+      total += n;
+      if (n > 0 && n === living.length) full = i;
     }
-    if (living.length === 0 || count < living.length) {
-      this.readyPadSince = null;
-      return;
+    if (total === 0) {
+      this.doorHoldSince = null;
+      this.doorHoldGate = -1;
+      if (this.doorVoteEndsAt !== null) {
+        this.doorVoteEndsAt = null;
+        changed = true;
+      }
+    } else if (full >= 0) {
+      if (living.length === 1) return this.advance(full, now);
+      if (this.doorHoldGate !== full) {
+        this.doorHoldGate = full;
+        this.doorHoldSince = now;
+      }
+      if (now - this.doorHoldSince! >= COMBAT_TUNING.dungeonRun.readyPadHoldMs) return this.advance(full, now);
+    } else {
+      this.doorHoldGate = -1;
+      this.doorHoldSince = null;
+      if (this.doorVoteEndsAt === null) {
+        this.doorVoteEndsAt = now + COMBAT_TUNING.dungeonRun.doorVoteTimeoutMs;
+        changed = true;
+      } else if (now >= this.doorVoteEndsAt) {
+        let best = 0;
+        for (let i = 1; i < doors; i++) if (this.doorCounts[i]! > this.doorCounts[best]!) best = i;
+        return this.advance(best, now);
+      }
     }
-    this.readyPadSince ??= now;
-    if (now - this.readyPadSince >= COMBAT_TUNING.dungeonRun.readyPadHoldMs) {
-      this.roomClearTimesMs.push(0);
-      this.advance(now);
-    }
+    if (changed) this.host.broadcastState();
   }
 }

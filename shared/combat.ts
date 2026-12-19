@@ -2243,7 +2243,20 @@ export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
 /** PAUSED_GRACE joins in #123. */
 /** PAUSED_GRACE: the instance is empty and kept alive for reconnects (#123). */
 export type DungeonLifecycle = 'INTRO' | 'ACTIVE' | 'PAUSED_GRACE' | 'SUMMARY';
-export type DungeonRoomState = 'LOCKED_COMBAT' | 'CLEARED' | 'REST_READY_WAIT';
+export type DungeonRoomState = 'LOCKED_COMBAT' | 'CLEARED';
+/** One open exit door (#164): the node kind behind it and the players standing in it. */
+export interface RunDoor {
+  kind: RoomKind;
+  count: number;
+}
+/** Static route-map node for the client (#164, #166). */
+export interface RunMapNode {
+  id: string;
+  row: number;
+  col: number;
+  kind: RoomKind;
+  next: readonly string[];
+}
 
 /** Wire view of a 6-room run (#124); server/dungeonRun.ts owns the full state. */
 export interface DungeonRunState {
@@ -2258,7 +2271,6 @@ export interface DungeonRunState {
   roomCount: number;
   roomKind: RoomKind;
   roomState: DungeonRoomState;
-  readyPadCount: number;
   activeElapsedMs: number;
   stageLabel: string;
   clearedAt: number | null;
@@ -2278,6 +2290,13 @@ export interface DungeonRunState {
   roomEvent: RoomEventId | null;
   /** Current route-map node (#163) and its lighting. */
   nodeId: string;
+  /** Whole route map and the nodes walked, entry first (#164). */
+  map: readonly RunMapNode[];
+  pathNodeIds: readonly string[];
+  /** Open doors once the room is cleared; doorNeed living players; plurality deadline (#164). */
+  doors: readonly RunDoor[];
+  doorNeed: number;
+  doorVoteEndsAt: number | null;
   lightingPreset: LightingPreset;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;
