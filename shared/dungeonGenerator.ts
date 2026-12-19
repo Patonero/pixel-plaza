@@ -7,6 +7,7 @@ import {
   RUN_BUFF_IDS,
   RUN_CADENCE,
   type LightingPreset,
+  type RoomEventId,
   type RoomKind,
   type RunBuffId,
   type TwistMutatorId,
@@ -34,6 +35,7 @@ export interface GeneratedRoomNode {
   lightingPreset: LightingPreset;
   encounterId: string | null;
   mutatorId: TwistMutatorId | null;
+  roomEventId: RoomEventId | null;
   merchantOfferIds?: RunBuffId[];
 }
 
@@ -59,6 +61,7 @@ export function generateDungeon(spec: DungeonSeedSpec): GeneratedDungeon {
   const layoutRng = createStream(key, 'layout');
   const encounterRng = createStream(key, 'encounter');
   const merchantRng = createStream(key, 'merchant');
+  const eventRng = createStream(key, 'event');
 
   const rooms = RUN_CADENCE.map((kind, index): GeneratedRoomNode => {
     const room: GeneratedRoomNode = {
@@ -68,6 +71,7 @@ export function generateDungeon(spec: DungeonSeedSpec): GeneratedDungeon {
       lightingPreset: LIGHTING_BY_ROOM[index]!,
       encounterId: kind === 'rest' ? null : pickOne(encounterRng, zone.encounters[kind]),
       mutatorId: kind === 'twist' ? pickOne(encounterRng, zone.twistMutators) : null,
+      roomEventId: zone.roomEvents[kind]?.length ? pickOne(eventRng, zone.roomEvents[kind]!) : null,
     };
     if (kind === 'rest') {
       room.merchantOfferIds = pickDistinct(merchantRng, RUN_BUFF_IDS, COMBAT_TUNING.dungeonRun.merchantOfferCount);

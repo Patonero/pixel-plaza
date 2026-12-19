@@ -3,7 +3,9 @@ import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
 import type { CombatSnapshotState, DungeonRunState } from '@shared/combat';
+import { ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
 import type { TileFlipState } from '@shared/minigames';
+import { serverNow } from '../serverClock';
 import {
   FOUNTAIN_WISH_COST,
   getErrandDef,
@@ -40,6 +42,7 @@ import {
   ChevronDown,
   Coffee,
   Compass,
+  Crosshair,
   Fish,
   Flame,
   Flower2,
@@ -47,6 +50,7 @@ import {
   Gamepad2,
   Gem,
   Globe,
+  Hourglass,
   Link2,
   Map as MapIcon,
   MessageCircle,
@@ -939,6 +943,9 @@ export function ChatHud({
             >
               {dungeon.stageLabel}
             </span>
+            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
+              <RoomEventChip event={dungeon.roomEvent} endsAt={dungeon.eventEndsAt} />
+            )}
             {dungeon.lifecycle === 'ACTIVE' && (
               <span
                 className={`shrink-0 tabular-nums text-[11px] font-extrabold ${
@@ -1457,5 +1464,29 @@ export function ChatHud({
         </div>
       </div>
     </div>
+  );
+}
+
+const ROOM_EVENT_ICONS: Record<RoomEventId, typeof Zap> = { 'rune-pulse': Zap, survive: Hourglass, 'priority-target': Crosshair };
+
+/** Room event chip (#158); Survive shows its countdown instead of the label. */
+function RoomEventChip({ event, endsAt }: { event: RoomEventId; endsAt: number | null }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (endsAt === null) return;
+    const id = window.setInterval(() => setTick((n) => n + 1), 250);
+    return () => window.clearInterval(id);
+  }, [endsAt]);
+  const Icon = ROOM_EVENT_ICONS[event];
+  let text = ROOM_EVENT_LABELS[event];
+  if (endsAt !== null) {
+    const sec = Math.max(0, Math.ceil((endsAt - serverNow()) / 1000));
+    text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-amber-200 ring-1 ring-amber-300/40">
+      <Icon className="h-3 w-3" />
+      {text}
+    </span>
   );
 }

@@ -974,6 +974,8 @@ function drawEnemyBodyById(
     drawHexLanternBody(ctx, enemy.radius, time);
   } else if (enemy.enemyId === 'crypt-knight') {
     drawDrownedKnightBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
+  } else if (enemy.enemyId === 'lantern-thief') {
+    drawLanternThiefBody(ctx, enemy.radius, time);
   } else if (enemy.enemyId === 'star-mote') {
     drawStarMoteBody(ctx, enemy.radius, time);
   } else if (enemy.enemyId === 'eclipse-sentinel') {
@@ -1551,6 +1553,43 @@ function drawLanternStagBody(
   ctx.beginPath();
   ctx.ellipse(0, -5.5, 3, 2, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** Priority target (#158): a hooded thief clutching a stolen lantern that swings as it runs. */
+function drawLanternThiefBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
+  const swing = Math.sin(time * 0.012) * 0.5;
+  ctx.fillStyle = '#292524';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.85, r * 0.8);
+  ctx.quadraticCurveTo(-r * 0.9, -r * 0.6, 0, -r * 1.05);
+  ctx.quadraticCurveTo(r * 0.9, -r * 0.6, r * 0.85, r * 0.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(-r * 0.22, -r * 0.35, r * 0.1, 0, Math.PI * 2);
+  ctx.arc(r * 0.22, -r * 0.35, r * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  // Stolen lantern on a swinging cord
+  const lx = r * 0.95 + Math.sin(swing) * r * 0.35;
+  const ly = r * 0.25 + Math.cos(swing) * r * 0.2;
+  ctx.strokeStyle = '#a8a29e';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.7, -r * 0.1);
+  ctx.lineTo(lx, ly - r * 0.25);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+  ctx.beginPath();
+  ctx.arc(lx, ly, r * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(lx - r * 0.2, ly - r * 0.25, r * 0.4, r * 0.5);
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillRect(lx - r * 0.1, ly - r * 0.12, r * 0.2, r * 0.26);
 }
 
 /** Sanctum swarmer (#133): a darting four-point star with a hot core. */

@@ -750,12 +750,21 @@ export class CombatEngine {
     return {
       spawnEnemy: (spawn, speedMult, now) => {
         const def = ENEMY_DEFS[spawn.enemyId];
-        if (!def) return;
+        if (!def) return null;
         const pos = resolveCollisions(spawn.x, spawn.y, def.radius, this.roomId);
         const spawnId = `run-${++spawnSeq}`;
         this.spawnEnemy({ spawnId, enemyId: spawn.enemyId, x: pos.x, y: pos.y }, now);
         const enemy = this.enemies.get(spawnId);
         if (enemy) enemy.speedMult = speedMult;
+        return enemy ? enemy.id : null;
+      },
+      isEnemyAlive: (id) => Boolean(this.enemies.get(id)?.alive),
+      despawnEnemies: () => {
+        this.enemies.clear();
+        this.telegraphs = this.telegraphs.filter((t) => !t.casterIsEnemy || t.casterId.startsWith(ENV_CASTER_PREFIX));
+      },
+      spawnEnvTelegraph: (abilityId, x, y, aim, now) => {
+        this.spawnEnvTelegraph(abilityId, x, y, aim, now);
       },
       aliveEnemyCount: () => {
         let n = 0;

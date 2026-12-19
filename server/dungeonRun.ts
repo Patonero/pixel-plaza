@@ -16,7 +16,7 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_OFFERS: RunBuffId[] = [];
 import { createStream, pickOne } from '../shared/prng.js';
@@ -73,8 +73,13 @@ export function shiftTimestamps(obj: object, dt: number): void {
 }
 
 export interface DungeonRunHost {
-  spawnEnemy(spawn: PlannedSpawn, speedMult: number, now: number): void;
+  /** Returns the spawned enemy's id, or null if the enemy id is unknown. */
+  spawnEnemy(spawn: PlannedSpawn, speedMult: number, now: number): string | null;
   aliveEnemyCount(): number;
+  isEnemyAlive(id: string): boolean;
+  /** Removes every enemy without rewards (an event ended the room). */
+  despawnEnemies(): void;
+  spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): void;
   swapArena(arenaId: DungeonArenaId): void;
   /** Living (not fainted) players in the instance, by account. */
   livingPlayers(): ReadonlyArray<{ accountId: string; x: number; y: number }>;
@@ -166,6 +171,13 @@ export class DungeonRun {
   private readyPadSince: number | null = null;
   private readonly skipVotes = new Set<string>();
   private lastTickAt: number | null = null;
+  // Room event runtime (#158); reset on every room entry
+  /** Survive: when the room opens. */
+  eventEndsAt: number | null = null;
+  private nextPulseAt: number | null = null;
+  private thiefId: string | null = null;
+  private nextSummonAt: number | null = null;
+  private eventRng: () => number = Math.random;
 
   constructor(
     spec: DungeonSeedSpec,
@@ -212,6 +224,9 @@ export class DungeonRun {
     if (this.nextWaveAt !== null) this.nextWaveAt += dt;
     if (this.readyPadSince !== null) this.readyPadSince += dt;
     if (this.lastTickAt !== null) this.lastTickAt += dt;
+    if (this.eventEndsAt !== null) this.eventEndsAt += dt;
+    if (this.nextPulseAt !== null) this.nextPulseAt += dt;
+    if (this.nextSummonAt !== null) this.nextSummonAt += dt;
     for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
     return dt;
   }
@@ -318,6 +333,7 @@ export class DungeonRun {
     if (this.room.kind !== 'rest') this.activeElapsedMs += dt;
 
     if (this.roomState === 'LOCKED_COMBAT') {
+      if (this.tickRoomEvent(now)) return;
       if (this.nextWaveAt !== null) {
         if (now >= this.nextWaveAt) this.spawnNextWave(now);
       } else if (this.host.aliveEnemyCount() === 0) {
@@ -369,6 +385,8 @@ export class DungeonRun {
       summary: this.lifecycle === 'SUMMARY' ? this.summary : null,
       emberShards: this.emberShards,
       merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
+      roomEvent: this.room.roomEventId ?? null,
+      eventEndsAt: this.eventEndsAt,
     };
   }
 
@@ -396,6 +414,7 @@ export class DungeonRun {
     this.readyPadSince = null;
     this.waves = planRoomWaves(this.generated, this.room);
     this.waveIndex = -1;
+    this.startRoomEvent(index, now);
     if (this.room.kind === 'rest') {
       this.roomState = 'REST_READY_WAIT';
       this.nextWaveAt = null;
@@ -410,7 +429,83 @@ export class DungeonRun {
     this.nextWaveAt = null;
     this.waveIndex++;
     const speedMult = this.room.mutatorId === 'hasted-elites' ? COMBAT_TUNING.dungeonRun.hastedSpeedMult : 1;
-    for (const spawn of this.waves[this.waveIndex] ?? []) this.host.spawnEnemy(spawn, speedMult, now);
+    // Survive cycles its waves until the timer ends
+    const wave = this.room.roomEventId === 'survive' && this.waves.length > 0 ? this.waves[this.waveIndex % this.waves.length] : this.waves[this.waveIndex];
+    for (const spawn of wave ?? []) this.host.spawnEnemy(spawn, speedMult, now);
+    if (this.room.roomEventId === 'priority-target' && this.waveIndex === 0) {
+      const p = this.eventPoint();
+      this.thiefId = this.host.spawnEnemy({ enemyId: PRIORITY_TARGET_ENEMY_ID, x: p.x, y: p.y }, speedMult, now);
+      this.nextSummonAt = now + COMBAT_TUNING.dungeonRun.roomEvents.thiefSummonIntervalMs;
+    }
+  }
+
+  private startRoomEvent(index: number, now: number): void {
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    const { spec } = this.generated;
+    const event = this.room.kind === 'rest' ? null : this.room.roomEventId;
+    this.eventRng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `event|${index}`);
+    this.thiefId = null;
+    this.nextSummonAt = null;
+    this.eventEndsAt = event === 'survive' ? now + COMBAT_TUNING.dungeonRun.waveDelayMs + t.surviveMs : null;
+    this.nextPulseAt = event === 'rune-pulse' ? now + COMBAT_TUNING.dungeonRun.waveDelayMs + t.pulseIntervalMs : null;
+  }
+
+  /** Runs the room's event; true when the event took over this tick (it cleared the room or drives the waves). */
+  private tickRoomEvent(now: number): boolean {
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    const event = this.room.roomEventId;
+    if (event === 'rune-pulse' && this.nextPulseAt !== null && now >= this.nextPulseAt) {
+      this.nextPulseAt = now + Math.max(500, t.pulseIntervalMs);
+      const living = this.host.livingPlayers();
+      for (let i = 0; i < t.pulsesPerVolley; i++) {
+        // The first rune lands under a player, so standing still is never safe
+        const target = i === 0 && living.length > 0 ? living[Math.floor(this.eventRng() * living.length)]! : this.eventPoint();
+        this.host.spawnEnvTelegraph('rune-pulse', target.x, target.y, 0, now);
+      }
+      return false;
+    }
+    if (event === 'priority-target' && this.thiefId !== null) {
+      if (!this.host.isEnemyAlive(this.thiefId)) {
+        this.thiefId = null;
+        this.host.despawnEnemies();
+        this.clearRoom(now);
+        return true;
+      }
+      if (this.nextSummonAt !== null && now >= this.nextSummonAt) {
+        this.nextSummonAt = now + Math.max(500, t.thiefSummonIntervalMs);
+        const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.swarmer;
+        if (pool.length > 0 && this.host.aliveEnemyCount() < t.maxAlive) {
+          const p = this.eventPoint();
+          this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: p.x, y: p.y }, 1, now);
+        }
+      }
+      return false;
+    }
+    if (event === 'survive' && this.eventEndsAt !== null) {
+      if (now >= this.eventEndsAt) {
+        this.eventEndsAt = null;
+        this.host.despawnEnemies();
+        this.clearRoom(now);
+        return true;
+      }
+      if (this.nextWaveAt === null || (this.host.aliveEnemyCount() === 0 && this.nextWaveAt - now > COMBAT_TUNING.dungeonRun.waveDelayMs)) {
+        this.nextWaveAt = now + (this.nextWaveAt === null ? Math.max(500, t.surviveWaveIntervalMs) : COMBAT_TUNING.dungeonRun.waveDelayMs);
+      }
+      if (now >= this.nextWaveAt) {
+        if (this.host.aliveEnemyCount() < t.maxAlive) this.spawnNextWave(now);
+        this.nextWaveAt = now + Math.max(500, t.surviveWaveIntervalMs);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** A seeded point inside one of the arena's enemy zones (event spawns and runes). */
+  private eventPoint(): WorldPoint {
+    const zones = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.enemyZones ?? [];
+    if (zones.length === 0) return DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
+    const z = pickOne(this.eventRng, zones);
+    return { x: Math.round(z.x + this.eventRng() * z.width), y: Math.round(z.y + this.eventRng() * z.height) };
   }
 
   private clearRoom(now: number): void {

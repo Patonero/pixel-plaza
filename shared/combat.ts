@@ -1,4 +1,4 @@
-import type { AwardCardId, RoomKind, RunBuffId, RunRank } from './dungeons.js';
+import type { AwardCardId, RoomEventId, RoomKind, RunBuffId, RunRank } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -904,6 +904,19 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     visual: 'enemy-ring',
   },
   // --- Sanctum run roster (#133) ---
+  // Room event (#158): the floor runes flare under the party; fired by the room, not an enemy
+  'rune-pulse': {
+    id: 'rune-pulse',
+    name: 'Rune Pulse',
+    emoji: '🔆',
+    shape: 'circle',
+    range: 0,
+    radius: 72,
+    telegraphMs: 1100,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 16, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   'mote-flare': {
     id: 'mote-flare',
     name: 'Star Flare',
@@ -1722,6 +1735,24 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
       { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'brute-cleave'], aggroSpeedMult: 1.15 },
     ],
   },
+  // Priority-target room event (#158): fast, summons adds while alive; killing it clears the room
+  'lantern-thief': {
+    id: 'lantern-thief',
+    name: 'Lantern Thief',
+    emoji: '🏮',
+    kind: 'miniboss',
+    archetype: 'elite',
+    maxHp: 780,
+    radius: 18,
+    moveSpeed: 150,
+    aggroRange: 420,
+    leashRange: 620,
+    rewardSunbeams: 10,
+    masteryXp: 30,
+    respawnMs: 0,
+    color: '#f59e0b',
+    phases: [{ hpPercentThreshold: 1, pattern: ['mote-flare', 'skitter-nip'] }],
+  },
   'star-mote': {
     id: 'star-mote',
     name: 'Star Mote',
@@ -2225,6 +2256,10 @@ export interface DungeonRunState {
   emberShards: number;
   /** Rest-room merchant offers; empty elsewhere. */
   merchantOffers: RunBuffId[];
+  /** This room's event (#158), or null. */
+  roomEvent: RoomEventId | null;
+  /** Survive event: when the room opens (server clock); null otherwise. */
+  eventEndsAt: number | null;
 }
 
 export interface DungeonRunSummaryPlayer {

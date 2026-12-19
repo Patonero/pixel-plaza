@@ -3,7 +3,7 @@ import { CombatEngine } from '../server/combatEngine.js';
 import { ENEMY_ARCHETYPES, ENEMY_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { createDungeonSeed } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, PRIORITY_TARGET_ENEMY_ID, RUN_CADENCE } from '../shared/dungeons.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, type ArenaRect } from '../shared/world.js';
 
 const KEY = 'dungeon:eclipse-sanctum:sanctum-test';
@@ -58,7 +58,7 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
         step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 100);
         continue;
       }
-      for (let guard = 0; guard < 20 && state().roomState === 'LOCKED_COMBAT'; guard++) {
+      for (let guard = 0; guard < 200 && state().roomState === 'LOCKED_COMBAT'; guard++) {
         step(COMBAT_TUNING.dungeonRun.waveDelayMs);
         for (const e of enemies.values()) {
           if (!e.alive) continue;
@@ -78,7 +78,7 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
     expect(state().summary?.rank).toBeTruthy();
     expect(ended).toEqual(['VICTORY']);
     expect(seenEnemies.has('eclipse-archon')).toBe(true);
-    const roster = new Set([...Object.values(ZONE.roster).flat(), 'eclipse-archon']);
+    const roster = new Set([...Object.values(ZONE.roster).flat(), 'eclipse-archon', PRIORITY_TARGET_ENEMY_ID]);
     for (const id of seenEnemies) expect(roster.has(id), id).toBe(true);
   });
 });

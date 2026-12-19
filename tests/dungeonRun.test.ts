@@ -4,7 +4,7 @@ import { planRoomWaves } from '../server/dungeonRun.js';
 import { ENEMY_DEFS, type DifficultyId } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, RUN_CADENCE } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, PRIORITY_TARGET_ENEMY_ID, RUN_CADENCE } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena, type ArenaRect } from '../shared/world.js';
 
@@ -82,6 +82,8 @@ describe('6-room dungeon run (#124)', () => {
       Object.assign(positions[0]!, center(arena().exitGate));
       step(33);
       expect(state().roomIndex).toBe(room);
+      // Step back out, so a room that clears mid-step (Survive timer) waits for the gate walk below
+      Object.assign(positions[0]!, { x: 600, y: 160 });
 
       if (room === 2) {
         positions.push({ connectionId: 'c3', userId: 'u3', username: 'Late', x: 600, y: 160, facing: 'down' });
@@ -92,7 +94,8 @@ describe('6-room dungeon run (#124)', () => {
       }
 
       let waves = 0;
-      for (let guard = 0; guard < 20 && state().roomState === 'LOCKED_COMBAT'; guard++) {
+      // Enough steps for a Survive room to time out (#158)
+      for (let guard = 0; guard < 200 && state().roomState === 'LOCKED_COMBAT'; guard++) {
         step(COMBAT_TUNING.dungeonRun.waveDelayMs);
         let killed = 0;
         for (const e of enemies().values()) {
@@ -134,7 +137,9 @@ describe('6-room dungeon run (#124)', () => {
     const { engine, enemies } = setup();
     engine.dungeonRun!.jumpToRoom(1, 1_000);
     engine.tick(0, 1_000 + COMBAT_TUNING.dungeonRun.waveDelayMs);
-    expect([...enemies().values()].map((e) => e.enemyId)).toEqual(plan(spec)[1]![0]!.map((s) => s.enemyId));
+    // The priority-target event adds its thief after the planned wave
+    const spawned = [...enemies().values()].map((e) => e.enemyId).filter((id) => id !== PRIORITY_TARGET_ENEMY_ID);
+    expect(spawned).toEqual(plan(spec)[1]![0]!.map((s) => s.enemyId));
   });
 
   it('ends the intro early once every present player votes to skip', () => {
