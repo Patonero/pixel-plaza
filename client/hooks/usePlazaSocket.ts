@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { RunBuffId } from '@shared/dungeons';
 import { noteServerTime, serverNow } from '../serverClock';
 import type {
   BrewCompletedEvent,
@@ -224,6 +225,7 @@ export interface PlazaSocketState {
   cheerRevive: (targetId: string) => void;
   reviveChannel: (targetId: string | null) => void;
   skipIntro: () => void;
+  buyRunBuff: (buffId: RunBuffId) => void;
   dungeonPostAction: (action: 'again' | 'replay') => void;
   switchStance: (stance: StanceId) => void;
   /** Q = slot 0, E = slot 1 of the active weapon */
@@ -1047,6 +1049,7 @@ export function usePlazaSocket(
       cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
       reviveChannel: (targetId: string | null) => send({ type: 'dungeon_revive_channel', targetId }),
       skipIntro: () => send({ type: 'dungeon_skip_intro' }),
+      buyRunBuff: (buffId: RunBuffId) => send({ type: 'dungeon_buy_buff', buffId }),
       dungeonPostAction: (action: 'again' | 'replay') => send({ type: 'dungeon_post_action', action }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
       castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) =>

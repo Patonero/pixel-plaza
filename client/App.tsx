@@ -52,6 +52,7 @@ import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
 import { DungeonIntroBanner } from './components/DungeonIntroBanner';
+import { DungeonMerchantModal } from './components/DungeonMerchantModal';
 import { DungeonSummaryModal } from './components/DungeonSummaryModal';
 import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
@@ -122,6 +123,7 @@ export function App() {
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [dungeonGateOpen, setDungeonGateOpen] = useState(false);
+  const [merchantOpen, setMerchantOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
   const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
@@ -860,6 +862,8 @@ export function App() {
         setDungeonGateOpen(true);
       } else if (prop.kind === 'armory') {
         setArmoryOpen(true);
+      } else if (prop.kind === 'dungeon_merchant') {
+        setMerchantOpen(true);
       } else if (prop.kind === 'dungeon_campfire') {
         restAtDungeonCampfire();
         soundEngine.playCombatHeal();
@@ -1151,6 +1155,8 @@ export function App() {
         : null,
     [isCombatRoom, socket.combatState, socket.selfId]
   );
+  const runRoomIndex = socket.dungeon?.roomIndex;
+  useEffect(() => setMerchantOpen(false), [runRoomIndex]);
 
   const nearbyFaintedAlly = useMemo(() => {
     if (!isCombatRoom || !socket.combatState || !socket.selfId || selfCombatPlayer?.fainted) {
@@ -1653,6 +1659,16 @@ export function App() {
           players={socket.players}
           combat={socket.combatState}
           onSkip={socket.skipIntro}
+        />
+      )}
+
+      {user && merchantOpen && socket.dungeon?.lifecycle === 'ACTIVE' && socket.dungeon.roomKind === 'rest' && (
+        <DungeonMerchantModal
+          shards={socket.dungeon.emberShards}
+          offers={socket.dungeon.merchantOffers}
+          stacks={selfCombatPlayer?.runBuffs}
+          onBuy={socket.buyRunBuff}
+          onClose={() => setMerchantOpen(false)}
         />
       )}
 

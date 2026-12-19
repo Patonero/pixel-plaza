@@ -15,6 +15,7 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+import { RUN_BUFF_IDS } from './dungeons.js';
 import {
   LOFT_DOORS,
   LoftLayoutSchema,
@@ -660,6 +661,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('dungeon_skip_intro'),
   }),
+  z
+    .object({
+      type: z.literal('dungeon_buy_buff'),
+      buffId: z.enum(RUN_BUFF_IDS),
+    })
+    .strict(),
   z.object({
     type: z.literal('dungeon_post_action'),
     /** From the summary: again = fresh seed, replay = same seed, unranked. Return uses dungeon_leave. */

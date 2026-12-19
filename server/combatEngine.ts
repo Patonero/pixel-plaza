@@ -74,7 +74,9 @@ import {
   getWeaponChargeTimeMs,
   scalePlayerDamage,
   scalePlayerHeal,
+  getRunBuffMult,
 } from '../shared/combatTuning.js';
+import type { RunBuffId, RunBuffStat } from '../shared/dungeons.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
@@ -627,7 +629,18 @@ export class CombatEngine {
     stats: CombatStats,
     now: number
   ): number {
-    return getHasteFactor(stats.haste, player.hasteUntil > now);
+    return getHasteFactor(stats.haste, player.hasteUntil > now) * this.buffMult(player.userId, 'hasteMult');
+  }
+
+  /** One run buff multiplier for a player (#128); 1 outside runs. */
+  private buffMult(userId: string, stat: RunBuffStat): number {
+    return getRunBuffMult(this.run?.players.get(userId)?.buffs, stat);
+  }
+
+  /** Merchant buy (#128): the run checks room, offer, cap and the shared pool. */
+  buyRunBuff(connectionId: string, buffId: RunBuffId): boolean {
+    const p = this.players.get(connectionId);
+    return Boolean(p && this.run?.buyBuff(p.userId, buffId));
   }
 
   get dungeonRun(): DungeonRun | null {
@@ -1384,7 +1397,7 @@ export class CombatEngine {
 
     const stance = getLoadoutStance(player.loadout);
     const stats = computeCombatStats(player.loadout);
-    const chargeMs = getWeaponChargeTimeMs(stance, stats.haste);
+    const chargeMs = getWeaponChargeTimeMs(stance, stats.haste, this.buffMult(player.userId, 'hasteMult'));
 
     player.chargingSince = now;
     player.chargeReadyAt = now + chargeMs;
@@ -1829,7 +1842,8 @@ export class CombatEngine {
     const stats = computeCombatStats(player.loadout);
     const timings = getWeaponAbilityTimings(ability, this.getPlayerHasteFactor(player, stats, now));
     player.actionLockUntil = now + timings.lockMs;
-    cooldowns[slot] = now + timings.cooldownMs;
+    const cooldownMult = this.buffMult(player.userId, 'abilityCooldownMult');
+    cooldowns[slot] = now + Math.max(COMBAT_TUNING.abilities.lockFloorMs, Math.round(timings.cooldownMs * cooldownMult));
     player.aimAngleRad = aimAngleRad;
     player.chargingSince = null;
     player.chargeReadyAt = null;
@@ -3218,6 +3232,7 @@ export class CombatEngine {
         faintRecoverAt: p.faintRecoverAt,
         reviveTargetId: p.reviveTargetId,
         reviveStartedAt: p.reviveStartedAt,
+        runBuffs: this.run?.players.get(p.userId)?.buffs,
         parryUntil: p.parryUntil,
         hasteUntil: p.hasteUntil,
         snareUntil: p.snareUntil,
@@ -3444,7 +3459,9 @@ export class CombatEngine {
       attacker.fortuneHits -= 1;
       fortuneMult = attacker.fortuneMult;
     }
-    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult));
+    // Run buff applies to every hit here, shield bumps and Raven ticks included (#128)
+    const buffMult = this.buffMult(attackerUserId, 'damageMult');
+    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult * buffMult));
     enemy.taggedUsers.set(attackerUserId, stance);
     const stats = this.runStats(attackerUserId);
     if (stats) stats.damageDealt += Math.min(enemy.hp, dmg);
@@ -3478,7 +3495,7 @@ export class CombatEngine {
     }
 
     if (stagger > 0 && enemy.hp > 0 && now >= enemy.staggerImmuneUntil) {
-      enemy.poise += stagger;
+      enemy.poise += stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
       if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
     }
 
@@ -4451,6 +4468,7 @@ export class CombatEngine {
   private handleEnemyDefeated(enemy: CombatEnemyRuntime, now: number): void {
     const killer = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
     if (killer) killer.kills++;
+    this.run?.addShardsForKill(enemy.def.kind);
     enemy.lastHitBy = null;
     enemy.alive = false;
     enemy.hp = 0;
