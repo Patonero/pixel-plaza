@@ -749,7 +749,6 @@ export function App() {
   const joinSketch = socket.joinSketch;
   const leaveSketch = socket.leaveSketch;
   const startTileFlip = socket.startTileFlip;
-  const interactDungeonSwitch = socket.interactDungeonSwitch;
   const restAtDungeonCampfire = socket.restAtDungeonCampfire;
 
   const handlePropInteract = useCallback(
@@ -859,8 +858,6 @@ export function App() {
         setDungeonGateOpen(true);
       } else if (prop.kind === 'armory') {
         setArmoryOpen(true);
-      } else if (prop.kind === 'dungeon_switch') {
-        interactDungeonSwitch(prop.id);
       } else if (prop.kind === 'dungeon_campfire') {
         restAtDungeonCampfire();
         soundEngine.playCombatHeal();
@@ -887,7 +884,6 @@ export function App() {
       joinSketch,
       leaveSketch,
       startTileFlip,
-      interactDungeonSwitch,
       restAtDungeonCampfire,
       showToast,
       startFishing,
@@ -1316,7 +1312,6 @@ export function App() {
         combatStateRef={isCombatRoom ? socket.combatStateRef : undefined}
         combatVfx={isCombatRoom ? socket.combatVfx : EMPTY_COMBAT_VFX}
         combatVfxRef={isCombatRoom ? socket.combatVfxRef : undefined}
-        dungeon={socket.dungeon}
         clubLounge={socket.clubLounge}
         loft={socket.loft}
         loftEditing={loftEditActive}

@@ -90,6 +90,8 @@ const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => 
 });
 
 const COMBAT_HUD_SYNC_INTERVAL_MS = 100;
+/** Changes on every run lifecycle, room or room-state step. */
+const dungeonStageKey = (d: DungeonRunState): string => `${d.lifecycle}:${d.roomIndex}:${d.roomState}`;
 
 function shouldFlushCombatHud(
   prev: CombatSnapshotState | null,
@@ -230,7 +232,6 @@ export interface PlazaSocketState {
   joinPartyDungeon: (instanceId: string) => void;
   dismissDungeonPrompt: () => void;
   leaveDungeon: () => void;
-  interactDungeonSwitch: (propId: string) => void;
   restAtDungeonCampfire: () => void;
   selectCombatTitle: (title: string | null) => void;
   enterClubLounge: (clubId: string) => void;
@@ -476,7 +477,7 @@ export function usePlazaSocket(
             lastCombatSyncAtRef.current = performance.now();
             setCombatState(msg.combat ?? null);
             setCombatVfx([]);
-            dungeonStageRef.current = msg.dungeon?.stage ?? null;
+            dungeonStageRef.current = msg.dungeon ? dungeonStageKey(msg.dungeon) : null;
             if (arenaRoomRef.current && arenaRoomRef.current !== msg.roomId) clearDungeonArena(arenaRoomRef.current);
             arenaRoomRef.current = msg.dungeon?.arenaId ? msg.roomId : null;
             if (msg.dungeon) syncDungeonArena(msg.dungeon);
@@ -826,11 +827,12 @@ export function usePlazaSocket(
             break;
           }
           case 'dungeon_state': {
-            const stageChanged = dungeonStageRef.current !== msg.dungeon.stage;
-            if (msg.dungeon.stage === 'cleared' && stageChanged) {
+            const stageKey = dungeonStageKey(msg.dungeon);
+            const stageChanged = dungeonStageRef.current !== stageKey;
+            if (msg.dungeon.lifecycle === 'SUMMARY' && stageChanged) {
               soundEngine.playCelebrationChime();
             }
-            dungeonStageRef.current = msg.dungeon.stage;
+            dungeonStageRef.current = stageKey;
             syncDungeonArena(msg.dungeon);
             setDungeon(msg.dungeon);
             if (stageChanged && combatStateRef.current) {
@@ -1059,8 +1061,6 @@ export function usePlazaSocket(
       },
       dismissDungeonPrompt: () => setPendingDungeonPrompt(null),
       leaveDungeon: () => send({ type: 'dungeon_leave' }),
-      interactDungeonSwitch: (propId: string) =>
-        send({ type: 'dungeon_interact_switch', propId }),
       restAtDungeonCampfire: () => send({ type: 'dungeon_campfire_rest' }),
       selectCombatTitle: (title: string | null) =>
         send({ type: 'combat_select_title', title }),

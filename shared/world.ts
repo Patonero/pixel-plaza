@@ -100,7 +100,6 @@ export type PropKind =
   | 'sketch_easel'
   | 'tile_flip'
   | 'dungeon_gate'
-  | 'dungeon_switch'
   | 'dungeon_campfire'
   | 'club_decor_slot'
   | 'club_hearth'
@@ -1082,22 +1081,6 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
         y: 145,
         radius: 66,
       },
-      {
-        id: 'crypt-switch-west',
-        kind: 'dungeon_switch',
-        label: 'West Rune',
-        x: 360,
-        y: 420,
-        radius: 56,
-      },
-      {
-        id: 'crypt-switch-east',
-        kind: 'dungeon_switch',
-        label: 'East Rune',
-        x: 840,
-        y: 420,
-        radius: 56,
-      },
     ],
     // shortcut: placeholder anchors on the legacy layout, replace with real arenas in #126
     arena: {
@@ -1109,6 +1092,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
       ],
       enemyZones: [{ x: 250, y: 245, width: 700, height: 225 }],
       exitGate: { kind: 'rect', id: 'crypt-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
+      readyPad: { x: 540, y: 400, width: 120, height: 90 },
     },
   },
   'eclipse-sanctum': {
@@ -1167,6 +1151,7 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = 
       ],
       enemyZones: [{ x: 290, y: 240, width: 620, height: 455 }],
       exitGate: { kind: 'rect', id: 'eclipse-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
+      readyPad: { x: 540, y: 400, width: 120, height: 90 },
     },
   },
 };
@@ -1338,9 +1323,10 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 }
 
 /** Applies a run's arena and gate state; one rule for server and client. */
-export function syncDungeonArena(state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'stage'>): void {
-  if (state.arenaId) setDungeonArena(state.instanceId, state.arenaId, state.stage !== 'cleared');
-  else clearDungeonArena(state.instanceId);
+export function syncDungeonArena(
+  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState'>
+): void {
+  setDungeonArena(state.instanceId, state.arenaId, state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED');
 }
 
 function getLockedGate(roomKey: string): RectObstacle | null {

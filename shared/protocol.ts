@@ -656,8 +656,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('dungeon_leave'),
   }),
   z.object({
-    type: z.literal('dungeon_interact_switch'),
-    propId: z.string().trim().min(1).max(40),
+    type: z.literal('dungeon_skip_intro'),
   }),
   z.object({
     type: z.literal('dungeon_campfire_rest'),

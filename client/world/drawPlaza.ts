@@ -14,7 +14,7 @@ import {
   type ClubLoungeState,
 } from '@shared/clubs';
 import type { FishingRodId } from '@shared/codex';
-import type { CombatSnapshotState, CombatVfxEvent, DungeonRunState } from '@shared/combat';
+import type { CombatSnapshotState, CombatVfxEvent } from '@shared/combat';
 import {
   TILE_FLIP_TILE_RADIUS,
   type SketchSessionState,
@@ -49,7 +49,6 @@ export interface DrawPlazaOptions {
   tileFlip?: TileFlipState | null;
   combatState?: CombatSnapshotState | null;
   combatVfx?: readonly CombatVfxEvent[];
-  dungeon?: DungeonRunState | null;
   clubLounge?: ClubLoungeState | null;
   loft?: LoftDrawView | null;
   hoveredPropId?: string | null;
@@ -327,7 +326,7 @@ export function drawRoomGround(
   else if (tpl === 'lantern-market') drawMarketAnimated(ctx, time);
   else if (tpl === 'whispering-meadow') drawMeadowAnimated(ctx, time);
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
-  else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time, options?.dungeon ?? null);
+  else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(
@@ -358,7 +357,6 @@ export function drawRoomGround(
   const tabletops = options?.tabletops;
   const sketch = options?.sketch ?? null;
   const tileFlip = options?.tileFlip ?? null;
-  const dungeon = options?.dungeon ?? null;
   let wallNow = options?.wallNow;
   for (let i = 0; i < props.length; i++) {
     const prop = props[i]!;
@@ -399,8 +397,6 @@ export function drawRoomGround(
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
       drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum');
-    } else if (prop.kind === 'dungeon_switch') {
-      drawDungeonSwitchProp(ctx, prop, isSwitchActivated(dungeon, prop.id), time);
     }
   }
 
@@ -2114,18 +2110,6 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
 
 // === SUNKEN LANTERN CRYPT (TIER 2 INSTANCED DUNGEON) ===
 
-function isSwitchActivated(
-  dungeon: DungeonRunState | null | undefined,
-  switchId: string
-): boolean {
-  const list = dungeon?.switchesActivated;
-  if (!list) return false;
-  for (let i = 0; i < list.length; i++) {
-    if (list[i] === switchId) return true;
-  }
-  return false;
-}
-
 function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
   // Deep mossy slate crypt backdrop
   const floorGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
@@ -2302,8 +2286,7 @@ function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
 
 function drawSunkenCryptAnimated(
   ctx: CanvasRenderingContext2D,
-  time: number,
-  dungeon: DungeonRunState | null
+  time: number
 ): void {
   const pulse = 0.72 + 0.28 * Math.sin(time * 0.0045);
 
@@ -2321,34 +2304,6 @@ function drawSunkenCryptAnimated(
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r + 22, 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  // Energy conduits lighting up bright cyan-gold when West / East Runes activate
-  const westLit = isSwitchActivated(dungeon, 'crypt-switch-west');
-  const eastLit = isSwitchActivated(dungeon, 'crypt-switch-east');
-  if (westLit || eastLit) {
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 3.2;
-    ctx.strokeStyle = `rgba(56, 189, 248, ${0.65 + 0.3 * pulse})`;
-    ctx.beginPath();
-    if (westLit) {
-      ctx.moveTo(360, 420);
-      ctx.lineTo(360, 520);
-      ctx.lineTo(520, 560);
-    }
-    if (eastLit) {
-      ctx.moveTo(840, 420);
-      ctx.lineTo(840, 520);
-      ctx.lineTo(680, 560);
-    }
-    ctx.stroke();
-
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = `rgba(254, 240, 138, ${0.72 * pulse})`;
-    ctx.stroke();
-    ctx.restore();
   }
 
   // Drifting subterranean cyan & indigo spirit motes
@@ -4198,97 +4153,6 @@ function drawDungeonCampfireProp(
     ctx.beginPath();
     ctx.arc(ex, ey, 1.8 * (1 - cycle * 0.4), 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  ctx.restore();
-}
-
-function drawDungeonSwitchProp(
-  ctx: CanvasRenderingContext2D,
-  prop: InteractiveProp,
-  activated: boolean,
-  time: number
-): void {
-  const x = prop.x;
-  const y = prop.y;
-  const pulse = 0.68 + 0.32 * Math.sin(time * (activated ? 0.0075 : 0.004));
-
-  ctx.save();
-
-  if (activated) {
-    // Bursting bright glowing cyan-gold activation halo
-    ctx.fillStyle = `rgba(56, 189, 248, ${0.26 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(x, y, 36 + pulse * 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(250, 204, 21, ${0.2 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(x, y, 24, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Rotating golden outer sigil ring
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(time * 0.0022);
-    ctx.strokeStyle = `rgba(253, 224, 71, ${0.85 * pulse})`;
-    ctx.lineWidth = 2.2;
-    ctx.setLineDash(RUNE_RING_DASH);
-    ctx.beginPath();
-    ctx.arc(0, 0, 28, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-  } else {
-    // Dim slate-blue dormant aura
-    ctx.fillStyle = `rgba(148, 163, 184, ${0.09 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(x, y, 29, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Carved octagonal rune stone pad
-  drawOctagonPath(ctx, x, y, 22);
-  ctx.fillStyle = activated ? 'rgba(14, 116, 144, 0.72)' : 'rgba(30, 41, 59, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = activated ? '#7dd3fc' : '#475569';
-  ctx.lineWidth = activated ? 2.6 : 2;
-  ctx.stroke();
-
-  // Inner concentric rune groove
-  drawOctagonPath(ctx, x, y, 15);
-  ctx.strokeStyle = activated ? '#fef08a' : 'rgba(148, 163, 184, 0.35)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Engraved rune diamond + crosshair sigil
-  ctx.strokeStyle = activated ? '#e0f2fe' : `rgba(148, 163, 184, ${0.42 + 0.16 * pulse})`;
-  ctx.lineWidth = activated ? 2.2 : 1.6;
-  ctx.beginPath();
-  ctx.moveTo(x, y - 10);
-  ctx.lineTo(x + 9, y);
-  ctx.lineTo(x, y + 10);
-  ctx.lineTo(x - 9, y);
-  ctx.closePath();
-  ctx.stroke();
-
-  // Center crystal glyph
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = activated ? '#fef08a' : 'rgba(148, 163, 184, 0.52)';
-  drawFourPointStarPath(ctx, activated ? 6.5 + pulse * 1.6 : 4.2);
-  ctx.fill();
-  ctx.restore();
-
-  // Orbiting cyan-gold sparks when active
-  if (activated) {
-    for (let i = 0; i < 4; i++) {
-      const a = time * 0.0038 + (i * Math.PI) / 2;
-      ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#7dd3fc';
-      ctx.beginPath();
-      ctx.arc(x + Math.cos(a) * 23, y + Math.sin(a) * 23, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   ctx.restore();

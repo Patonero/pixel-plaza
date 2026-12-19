@@ -327,6 +327,10 @@ export const COMBAT_TUNING = {
     soloSecondWindInvulnMs: 2_000,
     wipePayoutRatioPerRoom: 0.12,
     merchantOfferCount: 3,
+    /** Pause between a cleared wave and the next one */
+    waveDelayMs: 1_200,
+    /** Enemy move speed in a twist room with the hasted-elites mutator */
+    hastedSpeedMult: 1.35,
     sharedLives: {
       normal: { base: 2, perExtraPlayer: 1 },
       'starlit-hard': { base: 1, perExtraPlayer: 1 },
@@ -549,6 +553,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['soloSecondWindInvulnMs', 'Second wind invuln', 'ms'],
     ['wipePayoutRatioPerRoom', 'Wipe pay / room', 'x', 1],
     ['merchantOfferCount', 'Merchant offers', undefined, RUN_BUFF_IDS.length],
+    ['waveDelayMs', 'Wave delay', 'ms'],
+    ['hastedSpeedMult', 'Hasted speed', 'x', 3],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [
