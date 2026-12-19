@@ -131,6 +131,16 @@ export const HAIR_COLORS = [
   { id: 'ginger', label: 'Ginger', hex: '#ea580c' },
   { id: 'sakura', label: 'Sakura', hex: '#f472b6' },
   { id: 'platinum', label: 'Sunlit', hex: '#facc15' },
+  { id: 'ice', label: 'Ice Blue', hex: '#bae6fd' },
+  { id: 'sky', label: 'Sky', hex: '#38bdf8' },
+  { id: 'cobalt', label: 'Cobalt', hex: '#2563eb' },
+  { id: 'mint', label: 'Mint', hex: '#5eead4' },
+  { id: 'matcha', label: 'Matcha', hex: '#4ade80' },
+  { id: 'lavender', label: 'Lavender', hex: '#c4b5fd' },
+  { id: 'amethyst', label: 'Amethyst', hex: '#9333ea' },
+  { id: 'orchid', label: 'Orchid', hex: '#e879f9' },
+  { id: 'peach', label: 'Peach', hex: '#fdba74' },
+  { id: 'pearl', label: 'Pearl', hex: '#f8fafc' },
 ] as const;
 
 export type HairColorId = (typeof HAIR_COLORS)[number]['id'];

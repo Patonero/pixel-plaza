@@ -92,6 +92,20 @@ describe('P4.2 paper-doll avatar customization', () => {
     expect(AvatarCustomSchema.safeParse({ backItem: 'jetpack' }).success).toBe(false);
   });
 
+  it('expanded hair color palette keeps chestnut first and validates new swatches', () => {
+    expect(HAIR_COLOR_IDS).toHaveLength(20);
+    expect(HAIR_COLOR_IDS[0]).toBe('chestnut');
+    for (const color of ['ice', 'sky', 'lavender', 'mint', 'pearl'] as const) {
+      expect(HAIR_COLOR_IDS).toContain(color);
+      expect(sanitizeAvatarCustom({ hairColor: color })).toEqual({ hairColor: color });
+      expect(AvatarCustomSchema.safeParse({ hairColor: color }).success).toBe(true);
+    }
+    expect(resolveAvatarAppearance('sprout', { hairColor: 'sky' }).hairColor).toBe('#38bdf8');
+    expect(resolveAvatarAppearance('sprout', { hairColor: 'ice' }).hairColor).toBe('#bae6fd');
+    expect(resolveAvatarAppearance('sprout', { hairColor: 'lavender' }).hairColor).toBe('#c4b5fd');
+    expect(AvatarCustomSchema.safeParse({ hairColor: 'neon-ultraviolet' }).success).toBe(false);
+  });
+
   it('Surprise Me fills every slot with valid values (injected RNG)', () => {
     const seq = [0, 0.2, 0.4, 0.6, 0.8, 0.9999];
     let i = 0;
