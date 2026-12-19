@@ -280,6 +280,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
   else if (tpl.startsWith('crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
+  else if (tpl.startsWith('sanctum-')) drawSanctumArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else if (tpl === 'home-loft') drawLoftStatic(octx);
   else drawPlazaStatic(octx);
@@ -332,6 +333,7 @@ export function drawRoomGround(
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
   else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time, getRoomDefinition(tpl));
+  else if (tpl.startsWith('sanctum-')) drawSanctumArenaAnimated(ctx, time, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(
       ctx,
@@ -404,7 +406,7 @@ export function drawRoomGround(
     } else if (prop.kind === 'armory') {
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
-      drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum');
+      drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum' || tpl.startsWith('sanctum-'));
     } else if (prop.kind === 'dungeon_merchant') {
       drawDungeonMerchantProp(ctx, prop, time);
     }
@@ -2403,6 +2405,51 @@ function drawRuneWell(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 
 function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
   drawCryptShell(ctx);
+  drawArenaZonesAndRug(ctx, def);
+  for (const o of def.obstacles) {
+    if (o.kind === 'rect') drawRubbleBlock(ctx, o);
+    else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
+    else drawCryptPillar(ctx, o.x, o.y, o.radius);
+  }
+}
+
+/** Sanctum run arenas (#133): starlit shell; small circles are floating obelisks, big ones wells, rects obsidian slabs. */
+function drawSanctumArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
+  drawSanctumShell(ctx);
+  drawArenaZonesAndRug(ctx, def);
+  for (const o of def.obstacles) {
+    if (o.kind === 'rect') {
+      ctx.fillStyle = 'rgba(5, 2, 12, 0.55)';
+      roundRectPath(ctx, o.x + 3, o.y + 7, o.width, o.height, 6);
+      ctx.fill();
+      ctx.fillStyle = '#1e1033';
+      roundRectPath(ctx, o.x, o.y, o.width, o.height, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.4)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
+    else drawObeliskPedestal(ctx, o.x, o.y, o.radius);
+  }
+}
+
+function drawSanctumArenaAnimated(ctx: CanvasRenderingContext2D, time: number, def: RoomDefinition): void {
+  const obstacles = def.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i]!;
+    if (o.kind === 'circle' && o.radius < RUNE_WELL_MIN_RADIUS) drawFloatingObelisk(ctx, o.x, o.y, o.radius, i, time);
+  }
+  for (let i = 0; i < CRYPT_MOTES.length; i++) {
+    const m = CRYPT_MOTES[i]!;
+    const glow = 0.28 + 0.72 * Math.abs(Math.sin(time * 0.003 + m.phase));
+    ctx.fillStyle = m.cyan ? `rgba(254, 240, 138, ${0.7 * glow})` : `rgba(233, 213, 255, ${0.7 * glow})`;
+    ctx.beginPath();
+    ctx.arc(m.x + Math.sin(time * m.speed + m.phase) * m.driftX, m.y + Math.cos(time * m.speed * 0.8 + m.phase) * m.driftY, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawArenaZonesAndRug(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
   for (const z of def.zones) {
     ctx.globalAlpha = 0.07;
     ctx.fillStyle = z.accent;
@@ -2424,11 +2471,6 @@ function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
     ctx.lineWidth = 2;
     ctx.stroke();
-  }
-  for (const o of def.obstacles) {
-    if (o.kind === 'rect') drawRubbleBlock(ctx, o);
-    else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
-    else drawCryptPillar(ctx, o.x, o.y, o.radius);
   }
 }
 
@@ -2483,7 +2525,7 @@ function drawReadyPad(ctx: CanvasRenderingContext2D, time: number, pad: { x: num
 
 // === ECLIPSE SANCTUM (TIER 3 STARLIT HARD MODE ARENA) ===
 
-function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {
+function drawSanctumShell(ctx: CanvasRenderingContext2D): void {
   // Deep twilight starlit obsidian backdrop
   const skyGrad = ctx.createRadialGradient(600, 470, 60, 600, 430, 660);
   skyGrad.addColorStop(0, '#221042');
@@ -2513,6 +2555,10 @@ function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {
   ctx.strokeStyle = 'rgba(250, 204, 21, 0.32)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(33, 33, WORLD_WIDTH - 66, WORLD_HEIGHT - 66);
+}
+
+function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {
+  drawSanctumShell(ctx);
 
   // Northern Starlit Campfire sanctuary landing & gilded bridge
   ctx.fillStyle = 'rgba(30, 16, 56, 0.84)';
@@ -2603,13 +2649,93 @@ function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {
   // Ground pedestals for the 4 floating amethyst obelisks
   for (let i = 0; i < ECLIPSE_OBELISKS.length; i++) {
     const ob = ECLIPSE_OBELISKS[i]!;
-    drawOctagonPath(ctx, ob.x, ob.y, ob.r + 3);
-    ctx.fillStyle = 'rgba(15, 7, 32, 0.82)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
+    drawObeliskPedestal(ctx, ob.x, ob.y, ob.r);
   }
+}
+
+function drawObeliskPedestal(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  drawOctagonPath(ctx, x, y, r + 3);
+  ctx.fillStyle = 'rgba(15, 7, 32, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+}
+
+function drawFloatingObelisk(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  i: number,
+  time: number
+): void {
+  const hover = Math.sin(time * 0.0032 + i * 1.55) * 3.8;
+  const obPulse = 0.74 + 0.26 * Math.sin(time * 0.005 + i * 1.3);
+
+  // Amethyst floor aura & void shadow
+  ctx.fillStyle = `rgba(168, 85, 247, ${0.18 * obPulse})`;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 16, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(5, 2, 14, 0.56)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 8, r * 0.76, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Levitating faceted amethyst crystal spire
+  const oy = y - 6 + hover;
+  ctx.fillStyle = '#581c87';
+  ctx.beginPath();
+  ctx.moveTo(x, oy - 24);
+  ctx.lineTo(x + 15, oy - 2);
+  ctx.lineTo(x + 10, oy + 14);
+  ctx.lineTo(x, oy + 18);
+  ctx.lineTo(x - 10, oy + 14);
+  ctx.lineTo(x - 15, oy - 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Lit left crystal facet
+  ctx.fillStyle = '#9333ea';
+  ctx.beginPath();
+  ctx.moveTo(x, oy - 24);
+  ctx.lineTo(x, oy + 18);
+  ctx.lineTo(x - 10, oy + 14);
+  ctx.lineTo(x - 15, oy - 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Specular lavender crest & gold rune band
+  ctx.fillStyle = 'rgba(233, 213, 255, 0.48)';
+  ctx.beginPath();
+  ctx.moveTo(x, oy - 22);
+  ctx.lineTo(x - 8, oy - 3);
+  ctx.lineTo(x, oy - 6);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x - 12, oy + 2);
+  ctx.lineTo(x, oy + 6);
+  ctx.lineTo(x + 12, oy + 2);
+  ctx.stroke();
+
+  // Outer crystal rim stroke
+  ctx.strokeStyle = `rgba(216, 180, 254, ${0.75 * obPulse})`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x, oy - 24);
+  ctx.lineTo(x + 15, oy - 2);
+  ctx.lineTo(x + 10, oy + 14);
+  ctx.lineTo(x, oy + 18);
+  ctx.lineTo(x - 10, oy + 14);
+  ctx.lineTo(x - 15, oy - 2);
+  ctx.closePath();
+  ctx.stroke();
 }
 
 function drawEclipseSanctumAnimated(ctx: CanvasRenderingContext2D, time: number): void {
@@ -2649,72 +2775,7 @@ function drawEclipseSanctumAnimated(ctx: CanvasRenderingContext2D, time: number)
   // 4 floating amethyst obelisks at exact obstacle positions
   for (let i = 0; i < ECLIPSE_OBELISKS.length; i++) {
     const ob = ECLIPSE_OBELISKS[i]!;
-    const hover = Math.sin(time * 0.0032 + i * 1.55) * 3.8;
-    const obPulse = 0.74 + 0.26 * Math.sin(time * 0.005 + i * 1.3);
-
-    // Amethyst floor aura & void shadow
-    ctx.fillStyle = `rgba(168, 85, 247, ${0.18 * obPulse})`;
-    ctx.beginPath();
-    ctx.arc(ob.x, ob.y, ob.r + 16, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(5, 2, 14, 0.56)';
-    ctx.beginPath();
-    ctx.ellipse(ob.x, ob.y + 8, ob.r * 0.76, ob.r * 0.42, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Levitating faceted amethyst crystal spire
-    const oy = ob.y - 6 + hover;
-    ctx.fillStyle = '#581c87';
-    ctx.beginPath();
-    ctx.moveTo(ob.x, oy - 24);
-    ctx.lineTo(ob.x + 15, oy - 2);
-    ctx.lineTo(ob.x + 10, oy + 14);
-    ctx.lineTo(ob.x, oy + 18);
-    ctx.lineTo(ob.x - 10, oy + 14);
-    ctx.lineTo(ob.x - 15, oy - 2);
-    ctx.closePath();
-    ctx.fill();
-
-    // Lit left crystal facet
-    ctx.fillStyle = '#9333ea';
-    ctx.beginPath();
-    ctx.moveTo(ob.x, oy - 24);
-    ctx.lineTo(ob.x, oy + 18);
-    ctx.lineTo(ob.x - 10, oy + 14);
-    ctx.lineTo(ob.x - 15, oy - 2);
-    ctx.closePath();
-    ctx.fill();
-
-    // Specular lavender crest & gold rune band
-    ctx.fillStyle = 'rgba(233, 213, 255, 0.48)';
-    ctx.beginPath();
-    ctx.moveTo(ob.x, oy - 22);
-    ctx.lineTo(ob.x - 8, oy - 3);
-    ctx.lineTo(ob.x, oy - 6);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(ob.x - 12, oy + 2);
-    ctx.lineTo(ob.x, oy + 6);
-    ctx.lineTo(ob.x + 12, oy + 2);
-    ctx.stroke();
-
-    // Outer crystal rim stroke
-    ctx.strokeStyle = `rgba(216, 180, 254, ${0.75 * obPulse})`;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(ob.x, oy - 24);
-    ctx.lineTo(ob.x + 15, oy - 2);
-    ctx.lineTo(ob.x + 10, oy + 14);
-    ctx.lineTo(ob.x, oy + 18);
-    ctx.lineTo(ob.x - 10, oy + 14);
-    ctx.lineTo(ob.x - 15, oy - 2);
-    ctx.closePath();
-    ctx.stroke();
+    drawFloatingObelisk(ctx, ob.x, ob.y, ob.r, i, time);
   }
 
   // Drifting golden & starlit dust across the sanctum

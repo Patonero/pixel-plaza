@@ -944,6 +944,10 @@ function drawEnemyBodyById(
     drawHexLanternBody(ctx, enemy.radius, time);
   } else if (enemy.enemyId === 'crypt-knight') {
     drawDrownedKnightBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
+  } else if (enemy.enemyId === 'star-mote') {
+    drawStarMoteBody(ctx, enemy.radius, time);
+  } else if (enemy.enemyId === 'eclipse-sentinel') {
+    drawEclipseSentinelBody(ctx, enemy.radius, enemy.phaseIndex >= 1, time);
   } else if (enemy.enemyId === 'crypt-warden') {
     drawCryptWardenBody(ctx, enemy.radius, enemy.phaseIndex, time);
   } else if (enemy.enemyId === 'eclipse-archon') {
@@ -1516,6 +1520,74 @@ function drawLanternStagBody(
   ctx.fillStyle = '#451a03';
   ctx.beginPath();
   ctx.ellipse(0, -5.5, 3, 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Sanctum swarmer (#133): a darting four-point star with a hot core. */
+function drawStarMoteBody(ctx: CanvasRenderingContext2D, r: number, time: number): void {
+  const pulse = 0.7 + 0.3 * Math.sin(time * 0.014);
+  const spin = time * 0.004;
+  ctx.fillStyle = `rgba(253, 224, 71, ${0.22 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(0, -1, r + 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = spin + (i * Math.PI) / 4;
+    const rr = i % 2 === 0 ? r * 1.05 : r * 0.4;
+    const px = Math.cos(a) * rr;
+    const py = -1 + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#a16207';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = `rgba(255, 251, 235, ${0.9 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(0, -1, r * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Sanctum elite (#133): an obsidian sentinel with a crescent halo; the halo burns rose in phase 2. */
+function drawEclipseSentinelBody(ctx: CanvasRenderingContext2D, r: number, enraged: boolean, time: number): void {
+  const pulse = 0.75 + 0.25 * Math.sin(time * (enraged ? 0.012 : 0.006));
+  ctx.fillStyle = '#1e1033';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.8, r * 0.75);
+  ctx.lineTo(-r * 0.62, -r * 0.45);
+  ctx.quadraticCurveTo(0, -r * 1.0, r * 0.62, -r * 0.45);
+  ctx.lineTo(r * 0.8, r * 0.75);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#7e22ce';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = '#3b0764';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.68, -r * 0.3, r * 0.3, r * 0.22, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(r * 0.68, -r * 0.3, r * 0.3, r * 0.22, 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.4, r * 0.2);
+  ctx.lineTo(0, r * 0.45);
+  ctx.lineTo(r * 0.4, r * 0.2);
+  ctx.stroke();
+  ctx.fillStyle = enraged ? `rgba(251, 113, 133, ${pulse})` : `rgba(216, 180, 254, ${pulse})`;
+  ctx.fillRect(-r * 0.28, -r * 0.55, r * 0.56, r * 0.11);
+  // Crescent halo: a lit disc with an offset dark bite
+  ctx.fillStyle = enraged ? `rgba(251, 113, 133, ${0.85 * pulse})` : `rgba(253, 224, 71, ${0.85 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(0, -r * 1.2, r * 0.36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#130b24';
+  ctx.beginPath();
+  ctx.arc(r * 0.14, -r * 1.27, r * 0.3, 0, Math.PI * 2);
   ctx.fill();
 }
 

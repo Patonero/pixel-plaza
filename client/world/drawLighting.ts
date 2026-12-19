@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { LIGHTING_BY_ROOM, LIGHTING_TINTS } from '@shared/dungeons';
+import { LIGHTING_BY_ROOM, LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
 import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena } from '@shared/world';
 
 /**
@@ -53,7 +53,7 @@ export function drawDungeonLighting(
   c.globalCompositeOperation = 'source-over';
   c.clearRect(0, 0, width, height);
   c.globalAlpha = tune.alpha;
-  c.fillStyle = LIGHTING_TINTS[preset];
+  c.fillStyle = (roomId.startsWith('dungeon:eclipse-sanctum:') ? SANCTUM_LIGHTING_TINTS : LIGHTING_TINTS)[preset];
   c.fillRect(0, 0, width, height);
 
   c.globalAlpha = 1;

@@ -19,6 +19,12 @@ export const LIGHTING_TINTS: Record<LightingPreset, string> = {
   act2: '#1c0e06',
   boss: '#16061f',
 };
+/** Sanctum arenas (#133) keep the act alphas but get a violet night instead of the Crypt's blue and amber */
+export const SANCTUM_LIGHTING_TINTS: Record<LightingPreset, string> = {
+  act1: '#120a2a',
+  act2: '#1f0d26',
+  boss: '#16061f',
+};
 export const LIGHTING_BY_ROOM: readonly LightingPreset[] = ['act1', 'act1', 'act1', 'act2', 'act2', 'boss'];
 
 /** Post-run highlight cards (TDD 4.4), in allocation priority order. */
@@ -75,11 +81,11 @@ export const ENCOUNTERS: Record<string, EncounterDef> = {
   'crypt-hazard-pack': { waves: [[w('swarmer', 3), w('disruptor', 1)], [w('bruiser', 2), w('ranged', 1)]] },
   'crypt-elite-pack': { waves: [[w('swarmer', 2), w('disruptor', 1)], [w('elite', 1), w('swarmer', 2)]] },
   'crypt-warden': { waves: [], boss: true },
-  'sanctum-warmup': { waves: [[w('swarmer', 2)]] },
-  'sanctum-wisp-pack': { waves: [[w('swarmer', 3)], [w('ranged', 2), w('swarmer', 1)]] },
-  'sanctum-mixed-pack': { waves: [[w('bruiser', 1), w('ranged', 2)], [w('bruiser', 1), w('swarmer', 2)]] },
-  'sanctum-hazard-pack': { waves: [[w('ranged', 2), w('swarmer', 2)], [w('bruiser', 2)]] },
-  'sanctum-elite-pack': { waves: [[w('elite', 1), w('ranged', 1)]] },
+  'sanctum-warmup': { waves: [[w('swarmer', 3)]] },
+  'sanctum-wisp-pack': { waves: [[w('swarmer', 4)], [w('ranged', 2), w('disruptor', 1), w('swarmer', 1)]] },
+  'sanctum-mixed-pack': { waves: [[w('bruiser', 1), w('ranged', 2)], [w('disruptor', 1), w('bruiser', 1), w('swarmer', 2)]] },
+  'sanctum-hazard-pack': { waves: [[w('ranged', 2), w('swarmer', 2), w('disruptor', 1)], [w('bruiser', 2), w('swarmer', 1)]] },
+  'sanctum-elite-pack': { waves: [[w('swarmer', 3), w('ranged', 1)], [w('elite', 1), w('disruptor', 1)]] },
   'eclipse-archon': { waves: [], boss: true },
 };
 
@@ -103,13 +109,13 @@ const CRYPT_ROSTER: Record<EnemyArchetype, readonly string[]> = {
   elite: ['crypt-knight'],
 };
 
-// shortcut: Sanctum borrows the Grove enemies until #133
-const PLACEHOLDER_ROSTER: Record<EnemyArchetype, readonly string[]> = {
-  swarmer: ['grove-wisp'],
-  bruiser: ['moss-bramble'],
+// Sanctum: its own swarmer and elite; bruiser, ranged and disruptor are shared with the Crypt
+const SANCTUM_ROSTER: Record<EnemyArchetype, readonly string[]> = {
+  swarmer: ['star-mote'],
+  bruiser: ['crypt-brute'],
   ranged: ['crypt-shade'],
-  disruptor: [],
-  elite: ['lantern-stag'],
+  disruptor: ['crypt-hexer'],
+  elite: ['eclipse-sentinel'],
 };
 
 export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
@@ -139,11 +145,12 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
     id: 'eclipse-sanctum',
     seedPrefix: 'SANCT',
     templates: {
-      intro: ['eclipse-sanctum'],
-      combat: ['eclipse-sanctum'],
-      twist: ['eclipse-sanctum'],
-      rest: ['eclipse-sanctum'],
-      elite: ['eclipse-sanctum'],
+      intro: ['sanctum-intro'],
+      combat: ['sanctum-hall-a', 'sanctum-hall-b'],
+      twist: ['sanctum-twist'],
+      rest: ['sanctum-rest'],
+      elite: ['sanctum-elite'],
+      // The legacy Sanctum layout (Eclipse Dais) is the boss arena
       boss: ['eclipse-sanctum'],
     },
     encounters: {
@@ -154,6 +161,6 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       boss: ['eclipse-archon'],
     },
     twistMutators: ['hasted-elites'],
-    roster: PLACEHOLDER_ROSTER,
+    roster: SANCTUM_ROSTER,
   },
 };
