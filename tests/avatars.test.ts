@@ -106,6 +106,47 @@ describe('P4.2 paper-doll avatar customization', () => {
     expect(AvatarCustomSchema.safeParse({ hairColor: 'neon-ultraviolet' }).success).toBe(false);
   });
 
+  it('expanded face accessories preserve legacy ids and validate all 20 options', () => {
+    expect(FACE_ACCESSORY_IDS).toHaveLength(20);
+    expect(FACE_ACCESSORY_IDS.slice(0, 5)).toEqual([
+      'none',
+      'glasses',
+      'goggles',
+      'star-visor',
+      'shades',
+    ]);
+    const expectedNew = [
+      'pixel-shades',
+      'star-shades',
+      'monocle',
+      'eye-patch',
+      'cyber-visor',
+      'heart-shades',
+      'aviators',
+      'mustache',
+      'nose-bandaid',
+      '3d-glasses',
+      'hero-mask',
+      'swim-goggles',
+      'clown-nose',
+      'rosy-blush',
+      'bushy-beard',
+    ] as const;
+    for (const id of expectedNew) {
+      expect(FACE_ACCESSORY_IDS).toContain(id);
+    }
+    for (const id of FACE_ACCESSORY_IDS) {
+      expect(sanitizeAvatarCustom({ faceAccessory: id })).toEqual({ faceAccessory: id });
+      expect(AvatarCustomSchema.safeParse({ faceAccessory: id }).success).toBe(true);
+      expect(resolveAvatarAppearance('sprout', { faceAccessory: id }).faceAccessory).toBe(id);
+    }
+    expect(sanitizeAvatarCustom({ faceAccessory: 'laser-visor' })).toBeNull();
+    expect(AvatarCustomSchema.safeParse({ faceAccessory: 'laser-visor' }).success).toBe(false);
+    expect(sanitizeAvatarCustom({ headAccessory: 'cyber-visor' })).toBeNull();
+    expect(AvatarCustomSchema.safeParse({ headAccessory: 'cyber-visor' }).success).toBe(false);
+    expect(AvatarCustomSchema.safeParse({ accessory: 'monocle' }).success).toBe(false);
+  });
+
   it('Surprise Me fills every slot with valid values (injected RNG)', () => {
     const seq = [0, 0.2, 0.4, 0.6, 0.8, 0.9999];
     let i = 0;

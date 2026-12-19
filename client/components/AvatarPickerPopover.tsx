@@ -23,6 +23,7 @@ import { AvatarPortrait } from './AvatarPortrait';
 
 const WARDROBE_TABS = [
   { id: 'hair', label: 'Hair' },
+  { id: 'face', label: 'Face' },
   { id: 'outfit', label: 'Outfit' },
   { id: 'hats', label: 'Hats' },
 ] as const;
@@ -279,7 +280,7 @@ export function AvatarPickerPopover({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 rounded-xl bg-white/8 p-0.5 text-[11px] font-semibold">
+          <div className="grid grid-cols-4 rounded-xl bg-white/8 p-0.5 text-[11px] font-semibold">
             {WARDROBE_TABS.map((t) => (
               <button
                 key={t.id}
@@ -315,6 +316,15 @@ export function AvatarPickerPopover({
             </div>
           )}
 
+          {wardrobeTab === 'face' && (
+            <OptionChipRow
+              label="Face"
+              options={FACE_ACCESSORY_OPTIONS}
+              value={resolved.faceAccessory}
+              onSelect={(id) => updateCustom({ faceAccessory: id })}
+            />
+          )}
+
           {wardrobeTab === 'outfit' && (
             <div className="space-y-2">
               <ColorSwatchRow
@@ -335,12 +345,6 @@ export function AvatarPickerPopover({
                 options={BACK_ITEM_OPTIONS}
                 value={resolved.backItem}
                 onSelect={(id) => updateCustom({ backItem: id })}
-              />
-              <OptionChipRow
-                label="Face"
-                options={FACE_ACCESSORY_OPTIONS}
-                value={resolved.faceAccessory}
-                onSelect={(id) => updateCustom({ faceAccessory: id })}
               />
             </div>
           )}
