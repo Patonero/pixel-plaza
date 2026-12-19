@@ -108,6 +108,7 @@ import {
   clampCameraAxis,
   clampZoom,
   screenToWorldAxis,
+  worldToScreenAxis,
 } from './camera';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
@@ -554,6 +555,15 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         x: screenToWorldAxis(clientX - rect.left, offsetX, zoom),
         y: screenToWorldAxis(clientY - rect.top, offsetY, zoom),
       };
+    };
+
+    // e2e camera hook (#167): world -> page coords, so tests never assume the room fits the viewport
+    (window as unknown as { __plazaCamera?: unknown }).__plazaCamera = {
+      worldToScreen: (x: number, y: number) => {
+        const rect = canvas.getBoundingClientRect();
+        const { offsetX, offsetY } = getOffset();
+        return { x: rect.left + worldToScreenAxis(x, offsetX, zoom), y: rect.top + worldToScreenAxis(y, offsetY, zoom) };
+      },
     };
 
     const getActiveCombatState = (cur: PlazaCanvasProps): CombatSnapshotState | null =>
@@ -2929,7 +2939,18 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const ent = entities.get(activePlayers[i]!.id);
         if (ent) lightBuf.push(ent.x, ent.y);
       }
-      drawDungeonLighting(ctx, cur.roomId, roomSize.width, roomSize.height, lightBuf);
+      // Darkness covers only the visible part of the room (#167): integer world rect, clamped to the room
+      const lightX = Math.max(0, Math.floor(screenToWorldAxis(0, offsetX + shakeX, zoom)));
+      const lightY = Math.max(0, Math.floor(screenToWorldAxis(0, offsetY + shakeY, zoom)));
+      drawDungeonLighting(
+        ctx,
+        cur.roomId,
+        lightX,
+        lightY,
+        Math.min(roomSize.width, Math.ceil(screenToWorldAxis(viewW, offsetX + shakeX, zoom))) - lightX,
+        Math.min(roomSize.height, Math.ceil(screenToWorldAxis(viewH, offsetY + shakeY, zoom))) - lightY,
+        lightBuf
+      );
 
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {

@@ -1341,12 +1341,16 @@ async function main() {
     await dungeonPill.getByText('Act 1 · 1/10').waitFor({ timeout: 8000 });
     await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
     await attackBtn.waitFor({ timeout: 4000 });
-    // The 1200x800 crypt fits the 1280px viewport: screen = world + (40, 0)
+    // #167 camera hook: world -> screen through the live camera, whatever the room size
+    const toScreen = (x, y) => page.evaluate(([wx, wy]) => window.__plazaCamera.worldToScreen(wx, wy), [x, y]);
     const fightStart = Date.now();
     while (live.dungeon?.roomState !== 'CLEARED') {
       assert(Date.now() - fightStart < 60000, 'Room 1 should clear within 60s');
       const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
-      if (foe) await page.mouse.click(foe.x + 40, foe.y);
+      if (foe) {
+        const at = await toScreen(foe.x, foe.y);
+        await page.mouse.click(at.x, at.y);
+      }
       await page.waitForTimeout(220);
     }
     // #164 two doors with node plates; walking into the north door picks column 0
@@ -1354,17 +1358,14 @@ async function main() {
     assert(live.dungeon.doors?.length === 2, 'A cleared intro should open two doors');
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-p32-crypt.png');
-    // Own moves are not echoed, so walk blind: the top-right corner clamps the position, then south into the north door
+    // #167 dev teleport next to the north door, then a short walk east through it
+    devSend({ type: 'dev_teleport', x: 1080, y: 310 });
+    await page.waitForTimeout(300);
     await page.keyboard.down('d');
-    await page.keyboard.down('w');
-    await page.waitForTimeout(5000);
-    await page.keyboard.up('w');
-    await page.keyboard.up('d');
-    await page.keyboard.down('s');
     for (const start = Date.now(); live.dungeon?.roomIndex !== 1; await page.waitForTimeout(100)) {
       assert(Date.now() - start < 8000, 'Walking out the exit should reach row 2');
     }
-    await page.keyboard.up('s');
+    await page.keyboard.up('d');
     assert(live.dungeon.pathNodeIds?.at(-1) === '1.0', 'The north door should lead to column 0');
     await page.waitForTimeout(400);
     await saveShot(page, 'e2e-124-room2.png');

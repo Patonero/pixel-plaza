@@ -1059,13 +1059,17 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
   },
 };
 
-// Crypt run arenas (#126): one 1200x800 shell, spawns at the top centre, exit gate in the east wall.
-// Keep x > 1040 and y < 150 clear: the e2e walks blind along that band to the gate.
+// Crypt run arenas (#126): by default a 1200x800 shell, spawns at the top centre, two exit gates in the east wall.
+// Larger arenas (#167) pass their own size, spawns and gates.
 const CRYPT_SPAWNS: readonly WorldPoint[] = [
   { x: 570, y: 160 },
   { x: 630, y: 160 },
   { x: 570, y: 205 },
   { x: 630, y: 205 },
+];
+const CRYPT_GATES: readonly ArenaRect[] = [
+  { x: 1124, y: 250, width: 40, height: 120 },
+  { x: 1124, y: 450, width: 40, height: 120 },
 ];
 const pillar = (id: string, x: number, y: number, radius = 24): Obstacle => ({ kind: 'circle', id, x, y, radius });
 const rubble = (id: string, x: number, y: number, width: number, height: number): Obstacle => ({
@@ -1077,7 +1081,7 @@ const rubble = (id: string, x: number, y: number, width: number, height: number)
   height,
 });
 
-interface CryptArenaParts {
+export interface CryptArenaParts {
   name: string;
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
@@ -1086,6 +1090,11 @@ interface CryptArenaParts {
   merchantSpot?: WorldPoint;
   /** West-wall alcove behind a Cracked Wall (#162) */
   alcove?: boolean;
+  /** Room size, player spawns and exit gates (#167); defaults: 1200x800, top-centre spawns, north + south gates in the east wall */
+  width?: number;
+  height?: number;
+  spawns?: readonly WorldPoint[];
+  gates?: readonly ArenaRect[];
 }
 
 // West-wall alcove: two static arms and a breakable wall close an 78x80 pocket (#162)
@@ -1099,7 +1108,7 @@ interface RunArenaTheme {
 const CRYPT_THEME: RunArenaTheme = { tagline: 'Sunken Lantern Crypt', backdropColor: '#0f172a', accentColor: '#38bdf8' };
 const SANCTUM_THEME: RunArenaTheme = { tagline: 'Eclipse Sanctum', backdropColor: '#130b24', accentColor: '#c084fc' };
 
-function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaTheme = CRYPT_THEME): RoomDefinition {
+export function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaTheme = CRYPT_THEME): RoomDefinition {
   return {
     id,
     name: parts.name,
@@ -1108,18 +1117,17 @@ function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: RunArenaT
     outdoor: false,
     combatEnabled: true,
     instancedOnly: true,
-    defaultSpawn: { x: 600, y: 160 },
+    ...(parts.width ? { width: parts.width } : {}),
+    ...(parts.height ? { height: parts.height } : {}),
+    defaultSpawn: parts.spawns?.[0] ?? { x: 600, y: 160 },
     zones: parts.zones,
     obstacles: parts.alcove ? [...parts.obstacles, ...alcoveArms(id)] : parts.obstacles,
     portals: [],
     props: parts.props ?? [],
     arena: {
-      playerSpawns: CRYPT_SPAWNS,
+      playerSpawns: parts.spawns ?? CRYPT_SPAWNS,
       enemyZones: parts.enemyZones,
-      exitGates: [
-        { kind: 'rect', id: `${id}-exit-n`, x: 1124, y: 250, width: 40, height: 120 },
-        { kind: 'rect', id: `${id}-exit-s`, x: 1124, y: 450, width: 40, height: 120 },
-      ],
+      exitGates: (parts.gates ?? CRYPT_GATES).map((g, i) => ({ kind: 'rect' as const, id: `${id}-exit-${i}`, ...g })),
       merchantSpot: parts.merchantSpot,
       ...(parts.alcove
         ? { crackedWall: { wall: { kind: 'rect' as const, id: `${id}-cracked-wall`, x: 114, y: 390, width: 18, height: 80 }, loot: { x: 74, y: 430 } } }

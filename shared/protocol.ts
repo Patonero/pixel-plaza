@@ -744,6 +744,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('dev_dungeon_jump'),
     roomIndex: z.number().int().min(0).max(15),
   }),
+  // Dev-only: put the caller at a point in a combat room (e2e reaches doors without walking blind, #167)
+  z.object({
+    type: z.literal('dev_teleport'),
+    x: z.number().finite().min(0).max(10_000),
+    y: z.number().finite().min(0).max(10_000),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;

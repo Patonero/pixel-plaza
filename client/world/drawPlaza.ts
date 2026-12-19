@@ -39,7 +39,7 @@ import {
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { NODE_KIND_ICONS, NODE_KIND_LABELS, ROOM_KINDS, type RoomKind } from '@shared/dungeons';
 import { serverNow } from '../serverClock';
-import { roundRectPath } from './canvasUtils';
+import { evictOtherArenaLayers, roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
 import { drawLoftFurniture, drawLoftStatic, type LoftDrawView } from './drawLoft';
@@ -255,10 +255,9 @@ const CELEBRATION_SPARKLES = Array.from({ length: 36 }, (_, i) => ({
   color: CELEBRATION_CONFETTI_COLORS[i % CELEBRATION_CONFETTI_COLORS.length]!,
 }));
 
-type RoomTemplateId = ReturnType<typeof resolveRoomTemplateId>;
 
-// Offscreen cache of static room floors/furniture/plaques (rendered once per room template!)
-const staticRoomCache = new Map<RoomTemplateId, HTMLCanvasElement>();
+// Offscreen cache of static room floors/furniture/plaques, one per template; run arenas keep only the current one (#167)
+const staticRoomCache = new Map<string, HTMLCanvasElement>();
 
 function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -266,6 +265,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   const cached = staticRoomCache.get(tpl);
   if (cached) return cached;
 
+  evictOtherArenaLayers(staticRoomCache, tpl);
   const offscreen = document.createElement('canvas');
   const size = getRoomSize(tpl);
   offscreen.width = size.width;
@@ -2176,72 +2176,77 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
 
 // === SUNKEN LANTERN CRYPT (TIER 2 INSTANCED DUNGEON) ===
 
-function drawCryptShell(ctx: CanvasRenderingContext2D): void {
+/** Crypt floor and walls (#167): any room size; decorations repeat per 1200x800 cell like Lantern Grove. */
+function drawCryptShell(ctx: CanvasRenderingContext2D, W = WORLD_WIDTH, H = WORLD_HEIGHT): void {
   // Deep mossy slate crypt backdrop
-  const floorGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  const floorGrad = ctx.createLinearGradient(0, 0, 0, H);
   floorGrad.addColorStop(0, '#0c1526');
   floorGrad.addColorStop(0.5, '#111c30');
   floorGrad.addColorStop(1, '#09101d');
   ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.fillRect(0, 0, W, H);
 
   // Carved stone flagstone tile grid
   const tile = 56;
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
   ctx.lineWidth = 1.4;
-  for (let x = 32; x < WORLD_WIDTH - 24; x += tile) {
+  for (let x = 32; x < W - 24; x += tile) {
     ctx.beginPath();
     ctx.moveTo(x, 28);
-    ctx.lineTo(x, WORLD_HEIGHT - 28);
+    ctx.lineTo(x, H - 28);
     ctx.stroke();
   }
-  for (let y = 32; y < WORLD_HEIGHT - 24; y += tile) {
+  for (let y = 32; y < H - 24; y += tile) {
     ctx.beginPath();
     ctx.moveTo(28, y);
-    ctx.lineTo(WORLD_WIDTH - 28, y);
+    ctx.lineTo(W - 28, y);
     ctx.stroke();
   }
 
   // Subtle shaded slate tiles & mossy crevices
-  for (let i = 0; i < 36; i++) {
-    const tx = 32 + ((i * 3) % 19) * tile;
-    const ty = 32 + ((i * 5) % 12) * tile;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(30, 41, 59, 0.34)' : 'rgba(15, 23, 42, 0.28)';
-    ctx.fillRect(tx + 2, ty + 2, tile - 4, tile - 4);
-  }
-  for (let i = 0; i < 24; i++) {
-    const mx = 68 + ((i * 127) % 1060);
-    const my = 72 + ((i * 83) % 656);
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(16, 185, 129, 0.07)' : 'rgba(20, 83, 45, 0.14)';
-    ctx.beginPath();
-    ctx.ellipse(mx, my, 24 + (i % 4) * 10, 14 + (i % 3) * 6, (i % 5) * 0.4, 0, Math.PI * 2);
-    ctx.fill();
+  for (let ox = 0; ox < W; ox += WORLD_WIDTH) {
+    for (let oy = 0; oy < H; oy += WORLD_HEIGHT) {
+      for (let i = 0; i < 36; i++) {
+        const tx = ox + 32 + ((i * 3) % 19) * tile;
+        const ty = oy + 32 + ((i * 5) % 12) * tile;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(30, 41, 59, 0.34)' : 'rgba(15, 23, 42, 0.28)';
+        ctx.fillRect(tx + 2, ty + 2, tile - 4, tile - 4);
+      }
+      for (let i = 0; i < 24; i++) {
+        const mx = ox + 68 + ((i * 127) % 1060);
+        const my = oy + 72 + ((i * 83) % 656);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(16, 185, 129, 0.07)' : 'rgba(20, 83, 45, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(mx, my, 24 + (i % 4) * 10, 14 + (i % 3) * 6, (i % 5) * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // Heavy ancient crypt perimeter walls & cyan rune border engravings
   ctx.strokeStyle = '#060a14';
   ctx.lineWidth = 26;
-  ctx.strokeRect(13, 13, WORLD_WIDTH - 26, WORLD_HEIGHT - 26);
+  ctx.strokeRect(13, 13, W - 26, H - 26);
   ctx.strokeStyle = '#1e293b';
   ctx.lineWidth = 8;
-  ctx.strokeRect(26, 26, WORLD_WIDTH - 52, WORLD_HEIGHT - 52);
+  ctx.strokeRect(26, 26, W - 52, H - 52);
 
   // Ancient cyan rune border engravings along all 4 walls
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
   ctx.lineWidth = 1.6;
-  ctx.strokeRect(36, 36, WORLD_WIDTH - 72, WORLD_HEIGHT - 72);
+  ctx.strokeRect(36, 36, W - 72, H - 72);
   ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
-  for (let x = 90; x <= WORLD_WIDTH - 90; x += 68) {
+  for (let x = 90; x <= W - 90; x += 68) {
     ctx.fillRect(x - 6, 28, 12, 3);
     ctx.fillRect(x - 2, 25, 4, 9);
-    ctx.fillRect(x - 6, WORLD_HEIGHT - 31, 12, 3);
-    ctx.fillRect(x - 2, WORLD_HEIGHT - 34, 4, 9);
+    ctx.fillRect(x - 6, H - 31, 12, 3);
+    ctx.fillRect(x - 2, H - 34, 4, 9);
   }
-  for (let y = 96; y <= WORLD_HEIGHT - 96; y += 68) {
+  for (let y = 96; y <= H - 96; y += 68) {
     ctx.fillRect(28, y - 6, 3, 12);
     ctx.fillRect(25, y - 2, 9, 4);
-    ctx.fillRect(WORLD_WIDTH - 31, y - 6, 3, 12);
-    ctx.fillRect(WORLD_WIDTH - 34, y - 2, 9, 4);
+    ctx.fillRect(W - 31, y - 6, 3, 12);
+    ctx.fillRect(W - 34, y - 2, 9, 4);
   }
 }
 
@@ -2458,7 +2463,7 @@ function drawRuneWell(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 }
 
 function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
-  drawCryptShell(ctx);
+  drawCryptShell(ctx, def.width ?? WORLD_WIDTH, def.height ?? WORLD_HEIGHT);
   drawArenaZonesAndRug(ctx, def);
   for (const o of def.obstacles) {
     if (o.kind === 'rect') drawRubbleBlock(ctx, o);
@@ -2469,7 +2474,7 @@ function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition
 
 /** Sanctum run arenas (#133): starlit shell; small circles are floating obelisks, big ones wells, rects obsidian slabs. */
 function drawSanctumArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
-  drawSanctumShell(ctx);
+  drawSanctumShell(ctx, def.width ?? WORLD_WIDTH, def.height ?? WORLD_HEIGHT);
   drawArenaZonesAndRug(ctx, def);
   for (const o of def.obstacles) {
     if (o.kind === 'rect') {
@@ -2685,36 +2690,41 @@ const DOOR_DASH = [9, 7];
 
 // === ECLIPSE SANCTUM (TIER 3 STARLIT HARD MODE ARENA) ===
 
-function drawSanctumShell(ctx: CanvasRenderingContext2D): void {
+/** Sanctum sky and frame (#167): any room size; the starfield repeats per 1200x800 cell. */
+function drawSanctumShell(ctx: CanvasRenderingContext2D, W = WORLD_WIDTH, H = WORLD_HEIGHT): void {
   // Deep twilight starlit obsidian backdrop
-  const skyGrad = ctx.createRadialGradient(600, 470, 60, 600, 430, 660);
+  const skyGrad = ctx.createRadialGradient(W / 2, H / 2 + 70, 60, W / 2, H / 2 + 30, Math.max(W, H) * 0.55);
   skyGrad.addColorStop(0, '#221042');
   skyGrad.addColorStop(0.52, '#140a29');
   skyGrad.addColorStop(1, '#090414');
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.fillRect(0, 0, W, H);
 
   // Subtle background starfield around perimeter void
-  for (let i = 0; i < 64; i++) {
-    const sx = 32 + ((i * 173) % (WORLD_WIDTH - 64));
-    const sy = 32 + ((i * 97) % (WORLD_HEIGHT - 64));
-    const sr = i % 4 === 0 ? 1.8 : 1.1;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(254, 240, 138, 0.36)' : 'rgba(216, 180, 254, 0.32)';
-    ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    ctx.fill();
+  for (let ox = 0; ox < W; ox += WORLD_WIDTH) {
+    for (let oy = 0; oy < H; oy += WORLD_HEIGHT) {
+      for (let i = 0; i < 64; i++) {
+        const sx = ox + 32 + ((i * 173) % (WORLD_WIDTH - 64));
+        const sy = oy + 32 + ((i * 97) % (WORLD_HEIGHT - 64));
+        const sr = i % 4 === 0 ? 1.8 : 1.1;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(254, 240, 138, 0.36)' : 'rgba(216, 180, 254, 0.32)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // Ornate obsidian-and-gold border frame
   ctx.strokeStyle = '#070312';
   ctx.lineWidth = 24;
-  ctx.strokeRect(12, 12, WORLD_WIDTH - 24, WORLD_HEIGHT - 24);
+  ctx.strokeRect(12, 12, W - 24, H - 24);
   ctx.strokeStyle = '#3b0764';
   ctx.lineWidth = 5;
-  ctx.strokeRect(25, 25, WORLD_WIDTH - 50, WORLD_HEIGHT - 50);
+  ctx.strokeRect(25, 25, W - 50, H - 50);
   ctx.strokeStyle = 'rgba(250, 204, 21, 0.32)';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(33, 33, WORLD_WIDTH - 66, WORLD_HEIGHT - 66);
+  ctx.strokeRect(33, 33, W - 66, H - 66);
 }
 
 function drawEclipseSanctumStatic(ctx: CanvasRenderingContext2D): void {

@@ -24,3 +24,12 @@ export function vectorToDirection(dx: number, dy: number): Direction {
   }
   return dy >= 0 ? 'down' : 'up';
 }
+
+/** Run arena template ids (#167): their static layers are large and only one is on screen at a time. */
+export const isArenaTemplate = (tpl: string): boolean => tpl.startsWith('crypt-') || tpl.startsWith('sanctum-');
+
+/** Drop cached static layers of every other run arena before caching `keep`, so the cache holds one arena layer at most. */
+export function evictOtherArenaLayers<V>(cache: Map<string, V>, keep: string): void {
+  if (!isArenaTemplate(keep)) return;
+  for (const key of cache.keys()) if (key !== keep && isArenaTemplate(key)) cache.delete(key);
+}

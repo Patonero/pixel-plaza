@@ -28,15 +28,24 @@ function ensureLayer(width: number, height: number): CanvasRenderingContext2D | 
   return lctx;
 }
 
+// World-to-layer shift for the current frame
+let ox = 0;
+let oy = 0;
+
 function cutLight(c: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  c.setTransform(r, 0, 0, r, x, y);
+  c.setTransform(r, 0, 0, r, x - ox, y - oy);
   c.fillRect(-1, -1, 2, 2);
 }
 
-/** Lights come from `lights` as flat [x0, y0, x1, y1, ...] player positions. */
+/**
+ * Lights come from `lights` as flat [x0, y0, x1, y1, ...] player positions.
+ * The layer covers only the visible world rect (vx, vy, width, height), not the whole room (#167).
+ */
 export function drawDungeonLighting(
   ctx: CanvasRenderingContext2D,
   roomId: string,
+  vx: number,
+  vy: number,
   width: number,
   height: number,
   lights: readonly number[]
@@ -50,6 +59,7 @@ export function drawDungeonLighting(
   const alpha = slot.blackout ? Math.min(0.95, Math.max(tune.alpha, mut.blackoutAlpha)) : tune.alpha;
   const playerRadius = slot.blackout ? tune.playerRadiusPx * mut.blackoutLightMult : tune.playerRadiusPx;
   if (alpha <= 0) return;
+  if (width <= 0 || height <= 0) return;
   const c = ensureLayer(width, height);
   if (!c || !falloff) return;
 
@@ -62,6 +72,8 @@ export function drawDungeonLighting(
 
   c.globalAlpha = 1;
   c.globalCompositeOperation = 'destination-out';
+  ox = vx;
+  oy = vy;
   c.fillStyle = falloff;
   for (let i = 0; i + 1 < lights.length; i += 2) cutLight(c, lights[i]!, lights[i + 1]!, playerRadius);
   const def = DUNGEON_ROOM_DEFINITIONS[slot.arenaId];
@@ -76,5 +88,5 @@ export function drawDungeonLighting(
     cutLight(c, gates[i]!.x + gates[i]!.width / 2, gates[i]!.y + gates[i]!.height / 2, tune.gateRadiusPx);
   }
 
-  ctx.drawImage(layer!, 0, 0);
+  ctx.drawImage(layer!, vx, vy);
 }
