@@ -622,6 +622,11 @@ async function main() {
     await page
       .getByRole('button', { name: 'Back Wings', pressed: true })
       .waitFor({ timeout: 3000 });
+    // #117 hats
+    await page.getByRole('button', { name: 'Head Wizard' }).click();
+    await page
+      .getByRole('button', { name: 'Head Wizard', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-p42-wardrobe.png');
     await page.getByRole('button', { name: 'Name color Mint' }).click();
