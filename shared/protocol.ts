@@ -7,6 +7,7 @@ import {
   LEGACY_ACCESSORY_IDS,
   TOP_STYLE_IDS,
   HAIR_COLOR_IDS,
+  HAIR_STYLE_IDS,
   NAME_COLOR_IDS,
   OUTFIT_COLOR_IDS,
   type AvatarCustomization,
@@ -76,6 +77,7 @@ export const AvatarCustomSchema = z
   .object({
     outfitColor: z.enum(OUTFIT_COLOR_IDS).optional(),
     hairColor: z.enum(HAIR_COLOR_IDS).optional(),
+    hairStyle: z.enum(HAIR_STYLE_IDS).optional(),
     topStyle: z.enum(TOP_STYLE_IDS).optional(),
     backItem: z.enum(BACK_ITEM_IDS).optional(),
     headAccessory: z.enum(HEAD_ACCESSORY_IDS).optional(),

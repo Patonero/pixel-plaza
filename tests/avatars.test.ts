@@ -4,6 +4,7 @@ import {
   BACK_ITEM_IDS,
   FACE_ACCESSORY_IDS,
   HAIR_COLOR_IDS,
+  HAIR_STYLE_IDS,
   HEAD_ACCESSORY_IDS,
   OUTFIT_COLOR_IDS,
   TOP_STYLE_IDS,
@@ -17,6 +18,8 @@ describe('P4.2 paper-doll avatar customization', () => {
   it('sanitize keeps valid new slots and drops junk', () => {
     expect(
       sanitizeAvatarCustom({
+        hairStyle: 'twin-buns',
+        hairColor: 'crimson',
         topStyle: 'hoodie',
         backItem: 'wings',
         headAccessory: 'headphones',
@@ -25,6 +28,8 @@ describe('P4.2 paper-doll avatar customization', () => {
         evil: '<script>',
       })
     ).toEqual({
+      hairStyle: 'twin-buns',
+      hairColor: 'crimson',
       topStyle: 'hoodie',
       backItem: 'wings',
       headAccessory: 'headphones',
@@ -33,6 +38,7 @@ describe('P4.2 paper-doll avatar customization', () => {
     });
     expect(
       sanitizeAvatarCustom({
+        hairStyle: 'mullet',
         topStyle: 'tuxedo',
         backItem: 3,
         headAccessory: 'glasses', // face id in head slot
@@ -65,14 +71,24 @@ describe('P4.2 paper-doll avatar customization', () => {
     expect(cinder.headAccessory).toBe('none');
     const pixel = resolveAvatarAppearance('pixel', null);
     expect(pixel.headAccessory).toBe('headphones');
+    expect(pixel.hairStyle).toBe('classic');
     expect(pixel.topStyle).toBe('tee');
     expect(pixel.backItem).toBe('none');
+    const styled = resolveAvatarAppearance('pixel', { hairStyle: 'mohawk', hairColor: 'crimson' });
+    expect(styled.hairStyle).toBe('mohawk');
+    expect(styled.hairColor).toBe('#dc2626');
   });
 
   it('zod schema accepts new fields and legacy accessory, rejects unknown values', () => {
-    expect(AvatarCustomSchema.safeParse({ backItem: 'cape', accessory: 'glasses' }).success).toBe(
-      true
-    );
+    expect(
+      AvatarCustomSchema.safeParse({
+        hairStyle: 'side-sweep',
+        hairColor: 'sakura',
+        backItem: 'cape',
+        accessory: 'glasses',
+      }).success
+    ).toBe(true);
+    expect(AvatarCustomSchema.safeParse({ hairStyle: 'mullet' }).success).toBe(false);
     expect(AvatarCustomSchema.safeParse({ backItem: 'jetpack' }).success).toBe(false);
   });
 
@@ -85,6 +101,7 @@ describe('P4.2 paper-doll avatar customization', () => {
       expect(sanitizeAvatarCustom(custom)).toEqual(custom);
       expect(OUTFIT_COLOR_IDS).toContain(custom.outfitColor);
       expect(HAIR_COLOR_IDS).toContain(custom.hairColor);
+      expect(HAIR_STYLE_IDS).toContain(custom.hairStyle);
       expect(TOP_STYLE_IDS).toContain(custom.topStyle);
       expect(BACK_ITEM_IDS).toContain(custom.backItem);
       expect(HEAD_ACCESSORY_IDS).toContain(custom.headAccessory);
@@ -94,6 +111,7 @@ describe('P4.2 paper-doll avatar customization', () => {
     expect(randomAvatarCustom(() => 0)).toEqual({
       outfitColor: OUTFIT_COLOR_IDS[0],
       hairColor: HAIR_COLOR_IDS[0],
+      hairStyle: 'classic',
       topStyle: 'tee',
       backItem: 'none',
       headAccessory: 'none',
@@ -105,6 +123,7 @@ describe('P4.2 paper-doll avatar customization', () => {
 
   it('every preset uses valid slot ids', () => {
     for (const p of AVATAR_PRESETS) {
+      expect(HAIR_STYLE_IDS).toContain(p.hairStyle);
       expect(HEAD_ACCESSORY_IDS).toContain(p.headAccessory);
       expect(FACE_ACCESSORY_IDS).toContain(p.faceAccessory);
     }

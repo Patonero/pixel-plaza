@@ -610,24 +610,51 @@ async function main() {
       `[e2e] 3f. P2.5 Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel (BraveE2E ${beforeSketchBrave} -> ${afterP25Brave}, SunnyPeer ${beforeSketchPeer} -> ${afterP25Peer} Sunbeams), 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE OK`
     );
 
-    // 4. Open top-right Look popover -> test Wardrobe mix-and-match + Mint name color + status line + toggle Mute
+    // 4. Open top-right Look popover -> test Wardrobe sub-tabs (Hair / Outfit / Hats) + Mint name color + status line + toggle Mute
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     await page.getByRole('button', { name: /^Wardrobe$/i }).click();
-    await page.getByRole('button', { name: 'Outfit color Teal' }).click();
-    await page.getByRole('button', { name: 'Hair color Frost' }).click();
-    await page.getByRole('button', { name: 'Head Beanie' }).click();
-    // P4.2 paper-doll: randomize all slots, then pin a back item
+    // P4.2 paper-doll: randomize all slots, then pin Hair / Outfit / Hats across sub-tabs
     await page.getByRole('button', { name: /^Surprise Me$/i }).click();
+    // Default Hair sub-tab
+    await page.getByRole('button', { name: /^Hair$/i, pressed: true }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Hair color Frost' }).click();
+    await page.getByRole('button', { name: 'Hairstyle Twin Buns' }).click();
+    await page
+      .getByRole('button', { name: 'Hairstyle Twin Buns', pressed: true })
+      .waitFor({ timeout: 3000 });
+    // Verify Wardrobe popover does not push bottom chat input offscreen
+    const bottomChatInput = page.locator('input[placeholder*="Message"]');
+    assert(await bottomChatInput.isVisible(), 'Bottom chat input must remain visible while Wardrobe is open');
+    const chatBox = await bottomChatInput.boundingBox();
+    const vp = page.viewportSize();
+    assert(
+      chatBox && vp && chatBox.y >= 0 && chatBox.y + chatBox.height <= vp.height,
+      `Bottom chat input must sit fully inside viewport while Wardrobe is open (box=${JSON.stringify(chatBox)}, vp=${JSON.stringify(vp)})`
+    );
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-wardrobe-hair.png');
+
+    // Outfit sub-tab
+    await page.getByRole('button', { name: /^Outfit$/i }).click();
+    await page.getByRole('button', { name: /^Outfit$/i, pressed: true }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Outfit color Amber' }).click();
+    await page.getByRole('button', { name: 'Top Hoodie' }).click();
     await page.getByRole('button', { name: 'Back Wings' }).click();
     await page
       .getByRole('button', { name: 'Back Wings', pressed: true })
       .waitFor({ timeout: 3000 });
-    // #117 hats
+    await page.waitForTimeout(200);
+    await saveShot(page, 'e2e-wardrobe-outfit.png');
+
+    // Hats sub-tab (#117 hats)
+    await page.getByRole('button', { name: /^Hats$/i }).click();
+    await page.getByRole('button', { name: /^Hats$/i, pressed: true }).waitFor({ timeout: 3000 });
     await page.getByRole('button', { name: 'Head Wizard' }).click();
     await page
       .getByRole('button', { name: 'Head Wizard', pressed: true })
       .waitFor({ timeout: 3000 });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(250);
+    await saveShot(page, 'e2e-wardrobe-hats.png');
     await saveShot(page, 'e2e-p42-wardrobe.png');
     await page.getByRole('button', { name: 'Name color Mint' }).click();
     const statusInput = page.locator('#pp-status-input');
@@ -652,7 +679,6 @@ async function main() {
     await page.getByRole('button', { name: /^Unmute$/i }).waitFor({ timeout: 3000 });
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
-    const vp = page.viewportSize();
     await saveShot(
       page,
       'e2e-p42-avatar.png',
@@ -674,6 +700,10 @@ async function main() {
       persistedStatus === 'Brave E2E verified!',
       `Expected persisted status "Brave E2E verified!", got "${persistedStatus}"`
     );
+    await page.getByRole('button', { name: /^Wardrobe$/i }).click();
+    await page
+      .getByRole('button', { name: 'Hairstyle Twin Buns', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.keyboard.press('Escape');
     console.log(
       `[e2e] 5. Reload persistence (SQLite profile, ${afterP25Brave} Sunbeams, pinned errand & Mute state) OK`

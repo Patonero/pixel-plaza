@@ -98,6 +98,28 @@ export const OUTFIT_COLOR_IDS = OUTFIT_COLORS.map((c) => c.id) as [
   ...OutfitColorId[],
 ];
 
+export const HAIR_STYLE_OPTIONS = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'spiky', label: 'Spiky' },
+  { id: 'afro', label: 'Afro' },
+  { id: 'bob', label: 'Bob' },
+  { id: 'mohawk', label: 'Mohawk' },
+  { id: 'twin-buns', label: 'Twin Buns' },
+  { id: 'pompadour', label: 'Pompadour' },
+  { id: 'long-wavy', label: 'Long Wavy' },
+  { id: 'ponytail', label: 'Ponytail' },
+  { id: 'curly-top', label: 'Curly' },
+  { id: 'pigtails', label: 'Pigtails' },
+  { id: 'side-sweep', label: 'Side Sweep' },
+  { id: 'bowl-cut', label: 'Bowl' },
+  { id: 'braids', label: 'Braids' },
+  { id: 'bedhead', label: 'Bedhead' },
+  { id: 'buzz-cut', label: 'Buzz' },
+  { id: 'top-knot', label: 'Top Knot' },
+] as const;
+export type HairStyle = (typeof HAIR_STYLE_OPTIONS)[number]['id'];
+export const HAIR_STYLE_IDS = HAIR_STYLE_OPTIONS.map((a) => a.id) as [HairStyle, ...HairStyle[]];
+
 export const HAIR_COLORS = [
   { id: 'chestnut', label: 'Chestnut', hex: '#5c4033' },
   { id: 'midnight', label: 'Midnight', hex: '#1e1b4b' },
@@ -105,6 +127,10 @@ export const HAIR_COLORS = [
   { id: 'espresso', label: 'Espresso', hex: '#451a03' },
   { id: 'blonde', label: 'Honey', hex: '#d97706' },
   { id: 'silver', label: 'Frost', hex: '#cbd5e1' },
+  { id: 'crimson', label: 'Crimson', hex: '#dc2626' },
+  { id: 'ginger', label: 'Ginger', hex: '#ea580c' },
+  { id: 'sakura', label: 'Sakura', hex: '#f472b6' },
+  { id: 'platinum', label: 'Sunlit', hex: '#facc15' },
 ] as const;
 
 export type HairColorId = (typeof HAIR_COLORS)[number]['id'];
@@ -116,6 +142,7 @@ export const HAIR_COLOR_IDS = HAIR_COLORS.map((c) => c.id) as [
 export interface AvatarCustomization {
   outfitColor?: OutfitColorId;
   hairColor?: HairColorId;
+  hairStyle?: HairStyle;
   topStyle?: TopStyle;
   backItem?: BackItem;
   headAccessory?: HeadAccessory;
@@ -130,6 +157,7 @@ export interface AvatarPreset {
   accentColor: string;
   skinColor: string;
   hairColor: string;
+  hairStyle: HairStyle;
   shoeColor: string;
   topStyle: TopStyle;
   backItem: BackItem;
@@ -146,6 +174,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#fef08a',
     skinColor: '#fde6c4',
     hairColor: '#5c4033',
+    hairStyle: 'classic',
     shoeColor: '#3f6212',
     topStyle: 'tee',
     backItem: 'none',
@@ -160,6 +189,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#38bdf8',
     skinColor: '#f1d2b6',
     hairColor: '#1e1b4b',
+    hairStyle: 'classic',
     shoeColor: '#0ea5e9',
     topStyle: 'tee',
     backItem: 'none',
@@ -174,6 +204,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#fff1f2',
     skinColor: '#ffedd5',
     hairColor: '#7c2d12',
+    hairStyle: 'classic',
     shoeColor: '#9f1239',
     topStyle: 'tee',
     backItem: 'none',
@@ -188,6 +219,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#fef3c7',
     skinColor: '#e5b887',
     hairColor: '#451a03',
+    hairStyle: 'classic',
     shoeColor: '#78350f',
     topStyle: 'tee',
     backItem: 'none',
@@ -202,6 +234,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#a7f3d0',
     skinColor: '#d9a477',
     hairColor: '#1e293b',
+    hairStyle: 'classic',
     shoeColor: '#0369a1',
     topStyle: 'tee',
     backItem: 'none',
@@ -216,6 +249,7 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
     accentColor: '#22d3ee',
     skinColor: '#f5d0b5',
     hairColor: '#312e81',
+    hairStyle: 'classic',
     shoeColor: '#ec4899',
     topStyle: 'tee',
     backItem: 'none',
@@ -248,6 +282,7 @@ export function resolveAvatarAppearance(
     ...base,
     bodyColor: outfitHex ?? base.bodyColor,
     hairColor: hairHex ?? base.hairColor,
+    hairStyle: custom.hairStyle ?? base.hairStyle,
     topStyle: custom.topStyle ?? base.topStyle,
     backItem: custom.backItem ?? base.backItem,
     headAccessory: custom.headAccessory ?? base.headAccessory,
@@ -271,6 +306,7 @@ export function sanitizeAvatarCustom(raw: unknown): AvatarCustomization | null {
   ) {
     out.hairColor = obj.hairColor as HairColorId;
   }
+  if (isOneOf(obj.hairStyle, HAIR_STYLE_IDS)) out.hairStyle = obj.hairStyle;
   if (isOneOf(obj.topStyle, TOP_STYLE_IDS)) out.topStyle = obj.topStyle;
   if (isOneOf(obj.backItem, BACK_ITEM_IDS)) out.backItem = obj.backItem;
   if (isOneOf(obj.headAccessory, HEAD_ACCESSORY_IDS)) out.headAccessory = obj.headAccessory;
@@ -298,6 +334,7 @@ export function randomAvatarCustom(rng: () => number = Math.random): AvatarCusto
   return {
     outfitColor: pick(OUTFIT_COLOR_IDS),
     hairColor: pick(HAIR_COLOR_IDS),
+    hairStyle: pick(HAIR_STYLE_IDS),
     topStyle: pick(TOP_STYLE_IDS),
     backItem: pick(BACK_ITEM_IDS),
     headAccessory: pick(HEAD_ACCESSORY_IDS),

@@ -6,6 +6,7 @@ import {
   type AvatarPreset,
   type BackItem,
   type FaceAccessory,
+  type HairStyle,
   type HeadAccessory,
   type NameColorId,
   type TopStyle,
@@ -575,6 +576,10 @@ export function drawAvatarSprite(
   ctx.arc(12, 2 + footSwing * 0.4, 3.2, 0, Math.PI * 2);
   ctx.fill();
 
+  const hairMoving = opts.isMoving && !opts.seated;
+  // Back hair layer (sits naturally over shoulders/collar, behind the head)
+  drawHairBack(ctx, preset.hairStyle, preset, opts.facing, hairMoving, opts.walkPhase, opts.time);
+
   // Head
   ctx.fillStyle = preset.skinColor;
   ctx.beginPath();
@@ -584,17 +589,8 @@ export function drawAvatarSprite(
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Hair cap
-  ctx.fillStyle = preset.hairColor;
-  ctx.beginPath();
-  if (opts.facing === 'up') {
-    ctx.arc(0, -14.5, 12.3, 0, Math.PI * 2);
-  } else {
-    ctx.arc(0, -16, 12.3, Math.PI * 0.96, Math.PI * 2.04);
-    ctx.quadraticCurveTo(6, -18, 0, -19);
-    ctx.quadraticCurveTo(-6, -18, -12, -14);
-  }
-  ctx.fill();
+  // Front hair layer (or full back-of-head hair when facing up)
+  drawHairFront(ctx, preset.hairStyle, preset, opts.facing, hairMoving, opts.walkPhase, opts.time);
 
   // Face (only when not facing straight up)
   if (opts.facing !== 'up') {
@@ -2300,6 +2296,1386 @@ function drawAccessory(
     default:
       drawHat(ctx, accessory, facing, shiftX, time);
   }
+}
+
+const HAIR_OUTLINE = 'rgba(15, 23, 42, 0.55)';
+const HAIR_HIGHLIGHT = 'rgba(255, 255, 255, 0.24)';
+const HAIR_SHADOW = 'rgba(15, 23, 42, 0.18)';
+
+const AFRO_BACK_PUFFS: readonly (readonly [number, number, number])[] = [
+  [0, -27.5, 6.0],
+  [-7.5, -26.5, 5.6],
+  [7.5, -26.5, 5.6],
+  [-13.2, -22.2, 5.5],
+  [13.2, -22.2, 5.5],
+  [-14.6, -15.5, 5.3],
+  [14.6, -15.5, 5.3],
+  [-12.2, -9.2, 4.9],
+  [12.2, -9.2, 4.9],
+  [0, -18.5, 13.5],
+];
+
+const AFRO_FRONT_FRINGE: readonly (readonly [number, number, number])[] = [
+  [-9.2, -19.8, 3.6],
+  [-4.6, -21.8, 3.8],
+  [0, -22.4, 3.9],
+  [4.6, -21.8, 3.8],
+  [9.2, -19.8, 3.6],
+];
+
+const AFRO_UP_PUFFS: readonly (readonly [number, number, number])[] = [
+  [0, -27.5, 6.0],
+  [-7.5, -26.5, 5.6],
+  [7.5, -26.5, 5.6],
+  [-13.2, -22.2, 5.5],
+  [13.2, -22.2, 5.5],
+  [-14.6, -15.5, 5.3],
+  [14.6, -15.5, 5.3],
+  [-12.2, -9.0, 5.0],
+  [12.2, -9.0, 5.0],
+  [-6.2, -5.2, 4.8],
+  [6.2, -5.2, 4.8],
+  [0, -4.5, 4.9],
+  [0, -16.2, 13.8],
+];
+
+const CURLY_FRONT_PUFFS: readonly (readonly [number, number, number])[] = [
+  [-11.6, -16.5, 3.8],
+  [11.6, -16.5, 3.8],
+  [-10.4, -22.0, 4.4],
+  [10.4, -22.0, 4.4],
+  [-5.2, -25.6, 4.7],
+  [5.2, -25.6, 4.7],
+  [0, -26.4, 4.8],
+  [-7.6, -19.6, 3.7],
+  [7.6, -19.6, 3.7],
+  [-2.8, -20.6, 3.7],
+  [2.8, -20.6, 3.7],
+];
+
+const CURLY_UP_PUFFS: readonly (readonly [number, number, number])[] = [
+  [0, -26.4, 4.8],
+  [-5.5, -25.5, 4.7],
+  [5.5, -25.5, 4.7],
+  [-10.6, -21.8, 4.5],
+  [10.6, -21.8, 4.5],
+  [-12.0, -15.5, 4.4],
+  [12.0, -15.5, 4.4],
+  [-10.2, -9.5, 4.3],
+  [10.2, -9.5, 4.3],
+  [-5.0, -6.0, 4.2],
+  [5.0, -6.0, 4.2],
+  [0, -5.2, 4.3],
+  [0, -15.8, 12.2],
+];
+
+const CURLY_BACK_PUFFS: readonly (readonly [number, number, number])[] = [
+  [-12.8, -13.0, 4.0],
+  [12.8, -13.0, 4.0],
+  [-11.4, -8.8, 3.5],
+  [11.4, -8.8, 3.5],
+];
+
+function drawOutlinedPuffs(
+  ctx: CanvasRenderingContext2D,
+  puffs: readonly (readonly [number, number, number])[],
+  ox: number,
+  oy: number,
+  fill: string
+): void {
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 2.2;
+  for (let i = 0; i < puffs.length; i++) {
+    const p = puffs[i]!;
+    ctx.beginPath();
+    ctx.arc(ox + p[0], oy + p[1], p[2], 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = fill;
+  for (let i = 0; i < puffs.length; i++) {
+    const p = puffs[i]!;
+    ctx.beginPath();
+    ctx.arc(ox + p[0], oy + p[1], p[2], 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawBun(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  hairColor: string,
+  accentColor: string,
+  tieAngle: number,
+  tieOffsetX: number,
+  tieOffsetY: number
+): void {
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  fillOutlined(ctx, hairColor);
+
+  // Subtle bun swirl
+  ctx.strokeStyle = HAIR_SHADOW;
+  ctx.lineWidth = 0.95;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 0.3, Math.min(rx, ry) * 0.56, 0.3, Math.PI * 1.45);
+  ctx.stroke();
+
+  // Top gloss arc
+  ctx.strokeStyle = HAIR_HIGHLIGHT;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.arc(cx - 0.6, cy - 0.6, Math.min(rx, ry) * 0.6, Math.PI * 1.12, Math.PI * 1.72);
+  ctx.stroke();
+
+  // Hair-tie ring at base of bun
+  ctx.save();
+  ctx.translate(cx + tieOffsetX, cy + tieOffsetY);
+  ctx.rotate(tieAngle);
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 0.9;
+  roundRectPath(ctx, -3.6, -1.35, 7.2, 2.7, 1.3);
+  fillOutlined(ctx, accentColor);
+  ctx.restore();
+}
+
+function drawPigtailBow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tilt: number,
+  accentColor: string
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.ellipse(-2.3, 0, 2.4, 1.5, -0.3, 0, Math.PI * 2);
+  ctx.ellipse(2.3, 0, 2.4, 1.5, 0.3, 0, Math.PI * 2);
+  fillOutlined(ctx, accentColor);
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.25, 0, Math.PI * 2);
+  fillOutlined(ctx, accentColor);
+  ctx.restore();
+}
+
+function drawBraidStrand(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  startY: number,
+  swayX: number,
+  hairColor: string,
+  accentColor: string
+): void {
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 1.05;
+  for (let i = 0; i < 4; i++) {
+    const t = i / 3;
+    const bx = x + swayX * t * 1.3;
+    const by = startY + i * 3.7;
+    const rx = 2.65 - i * 0.16;
+    const ry = 2.45 - i * 0.1;
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx, ry, i % 2 === 0 ? 0.2 : -0.2, 0, Math.PI * 2);
+    fillOutlined(ctx, hairColor);
+
+    // Subtle braid weave cross-notch
+    ctx.strokeStyle = HAIR_SHADOW;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(bx - rx * 0.5, by - 0.5);
+    ctx.lineTo(bx + rx * 0.5, by + 0.6);
+    ctx.stroke();
+    ctx.strokeStyle = HAIR_OUTLINE;
+    ctx.lineWidth = 1.05;
+  }
+
+  const endX = x + swayX * 1.45;
+  const endY = startY + 13.5;
+
+  // Cute teardrop tassel tip
+  ctx.beginPath();
+  ctx.moveTo(endX - 1.5, endY + 0.5);
+  ctx.quadraticCurveTo(endX - 2.2, endY + 3.6, endX, endY + 5.0);
+  ctx.quadraticCurveTo(endX + 2.2, endY + 3.6, endX + 1.5, endY + 0.5);
+  ctx.closePath();
+  fillOutlined(ctx, hairColor);
+
+  // Accent tie band
+  ctx.lineWidth = 0.85;
+  roundRectPath(ctx, endX - 2.3, endY - 1.0, 4.6, 2.2, 1.0);
+  fillOutlined(ctx, accentColor);
+}
+
+/**
+ * Behind-the-head hair volume drawn after torso/hands and before the head circle.
+ * Only renders when facing !== 'up' (up-facing back hair is rendered in drawHairFront).
+ */
+function drawHairBack(
+  ctx: CanvasRenderingContext2D,
+  style: HairStyle,
+  preset: AvatarPreset,
+  facing: Direction,
+  isMoving: boolean,
+  walkPhase: number,
+  time: number
+): void {
+  if (facing === 'up') return;
+  const sx = facing === 'left' ? -2.2 : facing === 'right' ? 2.2 : 0;
+  const bounce = isMoving ? Math.sin(walkPhase) * 1.15 : Math.sin(time * 0.0035) * 0.35;
+
+  ctx.save();
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 1.1;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  switch (style) {
+    case 'afro': {
+      drawOutlinedPuffs(ctx, AFRO_BACK_PUFFS, -sx * 0.25, 0, preset.hairColor);
+      // Soft texture curl accents on outer halo
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(-8 - sx * 0.25, -26.5, 3.2, Math.PI * 1.05, Math.PI * 1.65);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0 - sx * 0.25, -28.0, 3.4, Math.PI * 1.15, Math.PI * 1.75);
+      ctx.stroke();
+      break;
+    }
+    case 'bob': {
+      ctx.beginPath();
+      ctx.moveTo(-13.4, -17);
+      ctx.quadraticCurveTo(-15.0, -7, -11.4, -1.8);
+      ctx.quadraticCurveTo(0, -0.5, 11.4, -1.8);
+      ctx.quadraticCurveTo(15.0, -7, 13.4, -17);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Subtle inner depth shadow behind neck
+      ctx.fillStyle = HAIR_SHADOW;
+      ctx.beginPath();
+      ctx.ellipse(0, -4.2, 10.2, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'twin-buns': {
+      const shift = -sx * 0.3;
+      drawBun(ctx, -11.8 + shift, -24.2, 5.5, 5.2, preset.hairColor, preset.accentColor, -0.7, 2.8, 2.7);
+      drawBun(ctx, 11.8 + shift, -24.2, 5.5, 5.2, preset.hairColor, preset.accentColor, 0.7, -2.8, 2.7);
+      break;
+    }
+    case 'long-wavy': {
+      const sw = bounce * 0.75;
+      ctx.beginPath();
+      ctx.moveTo(-13.0, -17);
+      ctx.bezierCurveTo(-16.5, -11, -13.2, -5.5, -16.0 + sw * 0.4, 0.2);
+      ctx.quadraticCurveTo(-15.5 + sw, 4.6, -10.0 + sw * 0.7, 5.6);
+      ctx.quadraticCurveTo(-4.5 + sw * 0.4, 4.4, 0 + sw * 0.3, 6.0);
+      ctx.quadraticCurveTo(4.5 + sw * 0.4, 4.4, 10.0 + sw * 0.7, 5.6);
+      ctx.quadraticCurveTo(15.5 + sw, 4.6, 16.0 + sw * 0.4, 0.2);
+      ctx.bezierCurveTo(13.2, -5.5, 16.5, -11, 13.0, -17);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Soft neck shadow behind head
+      ctx.fillStyle = HAIR_SHADOW;
+      ctx.beginPath();
+      ctx.ellipse(0, -1.5, 11.2, 5.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'ponytail': {
+      // Back-right on down, opposite facing side on left/right
+      const side = facing === 'right' ? -1 : 1;
+      const tieX = side * 10.6;
+      const tieY = facing === 'down' ? -22.2 : -20.5;
+      ctx.beginPath();
+      ctx.moveTo(tieX, tieY - 2.3);
+      ctx.bezierCurveTo(
+        side * 17.8,
+        tieY - 4.8,
+        side * 20.0,
+        tieY + 4.5,
+        side * 16.8,
+        tieY + 15.0 + bounce
+      );
+      ctx.quadraticCurveTo(
+        side * 14.4,
+        tieY + 18.2 + bounce,
+        side * 13.0,
+        tieY + 15.2 + bounce
+      );
+      ctx.bezierCurveTo(
+        side * 14.6,
+        tieY + 9.0,
+        side * 13.4,
+        tieY + 3.0,
+        tieX - side * 1.4,
+        tieY + 2.2
+      );
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Ponytail sheen curve
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(side * 13.4, tieY - 1.4);
+      ctx.quadraticCurveTo(side * 17.2, tieY + 3.0, side * 16.0, tieY + 10.2 + bounce * 0.6);
+      ctx.stroke();
+
+      // Elastic tie band
+      ctx.save();
+      ctx.translate(tieX + side * 0.7, tieY);
+      ctx.rotate(side * 0.45);
+      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.lineWidth = 0.9;
+      roundRectPath(ctx, -1.7, -3.1, 3.4, 6.2, 1.4);
+      fillOutlined(ctx, preset.accentColor);
+      ctx.restore();
+      break;
+    }
+    case 'curly-top': {
+      drawOutlinedPuffs(ctx, CURLY_BACK_PUFFS, -sx * 0.25, 0, preset.hairColor);
+      break;
+    }
+    case 'pigtails': {
+      const shift = -sx * 0.22;
+      for (let side = -1; side <= 1; side += 2) {
+        const ax = side * 10.8 + shift;
+        const ay = -19.0;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay - 2.0);
+        ctx.bezierCurveTo(
+          ax + side * 5.6,
+          ay - 2.0,
+          ax + side * 7.2,
+          ay + 7.0,
+          ax + side * 5.2,
+          ay + 15.0 + bounce * side * 0.6
+        );
+        ctx.quadraticCurveTo(
+          ax + side * 2.8,
+          ay + 17.4 + bounce * side * 0.6,
+          ax + side * 1.4,
+          ay + 14.0 + bounce * side * 0.6
+        );
+        ctx.bezierCurveTo(
+          ax + side * 2.8,
+          ay + 8.4,
+          ax + side * 1.8,
+          ay + 3.2,
+          ax - side * 0.8,
+          ay + 2.2
+        );
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ax + side * 2.4, ay - 0.4);
+        ctx.quadraticCurveTo(ax + side * 5.2, ay + 5.0, ax + side * 4.0, ay + 11.2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'braids': {
+      ctx.beginPath();
+      ctx.arc(0, -14.2, 12.7, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+      break;
+    }
+    case 'top-knot': {
+      drawBun(ctx, -sx * 0.22, -29.0, 5.4, 4.6, preset.hairColor, preset.accentColor, 0, 0, 3.6);
+      break;
+    }
+    default:
+      break;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Main crown/bangs hair layer drawn after the head circle and before the face.
+ * When facing === 'up', draws full back-of-head hair coverage + back silhouette.
+ */
+function drawHairFront(
+  ctx: CanvasRenderingContext2D,
+  style: HairStyle,
+  preset: AvatarPreset,
+  facing: Direction,
+  isMoving: boolean,
+  walkPhase: number,
+  time: number
+): void {
+  // Preserve classic default cap verbatim
+  if (style === 'classic') {
+    ctx.fillStyle = preset.hairColor;
+    ctx.beginPath();
+    if (facing === 'up') {
+      ctx.arc(0, -14.5, 12.3, 0, Math.PI * 2);
+    } else {
+      ctx.arc(0, -16, 12.3, Math.PI * 0.96, Math.PI * 2.04);
+      ctx.quadraticCurveTo(6, -18, 0, -19);
+      ctx.quadraticCurveTo(-6, -18, -12, -14);
+    }
+    ctx.fill();
+    return;
+  }
+
+  const sx = facing === 'left' ? -2.2 : facing === 'right' ? 2.2 : 0;
+  const dir = facing === 'left' ? -1 : 1;
+  const bounce = isMoving ? Math.sin(walkPhase) * 1.15 : Math.sin(time * 0.0035) * 0.35;
+
+  ctx.save();
+  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.lineWidth = 1.1;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (facing === 'up') {
+    switch (style) {
+      case 'spiky': {
+        ctx.beginPath();
+        ctx.arc(0, -14.2, 12.4, 0.04 * Math.PI, 0.96 * Math.PI);
+        ctx.lineTo(-14.8, -18.2);
+        ctx.lineTo(-11.4, -20.8);
+        ctx.lineTo(-13.4, -27.4);
+        ctx.lineTo(-7.0, -25.4);
+        ctx.lineTo(-4.8, -32.4);
+        ctx.lineTo(0.2, -26.8);
+        ctx.lineTo(4.8, -32.8);
+        ctx.lineTo(6.8, -25.8);
+        ctx.lineTo(13.2, -27.8);
+        ctx.lineTo(11.4, -20.8);
+        ctx.lineTo(14.8, -18.0);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-6.8, -23.0);
+        ctx.lineTo(-4.4, -28.6);
+        ctx.moveTo(1.2, -23.6);
+        ctx.lineTo(4.0, -29.0);
+        ctx.stroke();
+        break;
+      }
+      case 'afro': {
+        drawOutlinedPuffs(ctx, AFRO_UP_PUFFS, 0, 0, preset.hairColor);
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.arc(-6, -24, 4.2, Math.PI * 1.1, Math.PI * 1.7);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(5.5, -24.5, 3.4, Math.PI * 1.2, Math.PI * 1.75);
+        ctx.stroke();
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(5, -13, 3.2, 0.2, Math.PI * 0.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-5.5, -11, 2.8, 0.3, Math.PI * 0.95);
+        ctx.stroke();
+        break;
+      }
+      case 'bob': {
+        ctx.beginPath();
+        ctx.arc(0, -15.5, 13.0, Math.PI, Math.PI * 2);
+        ctx.quadraticCurveTo(14.8, -7.0, 12.0, -1.6);
+        ctx.quadraticCurveTo(0, 0.2, -12.0, -1.6);
+        ctx.quadraticCurveTo(-14.8, -7.0, -13.0, -15.5);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        // Glossy halo sheen band
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-8.5, -19.5);
+        ctx.quadraticCurveTo(0, -22.2, 8.5, -19.5);
+        ctx.stroke();
+        break;
+      }
+      case 'mohawk': {
+        // Subtle shaved scalp back
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.beginPath();
+        ctx.arc(0, -14.2, 12.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Central mohawk strip running down the back
+        ctx.beginPath();
+        ctx.moveTo(-3.4, -4.0);
+        ctx.lineTo(-4.0, -23.0);
+        ctx.lineTo(-6.2, -26.8);
+        ctx.lineTo(-2.6, -27.2);
+        ctx.lineTo(0, -33.5);
+        ctx.lineTo(2.6, -27.2);
+        ctx.lineTo(6.2, -26.8);
+        ctx.lineTo(4.0, -23.0);
+        ctx.lineTo(3.4, -4.0);
+        ctx.quadraticCurveTo(0, -2.8, -3.4, -4.0);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -30.5);
+        ctx.lineTo(0, -8.5);
+        ctx.stroke();
+        break;
+      }
+      case 'twin-buns': {
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 12.6, 0, Math.PI * 2);
+        fillOutlined(ctx, preset.hairColor);
+        // Center part seam at back
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(0, -24.5);
+        ctx.lineTo(0, -5.5);
+        ctx.stroke();
+        drawBun(ctx, -11.8, -24.2, 5.5, 5.2, preset.hairColor, preset.accentColor, -0.7, 2.8, 2.7);
+        drawBun(ctx, 11.8, -24.2, 5.5, 5.2, preset.hairColor, preset.accentColor, 0.7, -2.8, 2.7);
+        break;
+      }
+      case 'pompadour': {
+        // Unified combed-upward back-of-head silhouette + tall rounded pompadour crest
+        ctx.beginPath();
+        ctx.moveTo(-7.2, -3.0);
+        ctx.quadraticCurveTo(-11.4, -5.2, -12.4, -14.2);
+        ctx.bezierCurveTo(-13.2, -23.5, -9.8, -31.8, 0, -31.8);
+        ctx.bezierCurveTo(9.8, -31.8, 13.2, -23.5, 12.4, -14.2);
+        ctx.quadraticCurveTo(11.4, -5.2, 7.2, -3.0);
+        ctx.quadraticCurveTo(0, -1.8, -7.2, -3.0);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, -24.6, 7.8, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+
+        // Subtle combed-upward contour lines at nape
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(-4.8, -6.5);
+        ctx.quadraticCurveTo(-4.2, -12.0, -3.2, -17.5);
+        ctx.moveTo(4.8, -6.5);
+        ctx.quadraticCurveTo(4.2, -12.0, 3.2, -17.5);
+        ctx.stroke();
+        break;
+      }
+      case 'long-wavy': {
+        const sw = bounce * 0.75;
+        ctx.beginPath();
+        ctx.arc(0, -15.5, 13.0, Math.PI, Math.PI * 2);
+        ctx.bezierCurveTo(15.6, -10.0, 13.0, -4.5, 15.6 + sw * 0.4, 1.0);
+        ctx.quadraticCurveTo(14.8 + sw, 5.4, 9.2 + sw * 0.7, 6.2);
+        ctx.quadraticCurveTo(4.5 + sw * 0.4, 4.8, 0 + sw * 0.3, 6.5);
+        ctx.quadraticCurveTo(-4.5 + sw * 0.4, 4.8, -9.2 + sw * 0.7, 6.2);
+        ctx.quadraticCurveTo(-14.8 + sw, 5.4, -15.6 + sw * 0.4, 1.0);
+        ctx.bezierCurveTo(-13.0, -4.5, -15.6, -10.0, -13.0, -15.5);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        // Soft horizontal wavy sheen ribbons
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-9.0, -18.5);
+        ctx.quadraticCurveTo(-4.5, -20.8, 0, -18.5);
+        ctx.quadraticCurveTo(4.5, -16.2, 9.0, -18.5);
+        ctx.stroke();
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-10.5, -6.5);
+        ctx.quadraticCurveTo(-4.5, -4.0, 0, -6.5);
+        ctx.quadraticCurveTo(4.5, -9.0, 10.5, -6.5);
+        ctx.stroke();
+        break;
+      }
+      case 'ponytail': {
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 12.5, 0, Math.PI * 2);
+        fillOutlined(ctx, preset.hairColor);
+        // High centered ponytail cascading down back
+        ctx.beginPath();
+        ctx.moveTo(-3.2, -21.5);
+        ctx.bezierCurveTo(-8.5, -18.0, -7.8, -7.0, -3.5 + bounce * 0.4, -1.5);
+        ctx.quadraticCurveTo(0 + bounce * 0.6, 1.5, 3.5 + bounce * 0.4, -1.5);
+        ctx.bezierCurveTo(7.8, -7.0, 8.5, -18.0, 3.2, -21.5);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-1.8, -17.5);
+        ctx.quadraticCurveTo(-3.6, -10.5, -1.2 + bounce * 0.3, -4.0);
+        ctx.stroke();
+
+        // Elastic tie
+        ctx.strokeStyle = HAIR_OUTLINE;
+        ctx.lineWidth = 0.9;
+        roundRectPath(ctx, -3.8, -23.0, 7.6, 3.0, 1.3);
+        fillOutlined(ctx, preset.accentColor);
+        break;
+      }
+      case 'curly-top': {
+        drawOutlinedPuffs(ctx, CURLY_UP_PUFFS, 0, 0, preset.hairColor);
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(-5, -24.5, 2.2, Math.PI * 0.9, Math.PI * 1.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(4.5, -22.5, 2.0, Math.PI * 1.0, Math.PI * 1.95);
+        ctx.stroke();
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(-5.5, -13.5, 2.3, 0.2, Math.PI * 1.1);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(5.5, -12.0, 2.3, 0.1, Math.PI * 1.0);
+        ctx.stroke();
+        break;
+      }
+      case 'pigtails': {
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 12.6, 0, Math.PI * 2);
+        fillOutlined(ctx, preset.hairColor);
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(0, -25.0);
+        ctx.lineTo(0, -5.0);
+        ctx.stroke();
+        for (let side = -1; side <= 1; side += 2) {
+          const ax = side * 10.8;
+          const ay = -19.0;
+          ctx.strokeStyle = HAIR_OUTLINE;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay - 2.0);
+          ctx.bezierCurveTo(
+            ax + side * 5.6,
+            ay - 2.0,
+            ax + side * 7.2,
+            ay + 7.0,
+            ax + side * 5.2,
+            ay + 15.0 + bounce * side * 0.6
+          );
+          ctx.quadraticCurveTo(
+            ax + side * 2.8,
+            ay + 17.4 + bounce * side * 0.6,
+            ax + side * 1.4,
+            ay + 14.0 + bounce * side * 0.6
+          );
+          ctx.bezierCurveTo(
+            ax + side * 2.8,
+            ay + 8.4,
+            ax + side * 1.8,
+            ay + 3.2,
+            ax - side * 0.8,
+            ay + 2.2
+          );
+          ctx.closePath();
+          fillOutlined(ctx, preset.hairColor);
+          drawPigtailBow(ctx, ax, ay, side * 0.35, preset.accentColor);
+        }
+        break;
+      }
+      case 'side-sweep': {
+        ctx.beginPath();
+        ctx.arc(0, -14.8, 12.8, Math.PI * 0.88, Math.PI * 2.12);
+        ctx.lineTo(13.8, -8.2);
+        ctx.lineTo(10.0, -6.5);
+        ctx.lineTo(10.6, -2.8);
+        ctx.lineTo(4.2, -4.2);
+        ctx.lineTo(1.2, -1.8);
+        ctx.lineTo(-3.2, -4.4);
+        ctx.lineTo(-9.6, -2.8);
+        ctx.lineTo(-9.2, -6.5);
+        ctx.lineTo(-13.8, -8.5);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+        // Subtle teal streak along right sweep
+        ctx.strokeStyle = '#2dd4bf';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(3.5, -24.5);
+        ctx.quadraticCurveTo(9.5, -18.5, 9.2, -8.5);
+        ctx.stroke();
+        break;
+      }
+      case 'bowl-cut': {
+        // Subtle shadow cast by thick bowl trim onto lower nape
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(0, -7.2, 11.4, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, -14.6, 13.2, Math.PI, Math.PI * 2);
+        ctx.lineTo(13.2, -7.8);
+        ctx.quadraticCurveTo(0, -6.8, -13.2, -7.8);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+        // Vertical comb sheen bands
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(-6.0, -21.2);
+        ctx.lineTo(-6.6, -15.2);
+        ctx.moveTo(0, -22.2);
+        ctx.lineTo(0, -15.8);
+        ctx.moveTo(6.0, -21.2);
+        ctx.lineTo(6.6, -15.2);
+        ctx.stroke();
+        break;
+      }
+      case 'braids': {
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 12.6, 0, Math.PI * 2);
+        fillOutlined(ctx, preset.hairColor);
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(0, -25.5);
+        ctx.lineTo(0, -5.0);
+        ctx.stroke();
+        drawBraidStrand(ctx, -9.2, -10.5, -0.8 + bounce * 0.35, preset.hairColor, preset.accentColor);
+        drawBraidStrand(ctx, 9.2, -10.5, 0.8 + bounce * 0.35, preset.hairColor, preset.accentColor);
+        break;
+      }
+      case 'bedhead': {
+        ctx.beginPath();
+        ctx.arc(0, -14.2, 12.6, 0.16 * Math.PI, 0.84 * Math.PI);
+        ctx.lineTo(-14.6, -9.8);
+        ctx.lineTo(-12.2, -13.6);
+        ctx.lineTo(-15.6, -18.5);
+        ctx.lineTo(-11.4, -20.8);
+        ctx.quadraticCurveTo(-13.8, -26.5, -9.8, -28.6);
+        ctx.lineTo(-5.0, -25.4);
+        // Signature curved sleepy ahoge cowlick
+        ctx.quadraticCurveTo(-0.5, -33.0, 5.8, -31.8);
+        ctx.quadraticCurveTo(2.6, -28.0, 5.4, -25.8);
+        ctx.quadraticCurveTo(11.6, -29.2, 12.4, -25.8);
+        ctx.lineTo(10.8, -21.0);
+        ctx.lineTo(15.6, -17.5);
+        ctx.lineTo(12.2, -13.8);
+        ctx.lineTo(14.0, -9.2);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(-2, -21, 6.2, Math.PI * 1.15, Math.PI * 1.75);
+        ctx.stroke();
+        break;
+      }
+      case 'buzz-cut': {
+        // Subtle fade shadow below tapered nape
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+        ctx.beginPath();
+        ctx.ellipse(0, -5.2, 8.6, 1.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, -14.0, 12.25, Math.PI * 0.84, Math.PI * 2.16);
+        ctx.quadraticCurveTo(9.8, -5.6, 6.4, -5.2);
+        ctx.lineTo(-6.4, -5.2);
+        ctx.quadraticCurveTo(-9.8, -5.6, -10.7, -8.1);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 9.2, Math.PI * 1.22, Math.PI * 1.78);
+        ctx.stroke();
+
+        ctx.fillStyle = HAIR_HIGHLIGHT;
+        ctx.beginPath();
+        ctx.arc(-5.2, -17.5, 0.5, 0, Math.PI * 2);
+        ctx.arc(0, -19.2, 0.5, 0, Math.PI * 2);
+        ctx.arc(5.2, -17.5, 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'top-knot': {
+        ctx.beginPath();
+        ctx.arc(0, -14.5, 12.5, 0, Math.PI * 2);
+        fillOutlined(ctx, preset.hairColor);
+        // Upward pulled-back sheen lines
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(-6.2, -14.0);
+        ctx.quadraticCurveTo(-4.5, -20.5, -1.8, -24.5);
+        ctx.moveTo(6.2, -14.0);
+        ctx.quadraticCurveTo(4.5, -20.5, 1.8, -24.5);
+        ctx.stroke();
+        drawBun(ctx, 0, -29.0, 5.4, 4.6, preset.hairColor, preset.accentColor, 0, 0, 3.6);
+        break;
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Front & side views (facing === 'down' | 'left' | 'right')
+  switch (style) {
+    case 'spiky': {
+      ctx.beginPath();
+      // Left sideburn up around jagged crown spikes
+      ctx.moveTo(-12.3, -12.5);
+      ctx.lineTo(-14.6, -18.5);
+      ctx.lineTo(-11.4, -20.6);
+      ctx.lineTo(-13.4, -27.4);
+      ctx.lineTo(-7.0, -25.4);
+      ctx.lineTo(-5.4 + dir * 1.6, -32.6);
+      ctx.lineTo(0.2, -27.0);
+      ctx.lineTo(4.6 + dir * 1.8, -33.0);
+      ctx.lineTo(6.8, -26.0);
+      ctx.lineTo(13.2, -28.2);
+      ctx.lineTo(11.4, -20.8);
+      ctx.lineTo(14.8, -18.2);
+      ctx.lineTo(12.3, -12.5);
+      // Spiky forehead bangs (stays cleanly above eyes at y = -12.5)
+      ctx.lineTo(9.8, -16.8);
+      ctx.lineTo(6.8 + sx * 0.45, -15.4);
+      ctx.lineTo(3.4 + sx * 0.5, -18.6);
+      ctx.lineTo(0.2 + sx * 0.55, -15.4);
+      ctx.lineTo(-3.4 + sx * 0.5, -18.8);
+      ctx.lineTo(-6.8 + sx * 0.45, -15.5);
+      ctx.lineTo(-9.8, -17.0);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Glossy highlight streaks on spikes
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-7.2, -23.0);
+      ctx.lineTo(-4.8 + dir * 1.2, -28.8);
+      ctx.moveTo(1.2, -24.0);
+      ctx.lineTo(4.0 + dir * 1.4, -29.4);
+      ctx.stroke();
+      break;
+    }
+    case 'afro': {
+      // Soft scalloped hairline blending seamlessly into the outer afro cloud (stroke bottom edge only)
+      const ox = sx * 0.35;
+      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < AFRO_FRONT_FRINGE.length; i++) {
+        const p = AFRO_FRONT_FRINGE[i]!;
+        ctx.beginPath();
+        ctx.arc(ox + p[0], p[1], p[2], 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.fillStyle = preset.hairColor;
+      for (let i = 0; i < AFRO_FRONT_FRINGE.length; i++) {
+        const p = AFRO_FRONT_FRINGE[i]!;
+        ctx.beginPath();
+        ctx.arc(ox + p[0], p[1], p[2], 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(-4.6 + ox, -22.2, 2.2, Math.PI * 1.1, Math.PI * 1.75);
+      ctx.stroke();
+      break;
+    }
+    case 'bob': {
+      const leftBack = facing === 'right' ? 1 : 0;
+      const rightBack = facing === 'left' ? 1 : 0;
+      const leftFront = facing === 'left' ? 1 : 0;
+      const rightFront = facing === 'right' ? 1 : 0;
+      ctx.beginPath();
+      // Left curved cheek lock
+      ctx.moveTo(-10.2 - leftBack * 0.8 + leftFront * 0.6, -3.4);
+      ctx.quadraticCurveTo(-14.6, -8.0, -13.2, -16.5);
+      // Smooth upper dome
+      ctx.arc(0, -15.8, 13.2, Math.PI * 1.02, Math.PI * 1.98);
+      // Right curved cheek lock
+      ctx.quadraticCurveTo(14.6, -8.0, 10.2 + rightBack * 0.8 - rightFront * 0.6, -3.4);
+      // Inner cheek curve right (stays wide of facing-side rosy cheek!)
+      ctx.quadraticCurveTo(11.4 - rightBack * 2.4 + rightFront * 1.4, -8.8, 9.8 - rightBack * 1.6 + rightFront * 1.2, -16.6);
+      // Crisp blunt straight bangs across forehead with two delicate sheen notches
+      ctx.lineTo(3.8 + sx * 0.4, -16.6);
+      ctx.lineTo(3.1 + sx * 0.4, -17.8);
+      ctx.lineTo(2.4 + sx * 0.4, -16.6);
+      ctx.lineTo(-2.6 + sx * 0.4, -16.6);
+      ctx.lineTo(-3.3 + sx * 0.4, -17.8);
+      ctx.lineTo(-4.0 + sx * 0.4, -16.6);
+      ctx.lineTo(-9.8 + leftBack * 1.6 - leftFront * 1.2, -16.6);
+      // Inner cheek curve left
+      ctx.quadraticCurveTo(-11.4 + leftBack * 2.4 - leftFront * 1.4, -8.8, -10.2 - leftBack * 0.8 + leftFront * 0.6, -3.4);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Glossy segmented bob sheen arc
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(-7.8, -21.0);
+      ctx.quadraticCurveTo(-2.0, -23.0, 2.2, -22.2);
+      ctx.moveTo(5.0, -21.6);
+      ctx.quadraticCurveTo(7.4, -20.8, 8.8, -19.6);
+      ctx.stroke();
+      break;
+    }
+    case 'mohawk': {
+      // Subtle shaved/stippled scalp sides
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+      ctx.beginPath();
+      ctx.arc(0, -14.2, 12.15, Math.PI * 0.98, Math.PI * 2.02);
+      ctx.quadraticCurveTo(5, -18.8, 0, -19.4);
+      ctx.quadraticCurveTo(-5, -18.8, -12.1, -14.8);
+      ctx.closePath();
+      ctx.fill();
+
+      if (facing === 'down') {
+        // Bold centered multi-tuft spiky crest
+        ctx.beginPath();
+        ctx.moveTo(-4.2, -18.8);
+        ctx.lineTo(-5.8, -26.2);
+        ctx.lineTo(-2.8, -26.6);
+        ctx.lineTo(-3.6, -31.8);
+        ctx.lineTo(-0.5, -28.6);
+        ctx.lineTo(0.2, -33.6);
+        ctx.lineTo(1.8, -28.6);
+        ctx.lineTo(4.2, -31.5);
+        ctx.lineTo(3.2, -26.4);
+        ctx.lineTo(5.8, -25.8);
+        ctx.lineTo(4.2, -18.8);
+        ctx.quadraticCurveTo(0, -17.6, -4.2, -18.8);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -30.5);
+        ctx.lineTo(0, -20.5);
+        ctx.stroke();
+      } else {
+        // Dramatic side-profile spiky mohawk fin!
+        ctx.beginPath();
+        ctx.moveTo(dir * 8.6, -19.2);
+        ctx.lineTo(dir * 12.2, -26.8);
+        ctx.lineTo(dir * 6.4, -26.2);
+        ctx.lineTo(dir * 6.0, -32.8);
+        ctx.lineTo(dir * 0.8, -28.2);
+        ctx.lineTo(-dir * 2.6, -33.5);
+        ctx.lineTo(-dir * 5.6, -27.8);
+        ctx.lineTo(-dir * 11.4, -31.0);
+        ctx.lineTo(-dir * 10.6, -24.2);
+        ctx.lineTo(-dir * 15.6, -22.2);
+        ctx.lineTo(-dir * 12.4, -15.8);
+        ctx.lineTo(-dir * 14.2, -11.4);
+        ctx.lineTo(-dir * 10.6, -9.8);
+        ctx.quadraticCurveTo(-dir * 7.6, -22.5, dir * 8.6, -19.2);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(dir * 6.8, -23.0);
+        ctx.quadraticCurveTo(-dir * 1.5, -28.6, -dir * 9.5, -21.5);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'twin-buns': {
+      const partX = sx * 0.45;
+      ctx.beginPath();
+      ctx.arc(0, -15.4, 12.6, Math.PI * 0.96, Math.PI * 2.04);
+      ctx.lineTo(12.2, -12.6);
+      ctx.quadraticCurveTo(9.2, -16.8, partX + 0.5, -20.2);
+      ctx.quadraticCurveTo(-9.2, -16.8, -12.2, -12.6);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(-2.5, -18.5, 6.8, Math.PI * 1.18, Math.PI * 1.78);
+      ctx.stroke();
+      break;
+    }
+    case 'pompadour': {
+      // Tapered sides & sleek sideburns
+      ctx.beginPath();
+      ctx.moveTo(-12.2, -11.0);
+      ctx.quadraticCurveTo(-13.0, -17.5, -10.8, -22.8);
+      ctx.lineTo(10.8, -22.8);
+      ctx.quadraticCurveTo(13.0, -17.5, 12.2, -11.0);
+      ctx.lineTo(10.4, -14.2);
+      ctx.quadraticCurveTo(9.6, -18.2, 0, -19.2);
+      ctx.quadraticCurveTo(-9.6, -18.2, -10.4, -14.2);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      if (facing === 'down') {
+        // Sculpted tall forward-sweeping retro wave
+        ctx.beginPath();
+        ctx.moveTo(-11.0, -21.0);
+        ctx.bezierCurveTo(-13.8, -28.2, -6.5, -33.2, 3.2, -31.8);
+        ctx.bezierCurveTo(11.5, -30.5, 14.0, -24.2, 10.6, -19.8);
+        ctx.quadraticCurveTo(5.8, -17.5, -1.8, -19.2);
+        ctx.quadraticCurveTo(-7.8, -19.2, -11.0, -21.0);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        // Soft shadow under front curl overhang
+        ctx.strokeStyle = HAIR_SHADOW;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-8.2, -20.2);
+        ctx.quadraticCurveTo(1.2, -19.0, 9.2, -20.8);
+        ctx.stroke();
+
+        // Glossy curved highlight ribbon
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-7.5, -26.2);
+        ctx.quadraticCurveTo(0.2, -29.8, 7.6, -26.2);
+        ctx.stroke();
+      } else {
+        // Iconic side-profile pompadour jutting slightly over brow
+        ctx.beginPath();
+        ctx.moveTo(-dir * 12.2, -17.5);
+        ctx.bezierCurveTo(-dir * 13.8, -26.5, -dir * 4.0, -32.2, dir * 5.8, -31.6);
+        ctx.bezierCurveTo(dir * 14.5, -31.0, dir * 16.5, -24.2, dir * 11.4, -20.4);
+        ctx.quadraticCurveTo(dir * 5.2, -18.6, -dir * 3.5, -19.5);
+        ctx.quadraticCurveTo(-dir * 9.5, -19.5, -dir * 12.2, -17.5);
+        ctx.closePath();
+        fillOutlined(ctx, preset.hairColor);
+
+        ctx.strokeStyle = HAIR_HIGHLIGHT;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-dir * 6.5, -26.2);
+        ctx.quadraticCurveTo(dir * 2.5, -29.8, dir * 10.6, -26.0);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'long-wavy': {
+      const partX = sx * 0.45;
+      const sw = bounce * 0.55;
+      const leftTuck = facing === 'left' ? -1.4 : 0;
+      const rightTuck = facing === 'right' ? 1.4 : 0;
+
+      // Single seamless path: crown + center-parted bangs + twin flowing wavy side locks!
+      ctx.beginPath();
+      ctx.arc(0, -15.6, 12.9, Math.PI * 1.02, Math.PI * 1.98);
+      // Right wavy front lock outer edge
+      ctx.bezierCurveTo(15.2, -10.0, 11.8 + rightTuck, -4.5, 14.2 + sw + rightTuck * 0.5, 2.0);
+      ctx.quadraticCurveTo(12.6 + sw + rightTuck * 0.5, 5.2, 10.6 + sw * 0.7 + rightTuck * 0.7, 3.6);
+      // Right wavy front lock inner edge (frames outside cheek/eye cleanly!)
+      ctx.bezierCurveTo(10.0 + rightTuck, -2.5, 11.4 + rightTuck * 0.6, -8.5, 10.2 + rightTuck * 0.5, -15.6);
+      // Center-parted bangs across forehead
+      ctx.quadraticCurveTo(6.8, -17.6, partX + 0.4, -20.6);
+      ctx.quadraticCurveTo(-6.8, -17.6, -10.2 + leftTuck * 0.5, -15.6);
+      // Left wavy front lock inner edge
+      ctx.bezierCurveTo(-11.4 + leftTuck * 0.6, -8.5, -10.0 + leftTuck, -2.5, -10.6 + sw * 0.7 + leftTuck * 0.7, 3.6);
+      ctx.quadraticCurveTo(-12.6 + sw + leftTuck * 0.5, 5.2, -14.2 + sw + leftTuck * 0.5, 2.0);
+      // Left wavy front lock outer edge
+      ctx.bezierCurveTo(-11.8 + leftTuck, -4.5, -15.2, -10.0, -12.9, -15.6);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Crown & wave highlights
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.45;
+      ctx.beginPath();
+      ctx.arc(-3.5, -19.2, 6.2, Math.PI * 1.2, Math.PI * 1.65);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(3.5, -19.2, 6.2, Math.PI * 1.35, Math.PI * 1.8);
+      ctx.stroke();
+      break;
+    }
+    case 'ponytail': {
+      ctx.beginPath();
+      ctx.arc(0, -15.4, 12.6, Math.PI * 0.95, Math.PI * 2.05);
+      ctx.lineTo(12.0, -13.0);
+      ctx.quadraticCurveTo(8.5, -17.5, 3.0 + sx * 0.45, -16.2);
+      ctx.quadraticCurveTo(-3.5 + sx * 0.45, -18.5, -9.5, -16.2);
+      ctx.lineTo(-12.0, -13.0);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.45;
+      ctx.beginPath();
+      ctx.arc(0, -18.0, 8.2, Math.PI * 1.18, Math.PI * 1.78);
+      ctx.stroke();
+      break;
+    }
+    case 'curly-top': {
+      drawOutlinedPuffs(ctx, CURLY_FRONT_PUFFS, sx * 0.32, 0, preset.hairColor);
+      // Cute spiral ringlet highlight & shadow C-curves
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.arc(-5.2 + sx * 0.32, -25.8, 2.3, Math.PI * 1.0, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(4.8 + sx * 0.32, -25.6, 2.1, Math.PI * 1.05, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.strokeStyle = HAIR_SHADOW;
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.arc(0 + sx * 0.32, -24.5, 2.1, 0.1, Math.PI * 0.95);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-9.8 + sx * 0.32, -21.2, 2.0, 0.2, Math.PI * 1.0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(9.8 + sx * 0.32, -21.2, 2.0, 0.0, Math.PI * 0.85);
+      ctx.stroke();
+      break;
+    }
+    case 'pigtails': {
+      const partX = sx * 0.4;
+      const shift = -sx * 0.22;
+      ctx.beginPath();
+      ctx.arc(0, -15.4, 12.6, Math.PI * 0.96, Math.PI * 2.04);
+      ctx.lineTo(12.2, -13.2);
+      ctx.quadraticCurveTo(8.4, -17.2, 3.2 + partX, -16.4);
+      ctx.lineTo(partX, -19.2);
+      ctx.lineTo(-3.2 + partX, -16.4);
+      ctx.quadraticCurveTo(-8.4, -17.2, -12.2, -13.2);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -18.2, 8.0, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+
+      drawPigtailBow(ctx, -10.8 + shift, -19.0, -0.38, preset.accentColor);
+      drawPigtailBow(ctx, 10.8 + shift, -19.0, 0.38, preset.accentColor);
+      break;
+    }
+    case 'side-sweep': {
+      // Sweep direction: sweeps left-to-right on down/right, right-to-left on left
+      const sd = facing === 'left' ? -1 : 1;
+      const sidePad = facing === 'down' ? 0 : 1.0;
+      ctx.beginPath();
+      // Back-side feathered spikes
+      ctx.moveTo(-sd * 12.2, -12.2);
+      ctx.lineTo(-sd * 14.6, -15.8);
+      ctx.lineTo(-sd * 12.6, -19.0);
+      ctx.lineTo(-sd * 14.0, -23.0);
+      // Lush crown over top
+      ctx.quadraticCurveTo(-sd * 7.5, -29.2, sd * 2.5, -28.6);
+      ctx.quadraticCurveTo(sd * 12.8, -27.5, sd * (13.8 + sidePad * 0.5), -17.5);
+      // Long sleek asymmetric cheek-framing sweep tip (outside eye zone!)
+      ctx.quadraticCurveTo(sd * (14.4 + sidePad * 0.6), -11.2, sd * (12.2 + sidePad * 0.6), -6.8);
+      ctx.quadraticCurveTo(sd * (10.6 + sidePad * 0.7), -10.8, sd * (10.2 + sidePad * 0.7), -15.4);
+      // Diagonal sweep edge across forehead staying cleanly above eyes (y <= -15.4)
+      ctx.quadraticCurveTo(sd * 2.2, -16.0, -sd * 6.8, -19.6);
+      ctx.lineTo(-sd * 8.6, -17.2);
+      ctx.quadraticCurveTo(-sd * 10.6, -16.8, -sd * 12.2, -12.2);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Signature vivid teal highlight streak curving along the sweep!
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.moveTo(-sd * 4.5, -22.2);
+      ctx.quadraticCurveTo(sd * 5.2, -20.2, sd * (11.5 + sidePad * 0.5), -11.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(204, 251, 241, 0.55)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-sd * 3.0, -22.6);
+      ctx.quadraticCurveTo(sd * 4.8, -20.8, sd * (10.0 + sidePad * 0.5), -14.2);
+      ctx.stroke();
+      break;
+    }
+    case 'bowl-cut': {
+      ctx.beginPath();
+      ctx.arc(0, -15.0, 13.2, Math.PI, Math.PI * 2);
+      // Crisp notched right temple
+      ctx.lineTo(13.2, -13.2);
+      ctx.lineTo(10.8, -13.2);
+      ctx.lineTo(10.2, -16.5);
+      // Flat straight horizontal bangs across forehead
+      ctx.lineTo(-10.2, -16.5);
+      // Crisp notched left temple
+      ctx.lineTo(-10.8, -13.2);
+      ctx.lineTo(-13.2, -13.2);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Classic stylized vertical comb highlight bands
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(-6.2, -22.0);
+      ctx.lineTo(-6.8, -17.8);
+      ctx.moveTo(-1.8, -23.0);
+      ctx.lineTo(-2.0, -17.8);
+      ctx.moveTo(3.2, -22.8);
+      ctx.lineTo(3.5, -17.8);
+      ctx.moveTo(7.4, -21.4);
+      ctx.lineTo(7.8, -18.0);
+      ctx.stroke();
+      break;
+    }
+    case 'braids': {
+      const partX = sx * 0.45;
+      const leftX = facing === 'left' ? -12.4 : -11.6;
+      const rightX = facing === 'right' ? 12.4 : 11.6;
+      // Center-parted top crown & soft arched bangs
+      ctx.beginPath();
+      ctx.arc(0, -15.4, 12.6, Math.PI * 0.96, Math.PI * 2.04);
+      ctx.lineTo(12.2, -12.6);
+      ctx.quadraticCurveTo(8.8, -16.8, partX + 0.5, -20.6);
+      ctx.quadraticCurveTo(-8.8, -16.8, -12.2, -12.6);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -18.4, 7.8, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+
+      drawBraidStrand(ctx, leftX, -12.4, -0.4 + bounce * 0.35, preset.hairColor, preset.accentColor);
+      drawBraidStrand(ctx, rightX, -12.4, 0.4 + bounce * 0.35, preset.hairColor, preset.accentColor);
+      break;
+    }
+    case 'bedhead': {
+      ctx.beginPath();
+      ctx.moveTo(-12.2, -11.8);
+      // Messy left side tufts
+      ctx.lineTo(-15.4, -14.8);
+      ctx.lineTo(-12.6, -18.2);
+      ctx.lineTo(-15.0, -22.6);
+      ctx.lineTo(-10.2, -23.4);
+      ctx.lineTo(-10.8, -29.2);
+      ctx.lineTo(-4.8, -26.4);
+      // Curved signature bedhead cowlick (ahoge)
+      ctx.quadraticCurveTo(-0.5, -33.2, 5.2, -32.2);
+      ctx.quadraticCurveTo(2.4, -28.6, 5.4, -26.4);
+      ctx.lineTo(11.8, -28.8);
+      ctx.lineTo(10.8, -22.6);
+      ctx.lineTo(15.6, -19.2);
+      ctx.lineTo(12.6, -16.2);
+      ctx.lineTo(14.6, -12.0);
+      ctx.lineTo(11.8, -12.8);
+      // Choppy uneven sleepy bangs (above y = -15.4)
+      ctx.lineTo(9.4, -16.8);
+      ctx.lineTo(6.4 + sx * 0.45, -15.4);
+      ctx.lineTo(3.8 + sx * 0.45, -18.4);
+      ctx.lineTo(0.8 + sx * 0.5, -15.6);
+      ctx.lineTo(-2.2 + sx * 0.5, -18.2);
+      ctx.lineTo(-5.8 + sx * 0.45, -15.5);
+      ctx.lineTo(-8.8, -17.6);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(-1.5, -20.5, 6.2, Math.PI * 1.15, Math.PI * 1.75);
+      ctx.stroke();
+      break;
+    }
+    case 'buzz-cut': {
+      const mShift = sx * 0.45;
+      ctx.beginPath();
+      ctx.arc(0, -14.0, 12.25, Math.PI * 0.96, Math.PI * 2.04);
+      // Crisp short sideburn right & M-curved forehead hairline
+      ctx.lineTo(11.4, -12.6);
+      ctx.lineTo(10.0, -16.6);
+      ctx.quadraticCurveTo(6.2 + mShift, -20.6, mShift, -19.0);
+      ctx.quadraticCurveTo(-6.2 + mShift, -20.6, -10.0, -16.6);
+      ctx.lineTo(-11.4, -12.6);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Soft top sheen & faint stippled buzz texture dots
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, -14.5, 9.4, Math.PI * 1.24, Math.PI * 1.76);
+      ctx.stroke();
+
+      ctx.fillStyle = HAIR_HIGHLIGHT;
+      ctx.beginPath();
+      ctx.arc(-5.5, -22.2, 0.55, 0, Math.PI * 2);
+      ctx.arc(-1.8, -23.4, 0.55, 0, Math.PI * 2);
+      ctx.arc(2.4, -23.2, 0.55, 0, Math.PI * 2);
+      ctx.arc(6.0, -21.8, 0.55, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'top-knot': {
+      const pShift = sx * 0.45;
+      ctx.beginPath();
+      ctx.arc(0, -14.4, 12.4, Math.PI * 0.97, Math.PI * 2.03);
+      ctx.lineTo(11.8, -13.0);
+      ctx.quadraticCurveTo(8.5, -18.5, pShift, -19.2);
+      ctx.quadraticCurveTo(-8.5, -18.5, -11.8, -13.0);
+      ctx.closePath();
+      fillOutlined(ctx, preset.hairColor);
+
+      // Pulled-back sleek comb highlights sweeping up toward the top knot
+      ctx.strokeStyle = HAIR_HIGHLIGHT;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-6.8, -19.8);
+      ctx.quadraticCurveTo(-4.8, -23.5, -1.8, -25.4);
+      ctx.moveTo(6.8, -19.8);
+      ctx.quadraticCurveTo(4.8, -23.5, 1.8, -25.4);
+      ctx.stroke();
+
+      // Accent wrap band sits crisply right on top of the pulled-back crown!
+      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.lineWidth = 0.9;
+      roundRectPath(ctx, -3.7 - sx * 0.22, -26.8, 7.4, 2.6, 1.3);
+      fillOutlined(ctx, preset.accentColor);
+      break;
+    }
+  }
+
+  ctx.restore();
 }
 
 const HAT_OUTLINE = 'rgba(15, 23, 42, 0.6)';

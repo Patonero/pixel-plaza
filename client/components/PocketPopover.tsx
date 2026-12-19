@@ -48,7 +48,7 @@ export function PocketPopover({
   return (
     <div
       ref={containerRef}
-      className="absolute right-0 top-full z-20 mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl sm:w-80"
+      className="max-h-[calc(100vh-9.5rem)] w-72 overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl sm:w-80"
     >
       {/* Header: Title + Sunbeam Balance + Codex + Pocket/Shop Switch */}
       <div className="flex items-center justify-between gap-1.5">

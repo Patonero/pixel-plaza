@@ -855,27 +855,31 @@ export function ChatHud({
           </div>
 
           {pocketOpen && economy && onUsePocketItem && onBuyShopItem && (
-            <PocketPopover
-              economy={economy}
-              onUseItem={onUsePocketItem}
-              onBuyItem={onBuyShopItem}
-              onOpenCodex={onOpenCodex}
-              onClose={() => setPocketOpen(false)}
-            />
+            <div className="absolute right-0 top-full z-20 mt-2">
+              <PocketPopover
+                economy={economy}
+                onUseItem={onUsePocketItem}
+                onBuyItem={onBuyShopItem}
+                onOpenCodex={onOpenCodex}
+                onClose={() => setPocketOpen(false)}
+              />
+            </div>
           )}
 
           {pickerOpen && (
-            <AvatarPickerPopover
-              user={user}
-              onSelectAvatar={(id) => {
-                onSelectAvatar(id);
-              }}
-              onUpdateProfile={onUpdateProfile}
-              onRename={onRename}
-              onLogout={onLogout}
-              onOpenMyLoft={onOpenMyLoft}
-              onClose={() => setPickerOpen(false)}
-            />
+            <div className="absolute right-0 top-full z-20 mt-2">
+              <AvatarPickerPopover
+                user={user}
+                onSelectAvatar={(id) => {
+                  onSelectAvatar(id);
+                }}
+                onUpdateProfile={onUpdateProfile}
+                onRename={onRename}
+                onLogout={onLogout}
+                onOpenMyLoft={onOpenMyLoft}
+                onClose={() => setPickerOpen(false)}
+              />
+            </div>
           )}
         </div>
       </div>
