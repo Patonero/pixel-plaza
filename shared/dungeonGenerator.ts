@@ -16,7 +16,7 @@ import {
   type RunBuffId,
   type TwistMutatorId,
 } from './dungeons.js';
-import type { DungeonArenaId } from './world.js';
+import { DUNGEON_ROOM_DEFINITIONS, type DungeonArenaId } from './world.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
 
 /** Bump when room pools, weights or draw order change. Older seeds then regenerate differently. */
@@ -124,13 +124,15 @@ export function generateDungeon(spec: DungeonSeedSpec): GeneratedDungeon {
       // Each node draws from its own stream, so the path taken never shifts another node's content
       const rng = createStream(key, `node|${nodeId(row, col)}`);
       const encounters = zone.encounters[kind];
-      const events = zone.roomEvents[kind];
+      const templateId = pickOne(rng, zone.templates[kind]);
+      // Trigger-pack rooms (#168) drive their own spawns: no room event on top
+      const events = DUNGEON_ROOM_DEFINITIONS[templateId].arena?.packs ? undefined : zone.roomEvents[kind];
       const node: GeneratedRoomNode = {
         id: nodeId(row, col),
         row,
         col,
         kind,
-        templateId: pickOne(rng, zone.templates[kind]),
+        templateId,
         lightingPreset: lightingFor(rowDef, kind),
         encounterId: encounters?.length ? pickOne(rng, encounters) : null,
         mutatorId: kind === 'twist' ? pickOne(rng, zone.twistMutators) : null,

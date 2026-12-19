@@ -83,6 +83,9 @@ export function drawDungeonLighting(
     const m = slot.markers[i]!;
     cutLight(c, m.x, m.y, m.lit ? tune.propRadiusPx * 0.8 : m.r * 2);
   }
+  // Lit landmarks (#168) keep big rooms navigable in the dark
+  const fixed = def.arena?.lights;
+  for (let i = 0; fixed && i < fixed.length; i++) cutLight(c, fixed[i]!.x, fixed[i]!.y, tune.propRadiusPx);
   const gates = def.arena?.exitGates;
   for (let i = 0; i < slot.doors.length && gates && i < gates.length; i++) {
     cutLight(c, gates[i]!.x + gates[i]!.width / 2, gates[i]!.y + gates[i]!.height / 2, tune.gateRadiusPx);

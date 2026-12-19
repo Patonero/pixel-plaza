@@ -2,6 +2,10 @@ import type { DungeonRun } from '../server/dungeonRun.js';
 import type { DungeonRunState } from '../shared/combat.js';
 import type { GeneratedDungeon, GeneratedRoomNode } from '../shared/dungeonGenerator.js';
 import { MAP_ROWS, type RoomKind } from '../shared/dungeons.js';
+import { DUNGEON_ROOM_DEFINITIONS } from '../shared/world.js';
+
+/** Trigger-pack arenas (#168) spawn on approach, not on the wave clock. */
+export const isPackRoom = (n: GeneratedRoomNode): boolean => Boolean(DUNGEON_ROOM_DEFINITIONS[n.templateId].arena?.packs);
 
 /**
  * Test-only: moves players onto the room event's objective (#159), so kill-everything loops still finish
@@ -21,16 +25,16 @@ export function standOnObjective(state: DungeonRunState, positions: Array<{ x: n
 /** Map row of a fixed-kind row (intro, rest, elite, boss) (#163). */
 export const rowOf = (kind: 'intro' | 'rest' | 'elite' | 'boss'): number => MAP_ROWS.findIndex((r) => 'kind' in r && r.kind === kind);
 
-/** First node of a kind; throws when the seed rolled none (pick another seed). */
-export function nodeOfKind(g: GeneratedDungeon, kind: RoomKind): GeneratedRoomNode {
-  const node = g.nodes.find((n) => n.kind === kind);
+/** First wave-clock node of a kind (pack rooms only when `packs`); throws when the seed rolled none (pick another seed). */
+export function nodeOfKind(g: GeneratedDungeon, kind: RoomKind, packs = false): GeneratedRoomNode {
+  const node = g.nodes.find((n) => n.kind === kind && isPackRoom(n) === packs);
   if (!node) throw new Error(`seed ${g.spec.seed} has no ${kind} node`);
   return node;
 }
 
 /** Enters the first node of a kind directly. */
-export function jumpToKind(run: DungeonRun, kind: RoomKind, now: number): GeneratedRoomNode {
-  const node = nodeOfKind(run.generated, kind);
+export function jumpToKind(run: DungeonRun, kind: RoomKind, now: number, packs = false): GeneratedRoomNode {
+  const node = nodeOfKind(run.generated, kind, packs);
   run.jumpToNode(node.id, now);
   return node;
 }

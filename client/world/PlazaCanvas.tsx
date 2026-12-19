@@ -71,6 +71,7 @@ import {
   PROXIMITY_CHAT_RADIUS,
   findPath,
   findTriggeredPortal,
+  getDungeonArena,
   getRoomDefinition,
   getRoomSize,
   resolveCollisions,
@@ -243,6 +244,37 @@ export function isTypingInField(): boolean {
   if (!active) return false;
   const tag = active.tagName.toLowerCase();
   return tag === 'input' || tag === 'textarea' || (active as HTMLElement).isContentEditable;
+}
+
+
+// Edge arrow inset from the viewport border, and its size (#168)
+const EDGE_ARROW_INSET = 26;
+const EDGE_ARROW_SIZE = 9;
+
+/** Arrow on the viewport edge pointing at an off-screen screen point; nothing when the point is visible. */
+function drawEdgeArrow(ctx: CanvasRenderingContext2D, viewW: number, viewH: number, sx: number, sy: number, color: string): void {
+  if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) return;
+  const cx = viewW / 2;
+  const cy = viewH / 2;
+  const angle = Math.atan2(sy - cy, sx - cx);
+  // Scale the centre-to-target ray onto the inset rectangle
+  const hx = cx - EDGE_ARROW_INSET;
+  const hy = cy - EDGE_ARROW_INSET;
+  const k = Math.min(hx / Math.max(1e-6, Math.abs(sx - cx)), hy / Math.max(1e-6, Math.abs(sy - cy)));
+  ctx.save();
+  ctx.translate(cx + (sx - cx) * k, cy + (sy - cy) * k);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(EDGE_ARROW_SIZE, 0);
+  ctx.lineTo(-EDGE_ARROW_SIZE * 0.7, -EDGE_ARROW_SIZE * 0.75);
+  ctx.lineTo(-EDGE_ARROW_SIZE * 0.7, EDGE_ARROW_SIZE * 0.75);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function directionToVector(facing: Direction): { x: number; y: number } {
@@ -3470,6 +3502,24 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.restore();
       }
       ctx.restore();
+
+      // Edge arrows (#168): off-screen teammates and open doors in dungeon rooms, in screen space
+      const arenaSlot = getDungeonArena(cur.roomId);
+      if (arenaSlot) {
+        const camX = offsetX + shakeX;
+        const camY = offsetY + shakeY;
+        for (let i = 0; i < activePlayers.length; i++) {
+          const pid = activePlayers[i]!.id;
+          if (pid === cur.selfId) continue;
+          const ent = entities.get(pid);
+          if (ent) drawEdgeArrow(ctx, viewW, viewH, camX + ent.x * zoom, camY + ent.y * zoom, '#7dd3fc');
+        }
+        const gates = getRoomDefinition(cur.roomId).arena?.exitGates;
+        for (let i = 0; gates && i < arenaSlot.doors.length && i < gates.length; i++) {
+          const g = gates[i]!;
+          drawEdgeArrow(ctx, viewW, viewH, camX + (g.x + g.width / 2) * zoom, camY + (g.y + g.height / 2) * zoom, '#fcd34d');
+        }
+      }
     };
 
     animId = requestAnimationFrame(frame);
@@ -3485,6 +3535,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       canvas.removeEventListener('pointerdown', handlePointerDown);
       canvas.removeEventListener('wheel', handleWheel);
       window.clearTimeout(zoomSaveTimer);
+      delete (window as unknown as { __plazaCamera?: unknown }).__plazaCamera;
       canvas.removeEventListener('contextmenu', handleContextMenu);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerleave', handlePointerLeave);

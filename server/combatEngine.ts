@@ -4262,12 +4262,13 @@ export class CombatEngine {
     }
     for (const player of this.players.values()) {
       if (!player.fainted || player.faintRecoverAt <= 0 || now < player.faintRecoverAt) continue;
-      // Bleedout: back at the room entrance for a life, or out for the room when the pool is empty
+      // Bleedout: back at the nearest reached checkpoint for a life (#168), or out for the room when the pool is empty
       player.faintRecoverAt = 0;
       changed = true;
       if (!run.spendLife()) continue;
+      const fellAt = this.getHumanPositions().find((h) => h.connectionId === player.connectionId);
       const def = getRoomDefinition(this.roomId);
-      const entrance = def.arena?.playerSpawns[0] ?? def.defaultSpawn;
+      const entrance = run.respawnPoint(fellAt ?? def.arena?.playerSpawns[0] ?? def.defaultSpawn);
       this.reviveInRun(player, t.reviveHpRatio, entrance, 'RECOVERED', now, entrance);
     }
     let allDown = this.players.size > 0;
