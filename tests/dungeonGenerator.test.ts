@@ -8,7 +8,7 @@ import {
   isValidDungeonSeed,
   type DungeonSeedSpec,
 } from '../shared/dungeonGenerator';
-import { ACT_NODE_KINDS, DUNGEON_ZONES, MAP_ACT_COLUMNS, MAP_ROWS, RUN_BUFF_IDS, isMerchantKind } from '../shared/dungeons';
+import { ACT_NODE_KINDS, DUNGEON_ZONES, actOfRow, MAP_ACT_COLUMNS, MAP_ROWS, RUN_BUFF_IDS, isMerchantKind } from '../shared/dungeons';
 import { createStream, mulberry32, pickDistinct } from '../shared/prng';
 
 const spec = (seed: string, overrides: Partial<DungeonSeedSpec> = {}): DungeonSeedSpec => ({
@@ -107,6 +107,15 @@ describe('seeded dungeon generator (#120, #163)', () => {
     expect(strip(after)).toEqual(strip(before));
     const rest = (d: typeof before) => d.nodes.find((n) => n.kind === 'rest')!.merchantOfferIds;
     expect(rest(after)).not.toEqual(rest(before));
+  });
+
+  it('labels the HUD act per row: intro and Act 1 rows read 1, the rest room onward reads 2 (#166)', () => {
+    MAP_ROWS.forEach((def, row) => {
+      if ('act' in def) expect(actOfRow(row)).toBe(def.act);
+    });
+    expect(actOfRow(0)).toBe(1);
+    expect(actOfRow(MAP_ROWS.findIndex((r) => 'kind' in r && r.kind === 'rest'))).toBe(2);
+    expect(actOfRow(MAP_ROWS.length - 1)).toBe(2);
   });
 
   it('isolates sub-streams and keeps distinct picks unique', () => {

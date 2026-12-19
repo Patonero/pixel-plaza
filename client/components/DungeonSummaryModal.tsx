@@ -1,3 +1,4 @@
+import { NODE_KIND_ICONS, NODE_KIND_LABELS } from '@shared/dungeons';
 import { useState } from 'react';
 import type { DungeonRunState } from '@shared/combat';
 import { AWARD_CARDS } from '@shared/dungeons';
@@ -73,6 +74,22 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
             ✕
           </button>
         </div>
+
+        {dungeon.pathNodeIds.length > 0 && (
+          <div aria-label="Path" className="flex flex-wrap items-center justify-center gap-1 border-b border-white/5 px-5 py-2.5 text-base">
+            {dungeon.pathNodeIds.map((id, i) => {
+              const kind = dungeon.map.find((n) => n.id === id)?.kind;
+              return (
+                kind && (
+                  <span key={id} className="flex items-center gap-1" title={NODE_KIND_LABELS[kind]}>
+                    {i > 0 && <span className="text-[10px] text-slate-600">›</span>}
+                    {NODE_KIND_ICONS[kind]}
+                  </span>
+                )
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex flex-wrap justify-center gap-2 px-5 pt-4">
           {summary.players.map(
