@@ -97,11 +97,14 @@ export interface DungeonEngineConfig {
   instanceId: string;
   dungeonId: DungeonId;
   difficulty: DifficultyId;
+  /** Number of alive party members entering at dungeon creation (locks initial trash scaling before switchRoom adds them). */
+  initialPartyCount?: number;
 }
 
 export interface CombatEngineOptions {
   roomId: string;
   dungeonConfig?: DungeonEngineConfig;
+  getPartyMemberIds?: () => ReadonlySet<string> | null;
   getHumanPositions: () => HumanCombatPosition[];
   moveHuman: (connectionId: string, x: number, y: number, facing: Direction) => void;
   broadcast: (payload: ServerMessage) => void;
@@ -217,6 +220,8 @@ interface CombatEnemyRuntime {
   vy: number;
   hp: number;
   maxHp: number;
+  scaledCount: number;
+  scaleLocked: boolean;
   phaseIndex: number;
   patternIndex: number;
   nextCastAt: number;
@@ -364,6 +369,7 @@ export class CombatEngine {
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
   private dungeonState: DungeonRunState | null = null;
+  private getPartyMemberIds?: CombatEngineOptions['getPartyMemberIds'];
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
   private broadcast: CombatEngineOptions['broadcast'];
@@ -393,6 +399,7 @@ export class CombatEngine {
   constructor(options: CombatEngineOptions) {
     this.roomId = options.roomId;
     this.dungeonConfig = options.dungeonConfig;
+    this.getPartyMemberIds = options.getPartyMemberIds;
     this.getHumanPositions = options.getHumanPositions;
     this.moveHuman = options.moveHuman;
     this.broadcast = options.broadcast;
@@ -418,7 +425,7 @@ export class CombatEngine {
           clearedAt: null,
         };
         for (const spawn of def.encounterSpawns) {
-          this.spawnEnemy(spawn);
+          this.spawnEnemy(spawn, 0, this.dungeonConfig.initialPartyCount);
         }
       } else {
         const bossDef = ENEMY_DEFS[def.bossSpawn.enemyId];
@@ -433,7 +440,7 @@ export class CombatEngine {
           totalSwitches: def.switches.length,
           clearedAt: null,
         };
-        this.spawnEnemy(def.bossSpawn);
+        this.spawnEnemy(def.bossSpawn, 0, this.dungeonConfig.initialPartyCount);
       }
     } else if (isValidRoomId(this.roomId)) {
       const spawns = ROOM_ENEMY_SPAWNS[this.roomId] ?? [];
@@ -447,12 +454,24 @@ export class CombatEngine {
     return Math.max(1, this.players.size, this.getHumanPositions().length);
   }
 
+  private getAliveDungeonPartyCount(): number {
+    if (!this.dungeonConfig) return this.getEffectiveHumanCount();
+    const partyMemberIds = this.getPartyMemberIds?.() ?? null;
+    const aliveUsers = new Set<string>();
+    for (const p of this.players.values()) {
+      if (p.fainted) continue;
+      if (partyMemberIds !== null && !partyMemberIds.has(p.userId)) continue;
+      aliveUsers.add(p.userId);
+    }
+    return Math.max(1, aliveUsers.size);
+  }
+
   private computeScaledEnemyMaxHp(def: EnemyDef, humanCount: number): number {
     const humans = Math.max(1, humanCount);
     const hpMult = COMBAT_TUNING.global.enemyHpMult;
     if (this.dungeonConfig) {
       const mod = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty];
-      const partyScale = 1 + COMBAT_TUNING.scaling.partyHpDungeon * Math.max(0, humans - 1);
+      const partyScale = 1 + COMBAT_TUNING.party.hpPerExtra * Math.max(0, humans - 1);
       return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale));
     }
     if (def.kind === 'miniboss' || def.kind === 'boss') {
@@ -462,10 +481,14 @@ export class CombatEngine {
     return Math.max(1, Math.round(def.maxHp * hpMult));
   }
 
-  private spawnEnemy(spawn: RoomEnemySpawnDef, now = 0): void {
+  private spawnEnemy(spawn: RoomEnemySpawnDef, now = 0, scaledCountOverride?: number): void {
     const def = ENEMY_DEFS[spawn.enemyId];
     if (!def) return;
-    const maxHp = this.computeScaledEnemyMaxHp(def, this.getEffectiveHumanCount());
+    const scaledCount = this.dungeonConfig
+      ? Math.max(1, scaledCountOverride ?? this.getAliveDungeonPartyCount())
+      : this.getEffectiveHumanCount();
+    const scaleLocked = Boolean(this.dungeonConfig && def.kind !== 'boss');
+    const maxHp = this.computeScaledEnemyMaxHp(def, scaledCount);
     this.enemies.set(spawn.spawnId, {
       id: spawn.spawnId,
       enemyId: spawn.enemyId,
@@ -478,6 +501,8 @@ export class CombatEngine {
       vy: 0,
       hp: maxHp,
       maxHp,
+      scaledCount,
+      scaleLocked,
       phaseIndex: 0,
       patternIndex: 0,
       nextCastAt: now > 0 ? now + 800 : 0,
@@ -503,11 +528,55 @@ export class CombatEngine {
     });
   }
 
+  private lockBossScaleIfNeeded(enemy: CombatEnemyRuntime): void {
+    if (!this.dungeonConfig || enemy.def.kind !== 'boss' || enemy.scaleLocked) return;
+    const n = this.getAliveDungeonPartyCount();
+    const prevMaxHp = enemy.maxHp;
+    const nextMaxHp = this.computeScaledEnemyMaxHp(enemy.def, n);
+    enemy.scaledCount = n;
+    enemy.scaleLocked = true;
+    if (nextMaxHp !== prevMaxHp) {
+      enemy.maxHp = nextMaxHp;
+      if (enemy.hp >= prevMaxHp) {
+        enemy.hp = nextMaxHp;
+      } else if (enemy.hp > 0) {
+        enemy.hp = Math.max(
+          1,
+          Math.min(nextMaxHp, Math.round((enemy.hp / Math.max(1, prevMaxHp)) * nextMaxHp))
+        );
+      }
+    }
+  }
+
+  private scaleDownDungeonEnemiesOnLeave(): void {
+    if (!this.dungeonConfig) return;
+    const nextN = this.getAliveDungeonPartyCount();
+    for (const enemy of this.enemies.values()) {
+      if (!enemy.alive || nextN >= enemy.scaledCount) continue;
+      const prevMaxHp = enemy.maxHp;
+      const nextMaxHp = this.computeScaledEnemyMaxHp(enemy.def, nextN);
+      enemy.scaledCount = nextN;
+      enemy.maxHp = nextMaxHp;
+      if (enemy.hp >= prevMaxHp) {
+        enemy.hp = nextMaxHp;
+      } else if (enemy.hp > 0) {
+        enemy.hp = Math.max(
+          1,
+          Math.min(nextMaxHp, Math.round((enemy.hp / Math.max(1, prevMaxHp)) * nextMaxHp))
+        );
+      }
+    }
+  }
+
   private rescaleIdleEnemies(): void {
-    const humanCount = this.getEffectiveHumanCount();
+    const count = this.dungeonConfig
+      ? this.getAliveDungeonPartyCount()
+      : this.getEffectiveHumanCount();
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive || enemy.taggedUsers.size > 0 || enemy.hp < enemy.maxHp) continue;
-      const nextMaxHp = this.computeScaledEnemyMaxHp(enemy.def, humanCount);
+      if (this.dungeonConfig && enemy.scaleLocked) continue;
+      enemy.scaledCount = count;
+      const nextMaxHp = this.computeScaledEnemyMaxHp(enemy.def, count);
       if (nextMaxHp !== enemy.maxHp) {
         enemy.maxHp = nextMaxHp;
         enemy.hp = nextMaxHp;
@@ -570,7 +639,9 @@ export class CombatEngine {
     const bossSpawnId = DUNGEON_DEFS[this.dungeonConfig.dungeonId].bossSpawn.spawnId;
     const boss = this.enemies.get(bossSpawnId);
     if (!boss || !boss.alive) return true;
-    if (boss.hp < boss.maxHp || boss.taggedUsers.size > 0 || boss.lastHitAt > 0) return true;
+    if (boss.scaleLocked || boss.hp < boss.maxHp || boss.taggedUsers.size > 0 || boss.lastHitAt > 0) {
+      return true;
+    }
     return this.telegraphs.some((t) => t.casterIsEnemy && t.casterId === boss.id);
   }
 
@@ -690,6 +761,7 @@ export class CombatEngine {
   removePlayer(connectionId: string): CombatCarry | null {
     const p = this.players.get(connectionId);
     this.players.delete(connectionId);
+    this.scaleDownDungeonEnemiesOnLeave();
     this.rescaleIdleEnemies();
     return p
       ? {
@@ -1680,6 +1752,7 @@ export class CombatEngine {
         for (const enemy of this.enemies.values()) {
           if (!enemy.alive) continue;
           if (!isPointInAbilityShape(ability, pos.x, pos.y, aimAngleRad, enemy.x, enemy.y, enemy.def.radius)) continue;
+          this.lockBossScaleIfNeeded(enemy);
           enemy.tauntedBy = connectionId;
           enemy.tauntUntil = until;
           enemy.aggroUntil = Math.max(enemy.aggroUntil, until);
@@ -1779,6 +1852,7 @@ export class CombatEngine {
         break;
       }
       case 'hunters-mark': {
+        this.lockBossScaleIfNeeded(target!);
         target!.markedUntil = now + (ability.durationMs ?? 0);
         target!.taggedUsers.set(player.userId, stance);
         castVfx(target!.x, target!.y, target!.def.radius, target!.id);
@@ -2353,7 +2427,14 @@ export class CombatEngine {
           enemy.y = enemy.homeY;
           enemy.vx = 0;
           enemy.vy = 0;
-          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, this.getEffectiveHumanCount());
+          if (enemy.def.kind === 'boss') {
+            enemy.scaleLocked = false;
+          }
+          const partyCount = this.getAliveDungeonPartyCount();
+          enemy.scaledCount = enemy.scaleLocked
+            ? Math.min(enemy.scaledCount, partyCount)
+            : partyCount;
+          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, enemy.scaledCount);
           enemy.hp = enemy.maxHp;
           enemy.phaseIndex = 0;
           enemy.patternIndex = 0;
@@ -2758,7 +2839,12 @@ export class CombatEngine {
           enemy.y = enemy.homeY;
           enemy.vx = 0;
           enemy.vy = 0;
-          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, this.getEffectiveHumanCount());
+          const respawnCount = this.dungeonConfig
+            ? this.getAliveDungeonPartyCount()
+            : this.getEffectiveHumanCount();
+          enemy.scaledCount = respawnCount;
+          enemy.scaleLocked = Boolean(this.dungeonConfig && enemy.def.kind !== 'boss');
+          enemy.maxHp = this.computeScaledEnemyMaxHp(enemy.def, respawnCount);
           enemy.hp = enemy.maxHp;
           enemy.phaseIndex = 0;
           enemy.patternIndex = 0;
@@ -2856,6 +2942,7 @@ export class CombatEngine {
           if (ability) {
             const castReach = ability.range + ability.radius + PLAYER_RADIUS + 8;
             if (target.dist <= castReach) {
+              this.lockBossScaleIfNeeded(enemy);
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
               const telegraphMs =
                 ability.telegraphMs > 0
@@ -2968,10 +3055,14 @@ export class CombatEngine {
           }
           stateChanged = true;
         } else if (enemy.hp >= enemy.maxHp && enemy.taggedUsers.size === 0) {
-          const scaledMaxHp = this.computeScaledEnemyMaxHp(
-            enemy.def,
-            this.getEffectiveHumanCount()
-          );
+          if (this.dungeonConfig) {
+            if (!enemy.scaleLocked) {
+              enemy.scaledCount = this.getAliveDungeonPartyCount();
+            }
+          } else {
+            enemy.scaledCount = this.getEffectiveHumanCount();
+          }
+          const scaledMaxHp = this.computeScaledEnemyMaxHp(enemy.def, enemy.scaledCount);
           if (scaledMaxHp !== enemy.maxHp) {
             enemy.maxHp = scaledMaxHp;
             enemy.hp = scaledMaxHp;
@@ -3363,6 +3454,7 @@ export class CombatEngine {
     // Single choke point for every player-to-enemy hit
     const attacker = this.players.get(attackerConnId);
     if (attacker) attacker.lastCombatAt = now;
+    this.lockBossScaleIfNeeded(enemy);
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
     let fortuneMult = 1;
     if (stance === 'raven-glaive' && weaponHit && attacker && attacker.fortuneHits > 0) {
@@ -3962,10 +4054,17 @@ export class CombatEngine {
               this.addChill(enemy, ability.chill ?? 0, now);
             }
           } else {
-            const dmgScale = this.dungeonConfig
+            if (this.dungeonConfig && casterEnemy) {
+              this.lockBossScaleIfNeeded(casterEnemy);
+            }
+            const diffScale = this.dungeonConfig
               ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale
               : 1;
-            const dmg = Math.max(1, Math.round(effect.amount * dmgScale));
+            const partyDmgScale =
+              this.dungeonConfig && casterEnemy
+                ? 1 + COMBAT_TUNING.party.dmgPerExtra * Math.max(0, casterEnemy.scaledCount - 1)
+                : 1;
+            const dmg = Math.max(1, Math.round(effect.amount * diffScale * partyDmgScale));
             for (const { player: target, pos } of getTargetedPlayers(effect.target, false)) {
               const evaded = this.applyDamageToPlayer(target, pos, dmg, casterEnemy, now);
               if (evaded) {
