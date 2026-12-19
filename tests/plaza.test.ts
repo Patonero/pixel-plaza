@@ -39,6 +39,7 @@ import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { CombatEngine } from '../server/combatEngine.js';
+import { rankPayoutMult } from '../server/dungeonScoring.js';
 import { RUN_CADENCE } from '../shared/dungeons.js';
 
 const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
@@ -6206,9 +6207,17 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     ) {
       throw new Error('Expected dungeon clear economy_update for both party members');
     }
-    expect(clearEconA.toast).toContain('+45 ☀');
-    expect(clearEconB.toast).toContain('+45 ☀');
-    expect(clearEconB.economy.sunbeams).toBe(STARTING_SUNBEAMS + 45);
+    // #130: clear base x difficulty x rank bonus
+    const clearPay = Math.round(
+      DUNGEON_DEFS['sunken-crypt'].clearSunbeams *
+        DIFFICULTY_MODIFIERS.normal.rewardSunbeamsMult *
+        rankPayoutMult(clearedDungeon.summary!.rank)
+    );
+    expect(clearEconA.toast).toContain(`+${clearPay} ☀`);
+    expect(clearEconB.toast).toContain(`+${clearPay} ☀`);
+    expect(clearEconB.economy.sunbeams).toBe(STARTING_SUNBEAMS + clearPay);
+    // #130: the ranked victory is on the leaderboard (run + player rows)
+    expect(srv.profiles.getDungeonLeaderboard('sunken-crypt', 'normal')).toHaveLength(1);
 
     const progressA = latestCombatProgress(inboxA)!;
     const progressB = latestCombatProgress(inboxB)!;

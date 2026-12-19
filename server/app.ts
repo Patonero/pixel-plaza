@@ -11,7 +11,7 @@ import {
   BREW_HOST_SUNBEAM_BONUS,
   getBrewRecipeDef,
 } from '../shared/activities.js';
-import { DUNGEON_DEFS, getCombatGearDef } from '../shared/combat.js';
+import { DUNGEON_DEFS, getCombatGearDef, type DungeonId } from '../shared/combat.js';
 import { getPocketItemDef } from '../shared/economy.js';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
@@ -282,40 +282,46 @@ export function createPlazaServer(
       roomManager.pushCombatProgress(userId, progress);
     },
     onDungeonWiped: (userIds, dungeonId, difficulty, roomsCleared) => {
-      // Partial payout only: no gear, title or clear count; mastery XP was already earned per kill
-      const payout = wipePayoutSunbeams(dungeonId, difficulty, roomsCleared);
-      for (const userId of userIds) {
-        analytics.track(userId, 'dungeon_wipe', { dungeonId, difficulty, roomsCleared });
-        if (payout <= 0) continue;
-        const { economy, granted } = profiles.awardSunbeams(userId, payout);
-        roomManager.pushEconomyUpdate(userId, economy, `${DUNGEON_DEFS[dungeonId].name} · Defeat · +${granted} ☀`);
-      }
+      for (const userId of userIds) analytics.track(userId, 'dungeon_wipe', { dungeonId, difficulty, roomsCleared });
     },
     onDungeonCleared: (userIds, dungeonId, difficulty) => {
-      for (const userId of userIds) {
-        analytics.track(userId, 'dungeon_clear', { dungeonId, difficulty });
-      }
+      for (const userId of userIds) analytics.track(userId, 'dungeon_clear', { dungeonId, difficulty });
       recordActivity('minigame');
+    },
+    // Every run ending: one record, then payouts to the players still inside; replays pay nothing (#130)
+    onDungeonRunEnded: ({ record, players, presentAccountIds, stanceByAccount }) => {
+      profiles.recordDungeonRun(record, players);
+      const dungeonId = record.dungeonId as DungeonId;
       const def = DUNGEON_DEFS[dungeonId];
-      for (const userId of userIds) {
-        const clear = profiles.recordDungeonClear(userId, dungeonId, difficulty);
+      if (record.outcome === 'ABANDONED') {
+        for (const p of players) analytics.track(p.accountId, 'dungeon_abandon', { dungeonId, difficulty: record.difficulty });
+        return;
+      }
+      if (record.isUnranked) return;
+      if (record.outcome === 'DEFEAT') {
+        // Partial payout only: no gear, title or clear count; mastery XP was already earned per kill
+        const payout = wipePayoutSunbeams(dungeonId, record.difficulty, record.roomsCleared);
+        if (payout <= 0) return;
+        for (const userId of presentAccountIds) {
+          const { economy, granted } = profiles.awardSunbeams(userId, payout);
+          roomManager.pushEconomyUpdate(userId, economy, `${def.name} · Defeat · +${granted} ☀`);
+        }
+        return;
+      }
+      for (const userId of presentAccountIds) {
+        const clear = profiles.recordDungeonClear(userId, dungeonId, record.difficulty, {
+          rank: record.rank,
+          stance: stanceByAccount[userId] ?? null,
+        });
         const rewardParts: string[] = [];
+        if (record.rank) rewardParts.push(`Rank ${record.rank}`);
         if (clear.granted > 0) rewardParts.push(`+${clear.granted} ☀`);
         if (clear.newUnlocks.length > 0) {
-          const gearNames = clear.newUnlocks
-            .map((id) => getCombatGearDef(id)?.name ?? id)
-            .join(', ');
-          rewardParts.push(gearNames);
+          rewardParts.push(clear.newUnlocks.map((id) => getCombatGearDef(id)?.name ?? id).join(', '));
         }
-        if (clear.newTitle) {
-          rewardParts.push(`Title: ${clear.newTitle}`);
-        }
+        if (clear.newTitle) rewardParts.push(`Title: ${clear.newTitle}`);
         const suffix = rewardParts.length > 0 ? ` · ${rewardParts.join(' · ')}` : '';
-        roomManager.pushEconomyUpdate(
-          userId,
-          clear.economy,
-          `🏆 ${def.name} Cleared!${suffix}`
-        );
+        roomManager.pushEconomyUpdate(userId, clear.economy, `🏆 ${def.name} Cleared!${suffix}`);
         roomManager.pushCombatProgress(userId, clear.progress);
       }
     },

@@ -17,6 +17,7 @@ export type AnalyticsEventType =
   | 'dungeon_enter'
   | 'dungeon_clear'
   | 'dungeon_wipe'
+  | 'dungeon_abandon'
   | 'build_change'
   | 'activity';
 

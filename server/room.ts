@@ -3,7 +3,7 @@ import { accountIdFor, publicId } from './publicIds.js';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { CombatEngine, type CombatCarry, type DungeonEngineConfig } from './combatEngine.js';
+import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
 import type { PartyOnlinePlayer } from './party.js';
 import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
@@ -722,6 +722,7 @@ export interface PlazaRoomOptions {
     difficulty: DifficultyId
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
+  onDungeonRunEnded?: (result: DungeonRunResult) => void;
   isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
@@ -861,6 +862,7 @@ export class PlazaRoom {
           onLoadoutChanged: options?.onCombatLoadoutChanged,
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
+          onDungeonRunEnded: options?.onDungeonRunEnded,
         })
       : null;
     const seedChat = createInitialSeedChat(this.roomId);
@@ -2223,6 +2225,7 @@ export interface RoomManagerOptions {
     difficulty: DifficultyId
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
+  onDungeonRunEnded?: (result: DungeonRunResult) => void;
   getInitialClubBadge?: (userId: string) => ClubBadge | null;
   getClubLoungeSnapshot?: (
     clubId: string,
@@ -2289,6 +2292,7 @@ export class RoomManager {
           onCombatSelectTitle: options?.onCombatSelectTitle,
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
+          onDungeonRunEnded: options?.onDungeonRunEnded,
           isUsernameTaken: options?.isUsernameTaken,
         })
       );
@@ -2522,6 +2526,7 @@ export class RoomManager {
       for (const [accountId, key] of this.activeDungeonByAccount) {
         if (key === roomKey) this.activeDungeonByAccount.delete(accountId);
       }
+      instance.combat?.abandonRun();
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
       if (isLoft) clearLoftRoomDefinition(roomKey);
@@ -2543,7 +2548,6 @@ export class RoomManager {
     for (const [key, room] of this.rooms) {
       const run = room.combat?.dungeonRun;
       if (!run || run.lifecycle !== 'PAUSED_GRACE' || room.getHumanCount() > 0) continue;
-      // shortcut: the run is dropped without an ABANDONED record; #130 writes run records
       if (now - (run.emptySinceMs ?? now) >= graceMs) this.cleanupIfEmptyInstance(key, true);
     }
   }
@@ -2723,6 +2727,7 @@ export class RoomManager {
         this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
       },
       onDungeonWiped: this.options.onDungeonWiped,
+      onDungeonRunEnded: this.options.onDungeonRunEnded,
       isUsernameTaken: this.options.isUsernameTaken,
     });
     this.rooms.set(instanceId, instance);
