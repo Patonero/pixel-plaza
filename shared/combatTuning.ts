@@ -368,6 +368,8 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Environment hazards (#157): telegraphs fired by the room, and ground pools that hurt players */
+    hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
     /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
     emberShards: { critter: 3, miniboss: 20, boss: 0, perExtraPlayer: 0.75 },
     /** Client darkness overlay per act (#125): tint alpha and light pool radii */
@@ -591,6 +593,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     'tuning.dungeonRun.parTimeMs',
     DUNGEON_IDS.map((id): KnobRow => [id, `Par ${DUNGEON_DEFS[id].name}`, 'ms'])
   ),
+  ...knobs('dungeon run', 'tuning.dungeonRun.hazards', [
+    ['poolDamagePerTick', 'Hazard pool dmg', 'hp'],
+    ['poolTickMs', 'Hazard pool tick', 'ms'],
+    ['poolSnareMs', 'Hazard pool snare', 'ms'],
+  ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.scoring', [
     ['baseClearPoints', 'Clear points', undefined],
     ['deathPenalty', 'Death penalty', undefined],
