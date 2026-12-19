@@ -103,6 +103,56 @@ function withNumericSuffix(base: string, n: number): string {
   return `${base.slice(0, USERNAME_MAX - suffix.length)}${suffix}`;
 }
 
+export type DungeonRunOutcome = 'VICTORY' | 'DEFEAT' | 'ABANDONED';
+export type DungeonRunRank = 'S' | 'A' | 'B' | 'C';
+
+/** The inputs that regenerate a run exactly (#120 generator). */
+export interface DungeonRunSpec {
+  seed: string;
+  generatorVersion: number;
+  dungeonId: string;
+  difficulty: DifficultyId;
+}
+
+export interface DungeonRunRecord extends DungeonRunSpec {
+  runId: string;
+  outcome: DungeonRunOutcome;
+  rank: DungeonRunRank | null;
+  score: number;
+  activeElapsedMs: number;
+  partySizePeak: number;
+  roomsCleared: number;
+  wipeRoomIndex: number | null;
+  roomClearTimesMs: number[];
+  isUnranked: boolean;
+  godModeUsed: boolean;
+  anomalyFlags: string[] | null;
+  createdAt: number;
+}
+
+export interface DungeonRunPlayerRecord {
+  accountId: string;
+  weapons: unknown;
+  buffs: unknown;
+  damageDealt: number;
+  kills: number;
+  deaths: number;
+  revives: number;
+  poiseBreaks: number;
+  awardCardId: string | null;
+}
+
+export interface DungeonLeaderboardEntry {
+  runId: string;
+  score: number;
+  rank: DungeonRunRank | null;
+  activeElapsedMs: number;
+  partySizePeak: number;
+  createdAt: number;
+  /** Display names only; account ids never leave the server (#103). */
+  usernames: string[];
+}
+
 export interface StoredLoft {
   ownerId: string;
   ownerName: string;
@@ -512,6 +562,40 @@ export class ProfileStore {
         door TEXT NOT NULL DEFAULT 'unlisted',
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS dungeon_runs (
+        run_id TEXT PRIMARY KEY,
+        dungeon_id TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        seed TEXT NOT NULL,
+        generator_version INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        rank TEXT,
+        score INTEGER NOT NULL DEFAULT 0,
+        active_elapsed_ms INTEGER NOT NULL,
+        party_size_peak INTEGER NOT NULL,
+        rooms_cleared INTEGER NOT NULL,
+        wipe_room_index INTEGER,
+        room_clear_times_json TEXT NOT NULL,
+        is_unranked INTEGER NOT NULL DEFAULT 0,
+        god_mode_used INTEGER NOT NULL DEFAULT 0,
+        anomaly_flags_json TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS dungeon_run_players (
+        run_id TEXT NOT NULL REFERENCES dungeon_runs(run_id) ON DELETE CASCADE,
+        account_id TEXT NOT NULL,
+        weapons_json TEXT NOT NULL,
+        buffs_json TEXT NOT NULL,
+        damage_dealt INTEGER NOT NULL,
+        kills INTEGER NOT NULL,
+        deaths INTEGER NOT NULL,
+        revives INTEGER NOT NULL,
+        poise_breaks INTEGER NOT NULL,
+        award_card_id TEXT,
+        PRIMARY KEY (run_id, account_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_dungeon_runs_leaderboard
+        ON dungeon_runs (dungeon_id, difficulty, is_unranked, outcome, score DESC, active_elapsed_ms ASC);
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
@@ -954,6 +1038,105 @@ export class ProfileStore {
     const clamped = Math.max(0, Math.min(999, Math.floor(score)));
     this.recordScoreStmt.run(gameId, userId, username.slice(0, 24), clamped, Date.now());
     return this.getArcadeHighScores(limit, gameId);
+  }
+
+  /** Writes a finished run and its players atomically (#121). */
+  recordDungeonRun(run: DungeonRunRecord, players: DungeonRunPlayerRecord[]): void {
+    this.runImmediateTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO dungeon_runs (run_id, dungeon_id, difficulty, seed, generator_version, outcome, rank, score,
+             active_elapsed_ms, party_size_peak, rooms_cleared, wipe_room_index, room_clear_times_json,
+             is_unranked, god_mode_used, anomaly_flags_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          run.runId,
+          run.dungeonId,
+          run.difficulty,
+          run.seed,
+          run.generatorVersion,
+          run.outcome,
+          run.rank,
+          Math.round(run.score),
+          Math.round(run.activeElapsedMs),
+          run.partySizePeak,
+          run.roomsCleared,
+          run.wipeRoomIndex,
+          JSON.stringify(run.roomClearTimesMs),
+          run.isUnranked ? 1 : 0,
+          run.godModeUsed ? 1 : 0,
+          run.anomalyFlags ? JSON.stringify(run.anomalyFlags) : null,
+          run.createdAt
+        );
+      const insertPlayer = this.db.prepare(
+        `INSERT INTO dungeon_run_players (run_id, account_id, weapons_json, buffs_json, damage_dealt, kills,
+           deaths, revives, poise_breaks, award_card_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const p of players) {
+        insertPlayer.run(
+          run.runId,
+          p.accountId,
+          JSON.stringify(p.weapons ?? null),
+          JSON.stringify(p.buffs ?? []),
+          Math.round(p.damageDealt),
+          p.kills,
+          p.deaths,
+          p.revives,
+          p.poiseBreaks,
+          p.awardCardId
+        );
+      }
+      return {};
+    });
+  }
+
+  /** Ranked victories only, best score first, then fastest (#121). */
+  getDungeonLeaderboard(dungeonId: string, difficulty: DifficultyId, limit = 10): DungeonLeaderboardEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT run_id, score, rank, active_elapsed_ms, party_size_peak, created_at FROM dungeon_runs
+         WHERE dungeon_id = ? AND difficulty = ? AND is_unranked = 0 AND outcome = 'VICTORY'
+         ORDER BY score DESC, active_elapsed_ms ASC LIMIT ?`
+      )
+      .all(dungeonId, difficulty, limit) as Array<{
+      run_id: string;
+      score: number;
+      rank: string | null;
+      active_elapsed_ms: number;
+      party_size_peak: number;
+      created_at: number;
+    }>;
+    const namesStmt = this.db.prepare(
+      `SELECT COALESCE(u.username, '?') AS username FROM dungeon_run_players p
+       LEFT JOIN user_profiles u ON u.user_id = p.account_id WHERE p.run_id = ? ORDER BY p.account_id`
+    );
+    return rows.map((r) => ({
+      runId: r.run_id,
+      score: Number(r.score),
+      rank: r.rank as DungeonRunRank | null,
+      activeElapsedMs: Number(r.active_elapsed_ms),
+      partySizePeak: Number(r.party_size_peak),
+      createdAt: Number(r.created_at),
+      usernames: (namesStmt.all(r.run_id) as Array<{ username: string }>).map((n) => n.username),
+    }));
+  }
+
+  /** The spec needed to clone a past run (#121, admin seed cloning). */
+  getDungeonRunSpec(runId: string): DungeonRunSpec | null {
+    const row = this.db
+      .prepare('SELECT seed, generator_version, dungeon_id, difficulty FROM dungeon_runs WHERE run_id = ?')
+      .get(runId) as
+      | { seed: string; generator_version: number; dungeon_id: string; difficulty: DifficultyId }
+      | undefined;
+    if (!row) return null;
+    return {
+      seed: row.seed,
+      generatorVersion: Number(row.generator_version),
+      dungeonId: row.dungeon_id,
+      difficulty: row.difficulty,
+    };
   }
 
   /** One-time idempotent migration (#97): replace spaces with _, deduplicate case-insensitively, then add unique index. */

@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { ProfileStore, type DungeonRunPlayerRecord, type DungeonRunRecord } from '../server/db';
+
+const base = { provider: 'discord' as const, avatarId: 'sprout' as const, avatarCustom: null, statusText: null, nameColor: 'default' as const };
+
+function run(overrides: Partial<DungeonRunRecord> = {}): DungeonRunRecord {
+  return {
+    runId: 'run-1',
+    seed: 'CRYPT-7K4M9P',
+    generatorVersion: 1,
+    dungeonId: 'sunken-crypt',
+    difficulty: 'normal',
+    outcome: 'VICTORY',
+    rank: 'A',
+    score: 1100,
+    activeElapsedMs: 600_000,
+    partySizePeak: 2,
+    roomsCleared: 6,
+    wipeRoomIndex: null,
+    roomClearTimesMs: [1, 2, 3, 4, 5, 6],
+    isUnranked: false,
+    godModeUsed: false,
+    anomalyFlags: null,
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function player(accountId: string): DungeonRunPlayerRecord {
+  return { accountId, weapons: ['sword', 'bomb'], buffs: [], damageDealt: 10, kills: 1, deaths: 0, revives: 0, poiseBreaks: 0, awardCardId: null };
+}
+
+describe('dungeon run records (#121)', () => {
+  it('round-trips a run spec and ranks victories by score then time', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      store.upsertProfile({ ...base, userId: 'discord-a', username: 'Alice' });
+      store.upsertProfile({ ...base, userId: 'discord-b', username: 'Bram' });
+      store.recordDungeonRun(run(), [player('discord-a'), player('discord-b')]);
+      store.recordDungeonRun(run({ runId: 'run-fast', activeElapsedMs: 500_000 }), [player('discord-a')]);
+      store.recordDungeonRun(run({ runId: 'run-best', score: 1400, rank: 'S' }), [player('discord-b')]);
+      store.recordDungeonRun(run({ runId: 'run-god', score: 9999, isUnranked: true, godModeUsed: true }), [player('discord-a')]);
+      store.recordDungeonRun(run({ runId: 'run-lost', score: 9999, outcome: 'DEFEAT', rank: null }), [player('discord-a')]);
+      store.recordDungeonRun(run({ runId: 'run-hard', difficulty: 'starlit-hard' }), [player('discord-a')]);
+
+      const board = store.getDungeonLeaderboard('sunken-crypt', 'normal');
+      expect(board.map((e) => e.runId)).toEqual(['run-best', 'run-fast', 'run-1']);
+      expect(board[2].usernames).toEqual(['Alice', 'Bram']);
+      expect(JSON.stringify(board)).not.toContain('discord-');
+
+      expect(store.getDungeonRunSpec('run-god')).toEqual({
+        seed: 'CRYPT-7K4M9P',
+        generatorVersion: 1,
+        dungeonId: 'sunken-crypt',
+        difficulty: 'normal',
+      });
+      expect(store.getDungeonRunSpec('missing')).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rolls back the run row when a player row fails', () => {
+    const store = new ProfileStore(':memory:');
+    try {
+      expect(() => store.recordDungeonRun(run(), [player('discord-a'), player('discord-a')])).toThrow();
+      expect(store.getDungeonRunSpec('run-1')).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+});
