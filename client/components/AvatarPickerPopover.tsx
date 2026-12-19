@@ -21,6 +21,14 @@ import { Check, Dices, House, LogOut, RotateCcw } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 import { AvatarPortrait } from './AvatarPortrait';
 
+const WARDROBE_TABS = [
+  { id: 'hair', label: 'Hair' },
+  { id: 'outfit', label: 'Outfit' },
+  { id: 'hats', label: 'Hats' },
+] as const;
+
+type WardrobeTab = (typeof WARDROBE_TABS)[number]['id'];
+
 interface SwatchOption {
   readonly id: string;
   readonly label: string;
@@ -44,11 +52,11 @@ function ColorSwatchRow<T extends SwatchOption>({
 }) {
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
+      <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] font-semibold text-slate-300">{label}</span>
         {activeLabel && <span className="text-[10px] text-slate-400">{activeLabel}</span>}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1">
         {options.map((swatch) => (
           <button
             key={swatch.id}
@@ -82,8 +90,8 @@ function OptionChipRow<T extends string>({
 }) {
   return (
     <div>
-      <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">{label}</span>
-      <div className="flex flex-wrap gap-1.5">
+      <span className="mb-1 block text-[11px] font-semibold text-slate-300">{label}</span>
+      <div className="flex flex-wrap gap-1">
         {options.map((opt) => (
           <button
             key={opt.id}
@@ -91,7 +99,7 @@ function OptionChipRow<T extends string>({
             aria-label={`${label} ${opt.label}`}
             aria-pressed={value === opt.id}
             onClick={() => onSelect(opt.id)}
-            className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+            className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
               value === opt.id
                 ? 'border-amber-300 bg-amber-300/20 text-amber-100'
                 : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
@@ -130,6 +138,7 @@ export function AvatarPickerPopover({
 }: AvatarPickerPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<'presets' | 'wardrobe'>('presets');
+  const [wardrobeTab, setWardrobeTab] = useState<WardrobeTab>('hair');
   const [statusDraft, setStatusDraft] = useState(user.statusText ?? '');
   const [savedPing, setSavedPing] = useState(false);
 
@@ -181,9 +190,9 @@ export function AvatarPickerPopover({
   return (
     <div
       ref={containerRef}
-      className="mt-2 max-h-[calc(100vh-5rem)] w-80 overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
+      className="flex max-h-[calc(100vh-9.5rem)] w-80 flex-col overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-xs font-semibold">
           {(['presets', 'wardrobe'] as const).map((t) => (
             <button
@@ -238,13 +247,13 @@ export function AvatarPickerPopover({
           })}
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-950/70">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-950/70">
               <AvatarPortrait
                 avatarId={user.avatarId}
                 avatarCustom={user.avatarCustom}
-                size={48}
+                size={44}
               />
             </div>
             <div className="flex items-center gap-1.5">
@@ -270,55 +279,84 @@ export function AvatarPickerPopover({
             </div>
           </div>
 
-          <ColorSwatchRow
-            label="Outfit"
-            ariaPrefix="Outfit color"
-            options={OUTFIT_COLORS}
-            isSelected={(s) => resolved.bodyColor === s.hex}
-            onSelect={(s) => updateCustom({ outfitColor: s.id })}
-          />
-          <ColorSwatchRow
-            label="Hair"
-            ariaPrefix="Hair color"
-            options={HAIR_COLORS}
-            isSelected={(s) => resolved.hairColor === s.hex}
-            onSelect={(s) => updateCustom({ hairColor: s.id })}
-          />
-          <OptionChipRow
-            label="Hairstyle"
-            options={HAIR_STYLE_OPTIONS}
-            value={resolved.hairStyle}
-            onSelect={(id) => updateCustom({ hairStyle: id })}
-          />
+          <div className="grid grid-cols-3 rounded-xl bg-white/8 p-0.5 text-[11px] font-semibold">
+            {WARDROBE_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={wardrobeTab === t.id}
+                onClick={() => setWardrobeTab(t.id)}
+                className={`cursor-pointer rounded-lg py-1 transition ${
+                  wardrobeTab === t.id
+                    ? 'bg-amber-400/90 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-          <OptionChipRow
-            label="Top"
-            options={TOP_STYLE_OPTIONS}
-            value={resolved.topStyle}
-            onSelect={(id) => updateCustom({ topStyle: id })}
-          />
-          <OptionChipRow
-            label="Back"
-            options={BACK_ITEM_OPTIONS}
-            value={resolved.backItem}
-            onSelect={(id) => updateCustom({ backItem: id })}
-          />
-          <OptionChipRow
-            label="Head"
-            options={HEAD_ACCESSORY_OPTIONS}
-            value={resolved.headAccessory}
-            onSelect={(id) => updateCustom({ headAccessory: id })}
-          />
-          <OptionChipRow
-            label="Face"
-            options={FACE_ACCESSORY_OPTIONS}
-            value={resolved.faceAccessory}
-            onSelect={(id) => updateCustom({ faceAccessory: id })}
-          />
+          {wardrobeTab === 'hair' && (
+            <div className="space-y-2.5">
+              <ColorSwatchRow
+                label="Hair"
+                ariaPrefix="Hair color"
+                options={HAIR_COLORS}
+                isSelected={(s) => resolved.hairColor === s.hex}
+                onSelect={(s) => updateCustom({ hairColor: s.id })}
+              />
+              <OptionChipRow
+                label="Hairstyle"
+                options={HAIR_STYLE_OPTIONS}
+                value={resolved.hairStyle}
+                onSelect={(id) => updateCustom({ hairStyle: id })}
+              />
+            </div>
+          )}
+
+          {wardrobeTab === 'outfit' && (
+            <div className="space-y-2">
+              <ColorSwatchRow
+                label="Outfit"
+                ariaPrefix="Outfit color"
+                options={OUTFIT_COLORS}
+                isSelected={(s) => resolved.bodyColor === s.hex}
+                onSelect={(s) => updateCustom({ outfitColor: s.id })}
+              />
+              <OptionChipRow
+                label="Top"
+                options={TOP_STYLE_OPTIONS}
+                value={resolved.topStyle}
+                onSelect={(id) => updateCustom({ topStyle: id })}
+              />
+              <OptionChipRow
+                label="Back"
+                options={BACK_ITEM_OPTIONS}
+                value={resolved.backItem}
+                onSelect={(id) => updateCustom({ backItem: id })}
+              />
+              <OptionChipRow
+                label="Face"
+                options={FACE_ACCESSORY_OPTIONS}
+                value={resolved.faceAccessory}
+                onSelect={(id) => updateCustom({ faceAccessory: id })}
+              />
+            </div>
+          )}
+
+          {wardrobeTab === 'hats' && (
+            <OptionChipRow
+              label="Head"
+              options={HEAD_ACCESSORY_OPTIONS}
+              value={resolved.headAccessory}
+              onSelect={(id) => updateCustom({ headAccessory: id })}
+            />
+          )}
         </div>
       )}
 
-      <div className="mt-3 border-t border-white/10 pt-2.5">
+      <div className="mt-2.5 border-t border-white/10 pt-2">
         <ColorSwatchRow
           label="Name color"
           ariaPrefix="Name color"
@@ -329,7 +367,7 @@ export function AvatarPickerPopover({
         />
       </div>
 
-      <form onSubmit={handleNameSubmit} className="mt-3 border-t border-white/10 pt-2.5">
+      <form onSubmit={handleNameSubmit} className="mt-2.5 border-t border-white/10 pt-2">
         <div className="mb-1 flex items-center justify-between">
           <label htmlFor="pp-name-input" className="text-[11px] font-semibold text-slate-300">
             Name
@@ -357,7 +395,7 @@ export function AvatarPickerPopover({
         />
       </form>
 
-      <form onSubmit={handleStatusSubmit} className="mt-3 border-t border-white/10 pt-2.5">
+      <form onSubmit={handleStatusSubmit} className="mt-2.5 border-t border-white/10 pt-2">
         <div className="mb-1 flex items-center justify-between">
           <label htmlFor="pp-status-input" className="text-[11px] font-semibold text-slate-300">
             Status
@@ -378,7 +416,7 @@ export function AvatarPickerPopover({
         />
       </form>
 
-      <div className="mt-3 flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+      <div className="mt-2.5 flex items-center gap-1.5 border-t border-white/10 pt-2">
         {onOpenMyLoft && (
           <button
             type="button"
@@ -386,7 +424,7 @@ export function AvatarPickerPopover({
               onOpenMyLoft();
               onClose();
             }}
-            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-bold text-amber-100 transition hover:bg-amber-400/25"
+            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-400/25"
           >
             <House className="h-3.5 w-3.5" />
             My Loft
@@ -395,7 +433,7 @@ export function AvatarPickerPopover({
         <button
           type="button"
           onClick={onLogout}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-rose-500/20 hover:text-rose-200"
+          className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-rose-500/20 hover:text-rose-200"
         >
           <LogOut className="h-3.5 w-3.5" />
           Sign out
