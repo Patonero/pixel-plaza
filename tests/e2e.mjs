@@ -1330,6 +1330,13 @@ async function main() {
     await page.waitForTimeout(400);
     await saveShot(page, 'e2e-124-room2.png');
 
+    // #123 reload mid-run: the reconnect lands back in the same instance and room
+    const runInstanceId = live.dungeon?.instanceId;
+    await page.reload({ waitUntil: 'networkidle' });
+    await dungeonPill.getByText('Room 2/6').waitFor({ timeout: 8000 });
+    assert(live.dungeon?.instanceId === runInstanceId, 'Reload should rejoin the same dungeon instance');
+    await saveShot(page, 'e2e-123-reload.png');
+
     // Exit back to Lantern Grove (spawns at 985, 455 right beside grove-dungeon-gate)
     await dungeonExitBtn.click();
     await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });

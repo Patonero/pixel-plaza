@@ -2020,7 +2020,8 @@ export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
 };
 
 /** PAUSED_GRACE joins in #123. */
-export type DungeonLifecycle = 'INTRO' | 'ACTIVE' | 'SUMMARY';
+/** PAUSED_GRACE: the instance is empty and kept alive for reconnects (#123). */
+export type DungeonLifecycle = 'INTRO' | 'ACTIVE' | 'PAUSED_GRACE' | 'SUMMARY';
 export type DungeonRoomState = 'LOCKED_COMBAT' | 'CLEARED' | 'REST_READY_WAIT';
 
 /** Wire view of a 6-room run (#124); server/dungeonRun.ts owns the full state. */

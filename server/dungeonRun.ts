@@ -13,6 +13,7 @@ import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type Gene
 import { DUNGEON_ZONES, ENCOUNTERS } from '../shared/dungeons.js';
 import { createStream, pickOne } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
+import type { CombatCarry } from './combatEngine.js';
 
 export interface PlannedSpawn {
   enemyId: string;
@@ -35,6 +36,29 @@ export interface PlayerRunSnapshot {
   joinedAtRoomIndex: number;
   /** Filled by #130 scoring. */
   stats: PlayerRunStats;
+  /** Combat state at the last leave or disconnect; restored on rejoin (#123). */
+  carry: CombatCarry | null;
+}
+
+const TIME_KEY = /(At|Until)$/;
+
+function shiftNested(v: unknown, dt: number): unknown {
+  if (typeof v === 'number') return v > 0 && Number.isFinite(v) ? v + dt : v;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) v[i] = shiftNested(v[i], dt);
+  } else if (v && typeof v === 'object') {
+    const rec = v as Record<string, unknown>;
+    for (const k of Object.keys(rec)) rec[k] = shiftNested(rec[k], dt);
+  }
+  return v;
+}
+
+/** Moves every absolute timestamp field (name ends in At or Until) forward by dt, so a pause freezes time. */
+export function shiftTimestamps(obj: object, dt: number): void {
+  const rec = obj as Record<string, unknown>;
+  for (const key of Object.keys(rec)) {
+    if (TIME_KEY.test(key)) rec[key] = shiftNested(rec[key], dt);
+  }
 }
 
 export interface DungeonRunHost {
@@ -97,7 +121,10 @@ export class DungeonRun {
   readonly players = new Map<string, PlayerRunSnapshot>();
   readyPadCount = 0;
   clearedAt: number | null = null;
+  /** When the last player left; set only in PAUSED_GRACE. */
+  emptySinceMs: number | null = null;
 
+  private resumeLifecycle: DungeonLifecycle = 'ACTIVE';
   private waves: PlannedSpawn[][] = [];
   private waveIndex = -1;
   private nextWaveAt: number | null = null;
@@ -124,9 +151,34 @@ export class DungeonRun {
         displayName,
         joinedAtRoomIndex: this.currentRoomIndex,
         stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0 },
+        carry: null,
       });
     }
     this.partySizePeak = Math.max(this.partySizePeak, this.host.presentAccountIds().size);
+  }
+
+  /** Empty instance: freeze the run until someone returns. False once the run is over. */
+  pause(now: number): boolean {
+    if (this.lifecycle === 'PAUSED_GRACE') return true;
+    if (this.lifecycle !== 'INTRO' && this.lifecycle !== 'ACTIVE') return false;
+    this.resumeLifecycle = this.lifecycle;
+    this.lifecycle = 'PAUSED_GRACE';
+    this.emptySinceMs = now;
+    return true;
+  }
+
+  /** Ends a grace pause; returns the paused duration so the host can shift its own timers. */
+  resume(now: number): number {
+    if (this.lifecycle !== 'PAUSED_GRACE' || this.emptySinceMs === null) return 0;
+    const dt = Math.max(0, now - this.emptySinceMs);
+    this.lifecycle = this.resumeLifecycle;
+    this.emptySinceMs = null;
+    if (this.introEndsAt !== null) this.introEndsAt += dt;
+    if (this.nextWaveAt !== null) this.nextWaveAt += dt;
+    if (this.readyPadSince !== null) this.readyPadSince += dt;
+    if (this.lastTickAt !== null) this.lastTickAt += dt;
+    for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
+    return dt;
   }
 
   /** Intro ends early once every present player has voted. */
