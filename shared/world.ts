@@ -32,6 +32,7 @@ export const DUNGEON_ARENA_IDS = [
   'crypt-twist',
   'crypt-rest',
   'crypt-elite',
+  'crypt-expanse',
   'sanctum-intro',
   'sanctum-hall-a',
   'sanctum-hall-b',
@@ -39,6 +40,7 @@ export const DUNGEON_ARENA_IDS = [
   'sanctum-twist',
   'sanctum-rest',
   'sanctum-elite',
+  'sanctum-expanse',
 ] as const;
 export type DungeonArenaId = (typeof DUNGEON_ARENA_IDS)[number];
 export type RoomTemplateId = RoomId | DungeonArenaId | 'club-lounge' | 'home-loft';
@@ -159,6 +161,18 @@ export interface ArenaLayout {
   merchantSpot?: WorldPoint;
   /** Breakable wall closing a west alcove; loot spawns at `loot` when it breaks (#162). */
   crackedWall?: { wall: RectObstacle; loot: WorldPoint };
+  /**
+   * Trigger packs (#168): wave i spawns in packs[i].zone when a player enters packs[i].trigger; the room clears
+   * once every pack is out and dead. A reached trigger is a bleedout checkpoint.
+   */
+  packs?: readonly ArenaPack[];
+  /** Lit landmarks: fixed light sources in dark rooms (#168). */
+  lights?: readonly WorldPoint[];
+}
+
+export interface ArenaPack {
+  zone: ArenaRect;
+  trigger: ArenaRect;
 }
 
 export interface RoomDefinition {
@@ -1095,6 +1109,8 @@ export interface CryptArenaParts {
   height?: number;
   spawns?: readonly WorldPoint[];
   gates?: readonly ArenaRect[];
+  packs?: readonly ArenaPack[];
+  lights?: readonly WorldPoint[];
 }
 
 // West-wall alcove: two static arms and a breakable wall close an 78x80 pocket (#162)
@@ -1129,10 +1145,75 @@ export function cryptArena(id: DungeonArenaId, parts: CryptArenaParts, theme: Ru
       enemyZones: parts.enemyZones,
       exitGates: (parts.gates ?? CRYPT_GATES).map((g, i) => ({ kind: 'rect' as const, id: `${id}-exit-${i}`, ...g })),
       merchantSpot: parts.merchantSpot,
+      ...(parts.packs ? { packs: parts.packs } : {}),
+      ...(parts.lights ? { lights: parts.lights } : {}),
       ...(parts.alcove
         ? { crackedWall: { wall: { kind: 'rect' as const, id: `${id}-cracked-wall`, x: 114, y: 390, width: 18, height: 80 }, loot: { x: 74, y: 430 } } }
         : {}),
     },
+  };
+}
+
+/**
+ * Expanse (#168): a 2400x1600 combat hall. Spawn west, gates east; two broken walls make north, middle and
+ * south lanes (crossings at both ends and a mid gap); a lit rune well per quadrant; four trigger packs whose
+ * nearest neighbour is under 600 px; the west alcove is the side pocket.
+ */
+const EXPANSE_W = 2400;
+const EXPANSE_H = 1600;
+// A pack's trigger is its zone grown by this margin: the party wakes it on approach, not on contact
+const PACK_TRIGGER_PAD = 200;
+const expansePack = (x: number, y: number, width: number, height: number): ArenaPack => ({
+  zone: { x, y, width, height },
+  trigger: { x: x - PACK_TRIGGER_PAD, y: y - PACK_TRIGGER_PAD, width: width + PACK_TRIGGER_PAD * 2, height: height + PACK_TRIGGER_PAD * 2 },
+});
+const EXPANSE_PACKS: readonly ArenaPack[] = [
+  expansePack(650, 650, 280, 280),
+  expansePack(1000, 200, 300, 260),
+  expansePack(1000, 1140, 300, 260),
+  expansePack(1360, 660, 280, 280),
+];
+const EXPANSE_WELLS: readonly WorldPoint[] = [
+  { x: 560, y: 300 },
+  { x: 1800, y: 300 },
+  { x: 560, y: 1300 },
+  { x: 1800, y: 1300 },
+];
+function expanseParts(id: string, name: string, lanes: [string, string, string], accent: string): CryptArenaParts {
+  return {
+    name,
+    alcove: true,
+    width: EXPANSE_W,
+    height: EXPANSE_H,
+    spawns: [
+      { x: 170, y: 770 },
+      { x: 230, y: 770 },
+      { x: 170, y: 830 },
+      { x: 230, y: 830 },
+    ],
+    gates: [
+      { x: EXPANSE_W - 76, y: 640, width: 40, height: 120 },
+      { x: EXPANSE_W - 76, y: 860, width: 40, height: 120 },
+    ],
+    zones: [
+      { id: `${id}-north`, label: lanes[0], x: 480, y: 120, width: 1420, height: 360, accent },
+      { id: `${id}-mid`, label: lanes[1], x: 480, y: 600, width: 1420, height: 420, accent },
+      { id: `${id}-south`, label: lanes[2], x: 480, y: 1120, width: 1420, height: 360, accent },
+    ],
+    obstacles: [
+      rubble(`${id}-wall-nw`, 480, 520, 620, 36),
+      rubble(`${id}-wall-ne`, 1260, 520, 640, 36),
+      rubble(`${id}-wall-sw`, 480, 1060, 620, 36),
+      rubble(`${id}-wall-se`, 1260, 1060, 640, 36),
+      ...EXPANSE_WELLS.map((w, i) => pillar(`${id}-well-${i}`, w.x, w.y, 56)),
+      pillar(`${id}-mid-n`, 1180, 700),
+      pillar(`${id}-mid-s`, 1180, 920),
+      pillar(`${id}-east-n`, 2000, 700),
+      pillar(`${id}-east-s`, 2000, 920),
+    ],
+    enemyZones: EXPANSE_PACKS.map((p) => p.zone),
+    packs: EXPANSE_PACKS,
+    lights: EXPANSE_WELLS,
   };
 }
 
@@ -1236,6 +1317,7 @@ const CRYPT_ARENAS = {
     ],
     enemyZones: [{ x: 470, y: 380, width: 260, height: 180 }],
   }),
+  'crypt-expanse': cryptArena('crypt-expanse', expanseParts('crypt-expanse', 'Drowned Catacombs', ['Bone Lane', 'Lantern Lane', 'Flooded Lane'], '#38bdf8')),
 } satisfies Record<Extract<DungeonArenaId, `crypt-${string}`>, RoomDefinition>;
 
 // Sanctum run arenas (#133): same 1200x800 shell, spawns and east exit gate as the Crypt; circles draw as obelisks
@@ -1338,6 +1420,7 @@ const SANCTUM_ARENAS = {
     ],
     enemyZones: [{ x: 470, y: 380, width: 260, height: 180 }],
   }),
+  'sanctum-expanse': sanctumArena('sanctum-expanse', expanseParts('sanctum-expanse', 'Starfall Terraces', ['Comet Walk', 'Dusk Walk', 'Nadir Walk'], '#c084fc')),
 } satisfies Record<Extract<DungeonArenaId, `sanctum-${string}`>, RoomDefinition>;
 
 export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = {

@@ -6,6 +6,7 @@ import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared
 import { DUNGEON_ZONES, PRIORITY_TARGET_ENEMY_ID, ROOM_EVENT_IDS, type RoomEventId, type RoomKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
 import { clearDungeonArena } from '../shared/world.js';
+import { isPackRoom } from './runHelpers.js';
 
 const KEY = 'dungeon:sunken-crypt:event-test';
 afterEach(() => clearDungeonArena(KEY));
@@ -55,7 +56,8 @@ describe('room events (#158)', () => {
       expect(generateDungeon(spec(seed)).nodes.map((r) => r.roomEventId)).toEqual(a.map((r) => r.roomEventId));
       for (const room of a) {
         const pool = zone.roomEvents[room.kind];
-        if (!pool?.length) expect(room.roomEventId).toBeNull();
+        // Trigger-pack rooms (#168) never carry an event
+        if (!pool?.length || isPackRoom(room)) expect(room.roomEventId).toBeNull();
         else expect(pool).toContain(room.roomEventId);
         if (room.roomEventId) seen.add(room.roomEventId);
       }

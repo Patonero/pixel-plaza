@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { nodeOfKind } from './runHelpers.js';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
   CLUB_LOUNGE_ROOM_DEFINITION,
@@ -48,7 +49,7 @@ const BOSS_ROOM: RoomKind = 'boss';
 /** Enters the first map node of a kind and spawns its first wave; returns the spawn time. */
 function jumpRun(combat: CombatEngine, kind: RoomKind, now: number = Date.now()): number {
   const run = combat.dungeonRun!;
-  run.jumpToNode(run.generated.nodes.find((n) => n.kind === kind)!.id, now);
+  run.jumpToNode(nodeOfKind(run.generated, kind).id, now);
   const delay = COMBAT_TUNING.dungeonRun.waveDelayMs;
   if (vi.isFakeTimers()) vi.advanceTimersByTime(delay);
   combat.tick(0, now + delay);

@@ -122,13 +122,16 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   const zone = DUNGEON_ZONES[spec.dungeonId];
   const arena = DUNGEON_ROOM_DEFINITIONS[room.templateId].arena;
   const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.id}`);
-  const waves = encounter.waves.map((slots) => {
+  // Trigger packs (#168): one wave per pack, cycling the encounter's waves, each placed in its pack's zone
+  const packs = arena?.packs;
+  const waveSlots = packs ? packs.map((_, i) => encounter.waves[i % encounter.waves.length]!) : encounter.waves;
+  const waves = waveSlots.map((slots, w) => {
     const wave: PlannedSpawn[] = [];
     for (const slot of slots) {
       const pool = zone.roster[slot.archetype];
       for (let i = 0; i < slot.count && pool.length > 0; i++) {
         const enemyId = pickOne(rng, pool);
-        const area = arena ? pickOne(rng, arena.enemyZones) : null;
+        const area = packs ? packs[w]!.zone : arena ? pickOne(rng, arena.enemyZones) : null;
         wave.push(
           area
             ? { enemyId, x: Math.round(area.x + rng() * area.width), y: Math.round(area.y + rng() * area.height) }
@@ -181,6 +184,8 @@ export class DungeonRun {
   private wallHitsLeft = 0;
   private waves: PlannedSpawn[][] = [];
   private waveIndex = -1;
+  /** Trigger packs already woken in this room (#168); empty in rooms without packs. */
+  private packSpawned: boolean[] = [];
   private nextWaveAt: number | null = null;
   private roomStartElapsedMs = 0;
   // Door vote (#164); reset on every room entry
@@ -401,6 +406,10 @@ export class DungeonRun {
 
     if (this.roomState === 'LOCKED_COMBAT') {
       if (this.tickRoomEvent(now)) return;
+      if (this.packSpawned.length > 0) {
+        this.tickPacks(now);
+        return;
+      }
       if (this.nextWaveAt !== null) {
         if (now >= this.nextWaveAt) this.spawnNextWave(now);
       } else if (this.host.aliveEnemyCount() === 0) {
@@ -506,8 +515,10 @@ export class DungeonRun {
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
     this.waves = planRoomWaves(this.generated, this.room);
-    // Frenzy: one wave fewer, at a faster cadence (#161)
-    if (this.room.mutatorId === 'frenzy' && this.waves.length > 1) this.waves.pop();
+    const packs = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.packs;
+    this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
+    // Frenzy: one wave fewer, at a faster cadence (#161); pack rooms keep one wave per pack
+    if (this.room.mutatorId === 'frenzy' && this.waves.length > 1 && this.packSpawned.length === 0) this.waves.pop();
     this.waveIndex = -1;
     this.wallHitsLeft = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
     this.startRoomEvent(now);
@@ -522,9 +533,44 @@ export class DungeonRun {
       return;
     } else {
       this.roomState = 'LOCKED_COMBAT';
-      this.nextWaveAt = now + this.waveDelayMs();
+      // Pack rooms wait for the party to walk in; others open on the wave clock
+      this.nextWaveAt = this.packSpawned.length > 0 ? null : now + this.waveDelayMs();
     }
     this.host.broadcastState();
+  }
+
+  /** Trigger packs (#168): wake each pack when a living player enters its trigger; clear once all are out and dead. */
+  private tickPacks(now: number): void {
+    const packs = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena!.packs!;
+    const living = this.host.livingPlayers();
+    let allOut = true;
+    for (let i = 0; i < this.packSpawned.length; i++) {
+      if (this.packSpawned[i]) continue;
+      if (living.some((p) => inRect(p, packs[i]!.trigger))) {
+        this.packSpawned[i] = true;
+        this.spawnWave(this.waves[i], now);
+      } else allOut = false;
+    }
+    if (allOut && this.host.aliveEnemyCount() === 0) this.clearRoom(now);
+  }
+
+  /** Bleedout respawn (#168): the reached checkpoint (room entrance or a woken pack's trigger centre) nearest `at`. */
+  respawnPoint(at: WorldPoint): WorldPoint {
+    const arena = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena;
+    let best: WorldPoint = arena?.playerSpawns[0] ?? DUNGEON_ROOM_DEFINITIONS[this.room.templateId].defaultSpawn;
+    let bestD = Math.hypot(best.x - at.x, best.y - at.y);
+    const packs = arena?.packs;
+    for (let i = 0; packs && i < this.packSpawned.length; i++) {
+      if (!this.packSpawned[i]) continue;
+      const t = packs[i]!.trigger;
+      const c = { x: t.x + t.width / 2, y: t.y + t.height / 2 };
+      const d = Math.hypot(c.x - at.x, c.y - at.y);
+      if (d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+    return best;
   }
 
   private waveDelayMs(): number {
@@ -532,16 +578,24 @@ export class DungeonRun {
     return this.room.mutatorId === 'frenzy' ? base * COMBAT_TUNING.dungeonRun.mutators.frenzyWaveDelayMult : base;
   }
 
+  private speedMult(): number {
+    return this.room.mutatorId === 'hasted-elites' ? COMBAT_TUNING.dungeonRun.hastedSpeedMult : 1;
+  }
+
+  private spawnWave(wave: readonly PlannedSpawn[] | undefined, now: number): void {
+    const speedMult = this.speedMult();
+    for (const spawn of wave ?? []) this.host.spawnEnemy(spawn, speedMult, now);
+  }
+
   private spawnNextWave(now: number): void {
     this.nextWaveAt = null;
     this.waveIndex++;
-    const speedMult = this.room.mutatorId === 'hasted-elites' ? COMBAT_TUNING.dungeonRun.hastedSpeedMult : 1;
     // Survive cycles its waves until the timer ends
     const wave = this.room.roomEventId === 'survive' && this.waves.length > 0 ? this.waves[this.waveIndex % this.waves.length] : this.waves[this.waveIndex];
-    for (const spawn of wave ?? []) this.host.spawnEnemy(spawn, speedMult, now);
+    this.spawnWave(wave, now);
     if (this.room.roomEventId === 'priority-target' && this.waveIndex === 0) {
       const p = this.eventPoint();
-      this.thiefId = this.host.spawnEnemy({ enemyId: PRIORITY_TARGET_ENEMY_ID, x: p.x, y: p.y }, speedMult, now);
+      this.thiefId = this.host.spawnEnemy({ enemyId: PRIORITY_TARGET_ENEMY_ID, x: p.x, y: p.y }, this.speedMult(), now);
       this.nextSummonAt = now + COMBAT_TUNING.dungeonRun.roomEvents.thiefSummonIntervalMs;
     }
   }
