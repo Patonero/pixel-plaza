@@ -218,11 +218,17 @@ async function main() {
   page.on('pageerror', (err) => pageErrors.push(err.message));
   // Latest server combat & dungeon state, so the run step can aim at enemies and see room changes
   const live = { combat: null, dungeon: null };
-  page.on('websocket', (ws) =>
-    ws.on('framereceived', (frame) => {
+  // Proxied, so the run step can also send dev-only messages (dev_dungeon_jump, dev_combat_tuning)
+  let devSend = () => {};
+  await page.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    devSend = (msg) => server.send(JSON.stringify(msg));
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((raw) => {
+      ws.send(raw);
       let m;
       try {
-        m = JSON.parse(frame.payload);
+        m = JSON.parse(raw);
       } catch {
         return;
       }
@@ -231,8 +237,8 @@ async function main() {
         live.dungeon = m.dungeon ?? null;
       } else if (m.type === 'combat_state') live.combat = m.state;
       else if (m.type === 'dungeon_state') live.dungeon = m.dungeon;
-    })
-  );
+    });
+  });
   peerPage.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(`[peer] ${msg.text()}`);
   });
@@ -1303,7 +1309,14 @@ async function main() {
     await dungeonExitBtn.waitFor({ timeout: 6000 });
     await dungeonPill.getByText('Sunken Lantern Crypt').waitFor({ timeout: 4000 });
     await dungeonPill.getByText('Get Ready').waitFor({ timeout: 4000 });
+    // #131 intro line-up: Space votes to skip; solo, that starts room 1 at once
+    const introBanner = page.getByRole('button', { name: 'Skip intro' });
+    await introBanner.waitFor({ timeout: 4000 });
     await saveShot(page, 'e2e-124-intro.png');
+    const skipAt = Date.now();
+    await page.keyboard.press('Space');
+    await introBanner.waitFor({ state: 'hidden', timeout: 2000 });
+    assert(Date.now() - skipAt < 2000, 'Space should skip the intro');
 
     // #124 6-room run: clear room 1, walk out the east exit, arrive in room 2
     await dungeonPill.getByText('Room 1/6').waitFor({ timeout: 8000 });
@@ -1336,6 +1349,31 @@ async function main() {
     await dungeonPill.getByText('Room 2/6').waitFor({ timeout: 8000 });
     assert(live.dungeon?.instanceId === runInstanceId, 'Reload should rejoin the same dungeon instance');
     await saveShot(page, 'e2e-123-reload.png');
+
+    // #131 summary: dev-jump to the boss with near-zero enemy HP, win, read the summary modal
+    devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01 } });
+    await page.waitForTimeout(200);
+    devSend({ type: 'dev_dungeon_jump', roomIndex: live.dungeon.roomCount - 1 });
+    await dungeonPill.getByText(`Room ${live.dungeon.roomCount}/${live.dungeon.roomCount}`).waitFor({ timeout: 6000 });
+    const bossStart = Date.now();
+    while (live.dungeon?.lifecycle !== 'SUMMARY') {
+      assert(Date.now() - bossStart < 30000, 'Boss room should clear within 30s');
+      const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
+      if (foe) await page.mouse.click(foe.x + 40, foe.y);
+      await page.waitForTimeout(220);
+    }
+    devSend({ type: 'dev_combat_tuning', overrides: {}, reset: true });
+    const summaryDialog = page.getByRole('dialog', { name: 'Run Summary' });
+    await summaryDialog.waitFor({ timeout: 4000 });
+    await summaryDialog.getByRole('heading', { name: 'Victory' }).waitFor({ timeout: 2000 });
+    await summaryDialog.getByRole('columnheader', { name: 'Damage' }).waitFor({ timeout: 2000 });
+    assert(live.dungeon.summary?.rank, 'A victory should carry a rank');
+    await page.waitForTimeout(300);
+    await saveShot(page, 'e2e-131-summary.png');
+    // Run Again: a fresh run in the same instance, back to the intro
+    await summaryDialog.getByRole('button', { name: 'Run Again' }).click();
+    await introBanner.waitFor({ timeout: 6000 });
+    assert(live.dungeon?.instanceId === runInstanceId, 'Run Again should stay in the same instance');
 
     // Exit back to Lantern Grove (spawns at 985, 455 right beside grove-dungeon-gate)
     await dungeonExitBtn.click();

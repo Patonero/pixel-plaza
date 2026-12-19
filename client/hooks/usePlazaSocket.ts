@@ -223,6 +223,8 @@ export interface PlazaSocketState {
   dodgeRoll: (dirX: number, dirY: number) => void;
   cheerRevive: (targetId: string) => void;
   reviveChannel: (targetId: string | null) => void;
+  skipIntro: () => void;
+  dungeonPostAction: (action: 'again' | 'replay') => void;
   switchStance: (stance: StanceId) => void;
   /** Q = slot 0, E = slot 1 of the active weapon */
   castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) => void;
@@ -1044,6 +1046,8 @@ export function usePlazaSocket(
       dodgeRoll: (dirX: number, dirY: number) => send({ type: 'combat_dodge', dirX, dirY }),
       cheerRevive: (targetId: string) => send({ type: 'combat_cheer_revive', targetId }),
       reviveChannel: (targetId: string | null) => send({ type: 'dungeon_revive_channel', targetId }),
+      skipIntro: () => send({ type: 'dungeon_skip_intro' }),
+      dungeonPostAction: (action: 'again' | 'replay') => send({ type: 'dungeon_post_action', action }),
       switchStance: (stance: StanceId) => send({ type: 'combat_stance', stance }),
       castWeaponAbility: (slot: AbilitySlot, aimX: number, aimY: number, castNonce?: string) =>
         send({ type: 'combat_ability', slot, aimX, aimY, ...(castNonce ? { castNonce } : {}) }),

@@ -661,6 +661,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('dungeon_skip_intro'),
   }),
   z.object({
+    type: z.literal('dungeon_post_action'),
+    /** From the summary: again = fresh seed, replay = same seed, unranked. Return uses dungeon_leave. */
+    action: z.enum(['again', 'replay']),
+  }),
+  z.object({
     type: z.literal('dungeon_revive_channel'),
     /** Downed ally to revive; null stops the channel. */
     targetId: z.string().trim().min(1).max(64).nullable(),
@@ -708,6 +713,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('dev_combat_tuning_save'),
+  }),
+  // Dev-only: jump the caller's run to a room (e2e reaches the summary; server rejects in production)
+  z.object({
+    type: z.literal('dev_dungeon_jump'),
+    roomIndex: z.number().int().min(0).max(15),
   }),
 ]);
 

@@ -1992,6 +1992,7 @@ export class PlazaRoom {
       }
       case 'dungeon_enter':
       case 'dungeon_leave':
+      case 'dungeon_post_action':
       case 'club_enter_lounge':
       case 'club_leave_lounge':
       case 'club_set_decor':
@@ -2181,6 +2182,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   dungeon_enter: 'roomSwitchCooldownMs',
   dungeon_join_party: 'roomSwitchCooldownMs',
   dungeon_leave: 'roomSwitchCooldownMs',
+  dungeon_post_action: 'roomSwitchCooldownMs',
   emote: 'emoteCooldownMs',
   jukebox: 'jukeboxCooldownMs',
   profile: 'profileCooldownMs',
@@ -3148,9 +3150,25 @@ export class RoomManager {
       return;
     }
 
-    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save') {
+    if (msg.type === 'dungeon_post_action') {
+      // Same rule as entry: in a party only the leader restarts
+      const partyId = this.dungeonPartyIds.get(roomKey);
+      const party = partyId ? this.partyHandler?.getPartyForUser(client.user.id) : null;
+      if (party && party.leaderId !== publicId(client.user.id)) {
+        client.send({ type: 'error', message: 'Only party leader can restart' });
+        return;
+      }
+      this.getRoom(roomKey).combat?.restartRun(msg.action === 'replay');
+      return;
+    }
+
+    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save' || msg.type === 'dev_dungeon_jump') {
       if (this.options.isProduction !== false) {
         client.send({ type: 'error', message: 'Dev tuning disabled' });
+        return;
+      }
+      if (msg.type === 'dev_dungeon_jump') {
+        this.getRoom(roomKey).combat?.dungeonRun?.jumpToRoom(msg.roomIndex, Date.now());
         return;
       }
       if (msg.type === 'dev_combat_tuning_save') {

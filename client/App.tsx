@@ -51,6 +51,8 @@ import { CombatTuningPanel } from './components/CombatTuningPanel';
 import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
+import { DungeonIntroBanner } from './components/DungeonIntroBanner';
+import { DungeonSummaryModal } from './components/DungeonSummaryModal';
 import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import {
@@ -1642,6 +1644,23 @@ export function App() {
           onSelectRoom={(id) => handleSwitchRoom(id)}
           onSelectLoft={enterLoft}
           onClose={() => setAtlasOpen(false)}
+        />
+      )}
+
+      {user && socket.dungeon?.lifecycle === 'INTRO' && (
+        <DungeonIntroBanner
+          dungeon={socket.dungeon}
+          players={socket.players}
+          combat={socket.combatState}
+          onSkip={socket.skipIntro}
+        />
+      )}
+
+      {user && socket.dungeon?.lifecycle === 'SUMMARY' && (
+        <DungeonSummaryModal
+          dungeon={socket.dungeon}
+          onReturn={socket.leaveDungeon}
+          onPostAction={socket.dungeonPostAction}
         />
       )}
 

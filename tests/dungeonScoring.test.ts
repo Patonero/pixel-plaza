@@ -97,6 +97,22 @@ describe('dungeon run results & payouts (#130)', () => {
   }
 
   function wipeRun(unranked = false): DungeonRunResult[] {
+    return startWipedRun(unranked).results;
+  }
+
+  function wipe(engine: CombatEngine): void {
+    const run = engine.dungeonRun!;
+    run.jumpToRoom(RUN_CADENCE.indexOf('combat'), 0);
+    run.livesRemaining = 0;
+    const internals = engine as unknown as {
+      players: Map<string, unknown>;
+      applyDamageToPlayer(t: unknown, p: unknown, d: number, c: undefined, now: number): boolean;
+    };
+    internals.applyDamageToPlayer(internals.players.get('c1'), { connectionId: 'c1', userId: 'u1', x: 600, y: 450 }, 99_999, undefined, 100);
+    engine.tick(16, 116);
+  }
+
+  function startWipedRun(unranked: boolean): { engine: CombatEngine; results: DungeonRunResult[] } {
     const results: DungeonRunResult[] = [];
     const positions = [{ connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 450, facing: 'down' as const }];
     const engine = new CombatEngine({
@@ -109,18 +125,24 @@ describe('dungeon run results & payouts (#130)', () => {
       onDungeonRunEnded: (r) => results.push(r),
     });
     engine.addPlayer('c1', 'u1');
-    const run = engine.dungeonRun!;
-    run.jumpToRoom(RUN_CADENCE.indexOf('combat'), 0);
-    run.livesRemaining = 0;
-    const internals = engine as unknown as {
-      players: Map<string, unknown>;
-      applyDamageToPlayer(t: unknown, p: unknown, d: number, c: undefined, now: number): boolean;
-    };
-    internals.applyDamageToPlayer(internals.players.get('c1'), positions[0], 99_999, undefined, 100);
-    engine.tick(16, 116);
+    wipe(engine);
     engine.abandonRun();
-    return results;
+    return { engine, results };
   }
+
+  it('Run Again / Replay Seed restart from the summary in place; a replay is recorded unranked (#131)', () => {
+    const { engine, results } = startWipedRun(false);
+    const seed = engine.dungeonRun!.generated.spec.seed;
+    expect(engine.restartRun(true)).toBe(true);
+    expect(engine.dungeonRun!.lifecycle).toBe('INTRO');
+    expect(engine.dungeonRun!.generated.spec.seed).toBe(seed);
+    expect(engine.getSnapshot().players[0]).toMatchObject({ fainted: false });
+    expect(engine.restartRun(false)).toBe(false); // only from SUMMARY
+    wipe(engine);
+    expect(results.at(-1)!.record).toMatchObject({ seed, isUnranked: true, outcome: 'DEFEAT' });
+    expect(engine.restartRun(false)).toBe(true);
+    expect(engine.dungeonRun!.generated.spec.seed).not.toBe(seed);
+  });
 
   it('ends once with a run record and player rows; an abandon after the end adds nothing', () => {
     const results = wipeRun();
