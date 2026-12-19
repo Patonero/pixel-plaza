@@ -6095,7 +6095,19 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     ).toBe(DEFAULT_COMBAT_LOADOUT.cloakId);
     expect(srv.profiles.getCombatProgress(userA.id).unlockedGearIds).not.toContain('crypt-cloak');
 
-    // Enter Sunken Lantern Crypt with nearby friend (partyWithNearby: true)
+    // Form a party (DelverA leader, DelverB member) and enter Sunken Lantern Crypt together
+    srv.roomManager.handleClientRawMessage(
+      connA,
+      JSON.stringify({ type: 'party_invite', targetId: connB })
+    );
+    const partyInv = [...inboxB].reverse().find((m) => m.type === 'party_invite');
+    expect(partyInv && partyInv.type === 'party_invite').toBe(true);
+    const partyId = partyInv && partyInv.type === 'party_invite' ? partyInv.invite.partyId : '';
+    srv.roomManager.handleClientRawMessage(
+      connB,
+      JSON.stringify({ type: 'party_respond', partyId, accept: true })
+    );
+
     inboxA.length = 0;
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
@@ -6104,7 +6116,6 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
         type: 'dungeon_enter',
         dungeonId: 'sunken-crypt',
         difficulty: 'normal',
-        partyWithNearby: true,
       })
     );
 
@@ -6112,7 +6123,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     const welcomeB = latestWelcome(inboxB)!;
     expect(welcomeA).toBeDefined();
     expect(welcomeB).toBeDefined();
-    expect(welcomeA.roomId.startsWith('dungeon:sunken-crypt:')).toBe(true);
+    expect(welcomeA.roomId).toBe(`dungeon:sunken-crypt:${partyId}`);
     expect(welcomeB.roomId).toBe(welcomeA.roomId);
 
     const instanceId = welcomeA.roomId;
@@ -8736,5 +8747,282 @@ describe('Issue #99: Slash commands, combat lastCombatAt & name-based party invi
     pm.handleMessage(aliceConn, { type: 'party_invite', targetName: 'OfflineGhost' });
     const err = [...aliceInbox].reverse().find((m) => m.type === 'error');
     expect(err?.type === 'error' ? err.message : '').toBe('Player is not online');
+  });
+});
+
+describe('Party Dungeons (#100)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetTuning();
+  });
+
+  function setupPartyDungeonWorld() {
+    const rm = new RoomManager({ enableNpcLoop: false, isProduction: false });
+    const pm = new PartyManager(rm, { enableTimer: false });
+    rm.attachPartyHandler(pm);
+
+    const gate = getRoomDefinition('lantern-grove').props.find((p) => p.kind === 'dungeon_gate')!;
+
+    const add = (
+      id: string,
+      username: string,
+      roomId: 'sunbeam-plaza' | 'lantern-grove' | 'cozy-library' = 'lantern-grove',
+      atGate = false
+    ) => {
+      const inbox: ServerMessage[] = [];
+      const user: AuthUser = {
+        id,
+        username,
+        provider: 'guest',
+        avatarId: 'cosmo',
+        avatarCustom: null,
+        statusText: null,
+        nameColor: 'default',
+      };
+      const connId = rm.addPlayer(user, (m) => inbox.push(m), roomId);
+      if (atGate && roomId === 'lantern-grove') {
+        const client = rm.getRoom('lantern-grove').getClient(connId)!;
+        client.player.x = gate.x;
+        client.player.y = gate.y;
+      }
+      return { connId, user, inbox };
+    };
+
+    const send = (connId: string, msg: object) => {
+      rm.handleClientRawMessage(connId, JSON.stringify(msg));
+    };
+
+    const formParty = (
+      leader: ReturnType<typeof add>,
+      members: Array<ReturnType<typeof add>>
+    ): string => {
+      let partyId = '';
+      for (const m of members) {
+        send(leader.connId, { type: 'party_invite', targetId: m.connId });
+        const inv = [...m.inbox].reverse().find((x) => x.type === 'party_invite');
+        if (!inv || inv.type !== 'party_invite') throw new Error('Expected party_invite');
+        partyId = inv.invite.partyId;
+        send(m.connId, { type: 'party_respond', partyId, accept: true });
+      }
+      return partyId;
+    };
+
+    const lastWelcome = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'welcome');
+      return msg && msg.type === 'welcome' ? msg : undefined;
+    };
+
+    const lastError = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'error');
+      return msg && msg.type === 'error' ? msg.message : undefined;
+    };
+
+    const lastDungeonPrompt = (inbox: ServerMessage[]) => {
+      const msg = [...inbox].reverse().find((m) => m.type === 'party_dungeon_prompt');
+      return msg && msg.type === 'party_dungeon_prompt' ? msg.prompt : undefined;
+    };
+
+    return { rm, pm, gate, add, send, formParty, lastWelcome, lastError, lastDungeonPrompt };
+  }
+
+  it('pulls party members at the gate into dungeon:<id>:<partyId>, ignores bystanders, and prompts members elsewhere', () => {
+    const { rm, add, send, formParty, lastWelcome, lastDungeonPrompt } = setupPartyDungeonWorld();
+    const leader = add('pd-leader', 'Leader', 'lantern-grove', true);
+    const gateMate = add('pd-gate', 'GateMate', 'lantern-grove', true);
+    const awayMate = add('pd-away', 'AwayMate', 'sunbeam-plaza', false);
+    const farGroveMate = add('pd-far', 'FarGrove', 'lantern-grove', false);
+    const bystander = add('pd-stranger', 'Stranger', 'lantern-grove', true);
+
+    // Move farGroveMate far away from the gate inside lantern-grove
+    const farClient = rm.getRoom('lantern-grove').getClient(farGroveMate.connId)!;
+    farClient.player.x = 120;
+    farClient.player.y = 120;
+
+    const partyId = formParty(leader, [gateMate, awayMate, farGroveMate]);
+    for (const p of [leader, gateMate, awayMate, farGroveMate, bystander]) p.inbox.length = 0;
+
+    send(leader.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt', difficulty: 'normal' });
+
+    const expectedInstanceId = `dungeon:sunken-crypt:${partyId}`;
+    expect(lastWelcome(leader.inbox)?.roomId).toBe(expectedInstanceId);
+    expect(lastWelcome(gateMate.inbox)?.roomId).toBe(expectedInstanceId);
+    expect(rm.getDungeonPartyId(expectedInstanceId)).toBe(partyId);
+
+    // Bystander at gate is NOT pulled in
+    expect(lastWelcome(bystander.inbox)).toBeUndefined();
+    expect(rm.getRoom('lantern-grove').getClient(bystander.connId)).toBeDefined();
+
+    // Party members elsewhere get a Join prompt
+    const awayPrompt = lastDungeonPrompt(awayMate.inbox);
+    const farPrompt = lastDungeonPrompt(farGroveMate.inbox);
+    expect(awayPrompt).toEqual({
+      instanceId: expectedInstanceId,
+      dungeonId: 'sunken-crypt',
+      dungeonName: 'Sunken Lantern Crypt',
+      difficulty: 'normal',
+      leaderName: 'Leader',
+    });
+    expect(farPrompt?.instanceId).toBe(expectedInstanceId);
+    expect(lastDungeonPrompt(leader.inbox)).toBeUndefined();
+    expect(lastDungeonPrompt(gateMate.inbox)).toBeUndefined();
+  });
+
+  it('refuses non-leader starting a new party dungeon and blocks non-members from joining', () => {
+    const { rm, add, send, formParty, lastWelcome, lastError } = setupPartyDungeonWorld();
+    const leader = add('nl-leader', 'Leader', 'lantern-grove', true);
+    const member = add('nl-member', 'Member', 'lantern-grove', true);
+    const outsider = add('nl-outsider', 'Outsider', 'sunbeam-plaza', false);
+
+    const partyId = formParty(leader, [member]);
+    member.inbox.length = 0;
+
+    // Non-leader cannot start when no party dungeon exists yet
+    send(member.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt' });
+    expect(lastError(member.inbox)).toBe('Only party leader can start');
+    expect(lastWelcome(member.inbox)).toBeUndefined();
+
+    // Leader starts the dungeon
+    leader.inbox.length = 0;
+    send(leader.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt' });
+    const instanceId = `dungeon:sunken-crypt:${partyId}`;
+    expect(lastWelcome(leader.inbox)?.roomId).toBe(instanceId);
+
+    // Non-member cannot join the party's dungeon instance
+    outsider.inbox.length = 0;
+    send(outsider.connId, { type: 'dungeon_join_party', instanceId });
+    expect(lastError(outsider.inbox)).toBe('Party members only');
+    expect(lastWelcome(outsider.inbox)).toBeUndefined();
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
+  });
+
+  it('allows late-join via prompt and gate until the boss is pulled, then refuses after boss pull or clear', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
+
+    const { rm, gate, add, send, formParty, lastWelcome, lastError, lastDungeonPrompt } =
+      setupPartyDungeonWorld();
+    const leader = add('lj-leader', 'Leader', 'lantern-grove', true);
+    const promptMate = add('lj-prompt', 'PromptMate', 'sunbeam-plaza', false);
+    const gateMate = add('lj-gate', 'GateMate', 'cozy-library', false);
+    const tooLateMate = add('lj-late', 'TooLateMate', 'sunbeam-plaza', false);
+
+    const partyId = formParty(leader, [promptMate, gateMate, tooLateMate]);
+    for (const p of [leader, promptMate, gateMate, tooLateMate]) p.inbox.length = 0;
+
+    // Enter Eclipse Sanctum (boss spawns immediately, but is NOT pulled yet)
+    send(leader.connId, {
+      type: 'dungeon_enter',
+      dungeonId: 'eclipse-sanctum',
+      difficulty: 'starlit-hard',
+    });
+    const instanceId = `dungeon:eclipse-sanctum:${partyId}`;
+    expect(lastWelcome(leader.inbox)?.roomId).toBe(instanceId);
+    const room = rm.getRoom(instanceId);
+    expect(room.isDungeonBossPulled()).toBe(false);
+
+    // 1. Late-join via dungeon_join_party prompt succeeds before boss pull
+    const prompt = lastDungeonPrompt(promptMate.inbox)!;
+    expect(prompt.instanceId).toBe(instanceId);
+    promptMate.inbox.length = 0;
+    send(promptMate.connId, { type: 'dungeon_join_party', instanceId: prompt.instanceId });
+    expect(lastWelcome(promptMate.inbox)?.roomId).toBe(instanceId);
+    expect(
+      promptMate.inbox.some((m) => m.type === 'party_dungeon_cleared' && m.instanceId === instanceId)
+    ).toBe(true);
+
+    // 2. Late-join via dungeon_enter at the gate succeeds before boss pull
+    rm.switchRoom(gateMate.connId, 'lantern-grove', { x: gate.x, y: gate.y });
+    gateMate.inbox.length = 0;
+    send(gateMate.connId, { type: 'dungeon_enter', dungeonId: 'eclipse-sanctum' });
+    expect(lastWelcome(gateMate.inbox)?.roomId).toBe(instanceId);
+    expect(room.getHumanCount()).toBe(3);
+
+    // 3. Leader hits the Eclipse Archon boss -> boss is now pulled!
+    const boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    const leaderClient = room.getClient(leader.connId)!;
+    leaderClient.player.x = boss.x;
+    leaderClient.player.y = boss.y - 40;
+    send(leader.connId, { type: 'combat_attack', aimX: boss.x, aimY: boss.y });
+    vi.advanceTimersByTime(300);
+    room.combat!.tick(Date.now());
+    expect(room.isDungeonBossPulled()).toBe(true);
+
+    // 4. Late-join after boss pull is refused (both via dungeon_join_party and via gate dungeon_enter)
+    tooLateMate.inbox.length = 0;
+    send(tooLateMate.connId, { type: 'dungeon_join_party', instanceId });
+    expect(lastError(tooLateMate.inbox)).toBe('Boss already pulled');
+    expect(lastWelcome(tooLateMate.inbox)).toBeUndefined();
+    expect(
+      tooLateMate.inbox.some((m) => m.type === 'party_dungeon_cleared' && m.instanceId === instanceId)
+    ).toBe(true);
+
+    rm.switchRoom(tooLateMate.connId, 'lantern-grove', { x: gate.x, y: gate.y });
+    tooLateMate.inbox.length = 0;
+    send(tooLateMate.connId, { type: 'dungeon_enter', dungeonId: 'eclipse-sanctum' });
+    expect(lastError(tooLateMate.inbox)).toBe('Boss already pulled');
+    expect(lastWelcome(tooLateMate.inbox)).toBeUndefined();
+  });
+
+  it('evicts members who leave or are kicked from the party inside the dungeon to the Lantern Grove gate', () => {
+    const { rm, add, send, formParty, lastWelcome, lastError } = setupPartyDungeonWorld();
+    const p1 = add('ev-1', 'Leader', 'lantern-grove', true);
+    const p2 = add('ev-2', 'MemberTwo', 'lantern-grove', true);
+    const p3 = add('ev-3', 'MemberThree', 'lantern-grove', true);
+
+    const partyId = formParty(p1, [p2, p3]);
+    send(p1.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt' });
+    const instanceId = `dungeon:sunken-crypt:${partyId}`;
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(3);
+
+    // Leader kicks p2 -> p2 is sent out to lantern-grove gate (985, 455), p1 & p3 remain
+    for (const p of [p1, p2, p3]) p.inbox.length = 0;
+    send(p1.connId, { type: 'party_kick', targetId: p2.connId });
+    expect(lastWelcome(p2.inbox)?.roomId).toBe('lantern-grove');
+    const p2Client = rm.getRoom('lantern-grove').getClient(p2.connId)!;
+    expect(p2Client.player.x).toBe(985);
+    expect(p2Client.player.y).toBe(455);
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
+    expect(rm.getDungeonPartyId(instanceId)).toBe(partyId);
+
+    // Now p3 leaves the remaining 2-player party -> party disbands, p3 is evicted, p1 stays solo & binding clears
+    for (const p of [p1, p3]) p.inbox.length = 0;
+    send(p3.connId, { type: 'party_leave' });
+    expect(lastWelcome(p3.inbox)?.roomId).toBe('lantern-grove');
+    const p3Client = rm.getRoom('lantern-grove').getClient(p3.connId)!;
+    expect(p3Client.player.x).toBe(985);
+    expect(p3Client.player.y).toBe(455);
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(1);
+    expect(rm.getRoom(instanceId).getClient(p1.connId)).toBeDefined();
+    expect(rm.getDungeonPartyId(instanceId)).toBeNull();
+
+    // Evicted player cannot rejoin after leaving
+    p3.inbox.length = 0;
+    send(p3.connId, { type: 'dungeon_join_party', instanceId });
+    expect(lastError(p3.inbox)).toBe('Party members only');
+  });
+
+  it('caps dungeon instance capacity by COMBAT_TUNING.party.maxSize instead of DUNGEON_DEFS.maxPlayers', () => {
+    const { rm, add, send, formParty, lastWelcome, lastError } = setupPartyDungeonWorld();
+    const p1 = add('cap-1', 'CapOne', 'lantern-grove', true);
+    const p2 = add('cap-2', 'CapTwo', 'lantern-grove', true);
+    const p3 = add('cap-3', 'CapThree', 'lantern-grove', true);
+
+    const partyId = formParty(p1, [p2, p3]);
+    // Lower party.maxSize tuning knob to 2 after forming a 3-person party
+    COMBAT_TUNING.party.maxSize = 2;
+    for (const p of [p1, p2, p3]) p.inbox.length = 0;
+
+    send(p1.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt' });
+    const instanceId = `dungeon:sunken-crypt:${partyId}`;
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
+    expect(lastWelcome(p1.inbox)?.roomId).toBe(instanceId);
+    expect(lastWelcome(p2.inbox)?.roomId).toBe(instanceId);
+    expect(lastWelcome(p3.inbox)).toBeUndefined();
+
+    // p3 trying to late-join hits the COMBAT_TUNING.party.maxSize cap of 2
+    p3.inbox.length = 0;
+    send(p3.connId, { type: 'dungeon_join_party', instanceId });
+    expect(lastError(p3.inbox)).toBe('Dungeon is full');
+    expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
   });
 });

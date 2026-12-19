@@ -1379,9 +1379,12 @@ export function App() {
           roomPlayers={socket.players}
           party={socket.party}
           pendingPartyInvite={socket.pendingPartyInvite}
+          pendingDungeonPrompt={socket.pendingDungeonPrompt}
           combatState={socket.combatState}
           onInviteToParty={socket.inviteToParty}
           onRespondPartyInvite={socket.respondPartyInvite}
+          onJoinPartyDungeon={socket.joinPartyDungeon}
+          onDismissDungeonPrompt={socket.dismissDungeonPrompt}
           onLeaveParty={socket.leaveParty}
           onKickFromParty={socket.kickFromParty}
           onPromotePartyLeader={socket.promotePartyLeader}
@@ -1645,8 +1648,13 @@ export function App() {
       {user && dungeonGateOpen && (
         <DungeonGateModal
           combatProgress={socket.combatProgress}
-          onEnterDungeon={(dungeonId, difficulty, partyWithNearby) => {
-            socket.enterDungeon(dungeonId, difficulty, partyWithNearby);
+          pendingDungeonPrompt={socket.pendingDungeonPrompt}
+          onEnterDungeon={(dungeonId, difficulty) => {
+            socket.enterDungeon(dungeonId, difficulty);
+            setDungeonGateOpen(false);
+          }}
+          onJoinPartyDungeon={(instanceId) => {
+            socket.joinPartyDungeon(instanceId);
             setDungeonGateOpen(false);
           }}
           onClose={() => setDungeonGateOpen(false)}

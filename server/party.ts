@@ -27,6 +27,12 @@ export interface PartyRoomBridge {
   getPartyUserInfo(userId: string): PartyOnlinePlayer | null;
   findOnlinePlayerByIdOrName(targetId?: string, targetName?: string): PartyOnlinePlayer | null;
   sendToUser(userId: string, payload: ServerMessage): void;
+  onPartyMemberRemoved?(
+    userId: string,
+    partyId: string,
+    disbanded: boolean,
+    remainingUserIds?: string[]
+  ): void;
 }
 
 interface InternalPartyMember {
@@ -235,24 +241,29 @@ export class PartyManager {
 
     const graceMs = this.getOfflineGraceMs();
     for (const party of Array.from(this.parties.values())) {
-      let changed = false;
+      const expiredUserIds: string[] = [];
       for (const member of [...party.members]) {
         if (!member.online && member.offlineSince !== null && now - member.offlineSince >= graceMs) {
           party.members = party.members.filter((m) => m.userId !== member.userId);
           this.partyByUser.delete(member.userId);
-          changed = true;
+          expiredUserIds.push(member.userId);
         }
       }
 
-      if (changed) {
-        if (party.members.length <= 1) {
+      if (expiredUserIds.length > 0) {
+        const remainingUserIds = party.members.map((m) => m.userId);
+        const disbanded = party.members.length <= 1;
+        if (disbanded) {
           this.disbandParty(party);
-          continue;
+        } else {
+          if (!party.members.some((m) => m.userId === party.leaderId)) {
+            this.electNextLeader(party);
+          }
+          this.broadcastPartyState(party);
         }
-        if (!party.members.some((m) => m.userId === party.leaderId)) {
-          this.electNextLeader(party);
+        for (const uid of expiredUserIds) {
+          this.bridge.onPartyMemberRemoved?.(uid, party.id, disbanded, remainingUserIds);
         }
-        this.broadcastPartyState(party);
         continue;
       }
 
@@ -590,16 +601,17 @@ export class PartyManager {
     party.members = party.members.filter((m) => m.userId !== userId);
     this.partyByUser.delete(userId);
 
-    if (party.members.length <= 1) {
+    const remainingUserIds = party.members.map((m) => m.userId);
+    const disbanded = party.members.length <= 1;
+    if (disbanded) {
       this.disbandParty(party);
-      return;
+    } else {
+      if (party.leaderId === userId) {
+        this.electNextLeader(party);
+      }
+      this.broadcastPartyState(party);
     }
-
-    if (party.leaderId === userId) {
-      this.electNextLeader(party);
-    }
-
-    this.broadcastPartyState(party);
+    this.bridge.onPartyMemberRemoved?.(userId, party.id, disbanded, remainingUserIds);
   }
 
   private electNextLeader(party: InternalParty): void {

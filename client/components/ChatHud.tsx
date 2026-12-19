@@ -21,6 +21,7 @@ import {
   type FriendEntry,
   type JukeboxTrackId,
   type MarketStallState,
+  type PartyDungeonPromptState,
   type PartyInviteState,
   type PartyState,
   type PlayerState,
@@ -148,9 +149,12 @@ interface ChatHudProps {
   roomPlayers?: readonly PlayerState[];
   party?: PartyState | null;
   pendingPartyInvite?: PartyInviteState | null;
+  pendingDungeonPrompt?: PartyDungeonPromptState | null;
   combatState?: CombatSnapshotState | null;
   onInviteToParty?: (target: { targetId?: string; targetName?: string }) => void;
   onRespondPartyInvite?: (partyId: string, accept: boolean) => void;
+  onJoinPartyDungeon?: (instanceId: string) => void;
+  onDismissDungeonPrompt?: () => void;
   onLeaveParty?: () => void;
   onKickFromParty?: (targetId: string) => void;
   onPromotePartyLeader?: (targetId: string) => void;
@@ -221,9 +225,12 @@ export function ChatHud({
   roomPlayers,
   party,
   pendingPartyInvite,
+  pendingDungeonPrompt,
   combatState,
   onInviteToParty,
   onRespondPartyInvite,
+  onJoinPartyDungeon,
+  onDismissDungeonPrompt,
   onLeaveParty,
   onKickFromParty,
   onPromotePartyLeader,
@@ -1042,6 +1049,36 @@ export function ChatHud({
             <button
               type="button"
               onClick={() => onRespondPartyInvite?.(pendingPartyInvite.partyId, false)}
+              className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/20 hover:text-white"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Incoming Party Dungeon Join pill */}
+      {pendingDungeonPrompt && (
+        <div
+          role="region"
+          aria-label="Party dungeon prompt"
+          className="pointer-events-auto mx-auto mb-1"
+        >
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-300/45 bg-slate-900/95 py-1 pl-3 pr-1.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+            <Swords className="h-3.5 w-3.5 text-sky-300" />
+            <span className="max-w-[180px] truncate text-sky-100">
+              {pendingDungeonPrompt.dungeonName}
+            </span>
+            <button
+              type="button"
+              onClick={() => onJoinPartyDungeon?.(pendingDungeonPrompt.instanceId)}
+              className="cursor-pointer rounded-full bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Join
+            </button>
+            <button
+              type="button"
+              onClick={() => onDismissDungeonPrompt?.()}
               className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/20 hover:text-white"
             >
               Decline

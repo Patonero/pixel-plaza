@@ -1235,6 +1235,11 @@ async function main() {
     await gateDialog.waitFor({ timeout: 10000 });
     await gateDialog.getByRole('heading', { name: 'Sunken Lantern Crypt' }).waitFor({ timeout: 4000 });
     await gateDialog.getByRole('heading', { name: 'Eclipse Sanctum' }).waitFor({ timeout: 4000 });
+    assert(
+      (await gateDialog.getByText(/Bring Nearby/i).count()) === 0,
+      'Adventure Gate modal must not render legacy Bring Nearby checkbox'
+    );
+    await gateDialog.getByText('1–4p').first().waitFor({ timeout: 3000 });
     await saveShot(page, 'e2e-p32-gate.png');
 
     // Enter Tier 2 Sunken Lantern Crypt (first Enter button)
@@ -1278,6 +1283,72 @@ async function main() {
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
     console.log(
       '[e2e] 13. P3.2 Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard) OK'
+    );
+
+    // 13a. #100 Party Dungeons: form party -> leader enters Crypt -> peer elsewhere gets Join prompt -> late-join -> leave party evicts peer to gate
+    const partyPeerPage = await peerContext.newPage();
+    partyPeerPage.on('pageerror', (err) => pageErrors.push(`[party-peer] ${err.message}`));
+    partyPeerPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[party-peer] ${msg.text()}`);
+    });
+    await partyPeerPage.goto(`${BASE_URL}/?room=lantern-grove`, { waitUntil: 'networkidle' });
+    await partyPeerPage.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 8000 });
+
+    // BraveE2E Prime (at the gate) invites SunnyPeer (at Grove spawn, away from gate)
+    await page.getByRole('button', { name: /Lantern Grove/i }).first().click();
+    const partyDungeonInviteBtn = page.getByRole('button', { name: 'Party invite SunnyPeer' });
+    await partyDungeonInviteBtn.waitFor({ timeout: 5000 });
+    await partyDungeonInviteBtn.click();
+    // Close room dropdown
+    await page.keyboard.press('Escape');
+
+    const peerPartyInvite = partyPeerPage.getByRole('region', { name: 'Party invite' });
+    await peerPartyInvite.waitFor({ timeout: 5000 });
+    await peerPartyInvite.getByRole('button', { name: /^Accept$/i }).click();
+    await partyFrame.waitFor({ timeout: 5000 });
+    const partyPeerFrame = partyPeerPage.locator('section[aria-label="Party"]');
+    await partyPeerFrame.waitFor({ timeout: 5000 });
+
+    // Leader BraveE2E Prime opens gate (screen 710, 455) and enters Sunken Lantern Crypt
+    await page.waitForTimeout(300);
+    await page.mouse.click(710, 455);
+    await gateDialog.waitFor({ timeout: 6000 });
+    await gateDialog.getByRole('button', { name: /^Enter$/i }).first().click();
+    await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await dungeonExitBtn.waitFor({ timeout: 6000 });
+    await dungeonPill.getByText('Sunken Lantern Crypt').waitFor({ timeout: 4000 });
+
+    // SunnyPeer elsewhere receives the Join prompt pill -> screenshot -> clicks Join
+    const peerDungeonPrompt = partyPeerPage.getByRole('region', { name: 'Party dungeon prompt' });
+    await peerDungeonPrompt.waitFor({ timeout: 5000 });
+    await peerDungeonPrompt.getByText('Sunken Lantern Crypt').waitFor({ timeout: 3000 });
+    await partyPeerPage.waitForTimeout(200);
+    await saveShot(partyPeerPage, 'e2e-party-dungeon-prompt.png');
+
+    await peerDungeonPrompt.getByRole('button', { name: /^Join$/i }).click();
+    await peerDungeonPrompt.waitFor({ state: 'hidden', timeout: 5000 });
+
+    const peerDungeonExitBtn = partyPeerPage.getByRole('button', { name: /^Exit$/i });
+    const peerDungeonPill = partyPeerPage.locator('div.rounded-full', { has: peerDungeonExitBtn });
+    await peerDungeonExitBtn.waitFor({ timeout: 6000 });
+    await peerDungeonPill.getByText('Sunken Lantern Crypt').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(350);
+    await saveShot(page, 'e2e-party-dungeon-inside.png');
+
+    // SunnyPeer leaves the party inside the dungeon -> evicted to Lantern Grove gate, BraveE2E stays inside solo
+    await partyPeerFrame.getByRole('button', { name: 'Leave party' }).click();
+    await peerDungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    await partyPeerPage.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
+    await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
+    assert(await dungeonExitBtn.isVisible(), 'Leader should remain inside dungeon after peer leaves party');
+
+    // BraveE2E Prime exits cleanly back to Lantern Grove (985, 455) and close partyPeerPage
+    await dungeonExitBtn.click();
+    await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
+    await partyPeerPage.close();
+    console.log(
+      '[e2e] 13a. #100 Party dungeon (leader enter, remote Join prompt, late-join & leave-party eviction) OK'
     );
 
     // 13b. #55 Per-room size: walk east past x=1200 in the 2400px Lantern Grove; camera scrolls with the player
