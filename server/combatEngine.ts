@@ -4049,6 +4049,12 @@ export class CombatEngine {
   }
 
   /** Brings a downed run player back; `spawn` moves them (room entrance), null keeps them in place. */
+  /** Dev-only (#167): place a player, resolved out of walls, as a forced self move. */
+  devTeleport(connectionId: string, x: number, y: number): void {
+    const p = resolveCollisions(x, y, PLAYER_RADIUS, this.roomId);
+    this.moveHuman(connectionId, p.x, p.y, 'down');
+  }
+
   private reviveInRun(
     target: CombatPlayerRuntime,
     hpRatio: number,

@@ -3207,13 +3207,17 @@ export class RoomManager {
       return;
     }
 
-    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save' || msg.type === 'dev_dungeon_jump') {
+    if (msg.type === 'dev_combat_tuning' || msg.type === 'dev_combat_tuning_save' || msg.type === 'dev_dungeon_jump' || msg.type === 'dev_teleport') {
       if (this.options.isProduction !== false) {
         client.send({ type: 'error', message: 'Dev tuning disabled' });
         return;
       }
       if (msg.type === 'dev_dungeon_jump') {
         this.getRoom(roomKey).combat?.dungeonRun?.jumpToRoom(msg.roomIndex, Date.now());
+        return;
+      }
+      if (msg.type === 'dev_teleport') {
+        this.getRoom(roomKey).combat?.devTeleport(connectionId, msg.x, msg.y);
         return;
       }
       if (msg.type === 'dev_combat_tuning_save') {
