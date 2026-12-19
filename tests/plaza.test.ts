@@ -9079,7 +9079,7 @@ describe('Party Enemy Scaling (#101)', () => {
     expect(hpKnob?.group).toBe('party');
     expect(dmgKnob).toBeDefined();
     expect(dmgKnob?.group).toBe('party');
-    expect(COMBAT_TUNING.party.hpPerExtra).toBe(0.6);
+    expect(COMBAT_TUNING.party.hpPerExtra).toBeGreaterThan(0);
     expect(COMBAT_TUNING.party.dmgPerExtra).toBe(0);
     expect(TUNING_KNOBS.some((k) => k.path === 'tuning.scaling.partyHpDungeon')).toBe(false);
     expect(TUNING_KNOBS.some((k) => k.path === 'tuning.scaling.partyHpOverworld')).toBe(true);

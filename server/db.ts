@@ -1,5 +1,6 @@
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { rankPayoutMult } from './dungeonScoring.js';
+import { GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -617,8 +618,9 @@ export class ProfileStore {
         award_card_id TEXT,
         PRIMARY KEY (run_id, account_id)
       );
-      CREATE INDEX IF NOT EXISTS idx_dungeon_runs_leaderboard
-        ON dungeon_runs (dungeon_id, difficulty, is_unranked, outcome, score DESC, active_elapsed_ms ASC);
+      DROP INDEX IF EXISTS idx_dungeon_runs_leaderboard;
+      CREATE INDEX IF NOT EXISTS idx_dungeon_runs_board_v
+        ON dungeon_runs (dungeon_id, difficulty, generator_version, is_unranked, outcome, score DESC, active_elapsed_ms ASC);
     `);
     try {
       this.db.exec('ALTER TABLE user_profiles ADD COLUMN avatar_custom TEXT;');
@@ -1115,15 +1117,15 @@ export class ProfileStore {
     });
   }
 
-  /** Ranked victories only, best score first, then fastest (#121). */
-  getDungeonLeaderboard(dungeonId: string, difficulty: DifficultyId, limit = 10): DungeonLeaderboardEntry[] {
+  /** Ranked victories of the current generator only, best score first, then fastest (#121, #155). */
+  getDungeonLeaderboard(dungeonId: string, difficulty: DifficultyId, limit = 10, generatorVersion = GENERATOR_VERSION): DungeonLeaderboardEntry[] {
     const rows = this.db
       .prepare(
         `SELECT run_id, score, rank, active_elapsed_ms, party_size_peak, created_at FROM dungeon_runs
-         WHERE dungeon_id = ? AND difficulty = ? AND is_unranked = 0 AND outcome = 'VICTORY'
+         WHERE dungeon_id = ? AND difficulty = ? AND generator_version = ? AND is_unranked = 0 AND outcome = 'VICTORY'
          ORDER BY score DESC, active_elapsed_ms ASC LIMIT ?`
       )
-      .all(dungeonId, difficulty, limit) as Array<{
+      .all(dungeonId, difficulty, generatorVersion, limit) as Array<{
       run_id: string;
       score: number;
       rank: string | null;
@@ -1151,9 +1153,9 @@ export class ProfileStore {
     const runs = this.db
       .prepare(
         `SELECT dungeon_id, difficulty, outcome, wipe_room_index, room_clear_times_json FROM dungeon_runs
-         WHERE created_at >= ? AND is_unranked = 0`
+         WHERE created_at >= ? AND is_unranked = 0 AND generator_version = ?`
       )
-      .all(sinceMs) as Array<{
+      .all(sinceMs, GENERATOR_VERSION) as Array<{
       dungeon_id: string;
       difficulty: DifficultyId;
       outcome: DungeonRunOutcome;

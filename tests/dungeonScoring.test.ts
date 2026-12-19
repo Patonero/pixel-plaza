@@ -25,6 +25,15 @@ const stats = (s: Partial<PlayerRunStats>): PlayerRunStats => ({
 });
 
 describe('dungeon scoring (#130)', () => {
+  it('rank means something: a clean clear at the target time (par / 1.2) is not S, a much faster one is (#155)', () => {
+    for (const dungeonId of Object.keys(R.parTimeMs) as Array<keyof typeof R.parTimeMs>) {
+      const target = R.parTimeMs[dungeonId] / 1.2;
+      expect(rankForScore(scoreRun(dungeonId, target, 0)), dungeonId).not.toBe('S');
+      expect(rankForScore(scoreRun(dungeonId, target * 0.7, 0)), dungeonId).toBe('S');
+      expect(rankForScore(scoreRun(dungeonId, 120_000, 0)), dungeonId).toBe('S');
+    }
+  });
+
   it('scores from tuning: base + time under par − deaths, then S/A/B/C thresholds', () => {
     const par = R.parTimeMs['sunken-crypt'];
     expect(scoreRun('sunken-crypt', par - 100_000, 2)).toBe(

@@ -312,7 +312,8 @@ export const COMBAT_TUNING = {
     inviteTimeoutMs: 60_000,
     offlineGraceMs: 5 * 60_000,
     inCombatMs: 5_000,
-    hpPerExtra: 0.6,
+    /** Dungeon enemy HP per extra player; 0.85 keeps a 4-player run near solo length (#155) */
+    hpPerExtra: 0.85,
     dmgPerExtra: 0,
   },
   /** Arcadey group dungeon runs (#120, docs/arcadey-group-dungeons-tdd.md 3.3) */
@@ -339,17 +340,18 @@ export const COMBAT_TUNING = {
       normal: { base: 2, perExtraPlayer: 1 },
       'starlit-hard': { base: 1, perExtraPlayer: 1 },
     } as Record<DifficultyId, { base: number; perExtraPlayer: number }>,
+    /** About 1.2x the target solo clear (active time, rest excluded); retune when room content changes (#155) */
     parTimeMs: {
-      'sunken-crypt': 780_000,
-      'eclipse-sanctum': 900_000,
+      'sunken-crypt': 280_000,
+      'eclipse-sanctum': 295_000,
     } as Record<DungeonId, number>,
     scoring: {
       baseClearPoints: 1000,
       deathPenalty: 150,
       timeBonusPerSecUnderPar: 3,
-      rankS: 1350,
-      rankA: 1050,
-      rankB: 750,
+      rankS: 1250,
+      rankA: 1080,
+      rankB: 850,
       rankBonusS: 0.15,
       rankBonusA: 0.1,
       /** Stance mastery XP each player gets on a ranked clear (#130) */
@@ -367,7 +369,7 @@ export const COMBAT_TUNING = {
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
     /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
-    emberShards: { critter: 6, miniboss: 20, boss: 0, perExtraPlayer: 0.75 },
+    emberShards: { critter: 3, miniboss: 20, boss: 0, perExtraPlayer: 0.75 },
     /** Client darkness overlay per act (#125): tint alpha and light pool radii */
     lighting: {
       act1: { alpha: 0.55, playerRadiusPx: 150, propRadiusPx: 190, gateRadiusPx: 120 },

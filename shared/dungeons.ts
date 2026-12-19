@@ -75,17 +75,74 @@ export interface EncounterDef {
 const w = (archetype: EnemyArchetype, count: number): EncounterSlot => ({ archetype, count });
 
 export const ENCOUNTERS: Record<string, EncounterDef> = {
-  'crypt-warmup': { waves: [[w('swarmer', 3)]] },
-  'crypt-shade-pack': { waves: [[w('ranged', 2), w('swarmer', 2)], [w('ranged', 1), w('bruiser', 1), w('disruptor', 1)]] },
-  'crypt-mixed-pack': { waves: [[w('bruiser', 1), w('swarmer', 3)], [w('disruptor', 1), w('ranged', 1), w('swarmer', 2)]] },
-  'crypt-hazard-pack': { waves: [[w('swarmer', 3), w('disruptor', 1)], [w('bruiser', 2), w('ranged', 1)]] },
-  'crypt-elite-pack': { waves: [[w('swarmer', 2), w('disruptor', 1)], [w('elite', 1), w('swarmer', 2)]] },
+  // Phase 2 tuning pass (#155): 3–4 denser waves per room (more bodies, same per-enemy HP); ≤ 6 alive per wave
+  'crypt-warmup': { waves: [[w('swarmer', 3)], [w('swarmer', 2), w('ranged', 1)]] },
+  'crypt-shade-pack': {
+    waves: [
+      [w('ranged', 2), w('swarmer', 3)],
+      [w('bruiser', 1), w('disruptor', 1), w('swarmer', 3)],
+      [w('ranged', 2), w('bruiser', 2)],
+      [w('disruptor', 1), w('ranged', 1), w('bruiser', 1), w('swarmer', 3)],
+    ],
+  },
+  'crypt-mixed-pack': {
+    waves: [
+      [w('bruiser', 1), w('swarmer', 4)],
+      [w('disruptor', 1), w('ranged', 2), w('swarmer', 2)],
+      [w('bruiser', 2), w('swarmer', 3)],
+      [w('ranged', 2), w('disruptor', 1), w('bruiser', 1), w('swarmer', 2)],
+    ],
+  },
+  'crypt-hazard-pack': {
+    waves: [
+      [w('swarmer', 4), w('disruptor', 1)],
+      [w('bruiser', 2), w('ranged', 1), w('swarmer', 2)],
+      [w('disruptor', 2), w('ranged', 2)],
+      [w('bruiser', 2), w('swarmer', 4)],
+    ],
+  },
+  'crypt-elite-pack': {
+    waves: [
+      [w('swarmer', 3), w('disruptor', 1)],
+      [w('ranged', 2), w('bruiser', 2)],
+      [w('disruptor', 1), w('ranged', 1), w('swarmer', 3)],
+      [w('elite', 1), w('swarmer', 3)],
+    ],
+  },
   'crypt-warden': { waves: [], boss: true },
-  'sanctum-warmup': { waves: [[w('swarmer', 3)]] },
-  'sanctum-wisp-pack': { waves: [[w('swarmer', 4)], [w('ranged', 2), w('disruptor', 1), w('swarmer', 1)]] },
-  'sanctum-mixed-pack': { waves: [[w('bruiser', 1), w('ranged', 2)], [w('disruptor', 1), w('bruiser', 1), w('swarmer', 2)]] },
-  'sanctum-hazard-pack': { waves: [[w('ranged', 2), w('swarmer', 2), w('disruptor', 1)], [w('bruiser', 2), w('swarmer', 1)]] },
-  'sanctum-elite-pack': { waves: [[w('swarmer', 3), w('ranged', 1)], [w('elite', 1), w('disruptor', 1)]] },
+  'sanctum-warmup': { waves: [[w('swarmer', 3)], [w('swarmer', 2), w('ranged', 1)]] },
+  'sanctum-wisp-pack': {
+    waves: [
+      [w('swarmer', 5)],
+      [w('ranged', 2), w('disruptor', 1), w('swarmer', 2)],
+      [w('bruiser', 2), w('swarmer', 3)],
+      [w('ranged', 2), w('disruptor', 1), w('bruiser', 1), w('swarmer', 2)],
+    ],
+  },
+  'sanctum-mixed-pack': {
+    waves: [
+      [w('bruiser', 1), w('ranged', 2), w('swarmer', 2)],
+      [w('disruptor', 1), w('bruiser', 1), w('swarmer', 3)],
+      [w('ranged', 2), w('swarmer', 3)],
+      [w('bruiser', 2), w('disruptor', 1), w('swarmer', 2)],
+    ],
+  },
+  'sanctum-hazard-pack': {
+    waves: [
+      [w('ranged', 2), w('swarmer', 2), w('disruptor', 1)],
+      [w('bruiser', 2), w('swarmer', 3)],
+      [w('disruptor', 2), w('ranged', 2)],
+      [w('bruiser', 1), w('ranged', 1), w('swarmer', 4)],
+    ],
+  },
+  'sanctum-elite-pack': {
+    waves: [
+      [w('swarmer', 3), w('ranged', 1)],
+      [w('bruiser', 2), w('disruptor', 1), w('swarmer', 1)],
+      [w('ranged', 2), w('swarmer', 3)],
+      [w('elite', 1), w('disruptor', 1), w('swarmer', 2)],
+    ],
+  },
   'eclipse-archon': { waves: [], boss: true },
 };
 
