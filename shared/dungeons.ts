@@ -181,7 +181,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
     seedPrefix: 'CRYPT',
     templates: {
       intro: ['crypt-intro'],
-      combat: ['crypt-hall-a', 'crypt-hall-b'],
+      combat: ['crypt-hall-a', 'crypt-hall-b', 'crypt-hall-c'],
       twist: ['crypt-twist'],
       rest: ['crypt-rest'],
       elite: ['crypt-elite'],
@@ -203,7 +203,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
     seedPrefix: 'SANCT',
     templates: {
       intro: ['sanctum-intro'],
-      combat: ['sanctum-hall-a', 'sanctum-hall-b'],
+      combat: ['sanctum-hall-a', 'sanctum-hall-b', 'sanctum-hall-c'],
       twist: ['sanctum-twist'],
       rest: ['sanctum-rest'],
       elite: ['sanctum-elite'],

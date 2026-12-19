@@ -27,12 +27,14 @@ export const DUNGEON_ARENA_IDS = [
   'crypt-intro',
   'crypt-hall-a',
   'crypt-hall-b',
+  'crypt-hall-c',
   'crypt-twist',
   'crypt-rest',
   'crypt-elite',
   'sanctum-intro',
   'sanctum-hall-a',
   'sanctum-hall-b',
+  'sanctum-hall-c',
   'sanctum-twist',
   'sanctum-rest',
   'sanctum-elite',
@@ -1155,6 +1157,23 @@ const CRYPT_ARENAS = {
       { x: 660, y: 280, width: 300, height: 200 },
     ],
   }),
+  // #156: a choke-lane hall; two broken walls split the room into north, middle and south lanes
+  'crypt-hall-c': cryptArena('crypt-hall-c', {
+    name: 'Bone Aisles',
+    zones: [{ id: 'aisles', label: 'Bone Aisles', x: 230, y: 255, width: 740, height: 365, accent: '#7dd3fc' }],
+    obstacles: [
+      rubble('aisles-n-w', 270, 350, 280, 34),
+      rubble('aisles-n-e', 680, 350, 240, 34),
+      rubble('aisles-s', 400, 500, 400, 34),
+      pillar('aisles-sw', 300, 575, 22),
+      pillar('aisles-se', 900, 575, 22),
+    ],
+    enemyZones: [
+      { x: 280, y: 400, width: 640, height: 80 },
+      { x: 360, y: 550, width: 480, height: 60 },
+      { x: 860, y: 260, width: 100, height: 80 },
+    ],
+  }),
   'crypt-twist': cryptArena('crypt-twist', {
     name: 'Rune Well',
     zones: [{ id: 'well', label: 'Rune Well', x: 300, y: 270, width: 600, height: 350, accent: '#a78bfa' }],
@@ -1237,6 +1256,23 @@ const SANCTUM_ARENAS = {
     enemyZones: [
       { x: 240, y: 280, width: 320, height: 200 },
       { x: 640, y: 400, width: 320, height: 200 },
+    ],
+  }),
+  // #156: a stepped gallery; three offset slabs make a diagonal of cover from north-west to south-east
+  'sanctum-hall-c': sanctumArena('sanctum-hall-c', {
+    name: 'Comet Gallery',
+    zones: [{ id: 'comet', label: 'Comet Gallery', x: 220, y: 255, width: 760, height: 365, accent: '#fde047' }],
+    obstacles: [
+      rubble('comet-1', 290, 320, 170, 38),
+      rubble('comet-2', 515, 430, 170, 38),
+      rubble('comet-3', 740, 540, 170, 38),
+      pillar('comet-ob-n', 830, 330),
+      pillar('comet-ob-s', 380, 580),
+    ],
+    enemyZones: [
+      { x: 260, y: 400, width: 200, height: 120 },
+      { x: 700, y: 390, width: 240, height: 110 },
+      { x: 480, y: 495, width: 200, height: 70 },
     ],
   }),
   'sanctum-twist': sanctumArena('sanctum-twist', {
