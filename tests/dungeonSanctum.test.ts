@@ -3,7 +3,7 @@ import { CombatEngine } from '../server/combatEngine.js';
 import { ENEMY_ARCHETYPES, ENEMY_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { createDungeonSeed } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, ROOM_KINDS, isMerchantKind } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, ROOM_KINDS } from '../shared/dungeons.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, type ArenaRect } from '../shared/world.js';
 import { standOnObjective } from './runHelpers.js';
 
@@ -53,12 +53,6 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
     for (let room = 0; room < MAP_ROWS.length; room++) {
       expect(state().roomIndex).toBe(room);
       expect(ZONE.templates[state().roomKind]).toContain(state().arenaId);
-      if (isMerchantKind(state().roomKind)) {
-        Object.assign(pos, center(arena().readyPad!));
-        step(33);
-        step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 100);
-        continue;
-      }
       for (let guard = 0; guard < 200 && state().roomState === 'LOCKED_COMBAT'; guard++) {
         standOnObjective(state(), [pos]);
         step(COMBAT_TUNING.dungeonRun.waveDelayMs);
@@ -71,7 +65,7 @@ describe('Eclipse Sanctum on the run system (#133)', () => {
       }
       expect(state().roomState).toBe('CLEARED');
       if (room === MAP_ROWS.length - 1) break;
-      Object.assign(pos, center(arena().exitGate));
+      Object.assign(pos, center(arena().exitGates[0]!));
       step(33);
     }
 

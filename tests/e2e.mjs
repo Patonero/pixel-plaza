@@ -1348,9 +1348,12 @@ async function main() {
       if (foe) await page.mouse.click(foe.x + 40, foe.y);
       await page.waitForTimeout(220);
     }
-    await dungeonPill.getByText('Exit Open').waitFor({ timeout: 4000 });
+    // #164 two doors with node plates; walking into the north door picks column 0
+    await dungeonPill.getByText('Pick a Door').waitFor({ timeout: 4000 });
+    assert(live.dungeon.doors?.length === 2, 'A cleared intro should open two doors');
+    await page.waitForTimeout(300);
     await saveShot(page, 'e2e-p32-crypt.png');
-    // Own moves are not echoed, so walk blind: the top-right corner clamps the position, then south into the gate
+    // Own moves are not echoed, so walk blind: the top-right corner clamps the position, then south into the north door
     await page.keyboard.down('d');
     await page.keyboard.down('w');
     await page.waitForTimeout(5000);
@@ -1361,6 +1364,7 @@ async function main() {
       assert(Date.now() - start < 8000, 'Walking out the exit should reach row 2');
     }
     await page.keyboard.up('s');
+    assert(live.dungeon.pathNodeIds?.at(-1) === '1.0', 'The north door should lead to column 0');
     await page.waitForTimeout(400);
     await saveShot(page, 'e2e-124-room2.png');
 
@@ -1383,7 +1387,9 @@ async function main() {
     });
     const restIndex = 4; // MAP_ROWS: intro, 3 Act 1 rows, rest, 3 Act 2 rows, elite, boss
     devSend({ type: 'dev_dungeon_jump', roomIndex: restIndex });
-    await dungeonPill.getByText(/Ready 0\/1/).waitFor({ timeout: 6000 });
+    for (const start = Date.now(); live.dungeon?.roomKind !== 'rest'; await page.waitForTimeout(100)) {
+      assert(Date.now() - start < 6000, 'Dev jump should reach the rest room');
+    }
     assert(live.dungeon.emberShards > 0, 'Room 1 kills should drop Ember Shards');
     await page.waitForTimeout(400);
     await page.mouse.click(420 + 40, 330); // Ember Merchant prop

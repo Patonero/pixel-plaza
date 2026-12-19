@@ -43,13 +43,21 @@ function setup(difficulty: DifficultyId = 'normal') {
 const center = (r: ArenaRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
 describe('dungeon run (#124, #163)', () => {
-  it('runs a full map path: exits stay locked until clear, rest pauses the clock, the Ready Pad needs everyone', () => {
+  it('runs a full map path: exits stay locked until clear, rest pauses the clock, a door needs everyone', () => {
     const { engine, positions, cleared, enemies, state } = setup();
     const arena = () => DUNGEON_ROOM_DEFINITIONS[state().arenaId].arena!;
     let t = 1_000;
     const step = (ms: number) => {
       t += ms;
       engine.tick(ms, t);
+    };
+    const gate0 = () => center(arena().exitGates[0]!);
+    // The whole party walks into door 0 and holds it
+    const exitParty = () => {
+      for (const p of positions) Object.assign(p, gate0());
+      step(33);
+      step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 33);
+      for (const p of positions) Object.assign(p, { x: 600, y: 160 });
     };
 
     step(33);
@@ -61,51 +69,41 @@ describe('dungeon run (#124, #163)', () => {
     for (let room = 0; room < MAP_ROWS.length; room++) {
       expect(state().roomIndex).toBe(room);
       kinds.push(state().roomKind);
-      if (state().roomKind === 'treasure' || state().roomKind === 'event') {
-        // No fight: the exit opens on entry
+      if (room === 2) {
+        positions.push({ connectionId: 'c3', userId: 'u3', username: 'Late', x: 600, y: 160, facing: 'down' });
+        engine.addPlayer('c3', 'u3');
+        expect(engine.dungeonRun!.players.get('u3')!.joinedAtStep).toBe(2);
+        expect(engine.dungeonRun!.partySizePeak).toBe(3);
+      }
+      if (state().roomKind === 'treasure' || state().roomKind === 'event' || isMerchantKind(state().roomKind)) {
+        // No fight: the doors open on entry
         expect(state().roomState).toBe('CLEARED');
         expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
-        Object.assign(positions[0]!, center(arena().exitGate));
-        step(33);
-        Object.assign(positions[0]!, { x: 600, y: 160 });
-        continue;
-      }
-      if (isMerchantKind(state().roomKind)) {
-        expect(state().roomState).toBe('REST_READY_WAIT');
         const elapsed = state().activeElapsedMs;
         step(5_000);
-        // Rest pauses the clock; a shop does not
+        // Rest pauses the clock; the other free rooms do not
         if (state().roomKind === 'rest') expect(state().activeElapsedMs).toBe(elapsed);
         else expect(state().activeElapsedMs).toBeGreaterThan(elapsed);
-
-        Object.assign(positions[0]!, center(arena().readyPad!));
-        step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 100);
-        step(100);
-        expect(state().roomIndex).toBe(room);
-        expect(state().readyPadCount).toBe(1);
-
-        for (const p of positions) Object.assign(p, center(arena().readyPad!));
+        // One player in a door is not enough for the party
+        Object.assign(positions[0]!, gate0());
         step(33);
-        step(COMBAT_TUNING.dungeonRun.readyPadHoldMs);
+        step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 33);
+        expect(state().roomIndex).toBe(room);
+        expect(state().doors[0]!.count).toBe(1);
+        exitParty();
         continue;
       }
 
       expect(state().roomState).toBe('LOCKED_COMBAT');
       expect(getDungeonArena(KEY)?.gateLocked).toBe(true);
+      expect(state().doors).toHaveLength(0);
       // Standing in a locked exit does nothing
-      Object.assign(positions[0]!, center(arena().exitGate));
+      for (const p of positions) Object.assign(p, gate0());
       step(33);
+      step(COMBAT_TUNING.dungeonRun.readyPadHoldMs + 33);
       expect(state().roomIndex).toBe(room);
       // Step back out, so a room that clears mid-step (Survive timer) waits for the gate walk below
-      Object.assign(positions[0]!, { x: 600, y: 160 });
-
-      if (room === 2) {
-        positions.push({ connectionId: 'c3', userId: 'u3', username: 'Late', x: 600, y: 160, facing: 'down' });
-        engine.addPlayer('c3', 'u3');
-        const late = engine.dungeonRun!.players.get('u3')!;
-        expect(late.joinedAtRoomIndex).toBe(2);
-        expect(engine.dungeonRun!.partySizePeak).toBe(3);
-      }
+      for (const p of positions) Object.assign(p, { x: 600, y: 160 });
 
       let waves = 0;
       // Enough steps for a Survive room to time out (#158)
@@ -126,9 +124,10 @@ describe('dungeon run (#124, #163)', () => {
       expect(state().roomState).toBe('CLEARED');
       if (room === MAP_ROWS.length - 1) break;
 
-      expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
-      Object.assign(positions[0]!, center(arena().exitGate));
+      for (const p of positions) Object.assign(p, { x: 600, y: 160 });
       step(33);
+      expect(getDungeonArena(KEY)?.gateLocked).toBe(false);
+      exitParty();
     }
 
     expect(state().lifecycle).toBe('SUMMARY');

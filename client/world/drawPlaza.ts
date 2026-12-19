@@ -14,7 +14,7 @@ import {
   type ClubLoungeState,
 } from '@shared/clubs';
 import type { FishingRodId } from '@shared/codex';
-import type { CombatSnapshotState, CombatVfxEvent } from '@shared/combat';
+import type { CombatSnapshotState, CombatVfxEvent, RunDoor } from '@shared/combat';
 import {
   TILE_FLIP_TILE_RADIUS,
   type SketchSessionState,
@@ -37,7 +37,7 @@ import {
   type RoomDefinition,
 } from '@shared/world';
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { isMerchantKind } from '@shared/dungeons';
+import { NODE_KIND_ICONS, NODE_KIND_LABELS, ROOM_KINDS, type RoomKind } from '@shared/dungeons';
 import { serverNow } from '../serverClock';
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
@@ -401,9 +401,10 @@ export function drawRoomGround(
   const arena = getDungeonArena(roomId);
   if (arena) {
     const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
-    drawArenaExitGate(ctx, time, layout?.exitGate, arena.gateLocked);
+    const gates = layout?.exitGates;
+    for (let i = 0; gates && i < gates.length; i++) drawArenaExitGate(ctx, time, gates[i], arena.gateLocked || i >= arena.doors.length);
+    if (gates && arena.doors.length > 0) drawDoorPlates(ctx, time, gates, arena.doors, arena.doorNeed, arena.doorVoteEndsAt);
     if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
-    if (layout?.readyPad && isMerchantKind(arena.kind)) drawReadyPad(ctx, time, layout.readyPad);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
   }
 
@@ -2627,19 +2628,60 @@ function drawEventMarkers(
   }
 }
 
-function drawReadyPad(ctx: CanvasRenderingContext2D, time: number, pad: { x: number; y: number; width: number; height: number }): void {
+// Door plate text, built once so the frame loop does not allocate (#164)
+const DOOR_LABEL = Object.fromEntries(ROOM_KINDS.map((k) => [k, `${NODE_KIND_ICONS[k]} ${NODE_KIND_LABELS[k]}`])) as Record<RoomKind, string>;
+const COUNT_TEXT = Array.from({ length: 9 }, (_, n) => Array.from({ length: 9 }, (_, d) => `${n}/${d}`));
+const VOTE_TEXT = Array.from({ length: 61 }, (_, s) => `0:${String(s).padStart(2, '0')}`);
+
+/** Floor plate in front of each open door: node icon + word, the player count in a party, the vote countdown. */
+function drawDoorPlates(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  gates: readonly RectObstacle[],
+  doors: readonly RunDoor[],
+  need: number,
+  voteEndsAt: number | null
+): void {
   const pulse = 0.5 + 0.5 * Math.sin(time * 0.004);
   ctx.save();
-  ctx.fillStyle = `rgba(52, 211, 153, ${0.1 + 0.08 * pulse})`;
-  roundRectPath(ctx, pad.x, pad.y, pad.width, pad.height, 12);
-  ctx.fill();
-  ctx.strokeStyle = `rgba(110, 231, 183, ${0.55 + 0.3 * pulse})`;
-  ctx.lineWidth = 2.4;
-  ctx.setLineDash([9, 7]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < doors.length && i < gates.length; i++) {
+    const g = gates[i]!;
+    const door = doors[i]!;
+    const px = g.x - 74;
+    ctx.fillStyle = `rgba(52, 211, 153, ${0.1 + 0.08 * pulse + (door.count > 0 ? 0.12 : 0)})`;
+    roundRectPath(ctx, px, g.y, 74, g.height, 12);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(110, 231, 183, ${0.55 + 0.3 * pulse})`;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash(DOOR_DASH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const cy = g.y + g.height / 2;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    roundRectPath(ctx, px - 22, cy - 13, 96, 26, 13);
+    ctx.fill();
+    ctx.font = '700 12px "Segoe UI Emoji", system-ui, sans-serif';
+    ctx.fillStyle = '#ecfdf5';
+    ctx.fillText(DOOR_LABEL[door.kind], px + 26, cy);
+    if (need > 1) {
+      ctx.font = '800 11px system-ui, sans-serif';
+      ctx.fillStyle = door.count > 0 ? '#6ee7b7' : '#94a3b8';
+      ctx.fillText(COUNT_TEXT[Math.min(8, door.count)]![Math.min(8, need)]!, px + 26, cy + 24);
+    }
+  }
+  if (voteEndsAt !== null && gates.length > 0) {
+    const left = Math.max(0, Math.min(60, Math.ceil((voteEndsAt - serverNow()) / 1000)));
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.fillStyle = '#fde68a';
+    const g0 = gates[0]!;
+    const g1 = gates[Math.min(1, gates.length - 1)]!;
+    ctx.fillText(VOTE_TEXT[left]!, g0.x - 37, (g0.y + g0.height + g1.y) / 2);
+  }
   ctx.restore();
 }
+const DOOR_DASH = [9, 7];
 
 // === ECLIPSE SANCTUM (TIER 3 STARLIT HARD MODE ARENA) ===
 

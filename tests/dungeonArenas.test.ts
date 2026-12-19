@@ -76,8 +76,8 @@ describe('dungeon arena swap', () => {
     expect(getDungeonArena(KEY)!.lighting).toBe('boss');
   });
 
-  it('blocks movement through a locked exit gate only', () => {
-    const gate = DUNGEON_ROOM_DEFINITIONS['sunken-crypt'].arena!.exitGate;
+  it('blocks movement through a locked door, or one with no node behind it', () => {
+    const gate = DUNGEON_ROOM_DEFINITIONS['sunken-crypt'].arena!.exitGates[0]!;
     const inside = { x: gate.x + gate.width / 2, y: gate.y + gate.height / 2 };
     setDungeonArena(KEY, 'sunken-crypt', true);
     const pushed = resolveCollisions(inside.x, inside.y, PLAYER_RADIUS, KEY);
@@ -87,7 +87,10 @@ describe('dungeon arena swap', () => {
       pushed.y > gate.y - PLAYER_RADIUS + 0.1 &&
       pushed.y < gate.y + gate.height + PLAYER_RADIUS - 0.1;
     expect(insideGate).toBe(false);
+    // Unlocked but no node behind the door: still a wall
     setDungeonArena(KEY, 'sunken-crypt', false);
+    expect(resolveCollisions(inside.x, inside.y, PLAYER_RADIUS, KEY)).not.toEqual(inside);
+    setDungeonArena(KEY, 'sunken-crypt', false, 'combat', 'act1', [], null, false, 0, [{ kind: 'combat', count: 0 }]);
     expect(resolveCollisions(inside.x, inside.y, PLAYER_RADIUS, KEY)).toEqual(inside);
   });
 });

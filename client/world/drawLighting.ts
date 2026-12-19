@@ -71,8 +71,10 @@ export function drawDungeonLighting(
     const m = slot.markers[i]!;
     cutLight(c, m.x, m.y, m.lit ? tune.propRadiusPx * 0.8 : m.r * 2);
   }
-  const gate = def.arena?.exitGate;
-  if (gate && !slot.gateLocked) cutLight(c, gate.x + gate.width / 2, gate.y + gate.height / 2, tune.gateRadiusPx);
+  const gates = def.arena?.exitGates;
+  for (let i = 0; i < slot.doors.length && gates && i < gates.length; i++) {
+    cutLight(c, gates[i]!.x + gates[i]!.width / 2, gates[i]!.y + gates[i]!.height / 2, tune.gateRadiusPx);
+  }
 
   ctx.drawImage(layer!, 0, 0);
 }

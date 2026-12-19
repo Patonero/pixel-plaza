@@ -62,11 +62,11 @@ describe('route-map nodes (#163)', () => {
     expect(state().roomState).toBe('CLEARED');
   });
 
-  it('Shop: merchant offers and the Ready Pad, the clock keeps running, the fire stays cold', () => {
+  it('Shop: merchant offers, doors open at once, the clock keeps running, the fire stays cold', () => {
     const { seed, nodeId } = seedWith('shop');
     const { engine, run, state } = setup(seed);
     run.jumpToNode(nodeId, 1_000);
-    expect(state().roomState).toBe('REST_READY_WAIT');
+    expect(state().roomState).toBe('CLEARED');
     expect(state().merchantOffers.length).toBeGreaterThan(0);
     run.emberShards = 999;
     expect(run.buyBuff('u1', state().merchantOffers[0]!)).toBe(true);
