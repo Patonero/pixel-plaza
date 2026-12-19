@@ -1,4 +1,4 @@
-import type { RoomKind } from './dungeons.js';
+import type { AwardCardId, RoomKind, RunRank } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -2050,6 +2050,25 @@ export interface DungeonRunState {
   livesRemaining: number;
   /** Set once the run reaches SUMMARY. */
   outcome: RunOutcome | null;
+  /** Scoreboard, filled at SUMMARY (#130). */
+  summary: DungeonRunSummary | null;
+}
+
+export interface DungeonRunSummaryPlayer {
+  name: string;
+  award: AwardCardId | null;
+  damageDealt: number;
+  kills: number;
+  poiseBreaks: number;
+  revives: number;
+  deaths: number;
+}
+
+export interface DungeonRunSummary {
+  /** Null on a defeat: no rank, no S eligibility. */
+  rank: RunRank | null;
+  score: number;
+  players: DungeonRunSummaryPlayer[];
 }
 
 export type RunOutcome = 'VICTORY' | 'DEFEAT';

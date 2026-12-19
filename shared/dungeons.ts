@@ -21,6 +21,18 @@ export const LIGHTING_TINTS: Record<LightingPreset, string> = {
 };
 export const LIGHTING_BY_ROOM: readonly LightingPreset[] = ['act1', 'act1', 'act1', 'act2', 'act2', 'boss'];
 
+/** Post-run highlight cards (TDD 4.4), in allocation priority order. */
+export const AWARD_CARDS = [
+  { id: 'heavy-hitter', label: 'Heavy Hitter' },
+  { id: 'poise-breaker', label: 'Poise Breaker' },
+  { id: 'clutch-medic', label: 'Clutch Medic' },
+  { id: 'untouchable', label: 'Untouchable' },
+  { id: 'crowd-sweeper', label: 'Crowd Sweeper' },
+  { id: 'floor-inspector', label: 'Floor Inspector' },
+] as const;
+export type AwardCardId = (typeof AWARD_CARDS)[number]['id'];
+export type RunRank = 'S' | 'A' | 'B' | 'C';
+
 export type RunBuffStat = 'damageMult' | 'hasteMult' | 'poiseDamageMult' | 'abilityCooldownMult';
 export const RUN_BUFF_IDS = ['quick-hands', 'heavy-impact', 'keen-edge', 'arcane-cadence'] as const;
 export type RunBuffId = (typeof RUN_BUFF_IDS)[number];

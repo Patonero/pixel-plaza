@@ -11,13 +11,15 @@ import {
   type RunOutcome,
   type DungeonRoomState,
   type DungeonRunState,
+  type DungeonRunSummary,
 } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, type AwardCardId } from '../shared/dungeons.js';
 import { createStream, pickOne } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
+import { allocateAwards, rankForScore, scoreRun } from './dungeonScoring.js';
 
 export interface PlannedSpawn {
   enemyId: string;
@@ -75,7 +77,11 @@ export interface DungeonRunHost {
   broadcastState(): void;
   onRunCleared(): void;
   onRunWiped(): void;
+  /** Every ending, once: the host writes the run record and pays out (#130). */
+  onRunEnded(outcome: RunEndOutcome): void;
 }
+
+export type RunEndOutcome = RunOutcome | 'ABANDONED';
 
 /** Wipe payout (TDD 4.3): floor(clear base x rooms cleared x ratio); same base as a full clear. */
 export function wipePayoutSunbeams(dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number): number {
@@ -137,6 +143,10 @@ export class DungeonRun {
   /** Shared revive pool, fixed from the party size when ACTIVE starts (#129). */
   livesRemaining = 0;
   outcome: RunOutcome | null = null;
+  summary: DungeonRunSummary | null = null;
+  /** Award per account, set at the end (the wire summary carries names only). */
+  awards = new Map<string, AwardCardId>();
+  private ended = false;
   private livesSet = false;
 
   private resumeLifecycle: DungeonLifecycle = 'ACTIVE';
@@ -212,9 +222,40 @@ export class DungeonRun {
     if (this.lifecycle === 'SUMMARY') return false;
     this.lifecycle = 'SUMMARY';
     this.outcome = 'DEFEAT';
+    this.finish('DEFEAT');
     this.host.broadcastState();
     this.host.onRunWiped();
     return true;
+  }
+
+  /** The instance is going away mid-run (grace ran out, or everyone walked out). */
+  abandon(): void {
+    if (this.lifecycle !== 'SUMMARY') this.finish('ABANDONED');
+  }
+
+  /** Score, rank (victories only) and award cards, then one onRunEnded. */
+  private finish(outcome: RunEndOutcome): void {
+    if (this.ended) return;
+    this.ended = true;
+    const snaps = Array.from(this.players.values());
+    const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
+    const score = outcome === 'VICTORY' ? scoreRun(this.generated.spec.dungeonId, this.activeElapsedMs, deaths) : 0;
+    const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
+    this.summary = {
+      rank: outcome === 'VICTORY' ? rankForScore(score) : null,
+      score,
+      players: snaps.map((p) => ({
+        name: p.displayName,
+        award: awards.get(p.accountId) ?? null,
+        damageDealt: Math.round(p.stats.damageDealt),
+        kills: p.stats.kills,
+        poiseBreaks: p.stats.poiseBreaks,
+        revives: p.stats.revives,
+        deaths: p.stats.deaths,
+      })),
+    };
+    this.awards = awards;
+    this.host.onRunEnded(outcome);
   }
 
   private setLives(): void {
@@ -293,6 +334,7 @@ export class DungeonRun {
       arenaId: this.room.templateId,
       livesRemaining: this.livesRemaining,
       outcome: this.outcome,
+      summary: this.lifecycle === 'SUMMARY' ? this.summary : null,
     };
   }
 
@@ -344,6 +386,7 @@ export class DungeonRun {
       this.lifecycle = 'SUMMARY';
       this.outcome = 'VICTORY';
       this.clearedAt = now;
+      this.finish('VICTORY');
       this.host.broadcastState();
       this.host.onRunCleared();
       return;

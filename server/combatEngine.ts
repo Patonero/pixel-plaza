@@ -87,7 +87,9 @@ import {
   type WorldPoint,
 } from '../shared/world.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
-import { DungeonRun, shiftTimestamps, type DungeonRunHost } from './dungeonRun.js';
+import { DungeonRun, shiftTimestamps, type DungeonRunHost, type PlayerRunStats, type RunEndOutcome } from './dungeonRun.js';
+import { anomalyFlags } from './dungeonScoring.js';
+import type { DungeonRunPlayerRecord, DungeonRunRecord } from './db.js';
 
 export interface HumanCombatPosition {
   connectionId: string;
@@ -104,6 +106,17 @@ export interface DungeonEngineConfig {
   difficulty: DifficultyId;
   /** Pinned run seed (tests, #132 seed cloning); a fresh one otherwise. */
   seed?: string;
+  /** Replayed seeds: recorded, never paid or ranked (#130). */
+  unranked?: boolean;
+}
+
+/** Everything the host persists and pays when a run ends (#130). */
+export interface DungeonRunResult {
+  record: DungeonRunRecord;
+  players: DungeonRunPlayerRecord[];
+  /** Accounts in the instance at the end; payouts go to them. */
+  presentAccountIds: string[];
+  stanceByAccount: Record<string, StanceId>;
 }
 
 export interface CombatEngineOptions {
@@ -131,6 +144,7 @@ export interface CombatEngineOptions {
     difficulty: DifficultyId
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
+  onDungeonRunEnded?: (result: DungeonRunResult) => void;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -255,6 +269,8 @@ interface CombatEnemyRuntime {
   /** Dungeon mutators (hasted-elites) scale chase speed */
   speedMult: number;
   lastRegenAt: number;
+  /** Account that landed the latest hit: kill and poise-break credit (#130) */
+  lastHitBy: string | null;
   taggedUsers: Map<string, StanceId>;
 }
 
@@ -388,6 +404,7 @@ export class CombatEngine {
   private onLoadoutChanged?: CombatEngineOptions['onLoadoutChanged'];
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
   private onDungeonWiped?: CombatEngineOptions['onDungeonWiped'];
+  private onDungeonRunEnded?: CombatEngineOptions['onDungeonRunEnded'];
   private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
@@ -418,6 +435,7 @@ export class CombatEngine {
     this.onLoadoutChanged = options.onLoadoutChanged;
     this.onDungeonCleared = options.onDungeonCleared;
     this.onDungeonWiped = options.onDungeonWiped;
+    this.onDungeonRunEnded = options.onDungeonRunEnded;
     this.random = options.random ?? Math.random;
 
     if (this.dungeonConfig) {
@@ -515,6 +533,7 @@ export class CombatEngine {
       respawnAt: 0,
       speedMult: 1,
       lastRegenAt: 0,
+      lastHitBy: null,
       taggedUsers: new Map(),
     });
   }
@@ -700,6 +719,7 @@ export class CombatEngine {
         syncDungeonArena(state);
         this.broadcast({ type: 'dungeon_state', dungeon: state });
       },
+      onRunEnded: (outcome) => this.emitRunResult(outcome),
       onRunWiped: () => {
         if (!this.dungeonConfig || !this.run) return;
         this.onDungeonWiped?.(
@@ -3426,6 +3446,9 @@ export class CombatEngine {
     }
     dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult));
     enemy.taggedUsers.set(attackerUserId, stance);
+    const stats = this.runStats(attackerUserId);
+    if (stats) stats.damageDealt += Math.min(enemy.hp, dmg);
+    enemy.lastHitBy = attackerUserId;
     enemy.hp = Math.max(0, enemy.hp - dmg);
     enemy.poise = this.currentPoise(enemy, now);
     enemy.lastHitAt = now;
@@ -3493,6 +3516,8 @@ export class CombatEngine {
   }
 
   private breakEnemyPoise(enemy: CombatEnemyRuntime, now: number): void {
+    const breaker = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
+    if (breaker) breaker.poiseBreaks++;
     const staggerMs = getStaggerMs(enemy.def.kind);
     enemy.poise = 0;
     enemy.stunUntil = Math.max(enemy.stunUntil, now + staggerMs);
@@ -3835,6 +3860,8 @@ export class CombatEngine {
       }
     }
 
+    const victimStats = this.runStats(target.userId);
+    if (victimStats) victimStats.damageTaken += Math.min(target.hp, remaining);
     target.hp = Math.max(0, target.hp - remaining);
     this.pushVfx(
       {
@@ -3927,6 +3954,61 @@ export class CombatEngine {
       { kind: 'revive', x, y, value: target.hp, label, color: '#34d399', targetId: target.connectionId },
       now
     );
+  }
+
+  private runStats(userId: string): PlayerRunStats | null {
+    return this.run?.players.get(userId)?.stats ?? null;
+  }
+
+  /** The instance is being deleted before the run ended (#130 ABANDONED record). */
+  abandonRun(): void {
+    this.run?.abandon();
+  }
+
+  private emitRunResult(outcome: RunEndOutcome): void {
+    const run = this.run;
+    const cfg = this.dungeonConfig;
+    if (!run || !cfg || !this.onDungeonRunEnded) return;
+    const snaps = Array.from(run.players.values());
+    const presentByAccount = new Map<string, CombatPlayerRuntime>();
+    for (const p of this.players.values()) presentByAccount.set(p.userId, p);
+    const stanceByAccount: Record<string, StanceId> = {};
+    for (const [accountId, p] of presentByAccount) stanceByAccount[accountId] = getLoadoutStance(p.loadout);
+    const { spec } = run.generated;
+    this.onDungeonRunEnded({
+      record: {
+        runId: crypto.randomUUID(),
+        seed: spec.seed,
+        generatorVersion: spec.generatorVersion,
+        dungeonId: spec.dungeonId,
+        difficulty: spec.difficulty,
+        outcome,
+        rank: run.summary?.rank ?? null,
+        score: run.summary?.score ?? 0,
+        activeElapsedMs: run.activeElapsedMs,
+        partySizePeak: run.partySizePeak,
+        roomsCleared: run.roomsCleared,
+        wipeRoomIndex: outcome === 'DEFEAT' ? run.currentRoomIndex : null,
+        roomClearTimesMs: [...run.roomClearTimesMs],
+        isUnranked: Boolean(cfg.unranked),
+        godModeUsed: false,
+        anomalyFlags: anomalyFlags(run.roomClearTimesMs, run.activeElapsedMs, snaps),
+        createdAt: Date.now(),
+      },
+      players: snaps.map((s) => ({
+        accountId: s.accountId,
+        weapons: presentByAccount.get(s.accountId)?.loadout.weaponId ?? null,
+        buffs: [],
+        damageDealt: s.stats.damageDealt,
+        kills: s.stats.kills,
+        deaths: s.stats.deaths,
+        revives: s.stats.revives,
+        poiseBreaks: s.stats.poiseBreaks,
+        awardCardId: run.awards.get(s.accountId) ?? null,
+      })),
+      presentAccountIds: [...presentByAccount.keys()],
+      stanceByAccount,
+    });
   }
 
   /** True for a downed player in a dungeon run; the room rejects their moves. */
@@ -4344,6 +4426,9 @@ export class CombatEngine {
   }
 
   private handleEnemyDefeated(enemy: CombatEnemyRuntime, now: number): void {
+    const killer = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
+    if (killer) killer.kills++;
+    enemy.lastHitBy = null;
     enemy.alive = false;
     enemy.hp = 0;
     enemy.vx = 0;

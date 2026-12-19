@@ -351,6 +351,13 @@ export const COMBAT_TUNING = {
       rankB: 750,
       rankBonusS: 0.15,
       rankBonusA: 0.1,
+      /** Stance mastery XP each player gets on a ranked clear (#130) */
+      clearMasteryXp: 120,
+    },
+    /** Post-run sanity flags (TDD 4.5): stored on the run record, never auto-banned */
+    anomaly: {
+      minPlausibleRoomMs: 4_000,
+      maxPlausibleDps: 600,
     },
     runBuffs: {
       'quick-hands': { delta: 0.15, maxStacks: 2, costShards: 30 },
@@ -587,6 +594,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['rankB', 'Rank B', undefined],
     ['rankBonusS', 'S bonus', 'x', 1],
     ['rankBonusA', 'A bonus', 'x', 1],
+    ['clearMasteryXp', 'Clear mastery XP', undefined],
+  ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun.anomaly', [
+    ['minPlausibleRoomMs', 'Min room time', 'ms'],
+    ['maxPlausibleDps', 'Max DPS', undefined],
   ]),
   ...Object.values(RUN_BUFFS).flatMap((b) =>
     knobs('dungeon run', `tuning.dungeonRun.runBuffs.${b.id}`, [

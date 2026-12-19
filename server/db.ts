@@ -1,4 +1,5 @@
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import { rankPayoutMult } from './dungeonScoring.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2188,6 +2189,7 @@ export class ProfileStore {
     userId: string,
     dungeonId: DungeonId,
     difficulty: DifficultyId,
+    clear: { rank: DungeonRunRank | null; stance: StanceId | null } = { rank: null, stance: null },
     now: Date = new Date()
   ): {
     progress: CombatProgressionState;
@@ -2202,8 +2204,12 @@ export class ProfileStore {
       const progress = this.getCombatProgress(userId);
       const economy = this.getEconomy(userId, now);
 
-      const baseSunbeams = Math.round(def.clearSunbeams * mod.rewardSunbeamsMult);
+      const baseSunbeams = Math.round(def.clearSunbeams * mod.rewardSunbeamsMult * rankPayoutMult(clear.rank));
       const { granted } = calculateSoftDailyReward(baseSunbeams, economy.dailyEarned);
+      if (clear.stance) {
+        progress.masteryXp[clear.stance] =
+          (progress.masteryXp[clear.stance] ?? 0) + Math.floor(COMBAT_TUNING.dungeonRun.scoring.clearMasteryXp);
+      }
       economy.sunbeams += granted;
       economy.dailyEarned += granted;
 
