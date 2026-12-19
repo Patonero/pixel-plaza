@@ -98,6 +98,7 @@ import {
   type DrawPlazaOptions,
 } from './drawPlaza';
 import type { LoftDrawView } from './drawLoft';
+import { drawDungeonLighting } from './drawLighting';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -110,6 +111,8 @@ import {
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
 export const NPC_INTERACT_RANGE = 76;
+// Reused per frame: flat [x, y, ...] light positions for the dungeon overlay
+const lightBuf: number[] = [];
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
 const LEAP_SLAM_DIST = WEAPON_ABILITIES['leap-slam']?.dashDistance ?? 160;
@@ -2919,6 +2922,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       ctx.scale(zoom, zoom);
 
       drawRoomGround(ctx, now, cur.roomId, drawOptions);
+
+      lightBuf.length = 0;
+      for (let i = 0; i < activePlayers.length; i++) {
+        const ent = entities.get(activePlayers[i]!.id);
+        if (ent) lightBuf.push(ent.x, ent.y);
+      }
+      drawDungeonLighting(ctx, cur.roomId, roomSize.width, roomSize.height, lightBuf);
 
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {

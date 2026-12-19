@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { DUNGEON_DEFS } from '../shared/combat.js';
+import { LIGHTING_BY_ROOM } from '../shared/dungeons.js';
 import {
   DUNGEON_ROOM_DEFINITIONS,
   PLAYER_RADIUS,
@@ -59,6 +60,20 @@ describe('dungeon arena swap', () => {
     expect(snap.enemies.length).toBe(0);
     expect(snap.players.length).toBe(2);
     expect(snap.players.find((p) => p.connectionId === 'c1')!.hp).toBe(hpBefore);
+  });
+
+  it('syncs the run room index so the client picks the act lighting', () => {
+    const engine = new CombatEngine({
+      roomId: KEY,
+      dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal' },
+      getHumanPositions: () => [],
+      moveHuman: () => {},
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+    });
+    expect(LIGHTING_BY_ROOM[getDungeonArena(KEY)!.roomIndex]).toBe('act1');
+    engine.dungeonRun!.jumpToRoom(LIGHTING_BY_ROOM.length - 1, 0);
+    expect(LIGHTING_BY_ROOM[getDungeonArena(KEY)!.roomIndex]).toBe('boss');
   });
 
   it('blocks movement through a locked exit gate only', () => {

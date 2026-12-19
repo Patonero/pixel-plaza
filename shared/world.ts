@@ -1307,11 +1307,13 @@ export function isValidRoomId(value: string): value is RoomId {
 interface DungeonArenaSlot {
   arenaId: DungeonArenaId;
   gateLocked: boolean;
+  /** Run room index; picks the client lighting preset (#125) */
+  roomIndex: number;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 
-export function setDungeonArena(roomKey: string, arenaId: DungeonArenaId, gateLocked: boolean): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked });
+export function setDungeonArena(roomKey: string, arenaId: DungeonArenaId, gateLocked: boolean, roomIndex = 0): void {
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1324,9 +1326,14 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
-  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState'>
+  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'>
 ): void {
-  setDungeonArena(state.instanceId, state.arenaId, state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED');
+  setDungeonArena(
+    state.instanceId,
+    state.arenaId,
+    state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED',
+    state.roomIndex
+  );
 }
 
 function getLockedGate(roomKey: string): RectObstacle | null {

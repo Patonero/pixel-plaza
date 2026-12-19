@@ -11,7 +11,14 @@ export type RoomKind = (typeof ROOM_KINDS)[number];
 /** Fixed 6-room cadence; index 3 is always the rest room. */
 export const RUN_CADENCE: readonly RoomKind[] = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss'];
 
-export type LightingPreset = 'act1' | 'act2' | 'boss';
+export const LIGHTING_PRESETS = ['act1', 'act2', 'boss'] as const;
+export type LightingPreset = (typeof LIGHTING_PRESETS)[number];
+/** Darkness tint per act; alpha and light radii live in COMBAT_TUNING.dungeonRun.lighting */
+export const LIGHTING_TINTS: Record<LightingPreset, string> = {
+  act1: '#0b1226',
+  act2: '#1c0e06',
+  boss: '#16061f',
+};
 export const LIGHTING_BY_ROOM: readonly LightingPreset[] = ['act1', 'act1', 'act1', 'act2', 'act2', 'boss'];
 
 export type RunBuffStat = 'damageMult' | 'hasteMult' | 'poiseDamageMult' | 'abilityCooldownMult';

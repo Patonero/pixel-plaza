@@ -27,7 +27,7 @@ import {
   type DifficultyId,
   type DungeonId,
 } from './combat.js';
-import { RUN_BUFF_IDS, RUN_BUFFS, type RunBuffId } from './dungeons.js';
+import { LIGHTING_PRESETS, RUN_BUFF_IDS, RUN_BUFFS, type LightingPreset, type RunBuffId } from './dungeons.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
 /** Mutable combat numbers. Read at call time so live tuning applies without restart. */
@@ -355,6 +355,12 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Client darkness overlay per act (#125): tint alpha and light pool radii */
+    lighting: {
+      act1: { alpha: 0.55, playerRadiusPx: 150, propRadiusPx: 190, gateRadiusPx: 120 },
+      act2: { alpha: 0.62, playerRadiusPx: 135, propRadiusPx: 220, gateRadiusPx: 120 },
+      boss: { alpha: 0.7, playerRadiusPx: 125, propRadiusPx: 170, gateRadiusPx: 120 },
+    } as Record<LightingPreset, { alpha: number; playerRadiusPx: number; propRadiusPx: number; gateRadiusPx: number }>,
   },
 };
 
@@ -582,6 +588,14 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
       ['delta', `${b.label}`, 'x', 1],
       ['maxStacks', `${b.label} stacks`, undefined, 5],
       ['costShards', `${b.label} cost`, undefined],
+    ])
+  ),
+  ...LIGHTING_PRESETS.flatMap((l) =>
+    knobs('dungeon run', `tuning.dungeonRun.lighting.${l}`, [
+      ['alpha', `Dark ${l}`, 'x', 1],
+      ['playerRadiusPx', `Player light ${l}`, 'px'],
+      ['propRadiusPx', `Prop light ${l}`, 'px'],
+      ['gateRadiusPx', `Gate light ${l}`, 'px'],
     ])
   ),
   ...stepKnobs('sword', 'SWORD_COMBO_STEPS', SWORD_COMBO_STEPS),

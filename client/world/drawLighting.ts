@@ -1,0 +1,69 @@
+import { COMBAT_TUNING } from '@shared/combatTuning';
+import { LIGHTING_BY_ROOM, LIGHTING_TINTS } from '@shared/dungeons';
+import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena } from '@shared/world';
+
+/**
+ * Dungeon darkness overlay (#125). Drawn after the floor and before telegraphs and avatars,
+ * so combat reads stay crisp. Lights cut holes in an offscreen darkness layer.
+ */
+let layer: HTMLCanvasElement | null = null;
+let lctx: CanvasRenderingContext2D | null = null;
+// Unit-radius falloff; scaled per light with setTransform, so one gradient serves every radius
+let falloff: CanvasGradient | null = null;
+
+function ensureLayer(width: number, height: number): CanvasRenderingContext2D | null {
+  if (!layer) {
+    layer = document.createElement('canvas');
+    lctx = layer.getContext('2d');
+    if (!lctx) return null;
+    falloff = lctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    falloff.addColorStop(0, 'rgba(0,0,0,1)');
+    falloff.addColorStop(0.55, 'rgba(0,0,0,0.75)');
+    falloff.addColorStop(1, 'rgba(0,0,0,0)');
+  }
+  if (layer.width !== width || layer.height !== height) {
+    layer.width = width;
+    layer.height = height;
+  }
+  return lctx;
+}
+
+function cutLight(c: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  c.setTransform(r, 0, 0, r, x, y);
+  c.fillRect(-1, -1, 2, 2);
+}
+
+/** Lights come from `lights` as flat [x0, y0, x1, y1, ...] player positions. */
+export function drawDungeonLighting(
+  ctx: CanvasRenderingContext2D,
+  roomId: string,
+  width: number,
+  height: number,
+  lights: readonly number[]
+): void {
+  const slot = getDungeonArena(roomId);
+  if (!slot) return;
+  const preset = LIGHTING_BY_ROOM[slot.roomIndex] ?? 'act1';
+  const tune = COMBAT_TUNING.dungeonRun.lighting[preset];
+  if (tune.alpha <= 0) return;
+  const c = ensureLayer(width, height);
+  if (!c || !falloff) return;
+
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, width, height);
+  c.globalAlpha = tune.alpha;
+  c.fillStyle = LIGHTING_TINTS[preset];
+  c.fillRect(0, 0, width, height);
+
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'destination-out';
+  c.fillStyle = falloff;
+  for (let i = 0; i + 1 < lights.length; i += 2) cutLight(c, lights[i]!, lights[i + 1]!, tune.playerRadiusPx);
+  const def = DUNGEON_ROOM_DEFINITIONS[slot.arenaId];
+  for (let i = 0; i < def.props.length; i++) cutLight(c, def.props[i]!.x, def.props[i]!.y, tune.propRadiusPx);
+  const gate = def.arena?.exitGate;
+  if (gate && !slot.gateLocked) cutLight(c, gate.x + gate.width / 2, gate.y + gate.height / 2, tune.gateRadiusPx);
+
+  ctx.drawImage(layer!, 0, 0);
+}
