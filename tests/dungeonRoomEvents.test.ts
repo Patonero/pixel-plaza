@@ -3,7 +3,7 @@ import { CombatEngine } from '../server/combatEngine.js';
 import { ENV_CASTER_PREFIX } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, PRIORITY_TARGET_ENEMY_ID, ROOM_EVENT_IDS, type RoomEventId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, PRIORITY_TARGET_ENEMY_ID, ROOM_EVENT_IDS, type RoomEventId, type RoomKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
 import { clearDungeonArena } from '../shared/world.js';
 
@@ -13,22 +13,25 @@ afterEach(() => clearDungeonArena(KEY));
 const spec = (seed: string) => ({ seed, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt' as const, difficulty: 'normal' as const });
 const SEEDS = Array.from({ length: 200 }, (_, i) => createDungeonSeed('sunken-crypt', mulberry32(i + 1)));
 
-/** A seed whose room (1 = combat, 2 = twist) rolls the event. */
-function seedWithEvent(event: RoomEventId, roomIndex: number): string {
-  const seed = SEEDS.find((s) => generateDungeon(spec(s)).rooms[roomIndex]!.roomEventId === event);
-  if (!seed) throw new Error(`no seed rolls ${event}`);
-  return seed;
+/** A seed and node of this kind that rolls the event. */
+function seedWithEvent(event: RoomEventId, kind: RoomKind): { seed: string; nodeId: string } {
+  for (const seed of SEEDS) {
+    const node = generateDungeon(spec(seed)).nodes.find((n) => n.kind === kind && n.roomEventId === event);
+    if (node) return { seed, nodeId: node.id };
+  }
+  throw new Error(`no seed rolls ${event}`);
 }
 
 type Enemy = { alive: boolean; enemyId: string };
 type Telegraph = { casterId: string; originX: number; originY: number };
 
-function setup(event: RoomEventId, roomIndex = 1, players = 1) {
+function setup(event: RoomEventId, kind: RoomKind = 'combat', players = 1) {
+  const { seed, nodeId } = seedWithEvent(event, kind);
   const all = Array.from({ length: players }, (_, i) => ({ connectionId: `c${i + 1}`, userId: `u${i + 1}`, username: `P${i + 1}`, x: 600, y: 160, facing: 'down' as const }));
   const pos = all[0]!;
   const engine = new CombatEngine({
     roomId: KEY,
-    dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: seedWithEvent(event, roomIndex) },
+    dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed },
     getHumanPositions: () => all,
     moveHuman: (c, x, y) => Object.assign(all.find((p) => p.connectionId === c)!, { x, y }),
     broadcast: () => {},
@@ -36,7 +39,7 @@ function setup(event: RoomEventId, roomIndex = 1, players = 1) {
   });
   for (const p of all) engine.addPlayer(p.connectionId, p.userId);
   const internals = engine as unknown as { enemies: Map<string, Enemy>; telegraphs: Telegraph[] };
-  engine.dungeonRun!.jumpToRoom(roomIndex, 1_000);
+  engine.dungeonRun!.jumpToNode(nodeId, 1_000);
   let t = 1_000;
   const step = (ms: number) => engine.tick(ms, (t += ms));
   const alive = () => [...internals.enemies.values()].filter((e) => e.alive);
@@ -48,8 +51,8 @@ describe('room events (#158)', () => {
     const zone = DUNGEON_ZONES['sunken-crypt'];
     const seen = new Set<RoomEventId>();
     for (const seed of SEEDS.slice(0, 60)) {
-      const a = generateDungeon(spec(seed)).rooms;
-      expect(generateDungeon(spec(seed)).rooms.map((r) => r.roomEventId)).toEqual(a.map((r) => r.roomEventId));
+      const a = generateDungeon(spec(seed)).nodes;
+      expect(generateDungeon(spec(seed)).nodes.map((r) => r.roomEventId)).toEqual(a.map((r) => r.roomEventId));
       for (const room of a) {
         const pool = zone.roomEvents[room.kind];
         if (!pool?.length) expect(room.roomEventId).toBeNull();
@@ -61,8 +64,10 @@ describe('room events (#158)', () => {
   });
 
   it('Survive: waves come on a clock, the room opens when the timer ends even with enemies alive', () => {
-    const { step, alive, state } = setup('survive');
+    const { engine, step, alive, state } = setup('survive');
     const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    // The test checks the clock, not survival: the solo player cannot die here
+    (engine as unknown as { players: Map<string, { invulnUntil: number }> }).players.get('c1')!.invulnUntil = Number.POSITIVE_INFINITY;
     expect(state().roomEvent).toBe('survive');
     expect(state().eventEndsAt).not.toBeNull();
     step(COMBAT_TUNING.dungeonRun.waveDelayMs);
@@ -74,6 +79,7 @@ describe('room events (#158)', () => {
       step(250);
       expect(alive().length).toBeLessThanOrEqual(t.maxAlive + first);
     }
+    expect(state().lifecycle).toBe('ACTIVE');
     expect(state().roomState).toBe('CLEARED');
     expect(alive()).toHaveLength(0);
     expect(state().eventEndsAt).toBeNull();
@@ -106,7 +112,7 @@ describe('room events (#158)', () => {
   });
 
   it('Hold the Plates: plates sit clear of each other; the countdown runs only while enough plates are held', () => {
-    const { step, all, state, alive } = setup('hold-plates', 1, 2);
+    const { step, all, state, alive } = setup('hold-plates', 'combat', 2);
     const t = COMBAT_TUNING.dungeonRun.roomEvents;
     const plates = state().eventMarkers;
     expect(plates).toHaveLength(t.plateCount);
@@ -147,7 +153,7 @@ describe('room events (#158)', () => {
   });
 
   it('Brazier Order: the order is seeded; a wrong brazier resets, replays and spawns a swarmer; the right order opens the room', () => {
-    const { step, pos, state, alive } = setup('brazier-order', 2);
+    const { step, pos, state, alive } = setup('brazier-order', 'twist');
     const t = COMBAT_TUNING.dungeonRun.roomEvents;
     const braziers = state().eventMarkers;
     expect(braziers).toHaveLength(t.brazierCount);

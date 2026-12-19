@@ -18,18 +18,18 @@ afterEach(() => clearDungeonArena(KEY));
 
 const spec = (seed: string) => ({ seed, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt' as const, difficulty: 'normal' as const });
 
-/** A seed and room index whose arena has a Cracked Wall. */
-function wallRoom(): { seed: string; index: number } {
+/** A seed and fight node whose arena has a Cracked Wall. */
+function wallRoom(): { seed: string; nodeId: string } {
   for (let i = 0; i < 300; i++) {
     const seed = createDungeonSeed('sunken-crypt', mulberry32(i + 3));
-    const index = generateDungeon(spec(seed)).rooms.findIndex((r) => DUNGEON_ROOM_DEFINITIONS[r.templateId].arena?.crackedWall);
-    if (index > 0) return { seed, index };
+    const node = generateDungeon(spec(seed)).nodes.find((n) => n.kind === 'combat' && DUNGEON_ROOM_DEFINITIONS[n.templateId].arena?.crackedWall);
+    if (node) return { seed, nodeId: node.id };
   }
   throw new Error('no seed with a cracked wall room');
 }
 
 function setup() {
-  const { seed, index } = wallRoom();
+  const { seed, nodeId } = wallRoom();
   const pos = { connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 160, facing: 'down' as const };
   const engine = new CombatEngine({
     roomId: KEY,
@@ -43,7 +43,7 @@ function setup() {
     onEnemyDefeatedReward: () => {},
   });
   engine.addPlayer('c1', 'u1');
-  engine.dungeonRun!.jumpToRoom(index, 1_000);
+  engine.dungeonRun!.jumpToNode(nodeId, 1_000);
   const arena = DUNGEON_ROOM_DEFINITIONS[getDungeonArena(KEY)!.arenaId].arena!;
   const internals = engine as unknown as { pickups: unknown[]; players: Map<string, { actionLockUntil: number }> };
   return { engine, pos, cw: arena.crackedWall!, internals };

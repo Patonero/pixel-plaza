@@ -1,5 +1,6 @@
 import { CLUB_DECOR_SLOTS } from './clubs.js';
 import type { DungeonRunState, RoomEventMarker } from './combat.js';
+import type { LightingPreset, RoomKind } from './dungeons.js';
 import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
@@ -1591,8 +1592,9 @@ export function isValidRoomId(value: string): value is RoomId {
 interface DungeonArenaSlot {
   arenaId: DungeonArenaId;
   gateLocked: boolean;
-  /** Run room index; picks the client lighting preset (#125) */
-  roomIndex: number;
+  /** Node kind (ready pad on rest/shop) and lighting preset (#125, #163) */
+  kind: RoomKind;
+  lighting: LightingPreset;
   /** Room event plates and braziers, and the brazier flash cycle start (#159) */
   markers: readonly RoomEventMarker[];
   markerCycleAt: number | null;
@@ -1608,13 +1610,14 @@ export function setDungeonArena(
   roomKey: string,
   arenaId: DungeonArenaId,
   gateLocked: boolean,
-  roomIndex = 0,
+  kind: RoomKind = 'intro',
+  lighting: LightingPreset = 'act1',
   markers: readonly RoomEventMarker[] = NO_MARKERS,
   markerCycleAt: number | null = null,
   blackout = false,
   wallHitsLeft = 0
 ): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt, blackout, wallHitsLeft });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1627,14 +1630,15 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
-  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'> &
+  state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomKind' | 'lightingPreset'> &
     Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft'>>
 ): void {
   setDungeonArena(
     state.instanceId,
     state.arenaId,
     state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED',
-    state.roomIndex,
+    state.roomKind,
+    state.lightingPreset,
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' ? (state.eventMarkers ?? NO_MARKERS) : NO_MARKERS,
     state.eventCycleAt ?? null,
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' && state.mutator === 'blackout',

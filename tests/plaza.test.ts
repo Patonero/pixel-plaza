@@ -40,14 +40,15 @@ import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../share
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { CombatEngine } from '../server/combatEngine.js';
 import { rankPayoutMult } from '../server/dungeonScoring.js';
-import { RUN_CADENCE } from '../shared/dungeons.js';
+import type { RoomKind } from '../shared/dungeons.js';
 
-const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
-const BOSS_ROOM = RUN_CADENCE.indexOf('boss');
+const COMBAT_ROOM: RoomKind = 'combat';
+const BOSS_ROOM: RoomKind = 'boss';
 
-/** Enters a run room and spawns its first wave; returns the spawn time. */
-function jumpRun(combat: CombatEngine, roomIndex: number, now: number = Date.now()): number {
-  combat.dungeonRun!.jumpToRoom(roomIndex, now);
+/** Enters the first map node of a kind and spawns its first wave; returns the spawn time. */
+function jumpRun(combat: CombatEngine, kind: RoomKind, now: number = Date.now()): number {
+  const run = combat.dungeonRun!;
+  run.jumpToNode(run.generated.nodes.find((n) => n.kind === kind)!.id, now);
   const delay = COMBAT_TUNING.dungeonRun.waveDelayMs;
   if (vi.isFakeTimers()) vi.advanceTimersByTime(delay);
   combat.tick(0, now + delay);

@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { CombatEngine } from '../server/combatEngine.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
+import type { RoomKind } from '../shared/dungeons.js';
+import { mulberry32 } from '../shared/prng.js';
+import { clearDungeonArena, getDungeonArena } from '../shared/world.js';
+
+const KEY = 'dungeon:sunken-crypt:map-test';
+afterEach(() => clearDungeonArena(KEY));
+
+const spec = (seed: string) => ({ seed, generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt' as const, difficulty: 'normal' as const });
+const SEEDS = Array.from({ length: 200 }, (_, i) => createDungeonSeed('sunken-crypt', mulberry32(i + 5)));
+
+function seedWith(kind: RoomKind): { seed: string; nodeId: string } {
+  for (const seed of SEEDS) {
+    const node = generateDungeon(spec(seed)).nodes.find((n) => n.kind === kind);
+    if (node) return { seed, nodeId: node.id };
+  }
+  throw new Error(`no seed has a ${kind} node`);
+}
+
+type Player = { hp: number; maxHp: number };
+
+function setup(seed: string) {
+  const pos = { connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 160, facing: 'down' as const };
+  const engine = new CombatEngine({
+    roomId: KEY,
+    dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed },
+    getHumanPositions: () => [pos],
+    moveHuman: () => {},
+    broadcast: () => {},
+    onEnemyDefeatedReward: () => {},
+  });
+  engine.addPlayer('c1', 'u1');
+  const internals = engine as unknown as { pickups: unknown[]; players: Map<string, Player>; enemies: Map<string, { enemyId: string; x: number; y: number }> };
+  return { engine, run: engine.dungeonRun!, internals, state: () => engine.getDungeonState()! };
+}
+
+describe('route-map nodes (#163)', () => {
+  it('Chest: no fight; shards to the pool, hearts on the floor, exit open', () => {
+    const { seed, nodeId } = seedWith('treasure');
+    const { run, internals, state } = setup(seed);
+    const t = COMBAT_TUNING.dungeonRun.map;
+    run.jumpToNode(nodeId, 1_000);
+    expect(state().roomState).toBe('CLEARED');
+    expect(getDungeonArena(KEY)!.gateLocked).toBe(false);
+    expect(state().emberShards).toBe(t.treasureShards);
+    expect(internals.pickups).toHaveLength(t.treasureHearts);
+    expect(internals.enemies.size).toBe(0);
+  });
+
+  it('Shrine: every living player pays HP for one stack of the node buff', () => {
+    const { seed, nodeId } = seedWith('event');
+    const { run, internals, state } = setup(seed);
+    const p = internals.players.get('c1')!;
+    const before = p.hp;
+    run.jumpToNode(nodeId, 1_000);
+    const buffId = run.room.merchantOfferIds![0]!;
+    expect(p.hp).toBe(Math.max(1, before - Math.round(p.maxHp * COMBAT_TUNING.dungeonRun.map.shrineHpCostPct)));
+    expect(run.players.get('u1')!.buffs[buffId]).toBe(1);
+    expect(state().roomState).toBe('CLEARED');
+  });
+
+  it('Shop: merchant offers and the Ready Pad, the clock keeps running, the fire stays cold', () => {
+    const { seed, nodeId } = seedWith('shop');
+    const { engine, run, state } = setup(seed);
+    run.jumpToNode(nodeId, 1_000);
+    expect(state().roomState).toBe('REST_READY_WAIT');
+    expect(state().merchantOffers.length).toBeGreaterThan(0);
+    run.emberShards = 999;
+    expect(run.buyBuff('u1', state().merchantOffers[0]!)).toBe(true);
+    const elapsed = state().activeElapsedMs;
+    engine.tick(1_000, 2_000);
+    expect(state().activeElapsedMs).toBeGreaterThan(elapsed);
+    expect(engine.restAtCampfire('c1', 3_000)).toBe(false);
+  });
+
+  it('the path walked never changes a later node: same waves through either column', () => {
+    const waves = (via: string) => {
+      const { engine, run, internals } = setup('CRYPT-7K4M9P');
+      run.jumpToNode(via, 1_000);
+      const target = run.generated.nodes.find((n) => n.row === 5 && n.kind === 'combat')!;
+      run.jumpToNode(target.id, 2_000);
+      engine.tick(0, 2_000 + COMBAT_TUNING.dungeonRun.waveDelayMs);
+      const out = [...internals.enemies.values()].map((e) => `${e.enemyId}@${e.x},${e.y}`);
+      clearDungeonArena(KEY);
+      return out;
+    };
+    expect(waves('1.0')).toEqual(waves('1.1'));
+  });
+});

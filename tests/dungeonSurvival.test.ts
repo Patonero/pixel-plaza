@@ -3,12 +3,11 @@ import { CombatEngine } from '../server/combatEngine.js';
 import { wipePayoutSunbeams } from '../server/dungeonRun.js';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { RUN_CADENCE } from '../shared/dungeons.js';
+import { jumpToKind, rowOf } from './runHelpers.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getRoomDefinition } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:survival-test';
-const REST_ROOM = RUN_CADENCE.indexOf('rest');
-const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
+const REST_ROOM = rowOf('rest');
 const T = COMBAT_TUNING.dungeonRun;
 
 afterEach(() => clearDungeonArena(KEY));
@@ -110,7 +109,7 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
 
   it('solo Second Wind: heal, invulnerability, knockback pulse, 1 life', () => {
     const { engine, positions, internals, player, down, run } = setup(1);
-    run!.jumpToRoom(COMBAT_ROOM, 0);
+    jumpToKind(run!, 'combat', 0);
     engine.tick(16, T.waveDelayMs);
     const enemy = [...internals.enemies.values()].find((e) => e.alive)!;
     enemy.x = positions[0]!.x + 40;
@@ -133,7 +132,7 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
 
   it('with 0 lives a wipe ends the run in DEFEAT and the payout matches the formula', () => {
     const { engine, down, run, wiped } = setup(1);
-    run!.jumpToRoom(COMBAT_ROOM, 0);
+    jumpToKind(run!, 'combat', 0);
     run!.roomClearTimesMs.push(30_000, 0);
     run!.livesRemaining = 0;
     down('c1', 100);

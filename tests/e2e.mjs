@@ -1337,8 +1337,8 @@ async function main() {
     await introBanner.waitFor({ state: 'hidden', timeout: 2000 });
     assert(Date.now() - skipAt < 2000, 'Space should skip the intro');
 
-    // #124 6-room run: clear room 1, walk out the east exit, arrive in room 2
-    await dungeonPill.getByText('Room 1/6').waitFor({ timeout: 8000 });
+    // #124/#163 map run: clear room 1, walk out the east exit, arrive on row 2 (a fight, chest, shrine or shop)
+    await dungeonPill.getByText('Room 1/10').waitFor({ timeout: 8000 });
     await attackBtn.waitFor({ timeout: 4000 });
     // The 1200x800 crypt fits the 1280px viewport: screen = world + (40, 0)
     const fightStart = Date.now();
@@ -1357,7 +1357,9 @@ async function main() {
     await page.keyboard.up('w');
     await page.keyboard.up('d');
     await page.keyboard.down('s');
-    await dungeonPill.getByText('Room 2/6').waitFor({ timeout: 8000 });
+    for (const start = Date.now(); live.dungeon?.roomIndex !== 1; await page.waitForTimeout(100)) {
+      assert(Date.now() - start < 8000, 'Walking out the exit should reach row 2');
+    }
     await page.keyboard.up('s');
     await page.waitForTimeout(400);
     await saveShot(page, 'e2e-124-room2.png');
@@ -1365,7 +1367,10 @@ async function main() {
     // #123 reload mid-run: the reconnect lands back in the same instance and room
     const runInstanceId = live.dungeon?.instanceId;
     await page.reload({ waitUntil: 'networkidle' });
-    await dungeonPill.getByText('Room 2/6').waitFor({ timeout: 8000 });
+    await dungeonPill.waitFor({ timeout: 8000 });
+    for (const start = Date.now(); live.dungeon?.roomIndex !== 1; await page.waitForTimeout(100)) {
+      assert(Date.now() - start < 8000, 'Reload should land back on row 2');
+    }
     assert(live.dungeon?.instanceId === runInstanceId, 'Reload should rejoin the same dungeon instance');
     await saveShot(page, 'e2e-123-reload.png');
 
@@ -1376,7 +1381,7 @@ async function main() {
         ['quick-hands', 'heavy-impact', 'keen-edge', 'arcane-cadence'].map((id) => [`tuning.dungeonRun.runBuffs.${id}.costShards`, 1])
       ),
     });
-    const restIndex = 3; // RUN_CADENCE: intro, combat, twist, rest, elite, boss
+    const restIndex = 4; // MAP_ROWS: intro, 3 Act 1 rows, rest, 3 Act 2 rows, elite, boss
     devSend({ type: 'dev_dungeon_jump', roomIndex: restIndex });
     await dungeonPill.getByText(/Ready 0\/1/).waitFor({ timeout: 6000 });
     assert(live.dungeon.emberShards > 0, 'Room 1 kills should drop Ember Shards');

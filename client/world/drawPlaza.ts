@@ -37,7 +37,7 @@ import {
   type RoomDefinition,
 } from '@shared/world';
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { RUN_CADENCE } from '@shared/dungeons';
+import { isMerchantKind } from '@shared/dungeons';
 import { serverNow } from '../serverClock';
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
@@ -403,7 +403,7 @@ export function drawRoomGround(
     const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
     drawArenaExitGate(ctx, time, layout?.exitGate, arena.gateLocked);
     if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
-    if (layout?.readyPad && RUN_CADENCE[arena.roomIndex] === 'rest') drawReadyPad(ctx, time, layout.readyPad);
+    if (layout?.readyPad && isMerchantKind(arena.kind)) drawReadyPad(ctx, time, layout.readyPad);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
   }
 
