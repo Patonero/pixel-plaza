@@ -1,4 +1,5 @@
 import { CLUB_DECOR_SLOTS } from './clubs.js';
+import type { DungeonRunState } from './combat.js';
 import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
@@ -19,7 +20,14 @@ export const ROOM_IDS = [
 ] as const;
 
 export type RoomId = (typeof ROOM_IDS)[number];
-export type RoomTemplateId = RoomId | 'sunken-crypt' | 'eclipse-sanctum' | 'club-lounge' | 'home-loft';
+// Dungeon arena registry: one entry per DUNGEON_ROOM_DEFINITIONS layout (#122)
+export const DUNGEON_ARENA_IDS = ['sunken-crypt', 'eclipse-sanctum'] as const;
+export type DungeonArenaId = (typeof DUNGEON_ARENA_IDS)[number];
+export type RoomTemplateId = RoomId | DungeonArenaId | 'club-lounge' | 'home-loft';
+
+export function isDungeonArenaId(value: string): value is DungeonArenaId {
+  return (DUNGEON_ARENA_IDS as readonly string[]).includes(value);
+}
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
@@ -113,6 +121,22 @@ export interface InteractiveProp {
   tabletopGame?: 'connect4' | 'card-duel';
 }
 
+export interface ArenaRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Anchors a dungeon run uses when it swaps this layout in (#122). */
+export interface ArenaLayout {
+  playerSpawns: readonly WorldPoint[];
+  enemyZones: readonly ArenaRect[];
+  /** Collider while the room is locked; walking into it when open advances the run. */
+  exitGate: RectObstacle;
+  readyPad?: ArenaRect;
+}
+
 export interface RoomDefinition {
   id: RoomTemplateId;
   name: string;
@@ -131,6 +155,7 @@ export interface RoomDefinition {
   obstacles: readonly Obstacle[];
   portals: readonly PortalDefinition[];
   props: readonly InteractiveProp[];
+  arena?: ArenaLayout;
 }
 
 export const PLAZA_ZONES: readonly ZoneDefinition[] = [
@@ -1010,7 +1035,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
   },
 };
 
-export const DUNGEON_ROOM_DEFINITIONS: Record<'sunken-crypt' | 'eclipse-sanctum', RoomDefinition> = {
+export const DUNGEON_ROOM_DEFINITIONS: Record<DungeonArenaId, RoomDefinition> = {
   'sunken-crypt': {
     id: 'sunken-crypt',
     name: 'Sunken Lantern Crypt',
@@ -1074,6 +1099,17 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<'sunken-crypt' | 'eclipse-sanctum'
         radius: 56,
       },
     ],
+    // shortcut: placeholder anchors on the legacy layout, replace with real arenas in #126
+    arena: {
+      playerSpawns: [
+        { x: 570, y: 160 },
+        { x: 630, y: 160 },
+        { x: 570, y: 205 },
+        { x: 630, y: 205 },
+      ],
+      enemyZones: [{ x: 250, y: 245, width: 700, height: 225 }],
+      exitGate: { kind: 'rect', id: 'crypt-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
+    },
   },
   'eclipse-sanctum': {
     id: 'eclipse-sanctum',
@@ -1121,6 +1157,17 @@ export const DUNGEON_ROOM_DEFINITIONS: Record<'sunken-crypt' | 'eclipse-sanctum'
         radius: 66,
       },
     ],
+    // shortcut: placeholder anchors on the legacy layout, replace with real arenas in #133
+    arena: {
+      playerSpawns: [
+        { x: 570, y: 160 },
+        { x: 630, y: 160 },
+        { x: 570, y: 205 },
+        { x: 630, y: 205 },
+      ],
+      enemyZones: [{ x: 290, y: 240, width: 620, height: 455 }],
+      exitGate: { kind: 'rect', id: 'eclipse-exit-gate', x: 1124, y: 360, width: 40, height: 120 },
+    },
   },
 };
 
@@ -1258,16 +1305,48 @@ export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
     return 'club-lounge';
   }
   if (roomKey.startsWith('dungeon:')) {
-    const parts = roomKey.split(':');
-    const tpl = parts[1];
-    if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') return tpl;
+    const arena = dungeonArenas.get(roomKey);
+    if (arena) return arena.arenaId;
+    const tpl = roomKey.split(':')[1];
+    if (isDungeonArenaId(tpl)) return tpl;
   }
-  if (roomKey === 'sunken-crypt' || roomKey === 'eclipse-sanctum') return roomKey;
+  if (isDungeonArenaId(roomKey)) return roomKey;
   return isValidRoomId(roomKey) ? roomKey : 'sunbeam-plaza';
 }
 
 export function isValidRoomId(value: string): value is RoomId {
   return (ROOM_IDS as readonly string[]).includes(value);
+}
+
+// Current arena per dungeon run key; server and client both fill this (#122)
+interface DungeonArenaSlot {
+  arenaId: DungeonArenaId;
+  gateLocked: boolean;
+}
+const dungeonArenas = new Map<string, DungeonArenaSlot>();
+
+export function setDungeonArena(roomKey: string, arenaId: DungeonArenaId, gateLocked: boolean): void {
+  dungeonArenas.set(roomKey, { arenaId, gateLocked });
+}
+
+export function clearDungeonArena(roomKey: string): void {
+  dungeonArenas.delete(roomKey);
+}
+
+export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | null {
+  return dungeonArenas.get(roomKey) ?? null;
+}
+
+/** Applies a run's arena and gate state; one rule for server and client. */
+export function syncDungeonArena(state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'stage'>): void {
+  if (state.arenaId) setDungeonArena(state.instanceId, state.arenaId, state.stage !== 'cleared');
+  else clearDungeonArena(state.instanceId);
+}
+
+function getLockedGate(roomKey: string): RectObstacle | null {
+  const slot = dungeonArenas.get(roomKey);
+  if (!slot?.gateLocked) return null;
+  return DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.exitGate ?? null;
 }
 
 // Compiled per-instance loft definitions (home:<userId>); server and client both fill this
@@ -1291,7 +1370,7 @@ export function getRoomDefinition(roomId: string): RoomDefinition {
   if (tpl === 'club-lounge') {
     return CLUB_LOUNGE_ROOM_DEFINITION;
   }
-  if (tpl === 'sunken-crypt' || tpl === 'eclipse-sanctum') {
+  if (isDungeonArenaId(tpl)) {
     return DUNGEON_ROOM_DEFINITIONS[tpl];
   }
   return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
@@ -1334,10 +1413,14 @@ export function resolveCollisions(
   roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
+  // shortcut: the locked gate blocks movement only; walk grid and line of sight ignore it until a run needs it
+  const lockedGate = getLockedGate(roomId);
+  const obstacleCount = obstacles.length + (lockedGate ? 1 : 0);
   let { x, y } = clampToWorld(targetX, targetY, roomId);
 
   for (let pass = 0; pass < 2; pass++) {
-    for (const obs of obstacles) {
+    for (let i = 0; i < obstacleCount; i++) {
+      const obs = i < obstacles.length ? obstacles[i] : lockedGate!;
       if (obs.kind === 'circle') {
         const dx = x - obs.x;
         const dy = y - obs.y;

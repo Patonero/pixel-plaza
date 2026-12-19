@@ -29,8 +29,11 @@ import {
   getRoomDefinition,
   getRoomSize,
   resolveRoomTemplateId,
+  getDungeonArena,
+  DUNGEON_ROOM_DEFINITIONS,
   type InteractiveProp,
   type PortalDefinition,
+  type RectObstacle,
 } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
@@ -284,6 +287,27 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   return offscreen;
 }
 
+function drawArenaExitGate(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  gate: RectObstacle | undefined,
+  locked: boolean
+): void {
+  if (!gate) return;
+  ctx.save();
+  if (locked) {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(gate.x, gate.y, gate.width, gate.height);
+    ctx.fillStyle = '#64748b';
+    for (let bx = gate.x + 8; bx < gate.x + gate.width; bx += 16) ctx.fillRect(bx, gate.y, 4, gate.height);
+  } else {
+    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(time * 0.004);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(gate.x, gate.y, gate.width, gate.height);
+  }
+  ctx.restore();
+}
+
 export function drawRoomGround(
   ctx: CanvasRenderingContext2D,
   time: number,
@@ -317,6 +341,9 @@ export function drawRoomGround(
     if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
   }
   else drawPlazaAnimated(ctx, time);
+
+  const arena = getDungeonArena(roomId);
+  if (arena) drawArenaExitGate(ctx, time, DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena?.exitGate, arena.gateLocked);
 
   const roomDef = getRoomDefinition(tpl);
 

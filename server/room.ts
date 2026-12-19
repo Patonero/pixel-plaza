@@ -81,6 +81,8 @@ import {
   isValidRoomId,
   resolveCollisions,
   resolveRoomTemplateId,
+  clearDungeonArena,
+  DUNGEON_ARENA_IDS,
   type InteractiveProp,
   setLoftRoomDefinition,
   type RoomId,
@@ -2504,6 +2506,7 @@ export class RoomManager {
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
       if (isLoft) clearLoftRoomDefinition(roomKey);
+      else clearDungeonArena(roomKey);
       const partyId = this.dungeonPartyIds.get(roomKey);
       if (partyId) {
         this.dungeonPartyIds.delete(roomKey);
@@ -2662,6 +2665,11 @@ export class RoomManager {
         dungeonId,
         difficulty: resolvedDifficulty,
         initialPartyCount: memberConnIds.length,
+        // shortcut: dev-only arena walk for e2e; #124 replaces this with the generated run
+        arenaSequence:
+          process.env.NODE_ENV !== 'production' && process.env.DUNGEON_ARENA_PREVIEW === '1'
+            ? DUNGEON_ARENA_IDS
+            : undefined,
       },
       getPartyMemberIds: party
         ? () => {

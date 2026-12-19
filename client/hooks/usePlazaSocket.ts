@@ -64,7 +64,13 @@ import type {
   TreatGiftEvent,
 } from '@shared/protocol';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
-import { clearLoftRoomDefinition, setLoftRoomDefinition, type RoomId } from '@shared/world';
+import {
+  clearDungeonArena,
+  clearLoftRoomDefinition,
+  setLoftRoomDefinition,
+  syncDungeonArena,
+  type RoomId,
+} from '@shared/world';
 import { soundEngine } from '../audio/chimes';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'replaced';
@@ -275,6 +281,7 @@ export function usePlazaSocket(
   const serverLoftRef = useRef<LoftState | null>(null);
   const loftRoomRef = useRef<string | null>(null);
   // Registry drives collisions/pathing/hover via getRoomDefinition
+  const arenaRoomRef = useRef<string | null>(null);
   const applyLoft = useCallback((roomKey: string | null, next: LoftState | null) => {
     if (loftRoomRef.current && loftRoomRef.current !== roomKey) {
       clearLoftRoomDefinition(loftRoomRef.current);
@@ -470,6 +477,9 @@ export function usePlazaSocket(
             setCombatState(msg.combat ?? null);
             setCombatVfx([]);
             dungeonStageRef.current = msg.dungeon?.stage ?? null;
+            if (arenaRoomRef.current && arenaRoomRef.current !== msg.roomId) clearDungeonArena(arenaRoomRef.current);
+            arenaRoomRef.current = msg.dungeon?.arenaId ? msg.roomId : null;
+            if (msg.dungeon) syncDungeonArena(msg.dungeon);
             setDungeon(msg.dungeon ?? null);
             if (msg.dungeon || msg.roomId.startsWith('dungeon:')) {
               setPendingDungeonPrompt(null);
@@ -821,6 +831,7 @@ export function usePlazaSocket(
               soundEngine.playCelebrationChime();
             }
             dungeonStageRef.current = msg.dungeon.stage;
+            syncDungeonArena(msg.dungeon);
             setDungeon(msg.dungeon);
             if (stageChanged && combatStateRef.current) {
               if (combatSyncTimerRef.current !== null) {

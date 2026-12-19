@@ -82,6 +82,8 @@ import {
   getRoomDefinition,
   isValidRoomId,
   resolveCollisions,
+  syncDungeonArena,
+  type DungeonArenaId,
 } from '../shared/world.js';
 
 export interface HumanCombatPosition {
@@ -99,6 +101,8 @@ export interface DungeonEngineConfig {
   difficulty: DifficultyId;
   /** Number of alive party members entering at dungeon creation (locks initial trash scaling before switchRoom adds them). */
   initialPartyCount?: number;
+  /** Arenas the run walks through in order; the exit gate of each leads to the next (#122). */
+  arenaSequence?: readonly DungeonArenaId[];
 }
 
 export interface CombatEngineOptions {
@@ -369,6 +373,7 @@ export class CombatEngine {
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
   private dungeonState: DungeonRunState | null = null;
+  private arenaIndex = 0;
   private getPartyMemberIds?: CombatEngineOptions['getPartyMemberIds'];
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
@@ -410,7 +415,23 @@ export class CombatEngine {
     this.onDungeonWiped = options.onDungeonWiped;
     this.random = options.random ?? Math.random;
 
-    if (this.dungeonConfig) {
+    const firstArena = this.dungeonConfig?.arenaSequence?.[0];
+    if (this.dungeonConfig && firstArena) {
+      // shortcut: arena runs start empty and open until the #124 director spawns encounters per room
+      this.dungeonState = {
+        instanceId: this.dungeonConfig.instanceId,
+        dungeonId: this.dungeonConfig.dungeonId,
+        dungeonName: DUNGEON_DEFS[this.dungeonConfig.dungeonId].name,
+        difficulty: this.dungeonConfig.difficulty,
+        stage: 'cleared',
+        stageLabel: 'Exit Open',
+        switchesActivated: [],
+        totalSwitches: 0,
+        clearedAt: null,
+        arenaId: firstArena,
+      };
+      syncDungeonArena(this.dungeonState);
+    } else if (this.dungeonConfig) {
       const def = DUNGEON_DEFS[this.dungeonConfig.dungeonId];
       if (def.encounterSpawns.length > 0) {
         this.dungeonState = {
@@ -626,6 +647,57 @@ export class CombatEngine {
       ...this.dungeonState,
       switchesActivated: [...this.dungeonState.switchesActivated],
     };
+  }
+
+  /** Moves the run into another arena in place: hazards go, players keep HP and runtime. */
+  swapArena(arenaId: DungeonArenaId): void {
+    if (!this.dungeonState) return;
+    this.enemies.clear();
+    this.telegraphs.length = 0;
+    this.projectiles.length = 0;
+    this.bombs.length = 0;
+    this.zones.length = 0;
+    this.pickups.length = 0;
+    this.dungeonState.arenaId = arenaId;
+    syncDungeonArena(this.dungeonState);
+    const def = getRoomDefinition(this.roomId);
+    const spawns = def.arena?.playerSpawns ?? [def.defaultSpawn];
+    let i = 0;
+    for (const pos of this.getHumanPositions()) {
+      const player = this.players.get(pos.connectionId);
+      if (player) {
+        player.pendingStrike = null;
+        player.chargingSince = null;
+        player.chargeReadyAt = null;
+      }
+      const spawn = spawns[i++ % spawns.length];
+      this.moveHuman(pos.connectionId, spawn.x, spawn.y, 'down');
+    }
+    this.lastBroadcastAt = 0;
+    const state = this.getDungeonState();
+    if (state) this.broadcast({ type: 'dungeon_state', dungeon: state });
+  }
+
+  /** Any living player inside an open exit gate advances the run to its next arena. */
+  private checkArenaExit(): void {
+    const seq = this.dungeonConfig?.arenaSequence;
+    if (!seq || !this.dungeonState || this.dungeonState.stage !== 'cleared') return;
+    if (this.arenaIndex >= seq.length - 1) return;
+    const gate = getRoomDefinition(this.roomId).arena?.exitGate;
+    if (!gate) return;
+    for (const pos of this.getHumanPositions()) {
+      if (this.players.get(pos.connectionId)?.fainted) continue;
+      if (
+        pos.x >= gate.x - PLAYER_RADIUS &&
+        pos.x <= gate.x + gate.width + PLAYER_RADIUS &&
+        pos.y >= gate.y - PLAYER_RADIUS &&
+        pos.y <= gate.y + gate.height + PLAYER_RADIUS
+      ) {
+        this.arenaIndex++;
+        this.swapArena(seq[this.arenaIndex]);
+        return;
+      }
+    }
   }
 
   isDungeonCleared(): boolean {
@@ -2354,6 +2426,7 @@ export class CombatEngine {
   tick(dtMs: number, now: number = Date.now()): void {
     const dtSec = Math.max(0, Math.min(1.0, dtMs / 1000));
     let stateChanged = false;
+    this.checkArenaExit();
 
     // 0. Melee strikes whose windup ended; the swing lands where the player stands now
     for (const player of this.players.values()) {
@@ -4336,6 +4409,7 @@ export class CombatEngine {
         this.dungeonState.stage = 'cleared';
         this.dungeonState.stageLabel = 'Victory!';
         this.dungeonState.clearedAt = now;
+        syncDungeonArena(this.dungeonState);
         const state = this.getDungeonState();
         if (state) {
           this.broadcast({ type: 'dungeon_state', dungeon: state });

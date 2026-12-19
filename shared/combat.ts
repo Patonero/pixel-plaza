@@ -1,4 +1,4 @@
-import type { RoomId } from './world.js';
+import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
 export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window';
@@ -2037,6 +2037,8 @@ export interface DungeonRunState {
   switchesActivated: string[];
   totalSwitches: number;
   clearedAt: number | null;
+  /** Set only for arena runs; the exit gate is open while stage is 'cleared' (#122). */
+  arenaId?: DungeonArenaId;
 }
 
 export interface CombatProgressionState {
