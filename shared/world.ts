@@ -110,6 +110,7 @@ export type PropKind =
   | 'tile_flip'
   | 'dungeon_gate'
   | 'dungeon_campfire'
+  | 'dungeon_merchant'
   | 'club_decor_slot'
   | 'club_hearth'
   | 'armory';
@@ -1163,7 +1164,10 @@ const CRYPT_ARENAS = {
     zones: [{ id: 'shrine', label: 'Lantern Shrine', x: 300, y: 260, width: 600, height: 360, accent: '#f59e0b' }],
     obstacles: [pillar('shrine-w', 380, 470, 22), pillar('shrine-e', 820, 470, 22)],
     enemyZones: [],
-    props: [{ id: 'shrine-campfire', kind: 'dungeon_campfire', label: 'Shrine Fire', x: 600, y: 330, radius: 66 }],
+    props: [
+      { id: 'shrine-campfire', kind: 'dungeon_campfire', label: 'Shrine Fire', x: 600, y: 330, radius: 66 },
+      { id: 'shrine-merchant', kind: 'dungeon_merchant', label: 'Ember Merchant', x: 420, y: 330, radius: 34 },
+    ],
     readyPad: { x: 540, y: 450, width: 120, height: 90 },
     merchantSpot: { x: 420, y: 330 },
   }),

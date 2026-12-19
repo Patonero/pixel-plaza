@@ -1350,6 +1350,32 @@ async function main() {
     assert(live.dungeon?.instanceId === runInstanceId, 'Reload should rejoin the same dungeon instance');
     await saveShot(page, 'e2e-123-reload.png');
 
+    // #128 merchant: dev-jump to the rest room with 1-shard prices, buy the first offer
+    devSend({
+      type: 'dev_combat_tuning',
+      overrides: Object.fromEntries(
+        ['quick-hands', 'heavy-impact', 'keen-edge', 'arcane-cadence'].map((id) => [`tuning.dungeonRun.runBuffs.${id}.costShards`, 1])
+      ),
+    });
+    const restIndex = 3; // RUN_CADENCE: intro, combat, twist, rest, elite, boss
+    devSend({ type: 'dev_dungeon_jump', roomIndex: restIndex });
+    await dungeonPill.getByText(/Ready 0\/1/).waitFor({ timeout: 6000 });
+    assert(live.dungeon.emberShards > 0, 'Room 1 kills should drop Ember Shards');
+    await page.waitForTimeout(400);
+    await page.mouse.click(420 + 40, 330); // Ember Merchant prop
+    const merchant = page.getByRole('dialog', { name: 'Ember Merchant' });
+    await merchant.waitFor({ timeout: 8000 });
+    const shardsBefore = live.dungeon.emberShards;
+    await merchant.getByRole('button', { name: '◆ 1' }).first().click();
+    const buyStart = Date.now();
+    while (live.dungeon.emberShards !== shardsBefore - 1) {
+      assert(Date.now() - buyStart < 4000, 'Buying should spend 1 shard from the pool');
+      await page.waitForTimeout(100);
+    }
+    await merchant.getByText(/^1\/\d+$/).first().waitFor({ timeout: 3000 });
+    await saveShot(page, 'e2e-128-merchant.png');
+    await merchant.getByRole('button', { name: 'Close' }).click();
+
     // #131 summary: dev-jump to the boss with near-zero enemy HP, win, read the summary modal
     devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01 } });
     await page.waitForTimeout(200);

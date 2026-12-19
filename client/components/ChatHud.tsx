@@ -45,6 +45,7 @@ import {
   Flower2,
   Footprints,
   Gamepad2,
+  Gem,
   Globe,
   Link2,
   Map as MapIcon,
@@ -948,6 +949,11 @@ export function ChatHud({
                 ♥ {dungeon.livesRemaining}
               </span>
             )}
+            {dungeon.lifecycle === 'ACTIVE' && (
+              <span className="shrink-0 tabular-nums text-[11px] font-extrabold text-orange-300" title="Ember Shards">
+                ◆ {dungeon.emberShards}
+              </span>
+            )}
             {onLeaveDungeon && (
               <button
                 type="button"
@@ -1281,6 +1287,12 @@ export function ChatHud({
               <>
                 <Flame className="h-3.5 w-3.5 text-amber-300" />
                 <span>Rest at Fire</span>
+              </>
+            )}
+            {visibleNearbyProp.kind === 'dungeon_merchant' && (
+              <>
+                <Gem className="h-3.5 w-3.5 text-orange-300" />
+                <span>Merchant</span>
               </>
             )}
             {visibleNearbyProp.kind === 'club_decor_slot' && (

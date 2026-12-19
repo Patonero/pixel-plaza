@@ -12,10 +12,13 @@ import {
   type DungeonRoomState,
   type DungeonRunState,
   type DungeonRunSummary,
+  type EnemyDef,
 } from '../shared/combat.js';
-import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, type AwardCardId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, type AwardCardId, type RunBuffId } from '../shared/dungeons.js';
+
+const NO_OFFERS: RunBuffId[] = [];
 import { createStream, pickOne } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
@@ -44,6 +47,8 @@ export interface PlayerRunSnapshot {
   stats: PlayerRunStats;
   /** Combat state at the last leave or disconnect; restored on rejoin (#123). */
   carry: CombatCarry | null;
+  /** Run buff stacks bought at the merchant (#128); gone with the run. */
+  buffs: RunBuffStacks;
 }
 
 const TIME_KEY = /(At|Until)$/;
@@ -144,6 +149,8 @@ export class DungeonRun {
   livesRemaining = 0;
   outcome: RunOutcome | null = null;
   summary: DungeonRunSummary | null = null;
+  /** Party Ember Shard pool (#128); never persisted. */
+  emberShards = 0;
   /** Award per account, set at the end (the wire summary carries names only). */
   awards = new Map<string, AwardCardId>();
   private ended = false;
@@ -177,6 +184,7 @@ export class DungeonRun {
         joinedAtRoomIndex: this.currentRoomIndex,
         stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0 },
         carry: null,
+        buffs: {},
       });
     }
     this.partySizePeak = Math.max(this.partySizePeak, this.host.presentAccountIds().size);
@@ -225,6 +233,28 @@ export class DungeonRun {
     this.finish('DEFEAT');
     this.host.broadcastState();
     this.host.onRunWiped();
+    return true;
+  }
+
+  /** A kill drops shards into the party pool, scaled by how many players are present. */
+  addShardsForKill(kind: EnemyDef['kind']): void {
+    if (this.lifecycle !== 'ACTIVE') return;
+    const t = COMBAT_TUNING.dungeonRun.emberShards;
+    const extra = Math.max(0, this.host.presentAccountIds().size - 1);
+    this.emberShards += Math.round(t[kind] * (1 + t.perExtraPlayer * extra));
+  }
+
+  /** Merchant purchase from the shared pool: rest room, offered, under the stack cap, affordable. */
+  buyBuff(accountId: string, buffId: RunBuffId): boolean {
+    const snap = this.players.get(accountId);
+    const offers = this.room.merchantOfferIds ?? NO_OFFERS;
+    if (!snap || this.lifecycle !== 'ACTIVE' || this.room.kind !== 'rest' || !offers.includes(buffId)) return false;
+    const t = COMBAT_TUNING.dungeonRun.runBuffs[buffId];
+    const stacks = snap.buffs[buffId] ?? 0;
+    if (stacks >= t.maxStacks || this.emberShards < t.costShards) return false;
+    this.emberShards -= t.costShards;
+    snap.buffs[buffId] = stacks + 1;
+    this.host.broadcastState();
     return true;
   }
 
@@ -335,6 +365,8 @@ export class DungeonRun {
       livesRemaining: this.livesRemaining,
       outcome: this.outcome,
       summary: this.lifecycle === 'SUMMARY' ? this.summary : null,
+      emberShards: this.emberShards,
+      merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
     };
   }
 

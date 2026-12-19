@@ -1,4 +1,4 @@
-import type { AwardCardId, RoomKind, RunRank } from './dungeons.js';
+import type { AwardCardId, RoomKind, RunBuffId, RunRank } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -1867,6 +1867,8 @@ export interface CombatPlayerState {
   /** Dungeon revive channel (#129): the downed ally this player is reviving, and when it started. */
   reviveTargetId: string | null;
   reviveStartedAt: number;
+  /** Run buff stacks (#128); absent outside runs. */
+  runBuffs?: Partial<Record<RunBuffId, number>>;
   parryUntil: number;
   hasteUntil: number;
   snareUntil: number;
@@ -2165,6 +2167,10 @@ export interface DungeonRunState {
   outcome: RunOutcome | null;
   /** Scoreboard, filled at SUMMARY (#130). */
   summary: DungeonRunSummary | null;
+  /** Shared Ember Shard pool (#128). */
+  emberShards: number;
+  /** Rest-room merchant offers; empty elsewhere. */
+  merchantOffers: RunBuffId[];
 }
 
 export interface DungeonRunSummaryPlayer {

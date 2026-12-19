@@ -405,6 +405,8 @@ export function drawRoomGround(
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
       drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum');
+    } else if (prop.kind === 'dungeon_merchant') {
+      drawDungeonMerchantProp(ctx, prop, time);
     }
   }
 
@@ -4213,6 +4215,49 @@ function drawDungeonGateProp(
   );
 
   ctx.restore();
+}
+
+/** Rest-room Ember Merchant (#128): a hooded trader behind a lantern-lit crate. */
+function drawDungeonMerchantProp(ctx: CanvasRenderingContext2D, prop: InteractiveProp, time: number): void {
+  const { x, y } = prop;
+  const flicker = 0.75 + 0.25 * Math.sin(time * 0.011);
+  ctx.fillStyle = '#292524';
+  ctx.beginPath();
+  ctx.moveTo(x - 14, y + 2);
+  ctx.quadraticCurveTo(x - 16, y - 26, x, y - 30);
+  ctx.quadraticCurveTo(x + 16, y - 26, x + 14, y + 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#0c0a09';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 18, 7, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = `rgba(251, 146, 60, ${flicker})`;
+  ctx.beginPath();
+  ctx.arc(x - 3, y - 19, 1.5, 0, Math.PI * 2);
+  ctx.arc(x + 3, y - 19, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(x - 22, y - 2, 44, 18);
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x - 22, y - 2, 44, 18);
+  ctx.beginPath();
+  ctx.moveTo(x - 22, y + 7);
+  ctx.lineTo(x + 22, y + 7);
+  ctx.stroke();
+  ctx.fillStyle = `rgba(253, 186, 116, ${0.9 * flicker})`;
+  ctx.beginPath();
+  ctx.moveTo(x + 14, y - 12);
+  ctx.lineTo(x + 18, y - 6);
+  ctx.lineTo(x + 14, y);
+  ctx.lineTo(x + 10, y - 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = `rgba(249, 115, 22, ${0.18 * flicker})`;
+  ctx.beginPath();
+  ctx.arc(x + 14, y - 6, 16, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawDungeonCampfireProp(

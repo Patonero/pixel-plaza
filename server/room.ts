@@ -1986,6 +1986,10 @@ export class PlazaRoom {
         this.combat?.setReviveChannel(connectionId, msg.targetId);
         break;
       }
+      case 'dungeon_buy_buff': {
+        this.combat?.buyRunBuff(connectionId, msg.buffId);
+        break;
+      }
       case 'dungeon_campfire_rest': {
         this.combat?.restAtCampfire(connectionId);
         break;
@@ -2191,6 +2195,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   trade_request: 'tradeRequestCooldownMs',
   party_invite: 'partyInviteCooldownMs',
   sketch_clear: 'sketchClearCooldownMs',
+  dungeon_buy_buff: 'merchantBuyCooldownMs',
 };
 
 const COMBAT_TUNING_FILE = fileURLToPath(new URL('../shared/combat-tuning.json', import.meta.url));

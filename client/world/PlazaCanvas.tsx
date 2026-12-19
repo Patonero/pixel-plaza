@@ -49,6 +49,7 @@ import {
   getSwordStepRecoveryMs,
   getWeaponAbilityTimings,
   getWeaponChargeTimeMs,
+  getRunBuffMult,
 } from '@shared/combatTuning';
 import { TREAT_DEFS } from '@shared/economy';
 import type {
@@ -227,7 +228,7 @@ const MOVE_KEYS = new Set([
 ]);
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
-const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_campfire', 'armory']);
+const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_campfire', 'dungeon_merchant', 'armory']);
 const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
 const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;
@@ -602,7 +603,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       getHasteFactor(
         selfCombat?.loadout ? computeCombatStats(selfCombat.loadout).haste : 6,
         (selfCombat?.hasteUntil ?? 0) > wallNow
-      );
+      ) * getRunBuffMult(selfCombat?.runBuffs, 'hasteMult');
 
     const getSelfTrailColor = (selfCombat: CombatPlayerState | null, stance: StanceId): string => {
       if (selfCombat) {
@@ -2488,7 +2489,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             const haste = selfCombat?.loadout ? computeCombatStats(selfCombat.loadout).haste : 6;
             localCombat.charging = true;
             localCombat.chargeStartedAt = now;
-            localCombat.chargeDurationMs = getWeaponChargeTimeMs(stance, haste);
+            localCombat.chargeDurationMs = getWeaponChargeTimeMs(stance, haste, getRunBuffMult(selfCombat?.runBuffs, 'hasteMult'));
             localCombat.chargeProgress = 0;
             localCombat.chargeReady = false;
             localCombat.chargeReadyFired = false;

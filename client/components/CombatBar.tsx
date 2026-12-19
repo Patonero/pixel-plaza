@@ -17,7 +17,7 @@ import {
   type GearSlot,
   type StanceId,
 } from '@shared/combat';
-import { COMBAT_TUNING, getHasteFactor, getWeaponAbilityTimings } from '@shared/combatTuning';
+import { COMBAT_TUNING, getHasteFactor, getRunBuffAggregate, getWeaponAbilityTimings } from '@shared/combatTuning';
 import { ChevronUp, Lock, Shield } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 
@@ -194,7 +194,9 @@ export function CombatBar({
   const stats = computeCombatStats(combatPlayer.loadout);
   const activeWeaponMeta = WEAPON_SLOTS[combatPlayer.stance];
   const build = combatProgress?.loadout.build ?? DEFAULT_COMBAT_BUILD;
-  const hasteFactor = getHasteFactor(stats.haste, combatPlayer.hasteUntil > tickNow);
+  // Mirrors the server: run buffs scale haste and ability cooldowns (#128)
+  const runBuffs = getRunBuffAggregate(combatPlayer.runBuffs);
+  const hasteFactor = getHasteFactor(stats.haste, combatPlayer.hasteUntil > tickNow) * runBuffs.hasteMult;
 
   const hp = Math.max(0, Math.ceil(combatPlayer.hp));
   const maxHp = Math.max(1, combatPlayer.maxHp);
@@ -649,7 +651,12 @@ export function CombatBar({
           const ability = abilityId ? WEAPON_ABILITIES[abilityId] : undefined;
           const cdRemMs = Math.max(0, combatPlayer.abilityCooldownEndsAt[slot] - tickNow);
           const onCd = Boolean(ability) && cdRemMs > 0;
-          const cdTotalMs = ability ? getWeaponAbilityTimings(ability, hasteFactor).cooldownMs : 1;
+          const cdTotalMs = ability
+            ? Math.max(
+                COMBAT_TUNING.abilities.lockFloorMs,
+                Math.round(getWeaponAbilityTimings(ability, hasteFactor).cooldownMs * runBuffs.abilityCooldownMult)
+              )
+            : 1;
           const cdSweepPct = onCd ? Math.min(100, (cdRemMs / Math.max(1, cdTotalMs)) * 100) : 0;
           const disabled = !ability || onCd || combatPlayer.fainted;
           return (

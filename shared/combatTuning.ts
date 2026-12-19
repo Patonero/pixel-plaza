@@ -27,7 +27,7 @@ import {
   type DifficultyId,
   type DungeonId,
 } from './combat.js';
-import { LIGHTING_PRESETS, RUN_BUFF_IDS, RUN_BUFFS, type LightingPreset, type RunBuffId } from './dungeons.js';
+import { LIGHTING_PRESETS, RUN_BUFF_IDS, RUN_BUFFS, type LightingPreset, type RunBuffId, type RunBuffStat } from './dungeons.js';
 import tuningFile from './combat-tuning.json' with { type: 'json' };
 
 /** Mutable combat numbers. Read at call time so live tuning applies without restart. */
@@ -298,6 +298,7 @@ export const COMBAT_TUNING = {
     clubInviteMs: 600_000,
     partyInviteCooldownMs: 2_000,
     sketchClearCooldownMs: 1_000,
+    merchantBuyCooldownMs: 300,
     /** rooms_update goes out at most once per this window */
     roomsUpdateMs: 1_000,
     guestbookCooldownMs: 30_000,
@@ -365,6 +366,8 @@ export const COMBAT_TUNING = {
       'keen-edge': { delta: 0.12, maxStacks: 2, costShards: 40 },
       'arcane-cadence': { delta: 0.15, maxStacks: 2, costShards: 35 },
     } as Record<RunBuffId, { delta: number; maxStacks: number; costShards: number }>,
+    /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
+    emberShards: { critter: 6, miniboss: 20, boss: 0, perExtraPlayer: 0.75 },
     /** Client darkness overlay per act (#125): tint alpha and light pool radii */
     lighting: {
       act1: { alpha: 0.55, playerRadiusPx: 150, propRadiusPx: 190, gateRadiusPx: 120 },
@@ -544,6 +547,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['clubInviteMs', 'Club invite TTL', 'ms'],
     ['partyInviteCooldownMs', 'Party invite', 'ms'],
     ['sketchClearCooldownMs', 'Sketch clear', 'ms'],
+    ['merchantBuyCooldownMs', 'Merchant buy', 'ms'],
     ['roomsUpdateMs', 'Room list rate', 'ms'],
     ['guestbookCooldownMs', 'Guestbook', 'ms'],
     ['guestbookPerUser', 'Guestbook per user', undefined],
@@ -599,6 +603,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('dungeon run', 'tuning.dungeonRun.anomaly', [
     ['minPlausibleRoomMs', 'Min room time', 'ms'],
     ['maxPlausibleDps', 'Max DPS', undefined],
+  ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun.emberShards', [
+    ['critter', 'Shards / critter', undefined],
+    ['miniboss', 'Shards / miniboss', undefined],
+    ['boss', 'Shards / boss', undefined],
+    ['perExtraPlayer', 'Shards / extra player', 'x', 2],
   ]),
   ...Object.values(RUN_BUFFS).flatMap((b) =>
     knobs('dungeon run', `tuning.dungeonRun.runBuffs.${b.id}`, [
@@ -1048,12 +1058,12 @@ const CHARGE_TIME_MS: Record<WeaponArchetype, () => number> = {
   hammer: () => COMBAT_TUNING.hammer.chargeTimeMs,
 };
 
-export function getWeaponChargeTimeMs(stance: StanceId, haste: number): number {
+export function getWeaponChargeTimeMs(stance: StanceId, haste: number, hasteMult = 1): number {
   const archetype = getWeaponArchetype(stance);
   const base = CHARGE_TIME_MS[archetype]();
   return Math.max(
     archetype === 'glaive' || archetype === 'hammer' ? COMBAT_TUNING[archetype].chargeTimeFloorMs : 420,
-    Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint))
+    Math.round(base / (1 + Math.max(0, haste) * COMBAT_TUNING.scaling.chargeHastePerPoint) / hasteMult)
   );
 }
 
@@ -1178,4 +1188,31 @@ export function describeAbility(def: WeaponAbilityDef): string {
   return def.description.replace(/\{(\w+)\}/g, (token, name: string) =>
     name in values ? String(Number(values[name]!.toFixed(2))) : token
   );
+}
+
+export type RunBuffStacks = Partial<Record<RunBuffId, number>>;
+export type RunBuffAggregate = Record<RunBuffStat, number>;
+export const NO_RUN_BUFFS: Readonly<RunBuffAggregate> = { damageMult: 1, hasteMult: 1, poiseDamageMult: 1, abilityCooldownMult: 1 };
+
+/** One run buff multiplier, allocation-free for render loops (#128). Cooldown is a reduction: 1 - delta x stacks, min 0. */
+export function getRunBuffMult(stacks: RunBuffStacks | null | undefined, stat: RunBuffStat): number {
+  let mult = 1;
+  if (!stacks) return mult;
+  for (const id of RUN_BUFF_IDS) {
+    const n = stacks[id];
+    if (!n || RUN_BUFFS[id].stat !== stat) continue;
+    const step = COMBAT_TUNING.dungeonRun.runBuffs[id].delta * n;
+    mult = stat === 'abilityCooldownMult' ? Math.max(0, mult - step) : mult + step;
+  }
+  return mult;
+}
+
+export function getRunBuffAggregate(stacks: RunBuffStacks | null | undefined): Readonly<RunBuffAggregate> {
+  if (!stacks) return NO_RUN_BUFFS;
+  return {
+    damageMult: getRunBuffMult(stacks, 'damageMult'),
+    hasteMult: getRunBuffMult(stacks, 'hasteMult'),
+    poiseDamageMult: getRunBuffMult(stacks, 'poiseDamageMult'),
+    abilityCooldownMult: getRunBuffMult(stacks, 'abilityCooldownMult'),
+  };
 }
