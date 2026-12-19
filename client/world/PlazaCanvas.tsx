@@ -28,7 +28,6 @@ import {
   type CombatPlayerState,
   type CombatSnapshotState,
   type CombatVfxEvent,
-  type DungeonRunState,
   type StanceId,
 } from '@shared/combat';
 import {
@@ -152,7 +151,6 @@ interface PlazaCanvasProps {
   combatVfx?: readonly CombatVfxEvent[];
   combatStateRef?: MutableRefObject<CombatSnapshotState | null>;
   combatVfxRef?: MutableRefObject<CombatVfxEvent[]>;
-  dungeon?: DungeonRunState | null;
   clubLounge?: ClubLoungeState | null;
   loft?: LoftState | null;
   loftEditing?: boolean;
@@ -226,7 +224,7 @@ const MOVE_KEYS = new Set([
 ]);
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
-const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_switch', 'dungeon_campfire', 'armory']);
+const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_campfire', 'armory']);
 const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
 const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;
@@ -2912,7 +2910,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       // Combat ground & foreground are rendered directly below with juice + local overlays
       drawOptions.combatState = null;
       drawOptions.combatVfx = undefined;
-      drawOptions.dungeon = cur.dungeon;
       drawOptions.clubLounge = clubLoungeRef.current;
       drawOptions.hoveredPropId = hoveredProp?.id ?? null;
       drawOptions.wallNow = wallNow;

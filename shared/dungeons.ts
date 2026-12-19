@@ -2,7 +2,8 @@
  * Arcadey group dungeon data (#120): run cadence, zone pools and the run-buff catalog.
  * Ids, labels and kinds live here; every number lives in COMBAT_TUNING.dungeonRun.
  */
-import type { DungeonId } from './combat.js';
+import type { DungeonId, EnemyArchetype } from './combat.js';
+import type { DungeonArenaId } from './world.js';
 
 export const ROOM_KINDS = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss'] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
@@ -31,27 +32,71 @@ export const RUN_BUFFS: Record<RunBuffId, RunBuffDef> = {
   'arcane-cadence': { id: 'arcane-cadence', label: 'Arcane Cadence', stat: 'abilityCooldownMult' },
 };
 
+/** Mutators the twist room can roll; each id needs a server effect (#124). */
+export const TWIST_MUTATOR_IDS = ['hasted-elites'] as const;
+export type TwistMutatorId = (typeof TWIST_MUTATOR_IDS)[number];
+
+export interface EncounterSlot {
+  archetype: EnemyArchetype;
+  count: number;
+}
+
+/** Waves spawn in order, each after the last is cleared; `boss` adds the zone boss as a final wave. */
+export interface EncounterDef {
+  waves: readonly (readonly EncounterSlot[])[];
+  boss?: boolean;
+}
+
+const w = (archetype: EnemyArchetype, count: number): EncounterSlot => ({ archetype, count });
+
+// shortcut: placeholder compositions on the current enemies; #127 expands rosters and waves
+export const ENCOUNTERS: Record<string, EncounterDef> = {
+  'crypt-warmup': { waves: [[w('swarmer', 2)]] },
+  'crypt-shade-pack': { waves: [[w('ranged', 2), w('swarmer', 1)], [w('ranged', 1), w('bruiser', 1)]] },
+  'crypt-mixed-pack': { waves: [[w('bruiser', 1), w('swarmer', 2)], [w('ranged', 1), w('bruiser', 1), w('swarmer', 1)]] },
+  'crypt-hazard-pack': { waves: [[w('swarmer', 2), w('ranged', 1)], [w('bruiser', 2)]] },
+  'crypt-elite-pack': { waves: [[w('elite', 1), w('swarmer', 2)]] },
+  'crypt-warden': { waves: [], boss: true },
+  'sanctum-warmup': { waves: [[w('swarmer', 2)]] },
+  'sanctum-wisp-pack': { waves: [[w('swarmer', 3)], [w('ranged', 2), w('swarmer', 1)]] },
+  'sanctum-mixed-pack': { waves: [[w('bruiser', 1), w('ranged', 2)], [w('bruiser', 1), w('swarmer', 2)]] },
+  'sanctum-hazard-pack': { waves: [[w('ranged', 2), w('swarmer', 2)], [w('bruiser', 2)]] },
+  'sanctum-elite-pack': { waves: [[w('elite', 1), w('ranged', 1)]] },
+  'eclipse-archon': { waves: [], boss: true },
+};
+
 export interface DungeonZoneDef {
   id: DungeonId;
   seedPrefix: string;
-  /** Handcrafted arena template ids per room kind (#122/#126 define the arenas). */
-  templates: Record<RoomKind, readonly string[]>;
-  /** Encounter ids per room kind; rest has none (#124 director resolves them). */
+  /** Arena ids per room kind (#126 adds handcrafted arenas to the registry). */
+  templates: Record<RoomKind, readonly DungeonArenaId[]>;
+  /** ENCOUNTERS ids per room kind; rest has none. */
   encounters: Record<Exclude<RoomKind, 'rest'>, readonly string[]>;
-  twistMutators: readonly string[];
+  twistMutators: readonly TwistMutatorId[];
+  /** Enemy ids per archetype the director draws from. */
+  roster: Record<EnemyArchetype, readonly string[]>;
 }
+
+// shortcut: both zones share the current enemies until #127/#133
+const PLACEHOLDER_ROSTER: Record<EnemyArchetype, readonly string[]> = {
+  swarmer: ['grove-wisp'],
+  bruiser: ['moss-bramble'],
+  ranged: ['crypt-shade'],
+  disruptor: [],
+  elite: ['lantern-stag'],
+};
 
 export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
   'sunken-crypt': {
     id: 'sunken-crypt',
     seedPrefix: 'CRYPT',
     templates: {
-      intro: ['crypt-intro'],
-      combat: ['crypt-combat-a', 'crypt-combat-b'],
-      twist: ['crypt-twist'],
-      rest: ['crypt-rest'],
-      elite: ['crypt-elite'],
-      boss: ['crypt-boss'],
+      intro: ['sunken-crypt'],
+      combat: ['sunken-crypt'],
+      twist: ['sunken-crypt'],
+      rest: ['sunken-crypt'],
+      elite: ['sunken-crypt'],
+      boss: ['sunken-crypt'],
     },
     encounters: {
       intro: ['crypt-warmup'],
@@ -60,18 +105,19 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['crypt-elite-pack'],
       boss: ['crypt-warden'],
     },
-    twistMutators: ['ember-vents', 'hasted-elites'],
+    twistMutators: ['hasted-elites'],
+    roster: PLACEHOLDER_ROSTER,
   },
   'eclipse-sanctum': {
     id: 'eclipse-sanctum',
     seedPrefix: 'SANCT',
     templates: {
-      intro: ['sanctum-intro'],
-      combat: ['sanctum-combat-a', 'sanctum-combat-b'],
-      twist: ['sanctum-twist'],
-      rest: ['sanctum-rest'],
-      elite: ['sanctum-elite'],
-      boss: ['sanctum-boss'],
+      intro: ['eclipse-sanctum'],
+      combat: ['eclipse-sanctum'],
+      twist: ['eclipse-sanctum'],
+      rest: ['eclipse-sanctum'],
+      elite: ['eclipse-sanctum'],
+      boss: ['eclipse-sanctum'],
     },
     encounters: {
       intro: ['sanctum-warmup'],
@@ -80,6 +126,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       elite: ['sanctum-elite-pack'],
       boss: ['eclipse-archon'],
     },
-    twistMutators: ['ember-vents', 'hasted-elites'],
+    twistMutators: ['hasted-elites'],
+    roster: PLACEHOLDER_ROSTER,
   },
 };

@@ -9,7 +9,9 @@ import {
   type LightingPreset,
   type RoomKind,
   type RunBuffId,
+  type TwistMutatorId,
 } from './dungeons.js';
+import type { DungeonArenaId } from './world.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
 
 /** Bump when room pools, weights or draw order change. Older seeds then regenerate differently. */
@@ -28,10 +30,10 @@ export interface DungeonSeedSpec {
 export interface GeneratedRoomNode {
   index: number;
   kind: RoomKind;
-  templateId: string;
+  templateId: DungeonArenaId;
   lightingPreset: LightingPreset;
   encounterId: string | null;
-  mutatorId: string | null;
+  mutatorId: TwistMutatorId | null;
   merchantOfferIds?: RunBuffId[];
 }
 

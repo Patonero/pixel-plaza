@@ -216,6 +216,23 @@ async function main() {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
+  // Latest server combat & dungeon state, so the run step can aim at enemies and see room changes
+  const live = { combat: null, dungeon: null };
+  page.on('websocket', (ws) =>
+    ws.on('framereceived', (frame) => {
+      let m;
+      try {
+        m = JSON.parse(frame.payload);
+      } catch {
+        return;
+      }
+      if (m.type === 'welcome') {
+        live.combat = m.combat ?? null;
+        live.dungeon = m.dungeon ?? null;
+      } else if (m.type === 'combat_state') live.combat = m.state;
+      else if (m.type === 'dungeon_state') live.dungeon = m.dungeon;
+    })
+  );
   peerPage.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(`[peer] ${msg.text()}`);
   });
@@ -1285,13 +1302,33 @@ async function main() {
     const dungeonPill = page.locator('div.rounded-full', { has: dungeonExitBtn });
     await dungeonExitBtn.waitFor({ timeout: 6000 });
     await dungeonPill.getByText('Sunken Lantern Crypt').waitFor({ timeout: 4000 });
-    await dungeonPill.getByText('Clear Crypt Shades').waitFor({ timeout: 4000 });
+    await dungeonPill.getByText('Get Ready').waitFor({ timeout: 4000 });
+    await saveShot(page, 'e2e-124-intro.png');
 
-    // Swing primary Attack inside Sunken Lantern Crypt
+    // #124 6-room run: clear room 1, walk out the east exit, arrive in room 2
+    await dungeonPill.getByText('Room 1/6').waitFor({ timeout: 8000 });
     await attackBtn.waitFor({ timeout: 4000 });
-    await attackBtn.click();
-    await page.waitForTimeout(250);
+    // The 1200x800 crypt fits the 1280px viewport: screen = world + (40, 0)
+    const fightStart = Date.now();
+    while (live.dungeon?.roomState !== 'CLEARED') {
+      assert(Date.now() - fightStart < 60000, 'Room 1 should clear within 60s');
+      const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
+      if (foe) await page.mouse.click(foe.x + 40, foe.y);
+      await page.waitForTimeout(220);
+    }
+    await dungeonPill.getByText('Exit Open').waitFor({ timeout: 4000 });
     await saveShot(page, 'e2e-p32-crypt.png');
+    // Own moves are not echoed, so walk blind: the top-right corner clamps the position, then south into the gate
+    await page.keyboard.down('d');
+    await page.keyboard.down('w');
+    await page.waitForTimeout(5000);
+    await page.keyboard.up('w');
+    await page.keyboard.up('d');
+    await page.keyboard.down('s');
+    await dungeonPill.getByText('Room 2/6').waitFor({ timeout: 8000 });
+    await page.keyboard.up('s');
+    await page.waitForTimeout(400);
+    await saveShot(page, 'e2e-124-room2.png');
 
     // Exit back to Lantern Grove (spawns at 985, 455 right beside grove-dungeon-gate)
     await dungeonExitBtn.click();
@@ -1317,7 +1354,7 @@ async function main() {
     await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
     console.log(
-      '[e2e] 13. P3.2 Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard) OK'
+      '[e2e] 13. P3.2 Adventure Gate, Crypt run (intro, room 1 clear, room 2) & Tier 3 Eclipse Sanctum (★ Hard) OK'
     );
 
     // 13a. #100 Party Dungeons: form party -> leader enters Crypt -> peer elsewhere gets Join prompt -> late-join -> leave party evicts peer to gate

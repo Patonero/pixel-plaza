@@ -39,6 +39,19 @@ import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
 import { PlazaRoom, RoomManager } from '../server/room.js';
 import { CombatEngine } from '../server/combatEngine.js';
+import { RUN_CADENCE } from '../shared/dungeons.js';
+
+const COMBAT_ROOM = RUN_CADENCE.indexOf('combat');
+const BOSS_ROOM = RUN_CADENCE.indexOf('boss');
+
+/** Enters a run room and spawns its first wave; returns the spawn time. */
+function jumpRun(combat: CombatEngine, roomIndex: number, now: number = Date.now()): number {
+  combat.dungeonRun!.jumpToRoom(roomIndex, now);
+  const delay = COMBAT_TUNING.dungeonRun.waveDelayMs;
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(delay);
+  combat.tick(0, now + delay);
+  return now + delay;
+}
 import { PartyManager } from '../server/party.js';
 import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
 import { WebSocket } from 'ws';
@@ -6130,57 +6143,16 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     const instanceId = welcomeA.roomId;
     expect(srv.roomManager.hasRoom(instanceId)).toBe(true);
 
-    // Stage 1: encounter with 2 crypt-shade mobs spawned
-    const encounterDungeon = latestDungeonState(inboxA)!;
-    expect(encounterDungeon.dungeonId).toBe('sunken-crypt');
-    expect(encounterDungeon.difficulty).toBe('normal');
-    expect(encounterDungeon.stage).toBe('encounter');
-    const initialShades = latestCombatState(inboxA)!.enemies.filter(
-      (e) => e.enemyId === 'crypt-shade' && e.alive
-    );
-    expect(initialShades).toHaveLength(2);
-
-    // Defeat both crypt-shade mobs -> transitions to stage 'puzzle'
-    for (const shadeSpawn of DUNGEON_DEFS['sunken-crypt'].encounterSpawns) {
-      walkPlayerTo(srv, connA, shadeSpawn.x, shadeSpawn.y - 45);
-      for (let i = 0; i < 160; i += 1) {
-        const currentShade = latestCombatState(inboxA)!.enemies.find(
-          (e) => e.id === shadeSpawn.spawnId
-        );
-        if (!currentShade || !currentShade.alive) break;
-        srv.roomManager.handleClientRawMessage(
-          connA,
-          JSON.stringify({ type: 'combat_attack', aimX: currentShade.x, aimY: currentShade.y })
-        );
-        vi.advanceTimersByTime(350);
-      }
-    }
-
-    const puzzleDungeon = latestDungeonState(inboxA)!;
-    expect(puzzleDungeon.stage).toBe('puzzle');
-    expect(puzzleDungeon.switchesActivated).toEqual([]);
-    expect(puzzleDungeon.totalSwitches).toBe(2);
-
-    // Stage 2: activate crypt-switch-west then crypt-switch-east -> transitions to stage 'boss'
+    // The run opens in its intro; jump to the boss room for the clear rewards
+    const introDungeon = latestDungeonState(inboxA)!;
+    expect(introDungeon.dungeonId).toBe('sunken-crypt');
+    expect(introDungeon.difficulty).toBe('normal');
+    expect(introDungeon.lifecycle).toBe('INTRO');
     const crypt = srv.roomManager.getRoom(instanceId);
-    Object.assign(crypt.getClient(connA)!.player, { x: 360, y: 470 });
-    Object.assign(crypt.getClient(connB)!.player, { x: 840, y: 470 });
-    srv.roomManager.handleClientRawMessage(
-      connA,
-      JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' })
-    );
-    expect(latestDungeonState(inboxA)!.stage).toBe('puzzle');
-    expect(latestDungeonState(inboxA)!.switchesActivated).toEqual(['crypt-switch-west']);
+    jumpRun(crypt.combat!, BOSS_ROOM);
+    expect(latestDungeonState(inboxA)!.roomKind).toBe('boss');
 
-    srv.roomManager.handleClientRawMessage(
-      connB,
-      JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-east' })
-    );
-    const bossDungeon = latestDungeonState(inboxA)!;
-    expect(bossDungeon.stage).toBe('boss');
-    expect(bossDungeon.switchesActivated).toEqual(['crypt-switch-west', 'crypt-switch-east']);
-
-    const wardenSpawned = latestCombatState(inboxA)!.enemies.find(
+    const wardenSpawned = crypt.combat!.getSnapshot().enemies.find(
       (e) => e.enemyId === 'crypt-warden' && e.alive
     );
     expect(wardenSpawned).toBeDefined();
@@ -6211,9 +6183,11 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     expect(observedPhases.has(1)).toBe(true);
     expect(observedPhases.has(2)).toBe(true);
 
-    // Verify cleared stage, +45 ☀ Sunbeam clear reward, BoP crypt-cloak & 'Crypt Delver' title
+    // The run sees the empty boss room on its next tick and finishes
+    crypt.tickCombat(50, Date.now());
+    // Verify cleared run, +45 ☀ Sunbeam clear reward, BoP crypt-cloak & 'Crypt Delver' title
     const clearedDungeon = latestDungeonState(inboxA)!;
-    expect(clearedDungeon.stage).toBe('cleared');
+    expect(clearedDungeon.lifecycle).toBe('SUMMARY');
     expect(clearedDungeon.clearedAt).not.toBeNull();
 
     const clearEconA = inboxA.find(
@@ -6306,7 +6280,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1000, spawnY: 560 })
     );
 
-    // Enter Eclipse Sanctum in Starlit Hard Mode -> starts directly in stage 'boss'
+    // Enter Eclipse Sanctum in Starlit Hard Mode, then jump the run to its boss room
     inbox.length = 0;
     srv.roomManager.handleClientRawMessage(
       conn,
@@ -6324,7 +6298,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     const startDungeon = latestDungeonState(inbox)!;
     expect(startDungeon.dungeonId).toBe('eclipse-sanctum');
     expect(startDungeon.difficulty).toBe('starlit-hard');
-    expect(startDungeon.stage).toBe('boss');
+    jumpRun(sanctumRoom.combat!, BOSS_ROOM);
 
     const hardMod = DIFFICULTY_MODIFIERS['starlit-hard'];
     expect(hardMod.hpScale).toBe(1.45);
@@ -6332,13 +6306,14 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
 
     const expectedArchonHp = Math.round(ENEMY_DEFS['eclipse-archon']!.maxHp * hardMod.hpScale);
 
-    const archon = latestCombatState(inbox)!.enemies.find((e) => e.enemyId === 'eclipse-archon')!;
+    const archon = sanctumRoom.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
     expect(archon).toBeDefined();
     expect(archon.maxHp).toBe(expectedArchonHp);
     expect(archon.hp).toBe(expectedArchonHp);
 
-    // Tick combat so eclipse-archon telegraphs eclipse-cross-beam with faster Starlit Hard timing (0.8x)
+    // Past the first cast delay, tick combat so eclipse-archon telegraphs eclipse-cross-beam with faster Starlit Hard timing (0.8x)
     inbox.length = 0;
+    vi.advanceTimersByTime(900);
     sanctumRoom.tickCombat(100, Date.now());
     const telegraph = latestCombatState(inbox)!.telegraphs.find(
       (t) => t.abilityId === 'eclipse-cross-beam'
@@ -6383,7 +6358,8 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       vi.advanceTimersByTime(350);
     }
 
-    expect(latestDungeonState(inbox)!.stage).toBe('cleared');
+    sanctumRoom.tickCombat(50, Date.now());
+    expect(latestDungeonState(inbox)!.lifecycle).toBe('SUMMARY');
 
     const progress = latestCombatProgress(inbox)!;
     expect(progress.unlockedGearIds).toContain('eclipse-cloak');
@@ -7915,7 +7891,7 @@ describe('Movement and room-entry trust (#81)', () => {
     expect(chatStamps()).toHaveLength(1);
   });
 
-  it('dungeon entry needs the gate; runes need proximity', () => {
+  it('dungeon entry needs the gate', () => {
     const manager = new RoomManager({ enableNpcLoop: false });
     const inbox: ServerMessage[] = [];
     const id = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
@@ -7925,13 +7901,7 @@ describe('Movement and room-entry trust (#81)', () => {
 
     Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, { x: 1000, y: 560 });
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
-    const crypt = manager.getRoom(manager.getClientInfo(id)!.roomId);
     expect(manager.getClientInfo(id)?.roomId?.startsWith('dungeon:sunken-crypt:')).toBe(true);
-
-    (crypt.combat as unknown as { dungeonState: { stage: string } }).dungeonState.stage = 'puzzle';
-    Object.assign(crypt.getClient(id)!.player, { x: 840, y: 420 });
-    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_interact_switch', propId: 'crypt-switch-west' }));
-    expect(crypt.combat!.getDungeonState()!.switchesActivated).toEqual([]);
   });
 });
 
@@ -8910,7 +8880,7 @@ describe('Party Dungeons (#100)', () => {
     const partyId = formParty(leader, [promptMate, gateMate, tooLateMate]);
     for (const p of [leader, promptMate, gateMate, tooLateMate]) p.inbox.length = 0;
 
-    // Enter Eclipse Sanctum (boss spawns immediately, but is NOT pulled yet)
+    // Enter Eclipse Sanctum (run starts in the intro; no boss yet)
     send(leader.connId, {
       type: 'dungeon_enter',
       dungeonId: 'eclipse-sanctum',
@@ -8938,7 +8908,9 @@ describe('Party Dungeons (#100)', () => {
     expect(lastWelcome(gateMate.inbox)?.roomId).toBe(instanceId);
     expect(room.getHumanCount()).toBe(3);
 
-    // 3. Leader hits the Eclipse Archon boss -> boss is now pulled!
+    // 3. Run reaches the boss room; leader hits the Eclipse Archon -> boss is now pulled!
+    jumpRun(room.combat!, BOSS_ROOM);
+    expect(room.isDungeonBossPulled()).toBe(false);
     const boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
     const leaderClient = room.getClient(leader.connId)!;
     leaderClient.player.x = boss.x;
@@ -9105,7 +9077,6 @@ describe('Party Enemy Scaling (#101)', () => {
   });
 
   it('scales dungeon HP for 1, 2, 3, and 4 alive party members without changing solo tuning', () => {
-    const baseShadeHp = ENEMY_DEFS['crypt-shade']!.maxHp;
     const baseArchonHp = ENEMY_DEFS['eclipse-archon']!.maxHp;
     const hardMult = DIFFICULTY_MODIFIERS['starlit-hard'].hpScale;
 
@@ -9122,11 +9093,12 @@ describe('Party Enemy Scaling (#101)', () => {
       if (partyId) expect(cryptId).toBe(`dungeon:sunken-crypt:${partyId}`);
 
       const expectedMult = 1 + COMBAT_TUNING.party.hpPerExtra * (partySize - 1);
-      const shades = rm.getRoom(cryptId).combat!.getSnapshot().enemies;
-      expect(shades.length).toBeGreaterThan(0);
-      for (const shade of shades) {
-        expect(shade.maxHp).toBe(Math.round(baseShadeHp * expectedMult));
-        expect(shade.hp).toBe(shade.maxHp);
+      jumpRun(rm.getRoom(cryptId).combat!, COMBAT_ROOM);
+      const trash = rm.getRoom(cryptId).combat!.getSnapshot().enemies;
+      expect(trash.length).toBeGreaterThan(0);
+      for (const e of trash) {
+        expect(e.maxHp).toBe(Math.round(ENEMY_DEFS[e.enemyId]!.maxHp * expectedMult));
+        expect(e.hp).toBe(e.maxHp);
       }
 
       // Leave crypt and verify Eclipse Sanctum boss HP too
@@ -9144,6 +9116,7 @@ describe('Party Enemy Scaling (#101)', () => {
         difficulty: 'starlit-hard',
       });
       const sanctumId = rm.getClientInfo(leader.connId)!.roomId;
+      jumpRun(rm.getRoom(sanctumId).combat!, BOSS_ROOM);
       const boss = rm
         .getRoom(sanctumId)
         .combat!.getSnapshot()
@@ -9169,10 +9142,12 @@ describe('Party Enemy Scaling (#101)', () => {
     const instanceId = `dungeon:sunken-crypt:${partyId}`;
     const room = rm.getRoom(instanceId);
 
-    const baseShadeHp = ENEMY_DEFS['crypt-shade']!.maxHp;
-    const expected2pShadeHp = Math.round(baseShadeHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
-    const initialShades = room.combat!.getSnapshot().enemies;
-    expect(initialShades.every((e) => e.maxHp === expected2pShadeHp)).toBe(true);
+    const twoP = 1 + COMBAT_TUNING.party.hpPerExtra * 1;
+    const is2p = (e: { enemyId: string; maxHp: number }) => e.maxHp === Math.round(ENEMY_DEFS[e.enemyId]!.maxHp * twoP);
+    jumpRun(room.combat!, COMBAT_ROOM);
+    const initialTrash = room.combat!.getSnapshot().enemies;
+    expect(initialTrash.length).toBeGreaterThan(0);
+    expect(initialTrash.every(is2p)).toBe(true);
 
     // Late joiner p3 enters while trash is still alive and idle -> trash MUST NOT scale up
     send(p3.connId, { type: 'dungeon_join_party', instanceId });
@@ -9181,9 +9156,9 @@ describe('Party Enemy Scaling (#101)', () => {
     // Even after ticking while idle, trash remains locked at 2p HP
     vi.advanceTimersByTime(1500);
     room.combat!.tick(50, Date.now());
-    const afterJoinShades = room.combat!.getSnapshot().enemies;
-    expect(afterJoinShades.every((e) => e.maxHp === expected2pShadeHp)).toBe(true);
-    expect(afterJoinShades.every((e) => e.hp === expected2pShadeHp)).toBe(true);
+    const afterJoinTrash = room.combat!.getSnapshot().enemies;
+    expect(afterJoinTrash.every(is2p)).toBe(true);
+    expect(afterJoinTrash.every((e) => e.hp === e.maxHp)).toBe(true);
   });
 
   it('locks boss scaling at pull (counting late joiners before pull, never scaling up after pull)', () => {
@@ -9205,6 +9180,7 @@ describe('Party Enemy Scaling (#101)', () => {
     const hp2p = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
 
     // Only p1 is inside (p2 and p3 are outside in sunbeam-plaza) -> n = 1
+    jumpRun(room.combat!, BOSS_ROOM);
     let boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
     expect(boss.maxHp).toBe(hp1p);
 
@@ -9248,6 +9224,7 @@ describe('Party Enemy Scaling (#101)', () => {
     const hp2p = Math.round(baseBossHp * (1 + COMBAT_TUNING.party.hpPerExtra * 1));
     const hp1p = Math.round(baseBossHp * 1);
 
+    jumpRun(room.combat!, BOSS_ROOM);
     let boss = room.combat!.getSnapshot().enemies.find((e) => e.enemyId === 'eclipse-archon')!;
     expect(boss.maxHp).toBe(hp3p);
 
@@ -9332,6 +9309,7 @@ describe('Party Enemy Scaling (#101)', () => {
       },
     });
     engine.addPlayer('c3', 'u3');
+    jumpRun(engine, BOSS_ROOM, now - COMBAT_TUNING.dungeonRun.waveDelayMs);
 
     // Before pull: only 2 alive party members -> boss is 2p HP (fainted u2 NOT counted)
     let boss = engine.getSnapshot(now).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
@@ -9383,7 +9361,6 @@ describe('Party Enemy Scaling (#101)', () => {
           instanceId: 'dungeon:eclipse-sanctum:dmg-test',
           dungeonId: 'eclipse-sanctum',
           difficulty: 'normal',
-          initialPartyCount: partySize,
         },
         getPartyMemberIds: () => partyIds,
         getHumanPositions: () => positions,
@@ -9393,8 +9370,8 @@ describe('Party Enemy Scaling (#101)', () => {
       });
       for (const p of positions) engine.addPlayer(p.connectionId, p.userId);
 
-      // Tick to start boss telegraph (locks boss at partySize)
-      let t = 5_000;
+      // Tick past the boss's first cast delay to start its telegraph (locks boss at partySize)
+      let t = jumpRun(engine, BOSS_ROOM, 5_000) + 900;
       engine.tick(50, t);
       const tg = engine.getSnapshot(t).telegraphs[0];
       expect(tg).toBeDefined();

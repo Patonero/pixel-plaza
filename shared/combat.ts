@@ -1,3 +1,4 @@
+import type { RoomKind } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -1497,11 +1498,16 @@ export interface BossPhaseDef {
   aggroSpeedMult?: number;
 }
 
+/** Combat role the dungeon encounter director mixes waves from (#124). */
+export const ENEMY_ARCHETYPES = ['swarmer', 'bruiser', 'ranged', 'disruptor', 'elite'] as const;
+export type EnemyArchetype = (typeof ENEMY_ARCHETYPES)[number];
+
 export interface EnemyDef {
   id: string;
   name: string;
   emoji: string;
   kind: 'critter' | 'miniboss' | 'boss';
+  archetype: EnemyArchetype;
   maxHp: number;
   radius: number;
   moveSpeed: number;
@@ -1520,6 +1526,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Grove Wisp',
     emoji: '✨',
     kind: 'critter',
+    archetype: 'swarmer',
     maxHp: 180,
     radius: 17,
     moveSpeed: 72,
@@ -1536,6 +1543,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Moss Bramble',
     emoji: '🌿',
     kind: 'critter',
+    archetype: 'bruiser',
     maxHp: 220,
     radius: 19,
     moveSpeed: 84,
@@ -1552,6 +1560,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Lantern Stag',
     emoji: '🦌',
     kind: 'miniboss',
+    archetype: 'elite',
     maxHp: 750,
     radius: 26,
     moveSpeed: 92,
@@ -1575,6 +1584,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Crypt Shade',
     emoji: '👻',
     kind: 'critter',
+    archetype: 'ranged',
     maxHp: 240,
     radius: 18,
     moveSpeed: 86,
@@ -1591,6 +1601,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Lantern Warden',
     emoji: '🗿',
     kind: 'boss',
+    archetype: 'elite',
     maxHp: 1500,
     radius: 28,
     moveSpeed: 88,
@@ -1619,6 +1630,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     name: 'Eclipse Archon',
     emoji: '🌑',
     kind: 'boss',
+    archetype: 'elite',
     maxHp: 1650,
     radius: 30,
     moveSpeed: 96,
@@ -1964,13 +1976,6 @@ export const DIFFICULTY_MODIFIERS: Record<DifficultyId, DifficultyModifierDef> =
 export type DungeonId = 'sunken-crypt' | 'eclipse-sanctum';
 export const DUNGEON_IDS = ['sunken-crypt', 'eclipse-sanctum'] as const;
 
-export interface DungeonSwitchDef {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-}
-
 export interface DungeonDef {
   id: DungeonId;
   name: string;
@@ -1978,8 +1983,7 @@ export interface DungeonDef {
   accentColor: string;
   maxPlayers: number;
   defaultDifficulty: DifficultyId;
-  encounterSpawns: readonly RoomEnemySpawnDef[];
-  switches: readonly DungeonSwitchDef[];
+  /** Where the boss room's boss stands (#124 runs). */
   bossSpawn: RoomEnemySpawnDef;
   clearSunbeams: number;
   rewardGearIds: readonly string[];
@@ -1995,14 +1999,6 @@ export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
     accentColor: '#38bdf8',
     maxPlayers: 4,
     defaultDifficulty: 'normal',
-    encounterSpawns: [
-      { spawnId: 'crypt-shade-west', enemyId: 'crypt-shade', x: 370, y: 315 },
-      { spawnId: 'crypt-shade-east', enemyId: 'crypt-shade', x: 830, y: 315 },
-    ],
-    switches: [
-      { id: 'crypt-switch-west', label: 'West Rune', x: 360, y: 420 },
-      { id: 'crypt-switch-east', label: 'East Rune', x: 840, y: 420 },
-    ],
     bossSpawn: { spawnId: 'crypt-warden-boss', enemyId: 'crypt-warden', x: 600, y: 545 },
     clearSunbeams: 45,
     rewardGearIds: ['crypt-cloak'],
@@ -2015,8 +2011,6 @@ export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
     accentColor: '#c084fc',
     maxPlayers: 4,
     defaultDifficulty: 'starlit-hard',
-    encounterSpawns: [], // direct boss gauntlet!
-    switches: [],
     bossSpawn: { spawnId: 'eclipse-archon-boss', enemyId: 'eclipse-archon', x: 600, y: 470 },
     clearSunbeams: 75,
     rewardGearIds: ['eclipse-cloak', 'starlit-blade'],
@@ -2025,20 +2019,29 @@ export const DUNGEON_DEFS: Record<DungeonId, DungeonDef> = {
   },
 };
 
-export type DungeonStageKind = 'encounter' | 'puzzle' | 'boss' | 'cleared';
+/** PAUSED_GRACE joins in #123. */
+export type DungeonLifecycle = 'INTRO' | 'ACTIVE' | 'SUMMARY';
+export type DungeonRoomState = 'LOCKED_COMBAT' | 'CLEARED' | 'REST_READY_WAIT';
 
+/** Wire view of a 6-room run (#124); server/dungeonRun.ts owns the full state. */
 export interface DungeonRunState {
   instanceId: string;
   dungeonId: DungeonId;
   dungeonName: string;
   difficulty: DifficultyId;
-  stage: DungeonStageKind;
+  seed: string;
+  lifecycle: DungeonLifecycle;
+  introEndsAt: number | null;
+  roomIndex: number;
+  roomCount: number;
+  roomKind: RoomKind;
+  roomState: DungeonRoomState;
+  readyPadCount: number;
+  activeElapsedMs: number;
   stageLabel: string;
-  switchesActivated: string[];
-  totalSwitches: number;
   clearedAt: number | null;
-  /** Set only for arena runs; the exit gate is open while stage is 'cleared' (#122). */
-  arenaId?: DungeonArenaId;
+  /** The exit gate is open only while ACTIVE and CLEARED. */
+  arenaId: DungeonArenaId;
 }
 
 export interface CombatProgressionState {

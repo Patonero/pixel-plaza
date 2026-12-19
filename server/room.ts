@@ -82,7 +82,6 @@ import {
   resolveCollisions,
   resolveRoomTemplateId,
   clearDungeonArena,
-  DUNGEON_ARENA_IDS,
   type InteractiveProp,
   setLoftRoomDefinition,
   type RoomId,
@@ -584,7 +583,7 @@ function createInitialSeedChat(roomId: string): ChatMessage | null {
       username: 'Rowan',
       provider: 'npc',
       avatarId: 'cinder',
-      text: 'Sunken Lantern Crypt — clear the shades, light both runes, and face the Warden!',
+      text: 'Sunken Lantern Crypt — six rooms down to the Warden. Stay together!',
       timestamp: Date.now(),
     };
   }
@@ -1975,15 +1974,8 @@ export class PlazaRoom {
         this.onCombatSelectTitle?.(client.user.id, msg.title);
         break;
       }
-      case 'dungeon_interact_switch': {
-        const sw = getRoomDefinition(this.roomId).props.find((p) => p.id === msg.propId);
-        if (
-          !sw ||
-          Math.hypot(sw.x - client.player.x, sw.y - client.player.y) > sw.radius + COMBAT_TUNING.world.propReachPx
-        ) {
-          break;
-        }
-        this.combat?.activateSwitch(connectionId, msg.propId);
+      case 'dungeon_skip_intro': {
+        this.combat?.skipIntro(connectionId);
         break;
       }
       case 'dungeon_campfire_rest': {
@@ -2664,12 +2656,6 @@ export class RoomManager {
         instanceId,
         dungeonId,
         difficulty: resolvedDifficulty,
-        initialPartyCount: memberConnIds.length,
-        // shortcut: dev-only arena walk for e2e; #124 replaces this with the generated run
-        arenaSequence:
-          process.env.NODE_ENV !== 'production' && process.env.DUNGEON_ARENA_PREVIEW === '1'
-            ? DUNGEON_ARENA_IDS
-            : undefined,
       },
       getPartyMemberIds: party
         ? () => {

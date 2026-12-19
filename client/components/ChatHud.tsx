@@ -906,7 +906,7 @@ export function ChatHud({
         <div className="pointer-events-auto fixed left-1/2 top-16 z-20 -translate-x-1/2">
           <div
             className={`inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-slate-900/92 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
-              dungeon.stage === 'cleared'
+              dungeon.lifecycle === 'SUMMARY'
                 ? 'border-emerald-300/55 text-emerald-100'
                 : dungeon.difficulty === 'starlit-hard'
                   ? 'border-violet-300/50 text-violet-100'
@@ -925,9 +925,9 @@ export function ChatHud({
             <span className="text-white/25">·</span>
             <span
               className={`truncate text-[11px] font-bold ${
-                dungeon.stage === 'cleared'
+                dungeon.lifecycle === 'SUMMARY' || dungeon.roomState === 'CLEARED'
                   ? 'text-emerald-300'
-                  : dungeon.stage === 'boss'
+                  : dungeon.roomKind === 'boss'
                     ? 'text-amber-200'
                     : 'text-slate-200'
               }`}
@@ -1261,12 +1261,6 @@ export function ChatHud({
               <>
                 <Swords className="h-3.5 w-3.5 text-amber-300" />
                 <span>Armory</span>
-              </>
-            )}
-            {visibleNearbyProp.kind === 'dungeon_switch' && (
-              <>
-                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                <span>Activate Rune</span>
               </>
             )}
             {visibleNearbyProp.kind === 'dungeon_campfire' && (
