@@ -15,7 +15,7 @@ import type { DungeonArenaId } from './world.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
 
 /** Bump when room pools, weights or draw order change. Older seeds then regenerate differently. */
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 const SEED_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // no 0/O/1/I/L
 const SEED_BODY_LENGTH = 6;

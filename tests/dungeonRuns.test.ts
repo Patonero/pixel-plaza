@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ProfileStore, type DungeonRunPlayerRecord, type DungeonRunRecord } from '../server/db';
+import { GENERATOR_VERSION } from '../shared/dungeonGenerator';
 
 const base = { provider: 'discord' as const, avatarId: 'sprout' as const, avatarCustom: null, statusText: null, nameColor: 'default' as const };
 
@@ -7,7 +8,7 @@ function run(overrides: Partial<DungeonRunRecord> = {}): DungeonRunRecord {
   return {
     runId: 'run-1',
     seed: 'CRYPT-7K4M9P',
-    generatorVersion: 1,
+    generatorVersion: GENERATOR_VERSION,
     dungeonId: 'sunken-crypt',
     difficulty: 'normal',
     outcome: 'VICTORY',
@@ -42,6 +43,8 @@ describe('dungeon run records (#121)', () => {
       store.recordDungeonRun(run({ runId: 'run-god', score: 9999, isUnranked: true, godModeUsed: true }), [player('discord-a')]);
       store.recordDungeonRun(run({ runId: 'run-lost', score: 9999, outcome: 'DEFEAT', rank: null }), [player('discord-a')]);
       store.recordDungeonRun(run({ runId: 'run-hard', difficulty: 'starlit-hard' }), [player('discord-a')]);
+      // An older generator's times never mix into the current board (#155)
+      store.recordDungeonRun(run({ runId: 'run-old-gen', score: 9999, generatorVersion: GENERATOR_VERSION - 1 }), [player('discord-a')]);
 
       const board = store.getDungeonLeaderboard('sunken-crypt', 'normal');
       expect(board.map((e) => e.runId)).toEqual(['run-best', 'run-fast', 'run-1']);
@@ -50,7 +53,7 @@ describe('dungeon run records (#121)', () => {
 
       expect(store.getDungeonRunSpec('run-god')).toEqual({
         seed: 'CRYPT-7K4M9P',
-        generatorVersion: 1,
+        generatorVersion: GENERATOR_VERSION,
         dungeonId: 'sunken-crypt',
         difficulty: 'normal',
       });
