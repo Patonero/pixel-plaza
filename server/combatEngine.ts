@@ -3960,6 +3960,29 @@ export class CombatEngine {
     return this.run?.players.get(userId)?.stats ?? null;
   }
 
+  /** Run Again (fresh seed) or Replay Seed (same seed, unranked) from the summary, in the same instance (#131). */
+  restartRun(replaySeed: boolean): boolean {
+    const cfg = this.dungeonConfig;
+    if (!cfg || this.run?.lifecycle !== 'SUMMARY') return false;
+    const seed = replaySeed ? this.run.generated.spec.seed : createDungeonSeed(cfg.dungeonId);
+    cfg.seed = seed;
+    cfg.unranked = replaySeed;
+    this.run = new DungeonRun(
+      { seed, generatorVersion: GENERATOR_VERSION, dungeonId: cfg.dungeonId, difficulty: cfg.difficulty },
+      this.createRunHost()
+    );
+    // Fresh HP, cooldowns and stats: re-add everyone without a carry
+    for (const [connId, p] of Array.from(this.players)) {
+      this.players.delete(connId);
+      this.addPlayer(connId, p.userId);
+    }
+    const state = this.run.toState(cfg.instanceId);
+    this.swapArena(state.arenaId);
+    syncDungeonArena(state);
+    this.broadcast({ type: 'dungeon_state', dungeon: state });
+    return true;
+  }
+
   /** The instance is being deleted before the run ended (#130 ABANDONED record). */
   abandonRun(): void {
     this.run?.abandon();
