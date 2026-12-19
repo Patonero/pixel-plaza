@@ -257,6 +257,30 @@ export interface PartyInviteState {
   expiresAt: number;
 }
 
+export type SlashCommand =
+  | { kind: 'invite'; targetName: string }
+  | { kind: 'leave' }
+  | { kind: 'error'; message: string };
+
+/** Parse chat slash commands (/inv, /invite, /leave). Returns null for normal chat. */
+export function parseSlashCommand(raw: string): SlashCommand | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const parts = trimmed.split(/\s+/);
+  const cmd = (parts[0] ?? '').toLowerCase();
+  if (cmd === '/inv' || cmd === '/invite') {
+    if (parts.length === 2 && parts[1]) {
+      return { kind: 'invite', targetName: parts[1] };
+    }
+    return { kind: 'error', message: 'Usage: /inv name' };
+  }
+  if (cmd === '/leave') {
+    if (parts.length === 1) return { kind: 'leave' };
+    return { kind: 'error', message: 'Usage: /leave' };
+  }
+  return { kind: 'error', message: 'Unknown command' };
+}
+
 export interface FishingVisualState {
   spotId: string;
   bobberX: number;

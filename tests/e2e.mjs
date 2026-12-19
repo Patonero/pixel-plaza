@@ -831,16 +831,39 @@ async function main() {
       `[e2e] 9b. P2.2 Lantern Market Pop-Up Stall open, RO sign browse & buy (BraveE2E ${beforeStallBuy} -> ${beforeStallBuy - 10}, SunnyPeer ${beforePeerStall} -> ${beforePeerStall + 9} Sunbeams; 1 ☀ fee) OK`
     );
 
-    // 9c. #98 Party Core: invite -> popup -> accept -> Party Frame -> promote -> cross-zone HP -> disconnect offline + leader handoff -> leave
-    await page.getByRole('button', { name: /Lantern Market/i }).first().click();
-    await page.getByRole('button', { name: /^Rooms$/i }).click();
-    const partyInviteBtn = page.getByRole('button', { name: 'Party invite SunnyPeer' });
-    await partyInviteBtn.waitFor({ timeout: 4000 });
-    await partyInviteBtn.click();
+    // 9c. #98 Party Core + #99 Slash Commands, Social Context Menu & Combat-Gated Menus
+    const marketChatInput = page.getByPlaceholder(/Message room/i);
+    // Slash command error handling: unknown command is NOT sent to chat
+    await marketChatInput.fill('/unknowncmd');
+    await marketChatInput.press('Enter');
+    await page.getByText('Unknown command').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(150);
+    assert(
+      (await page.getByText('/unknowncmd').count()) === 0,
+      '/unknowncmd must not be sent as a chat message'
+    );
 
+    // Missing name on /inv shows usage error
+    await marketChatInput.fill('/inv');
+    await marketChatInput.press('Enter');
+    await page.getByText('Usage: /inv name').waitFor({ timeout: 4000 });
+
+    // Offline / unknown name shows short error
+    await marketChatInput.fill('/inv NobodyOnline');
+    await marketChatInput.press('Enter');
+    await page.getByText('Player is not online').waitFor({ timeout: 4000 });
+
+    // /leave while solo shows short error
+    await marketChatInput.fill('/leave');
+    await marketChatInput.press('Enter');
+    await page.getByText('Not in a party').waitFor({ timeout: 4000 });
+
+    // Case-insensitive /inv sunnypeer -> popup -> accept -> Party Frame -> /leave
+    await marketChatInput.fill('/inv sunnypeer');
+    await marketChatInput.press('Enter');
     const partyInvitePopup = peerPage.getByRole('region', { name: 'Party invite' });
     await partyInvitePopup.waitFor({ timeout: 5000 });
-    await partyInvitePopup.getByText(/Party · BraveE2E Prime/).waitFor({ timeout: 3000 });
+    await partyInvitePopup.getByText(/Party · BraveE2E_Prime/).waitFor({ timeout: 3000 });
     await peerPage.waitForTimeout(150);
     await saveShot(peerPage, 'e2e-party-invite.png');
 
@@ -854,21 +877,156 @@ async function main() {
     await page.waitForTimeout(150);
     await saveShot(page, 'e2e-party-frame.png');
 
-    // Leader promotes SunnyPeer -> SunnyPeer gains leader controls (Kick button)
-    await partyFrame.getByRole('button', { name: 'Promote SunnyPeer' }).click();
-    await peerPartyFrame.getByRole('button', { name: 'Kick BraveE2E Prime' }).waitFor({ timeout: 5000 });
+    await marketChatInput.fill('/leave');
+    await marketChatInput.press('Enter');
+    await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
+    await peerPartyFrame.waitFor({ state: 'hidden', timeout: 5000 });
 
-    // Cross-zone persistence + Adventure HP bar: BraveE2E jumps to Lantern Grove
+    // Social room canvas right-click -> context menu Invite -> accept -> Promote & Kick visible for leader
+    // SunnyPeer stands right on the top-left Pop-Up Mat at screen (898, 255)
+    const socialInviteItem = page.getByRole('menuitem', { name: /^Invite$/i });
+    await waitUntil(async () => {
+      await page.mouse.click(898, 255, { button: 'right' });
+      await page.waitForTimeout(180);
+      return await socialInviteItem.isVisible();
+    }, 'Social room right-click on SunnyPeer opens context menu with Invite', 6000);
+    await saveShot(page, 'e2e-99-social-context-menu.png');
+    await socialInviteItem.click();
+    await partyInvitePopup.waitFor({ timeout: 5000 });
+    await partyInvitePopup.getByRole('button', { name: /^Accept$/i }).click();
+    await partyFrame.waitFor({ timeout: 5000 });
+    await peerPartyFrame.waitFor({ timeout: 5000 });
+
+    // Leave before testing Adventure Zone Invite via context menu
+    await partyFrame.getByRole('button', { name: 'Leave party' }).click();
+    await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
+    await peerPartyFrame.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.getByRole('button', { name: 'Clear target' }).click();
+
+    // 9d. #99 Adventure Zone (Lantern Grove): LMB target, OOC RMB Invite/Promote/Kick, empty-ground Shield, in-combat RMB Shield
     await page.getByRole('button', { name: /^Map$/i }).click();
     await atlasHeading.waitFor({ timeout: 4000 });
     await page.getByRole('button', { name: /Lantern Grove/i }).click();
     await page.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
-    await partyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).waitFor({ timeout: 5000 });
-    await peerPartyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).waitFor({ timeout: 5000 });
+
+    await peerPage.getByRole('button', { name: /^Map$/i }).click();
+    await peerPage.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
+    await peerPage.getByRole('button', { name: /Lantern Grove/i }).click();
+    await peerPage.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
+    await page.waitForTimeout(500);
+
+    // Move BraveE2E slightly west so both players stand cleanly apart near spawn (camera offset = 0,0)
+    await page.keyboard.down('KeyA');
     await page.waitForTimeout(350);
+    await page.keyboard.up('KeyA');
+    await page.waitForTimeout(250);
+
+    // Locate SunnyPeer near default spawn (600±20, 155±20) via left-click -> sets Target Frame (no attack!)
+    const clearTargetBtn = page.getByRole('button', { name: 'Clear target' });
+    let grovePeerPt = null;
+    const probeOffsets = [0, -18, 18, -32, 32];
+    for (const dy of probeOffsets) {
+      for (const dx of probeOffsets) {
+        const px = 600 + dx;
+        const py = 155 + dy;
+        await page.mouse.click(px, py);
+        await page.waitForTimeout(100);
+        if (await clearTargetBtn.isVisible()) {
+          grovePeerPt = { x: px, y: py };
+          break;
+        }
+      }
+      if (grovePeerPt) break;
+    }
+    assert(grovePeerPt !== null, 'Left-clicking SunnyPeer in Lantern Grove should open Target Frame');
+    await clearTargetBtn.click();
+    await clearTargetBtn.waitFor({ state: 'hidden', timeout: 3000 });
+
+    // Out of combat: RMB on empty ground raises Shield
+    const groveShieldBtn = page.getByRole('button', { name: 'Raise Shield' });
+    await groveShieldBtn.waitFor({ timeout: 4000 });
+    await page.mouse.move(480, 185);
+    await page.mouse.down({ button: 'right' });
+    await waitUntil(
+      async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'true',
+      'RMB on empty ground in Lantern Grove raises Shield'
+    );
+    await page.mouse.up({ button: 'right' });
+    await waitUntil(
+      async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'false',
+      'Releasing RMB lowers Shield'
+    );
+
+    // Out of combat: RMB on SunnyPeer opens Context Menu with Invite (does NOT raise Shield)
+    await page.mouse.click(grovePeerPt.x, grovePeerPt.y, { button: 'right' });
+    const groveInviteItem = page.getByRole('menuitem', { name: /^Invite$/i });
+    await groveInviteItem.waitFor({ timeout: 4000 });
+    assert(
+      (await groveShieldBtn.getAttribute('aria-pressed')) === 'false',
+      'Out-of-combat RMB on peer must not raise Shield'
+    );
+    await saveShot(page, 'e2e-99-grove-ooc-invite-menu.png');
+    await groveInviteItem.click();
+
+    await partyInvitePopup.waitFor({ timeout: 5000 });
+    await partyInvitePopup.getByRole('button', { name: /^Accept$/i }).click();
+    await partyFrame.waitFor({ timeout: 5000 });
+    await peerPartyFrame.waitFor({ timeout: 5000 });
+    await partyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).first().waitFor({ timeout: 5000 });
+    await peerPartyFrame.locator('[data-party-member]').getByText(/^\d+\/\d+$/).first().waitFor({ timeout: 5000 });
+    await page.waitForTimeout(250);
     await saveShot(page, 'e2e-party-adventure.png');
 
-    // Leader SunnyPeer disconnects -> stays in party as Offline, leader crown hands back to BraveE2E Prime
+    // Out of combat, already in party as leader: RMB on SunnyPeer shows Promote & Kick (not Invite)
+    await page.mouse.click(grovePeerPt.x, grovePeerPt.y, { button: 'right' });
+    const grovePromoteItem = page.getByRole('menuitem', { name: /^Promote$/i });
+    const groveKickItem = page.getByRole('menuitem', { name: /^Kick$/i });
+    await grovePromoteItem.waitFor({ timeout: 4000 });
+    await groveKickItem.waitFor({ timeout: 4000 });
+    assert(
+      (await page.getByRole('menuitem', { name: /^Invite$/i }).count()) === 0,
+      'Invite should be hidden for an existing party member'
+    );
+    await saveShot(page, 'e2e-99-grove-party-menu.png');
+    await page.keyboard.press('Escape');
+
+    // Enter combat by walking west toward Wisp Hollow & hitting grove-wisp-west (310, 310) with Starbow (slot 2)
+    // (Leaves Lantern Stag untouched at its south shrine so Step 12/13 stay clear of spawn!)
+    await page.keyboard.down('KeyA');
+    await page.waitForTimeout(1150);
+    await page.keyboard.up('KeyA');
+    await page.keyboard.press('2');
+    await page.waitForTimeout(120);
+    await page.mouse.click(310, 310);
+    await page.waitForTimeout(280);
+    await page.mouse.click(310, 310);
+    await page.waitForTimeout(450);
+
+    // While in combat (< 5000ms): RMB directly over SunnyPeer MUST raise Shield (no menu!)
+    await page.mouse.move(grovePeerPt.x, grovePeerPt.y);
+    await page.mouse.down({ button: 'right' });
+    await waitUntil(
+      async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'true',
+      'In-combat RMB over peer must raise Shield instead of opening menu'
+    );
+    assert(
+      (await page.getByRole('menu').count()) === 0,
+      'In-combat RMB over peer must not open context menu'
+    );
+    await page.mouse.up({ button: 'right' });
+    await waitUntil(
+      async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'false',
+      'Releasing in-combat RMB lowers Shield'
+    );
+
+    // Target Frame right-click still opens menu at any time (even in combat) -> Promote SunnyPeer
+    const targetFrameWaveBtn = page.getByRole('button', { name: /^Wave$/i }).first();
+    await targetFrameWaveBtn.click({ button: 'right' });
+    await grovePromoteItem.waitFor({ timeout: 4000 });
+    await grovePromoteItem.click();
+    await peerPartyFrame.getByRole('button', { name: 'Kick BraveE2E_Prime' }).waitFor({ timeout: 5000 });
+
+    // Leader SunnyPeer disconnects -> stays in party as Offline, leader crown hands back to BraveE2E_Prime
     await peerPage.close();
     await partyFrame.getByText('Offline', { exact: true }).waitFor({ timeout: 5000 });
     await partyFrame.getByRole('button', { name: 'Kick SunnyPeer' }).waitFor({ timeout: 5000 });
@@ -879,7 +1037,7 @@ async function main() {
     await partyFrame.getByRole('button', { name: 'Leave party' }).click();
     await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
     console.log(
-      '[e2e] 9c. #98 Party core (invite popup, Party Frame, promote, cross-zone adventure HP, offline leader handoff & leave) OK'
+      '[e2e] 9c-9d. #98 Party core + #99 slash commands, social/adventure context menus & combat-gated RMB shield OK'
     );
 
     // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (-25 Sunbeams)

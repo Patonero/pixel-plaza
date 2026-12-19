@@ -1759,6 +1759,8 @@ export interface CombatPlayerState {
   heat: number;
   /** Time the current or last melee combo hit lands (after its windup); 0 before the first swing */
   strikeAt: number;
+  /** Server timestamp when this player last dealt or took combat damage; 0 if never */
+  lastCombatAt: number;
 }
 
 export interface CombatEnemyState {

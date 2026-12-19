@@ -13,6 +13,7 @@ import {
   type SpeciesId,
 } from '@shared/codex';
 import { CHEER_REVIVE_RANGE, type CombatVfxEvent } from '@shared/combat';
+import { COMBAT_TUNING } from '@shared/combatTuning';
 import {
   COZY_ERRANDS,
   getErrandDef,
@@ -26,6 +27,7 @@ import type { ArcadeGameId } from '@shared/minigames';
 import {
   JUKEBOX_TRACKS,
   isPersistentProvider,
+  parseSlashCommand,
   type AuthUser,
   type ChatScope,
   type Direction,
@@ -65,7 +67,7 @@ import { QuestJournalModal } from './components/QuestJournalModal';
 import { SketchModal } from './components/SketchModal';
 import { StallModal } from './components/StallModal';
 import { TabletopModal } from './components/TabletopModal';
-import { TargetContextMenu, TargetFrame } from './components/TargetFrame';
+import { TargetFrame } from './components/TargetFrame';
 import { TradeModal } from './components/TradeModal';
 
 const AUTH_NOTICES: Record<string, string> = {
@@ -152,7 +154,6 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [canvasContextMenu, setCanvasContextMenu] = useState<{
-    targetId: string;
     x: number;
     y: number;
   } | null>(null);
@@ -987,9 +988,33 @@ export function App() {
   const handleContextMenuPlayer = useCallback(
     (player: PlayerState, clientX: number, clientY: number) => {
       setSelectedTargetId(player.id);
-      setCanvasContextMenu({ targetId: player.id, x: clientX, y: clientY });
+      setCanvasContextMenu({ x: clientX, y: clientY });
     },
     []
+  );
+
+  const handleSendChat = useCallback(
+    (text: string) => {
+      const cmd = parseSlashCommand(text);
+      if (!cmd) {
+        socket.sendChat(text, chatScope);
+        return;
+      }
+      if (cmd.kind === 'invite') {
+        socket.inviteToParty({ targetName: cmd.targetName });
+        return;
+      }
+      if (cmd.kind === 'leave') {
+        if (!socket.party) {
+          socket.showToast('Not in a party');
+        } else {
+          socket.leaveParty();
+        }
+        return;
+      }
+      socket.showToast(cmd.message);
+    },
+    [socket, chatScope]
   );
 
   const canEditLoft = Boolean(socket.loft?.canEdit);
@@ -1058,9 +1083,34 @@ export function App() {
   const activeNpcDialogue = activeNpcDialogueId
     ? (socket.players.find((p) => p.id === activeNpcDialogueId && p.provider === 'npc') ?? null)
     : null;
-  const contextMenuTarget = canvasContextMenu
-    ? (socket.players.find((p) => p.id === canvasContextMenu.targetId) ?? null)
+  const selectedTargetBaseId = selectedTarget
+    ? (selectedTarget.id.split('#')[0] ?? selectedTarget.id)
     : null;
+  const selectedTargetPartyMember =
+    selectedTarget && selectedTarget.provider !== 'npc' && socket.party
+      ? (socket.party.members.find(
+          (m) => m.connectionId === selectedTarget.id || m.userId === selectedTargetBaseId
+        ) ?? null)
+      : null;
+  const selfPublicId = selfId?.split('#')[0] ?? user?.id ?? null;
+  const isSelfPartyLeader = Boolean(
+    socket.party && selfPublicId && socket.party.leaderId === selfPublicId
+  );
+  const maxPartySize = Math.max(2, Math.floor(COMBAT_TUNING.party.maxSize));
+  const canInviteSelectedTarget = Boolean(
+    selectedTarget &&
+      selectedTarget.provider !== 'npc' &&
+      !selectedTargetPartyMember &&
+      (!socket.party ||
+        (isSelfPartyLeader &&
+          socket.party.members.length + socket.party.pendingInvites.length < maxPartySize))
+  );
+  const canManageSelectedMember = Boolean(
+    selectedTargetPartyMember &&
+      isSelfPartyLeader &&
+      selfPublicId &&
+      selectedTargetPartyMember.userId !== selfPublicId
+  );
   const followingName = followTargetId
     ? (socket.players.find((p) => p.id === followTargetId)?.username ?? null)
     : null;
@@ -1228,6 +1278,7 @@ export function App() {
     setLocalCombatHud(null);
     setLoftEditing(false);
     setLoftPlacing(null);
+    setCanvasContextMenu(null);
   }, [socket.roomId]);
 
   useEffect(() => {
@@ -1377,7 +1428,7 @@ export function App() {
           loreBanner={loreBanner}
           moderatedCount={moderatedCount}
           toast={socket.toast}
-          onSendChat={(text) => socket.sendChat(text, chatScope)}
+          onSendChat={handleSendChat}
           onToggleChatScope={() => setChatScope((p) => (p === 'room' ? 'nearby' : 'room'))}
           onToggleMute={handleToggleMute}
           onPropInteract={handlePropInteract}
@@ -1455,19 +1506,34 @@ export function App() {
             isPersistentProvider(user.provider) && isPersistentProvider(selectedTarget.provider)
           }
           isFriend={friends.some(
-            (f) =>
-              f.status !== 'incoming' &&
-              f.friendId === (selectedTarget.id.split('#')[0] ?? selectedTarget.id)
+            (f) => f.status !== 'incoming' && f.friendId === selectedTargetBaseId
           )}
           isFollowing={followTargetId === selectedTarget.id}
           isMuted={mutedPlayers.ids.has(selectedTarget.id)}
           isHidden={hiddenPlayers.ids.has(selectedTarget.id)}
+          contextMenuPos={canvasContextMenu}
+          onCloseContextMenu={() => setCanvasContextMenu(null)}
           onTalkNpc={
             selectedTarget.provider === 'npc'
               ? () => handleWalkAndTalkNpc(selectedTarget.id)
               : undefined
           }
           onWave={() => socket.sendEmote('wave')}
+          onInviteParty={
+            canInviteSelectedTarget
+              ? () => socket.inviteToParty({ targetId: selectedTarget.id })
+              : undefined
+          }
+          onPromoteParty={
+            canManageSelectedMember && selectedTargetPartyMember?.online
+              ? () => socket.promotePartyLeader(selectedTargetPartyMember.userId)
+              : undefined
+          }
+          onKickParty={
+            canManageSelectedMember && selectedTargetPartyMember
+              ? () => socket.kickFromParty(selectedTargetPartyMember.userId)
+              : undefined
+          }
           onGiftTreat={(treat) => handleGiftTreat(selectedTarget, treat)}
           onTrade={
             selectedTarget.provider !== 'npc'
@@ -1478,8 +1544,8 @@ export function App() {
               : undefined
           }
           onVisitLoft={
-            selectedTarget.provider !== 'npc'
-              ? () => enterLoft(selectedTarget.id.split('#')[0] ?? selectedTarget.id)
+            selectedTarget.provider !== 'npc' && selectedTargetBaseId
+              ? () => enterLoft(selectedTargetBaseId)
               : undefined
           }
           onClubInvite={
@@ -1496,61 +1562,8 @@ export function App() {
           onClose={() => {
             setSelectedTargetId(null);
             setActiveNpcDialogueId(null);
+            setCanvasContextMenu(null);
           }}
-        />
-      )}
-
-      {user && canvasContextMenu && contextMenuTarget && (
-        <TargetContextMenu
-          target={contextMenuTarget}
-          x={canvasContextMenu.x}
-          y={canvasContextMenu.y}
-          sunbeams={economy?.sunbeams}
-          canAddFriend={
-            isPersistentProvider(user.provider) && isPersistentProvider(contextMenuTarget.provider)
-          }
-          isFriend={friends.some(
-            (f) =>
-              f.status !== 'incoming' &&
-              f.friendId === (contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
-          )}
-          isFollowing={followTargetId === contextMenuTarget.id}
-          isMuted={mutedPlayers.ids.has(contextMenuTarget.id)}
-          isHidden={hiddenPlayers.ids.has(contextMenuTarget.id)}
-          onTalkNpc={
-            contextMenuTarget.provider === 'npc'
-              ? () => handleWalkAndTalkNpc(contextMenuTarget.id)
-              : undefined
-          }
-          onWave={() => socket.sendEmote('wave')}
-          onGiftTreat={(treat) => handleGiftTreat(contextMenuTarget, treat)}
-          onTrade={
-            contextMenuTarget.provider !== 'npc'
-              ? () => {
-                  socket.requestTrade(contextMenuTarget.id);
-                  socket.showToast(`Trade sent to ${contextMenuTarget.username}`);
-                }
-              : undefined
-          }
-          onVisitLoft={
-            contextMenuTarget.provider !== 'npc'
-              ? () => enterLoft(contextMenuTarget.id.split('#')[0] ?? contextMenuTarget.id)
-              : undefined
-          }
-          onClubInvite={
-            myClub?.hostUserId === selfId?.split('#')[0] && contextMenuTarget.provider !== 'npc' && !contextMenuTarget.clubBadge
-              ? () => void handleClubInvite(contextMenuTarget)
-              : undefined
-          }
-          onToggleFriend={() => handleToggleFriend(contextMenuTarget)}
-          onToggleFollow={() =>
-            setFollowTargetId((prev) =>
-              prev === contextMenuTarget.id ? null : contextMenuTarget.id
-            )
-          }
-          onToggleMute={() => mutedPlayers.toggle(contextMenuTarget.id)}
-          onToggleHide={() => hiddenPlayers.toggle(contextMenuTarget.id)}
-          onClose={() => setCanvasContextMenu(null)}
         />
       )}
 
