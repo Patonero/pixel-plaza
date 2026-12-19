@@ -1564,6 +1564,12 @@ export interface BossPhaseDef {
   hpPercentThreshold: number; // phase activates when hpPct <= threshold
   pattern: readonly string[]; // ordered AbilityDef ids
   aggroSpeedMult?: number;
+  /** Dungeon runs (#160): ENCOUNTERS id spawned (from the zone roster) when this phase starts */
+  addWave?: string;
+  /** Dungeon runs: no damage until this phase's adds are dead */
+  shieldUntilAddsDead?: boolean;
+  /** Dungeon runs: room telegraph dropped under a random player every bossHazardIntervalMs in this phase */
+  hazardAbilityId?: string;
 }
 
 /** Combat role the dungeon encounter director mixes waves from (#124). */
@@ -1732,7 +1738,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     color: '#2dd4bf',
     phases: [
       { hpPercentThreshold: 1, pattern: ['brute-cleave', 'crypt-beam'], aggroSpeedMult: 1.0 },
-      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'brute-cleave'], aggroSpeedMult: 1.15 },
+      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'brute-cleave'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
     ],
   },
   // Priority-target room event (#158): fast, summons adds while alive; killing it clears the room
@@ -1787,7 +1793,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     color: '#c084fc',
     phases: [
       { hpPercentThreshold: 1, pattern: ['brute-cleave', 'eclipse-cross-beam'], aggroSpeedMult: 1.0 },
-      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'eclipse-cross-beam'], aggroSpeedMult: 1.15 },
+      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'eclipse-cross-beam'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
     ],
   },
   'crypt-warden': {
@@ -1811,11 +1817,16 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
         hpPercentThreshold: 0.65,
         pattern: ['stag-lantern-ring', 'crypt-sweep'],
         aggroSpeedMult: 1.14,
+        addWave: 'boss-adds-1',
+        shieldUntilAddsDead: true,
       },
       {
         hpPercentThreshold: 0.3,
         pattern: ['crypt-beam', 'stag-lantern-ring', 'crypt-sweep'],
         aggroSpeedMult: 1.25,
+        addWave: 'boss-adds-2',
+        shieldUntilAddsDead: true,
+        hazardAbilityId: 'rune-pulse',
       },
     ],
   },
@@ -1844,11 +1855,16 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
         hpPercentThreshold: 0.65,
         pattern: ['eclipse-nova-ring', 'eclipse-cross-beam'],
         aggroSpeedMult: 1.18,
+        addWave: 'boss-adds-1',
+        shieldUntilAddsDead: true,
       },
       {
         hpPercentThreshold: 0.3,
         pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'bramble-slam'],
         aggroSpeedMult: 1.32,
+        addWave: 'boss-adds-2',
+        shieldUntilAddsDead: true,
+        hazardAbilityId: 'rune-pulse',
       },
     ],
   },
@@ -2008,6 +2024,8 @@ export interface CombatEnemyState {
   alive: boolean;
   respawnAt: number;
   taggedCount: number;
+  /** Phase adds still alive: damage is blocked (#160) */
+  shielded?: boolean;
 }
 
 export interface CombatProjectileState {

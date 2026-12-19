@@ -163,6 +163,10 @@ export const ENCOUNTERS: Record<string, EncounterDef> = {
     ],
   },
   'eclipse-archon': { waves: [], boss: true },
+  // Phase adds (#160), referenced by BossPhaseDef.addWave; drawn from the run zone's roster
+  'boss-adds-1': { waves: [[w('swarmer', 3), w('disruptor', 1)]] },
+  'boss-adds-2': { waves: [[w('bruiser', 1), w('ranged', 2), w('swarmer', 2)]] },
+  'elite-adds': { waves: [[w('swarmer', 2), w('ranged', 1)]] },
 };
 
 export interface DungeonZoneDef {

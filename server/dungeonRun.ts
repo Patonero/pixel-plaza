@@ -575,6 +575,23 @@ export class DungeonRun {
     return false;
   }
 
+  /** Boss/elite phase adds (#160): one encounter's slots from the zone roster at seeded arena points. */
+  spawnPhaseAdds(encounterId: string, now: number): string[] {
+    const encounter = ENCOUNTERS[encounterId];
+    if (!encounter || this.lifecycle !== 'ACTIVE') return [];
+    const roster = DUNGEON_ZONES[this.generated.spec.dungeonId].roster;
+    const ids: string[] = [];
+    for (const slot of encounter.waves.flat()) {
+      const pool = roster[slot.archetype];
+      for (let i = 0; i < slot.count && pool.length > 0; i++) {
+        const p = this.eventPoint();
+        const id = this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: p.x, y: p.y }, 1, now);
+        if (id) ids.push(id);
+      }
+    }
+    return ids;
+  }
+
   /** The event's objective is met: remaining enemies leave and the room opens. */
   private completeEvent(now: number): boolean {
     this.eventEndsAt = null;
