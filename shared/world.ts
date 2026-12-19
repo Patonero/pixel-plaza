@@ -1582,6 +1582,8 @@ interface DungeonArenaSlot {
   /** Room event plates and braziers, and the brazier flash cycle start (#159) */
   markers: readonly RoomEventMarker[];
   markerCycleAt: number | null;
+  /** Blackout mutator: the client darkens the room (#161) */
+  blackout: boolean;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
@@ -1592,9 +1594,10 @@ export function setDungeonArena(
   gateLocked: boolean,
   roomIndex = 0,
   markers: readonly RoomEventMarker[] = NO_MARKERS,
-  markerCycleAt: number | null = null
+  markerCycleAt: number | null = null,
+  blackout = false
 ): void {
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, roomIndex, markers, markerCycleAt, blackout });
 }
 
 export function clearDungeonArena(roomKey: string): void {
@@ -1608,7 +1611,7 @@ export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | n
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomIndex'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -1616,7 +1619,8 @@ export function syncDungeonArena(
     state.lifecycle !== 'ACTIVE' || state.roomState !== 'CLEARED',
     state.roomIndex,
     state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' ? (state.eventMarkers ?? NO_MARKERS) : NO_MARKERS,
-    state.eventCycleAt ?? null
+    state.eventCycleAt ?? null,
+    state.lifecycle === 'ACTIVE' && state.roomState === 'LOCKED_COMBAT' && state.mutator === 'blackout'
   );
 }
 

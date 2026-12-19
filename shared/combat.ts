@@ -1,4 +1,4 @@
-import type { AwardCardId, RoomEventId, RoomKind, RunBuffId, RunRank } from './dungeons.js';
+import type { AwardCardId, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
 import type { DungeonArenaId, RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -2276,6 +2276,8 @@ export interface DungeonRunState {
   merchantOffers: RunBuffId[];
   /** This room's event (#158), or null. */
   roomEvent: RoomEventId | null;
+  /** This room's twist mutator (#161), or null. */
+  mutator: TwistMutatorId | null;
   /** Running event countdown (Survive, held Plates): when it ends (server clock); null otherwise. */
   eventEndsAt: number | null;
   /** Paused countdown (Plates not held): ms left; null otherwise (#159). */

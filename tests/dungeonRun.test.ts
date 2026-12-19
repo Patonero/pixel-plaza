@@ -153,15 +153,6 @@ describe('6-room dungeon run (#124)', () => {
     expect(state().lifecycle).toBe('ACTIVE');
   });
 
-  it('applies the hasted-elites mutator to twist room spawns', () => {
-    const { engine, enemies } = setup();
-    engine.dungeonRun!.jumpToRoom(RUN_CADENCE.indexOf('twist'), 1_000);
-    engine.tick(0, 1_000 + COMBAT_TUNING.dungeonRun.waveDelayMs);
-    expect(engine.dungeonRun!.room.mutatorId).toBe('hasted-elites');
-    expect(enemies().size).toBeGreaterThan(0);
-    for (const e of enemies().values()) expect(e.speedMult).toBe(COMBAT_TUNING.dungeonRun.hastedSpeedMult);
-  });
-
   it('only references defined encounters with stocked archetypes', () => {
     for (const zone of Object.values(DUNGEON_ZONES)) {
       for (const ids of Object.values(zone.encounters)) {

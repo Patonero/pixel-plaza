@@ -4621,6 +4621,10 @@ export class CombatEngine {
     const killer = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
     if (killer) killer.kills++;
     this.run?.addShardsForKill(enemy.def.kind);
+    if (this.run?.lifecycle === 'ACTIVE' && this.run.room.mutatorId === 'volatile') {
+      const m = COMBAT_TUNING.dungeonRun.mutators;
+      this.spawnHazardZone(enemy.x, enemy.y, m.volatilePoolRadiusPx, m.volatilePoolMs, now);
+    }
     enemy.lastHitBy = null;
     enemy.alive = false;
     enemy.hp = 0;

@@ -348,7 +348,7 @@ export class DungeonRun {
         if (now >= this.nextWaveAt) this.spawnNextWave(now);
       } else if (this.host.aliveEnemyCount() === 0) {
         if (this.waveIndex + 1 < this.waves.length) {
-          this.nextWaveAt = now + COMBAT_TUNING.dungeonRun.waveDelayMs;
+          this.nextWaveAt = now + this.waveDelayMs();
         } else {
           this.clearRoom(now);
         }
@@ -396,6 +396,7 @@ export class DungeonRun {
       emberShards: this.emberShards,
       merchantOffers: this.room.kind === 'rest' ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
       roomEvent: this.room.roomEventId ?? null,
+      mutator: this.room.mutatorId,
       eventEndsAt: this.eventEndsAt,
       eventRemainingMs: this.eventRemainingMs,
       eventProgress: this.eventProgress,
@@ -427,6 +428,8 @@ export class DungeonRun {
     this.readyPadCount = 0;
     this.readyPadSince = null;
     this.waves = planRoomWaves(this.generated, this.room);
+    // Frenzy: one wave fewer, at a faster cadence (#161)
+    if (this.room.mutatorId === 'frenzy' && this.waves.length > 1) this.waves.pop();
     this.waveIndex = -1;
     this.startRoomEvent(index, now);
     if (this.room.kind === 'rest') {
@@ -434,9 +437,14 @@ export class DungeonRun {
       this.nextWaveAt = null;
     } else {
       this.roomState = 'LOCKED_COMBAT';
-      this.nextWaveAt = now + COMBAT_TUNING.dungeonRun.waveDelayMs;
+      this.nextWaveAt = now + this.waveDelayMs();
     }
     this.host.broadcastState();
+  }
+
+  private waveDelayMs(): number {
+    const base = COMBAT_TUNING.dungeonRun.waveDelayMs;
+    return this.room.mutatorId === 'frenzy' ? base * COMBAT_TUNING.dungeonRun.mutators.frenzyWaveDelayMult : base;
   }
 
   private spawnNextWave(now: number): void {
