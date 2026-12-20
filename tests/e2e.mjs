@@ -656,6 +656,8 @@ async function main() {
     );
     await page.waitForTimeout(200);
     await saveShot(page, 'e2e-wardrobe-hair.png');
+    // Respect profileCooldownMs (1s/token, burst 3) before Face tab edits
+    await page.waitForTimeout(2_100);
 
     // Face sub-tab
     await page.getByRole('button', { name: /^Face$/i }).click();
@@ -675,6 +677,7 @@ async function main() {
     );
     await page.waitForTimeout(200);
     await saveShot(page, 'e2e-wardrobe-face.png');
+    await page.waitForTimeout(3_100);
 
     // Outfit sub-tab
     await page.getByRole('button', { name: /^Outfit$/i }).click();
@@ -688,6 +691,7 @@ async function main() {
     await page
       .getByRole('button', { name: 'Outfit color Original', pressed: true })
       .waitFor({ timeout: 3000 });
+    await page.waitForTimeout(1_100);
     await page.getByRole('button', { name: 'Back Wings' }).click();
     await page
       .getByRole('button', { name: 'Back Wings', pressed: true })

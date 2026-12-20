@@ -1555,7 +1555,18 @@ export class PlazaRoom {
         break;
       }
       case 'profile': {
+        const resyncSelfProfile = () => {
+          client.send({
+            type: 'player_profile',
+            id: connectionId,
+            statusText: client.player.statusText ?? null,
+            nameColor: client.player.nameColor ?? 'default',
+            avatarCustom: client.player.avatarCustom ?? null,
+            username: client.player.username,
+          });
+        };
         if (!profileLimiter.allow(client.user.id).ok) {
+          resyncSelfProfile();
           client.send({ type: 'error', message: 'Slow down a tiny bit!' });
           return;
         }
@@ -1564,6 +1575,7 @@ export class PlazaRoom {
           if (next !== client.player.username) {
             const error = usernameError(next);
             if (error) {
+              resyncSelfProfile();
               client.send({ type: 'error', message: error });
               return;
             }
@@ -1581,10 +1593,12 @@ export class PlazaRoom {
               }
             }
             if (taken) {
+              resyncSelfProfile();
               client.send({ type: 'error', message: 'Name taken' });
               return;
             }
             if (!wsRenameLimiter.allow(client.user.id).ok) {
+              resyncSelfProfile();
               client.send({ type: 'error', message: 'Try later' });
               return;
             }
@@ -3107,7 +3121,12 @@ export class RoomManager {
   }
 
   /** Shared token bucket plus per-type cooldowns. Bucket overflow drops silently; a cooldown hit says so. */
-  private allowMessage(connectionId: string, type: ClientMessage['type'], send: SendFn): boolean {
+  private allowMessage(
+    connectionId: string,
+    type: ClientMessage['type'],
+    send: SendFn,
+    skipCooldown = false
+  ): 'ok' | 'drop' | 'cooldown' {
     const now = Date.now();
     const l = COMBAT_TUNING.limits;
     let rate = this.msgRates.get(connectionId);
@@ -3118,11 +3137,11 @@ export class RoomManager {
     if (!UNBUDGETED_MESSAGES.has(type) && !type.startsWith('combat_')) {
       rate.tokens = Math.min(l.msgBurst, rate.tokens + ((now - rate.at) / 1000) * l.msgPerSec);
       rate.at = now;
-      if (rate.tokens < 1) return false;
+      if (rate.tokens < 1) return 'drop';
       rate.tokens -= 1;
     }
     // Per-type bucket: `cooldownBurst` quick actions, then one per cooldown
-    const key = MESSAGE_COOLDOWNS[type];
+    const key = skipCooldown ? undefined : MESSAGE_COOLDOWNS[type];
     if (key && l[key] > 0) {
       const b = rate.perType.get(key) ?? { tokens: l.cooldownBurst, at: now };
       b.tokens = Math.min(l.cooldownBurst, b.tokens + (now - b.at) / l[key]);
@@ -3130,11 +3149,11 @@ export class RoomManager {
       rate.perType.set(key, b);
       if (b.tokens < 1) {
         send({ type: 'error', message: 'Slow down' });
-        return false;
+        return 'cooldown';
       }
       b.tokens -= 1;
     }
-    return true;
+    return 'ok';
   }
 
   handleClientRawMessage(connectionId: string, rawText: string): void {
@@ -3147,7 +3166,29 @@ export class RoomManager {
 
     const msg = parseClientMessage(rawText, client.send);
     if (!msg) return;
-    if (!this.allowMessage(connectionId, msg.type, client.send)) return;
+    // Renames are already guarded by wsRenameLimiter (1 per 10 min); don't drop them on Wardrobe cooldown
+    const skipCooldown = msg.type === 'profile' && msg.username !== undefined;
+    const verdict = this.allowMessage(connectionId, msg.type, client.send, skipCooldown);
+    if (verdict !== 'ok') {
+      if (verdict === 'cooldown' && (msg.type === 'profile' || msg.type === 'avatar')) {
+        if (msg.type === 'avatar') {
+          client.send({
+            type: 'player_avatar',
+            id: connectionId,
+            avatarId: client.player.avatarId,
+          });
+        }
+        client.send({
+          type: 'player_profile',
+          id: connectionId,
+          statusText: client.player.statusText ?? null,
+          nameColor: client.player.nameColor ?? 'default',
+          avatarCustom: client.player.avatarCustom ?? null,
+          username: client.player.username,
+        });
+      }
+      return;
+    }
 
     if (msg.type === 'switch_room') {
       // Production ignores client coordinates and uses the server's door spawn (#81).
