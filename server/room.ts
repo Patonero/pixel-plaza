@@ -177,6 +177,7 @@ interface SeededNpc {
 }
 
 const NPC_TALK_RELEASE_DIST = 140;
+const NPC_CHATTER_EVERY_TICKS = 20; // ~2m40s at 8s NPC tick cadence (#188)
 
 function facingBetween(fromX: number, fromY: number, toX: number, toY: number, fallback: Direction): Direction {
   const dx = toX - fromX;
@@ -2095,7 +2096,7 @@ export class PlazaRoom {
       }
     }
 
-    if (this.npcTickCount % 6 === 0) {
+    if (this.npcTickCount % NPC_CHATTER_EVERY_TICKS === 0) {
       const line = npc.lines[Math.floor(Math.random() * npc.lines.length)];
       if (line) {
         const now = Date.now();

@@ -483,6 +483,23 @@ describe('PlazaRoom realtime logic', () => {
     expect(harbor.findPlayerById('npc-reed')?.x).not.toBe(reedStart.x);
   });
 
+  it('paces ambient NPC room chatter to every 20 ticks instead of every 6 ticks (#188)', () => {
+    const plaza = new PlazaRoom({ roomId: 'sunbeam-plaza', enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    plaza.addPlayer(TEST_USER, (m) => inbox.push(m));
+    inbox.length = 0;
+
+    for (let i = 0; i < 19; i += 1) {
+      plaza.tickNpc();
+    }
+    expect(inbox.filter((m) => m.type === 'chat')).toHaveLength(0);
+
+    plaza.tickNpc();
+    const npcChats = inbox.filter((m) => m.type === 'chat');
+    expect(npcChats).toHaveLength(1);
+    expect(npcChats[0]?.type === 'chat' && npcChats[0].message.provider).toBe('npc');
+  });
+
   it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
     expect(findTriggeredPortal('sunbeam-plaza', 600, 66)).toBeFalsy();
     expect(findTriggeredPortal('cozy-library', 600, 66)?.targetRoomId).toBe('rooftop-lounge');
