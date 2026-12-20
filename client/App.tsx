@@ -175,7 +175,57 @@ export function App() {
   const mutedPlayers = useStoredIdSet('pp_muted_players');
   const hiddenPlayers = useStoredIdSet('pp_hidden_players');
   const aimWorldRef = useRef({ x: 600, y: 400 });
-  const socket = usePlazaSocket(user, initialRoom);
+  const userRef = useRef(user);
+  userRef.current = user;
+  const lastPersistedProfileRef = useRef<string | null>(null);
+  const handleServerSelfProfile = useCallback(
+    (profile: {
+      avatarId?: AvatarId;
+      statusText?: string | null;
+      nameColor?: NameColorId;
+      avatarCustom?: AvatarCustomization | null;
+      username?: string;
+    }) => {
+      const prev = userRef.current;
+      if (!prev) return;
+      const next: AuthUser = {
+        ...prev,
+        ...(profile.avatarId !== undefined ? { avatarId: profile.avatarId } : {}),
+        ...(profile.statusText !== undefined ? { statusText: profile.statusText } : {}),
+        ...(profile.nameColor !== undefined ? { nameColor: profile.nameColor } : {}),
+        ...(profile.avatarCustom !== undefined ? { avatarCustom: profile.avatarCustom } : {}),
+        ...(profile.username ? { username: profile.username } : {}),
+      };
+      setUser(next);
+      const sig = JSON.stringify([
+        next.avatarId,
+        next.statusText ?? null,
+        next.nameColor ?? 'default',
+        next.avatarCustom ?? null,
+      ]);
+      if (sig === lastPersistedProfileRef.current) return;
+      lastPersistedProfileRef.current = sig;
+      if (profile.avatarId !== undefined) {
+        void fetch('/api/auth/avatar', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ avatarId: next.avatarId }),
+        }).catch(() => {});
+      } else {
+        void fetch('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            statusText: next.statusText ?? '',
+            nameColor: next.nameColor ?? 'default',
+            avatarCustom: next.avatarCustom ?? null,
+          }),
+        }).catch(() => {});
+      }
+    },
+    []
+  );
+  const socket = usePlazaSocket(user, initialRoom, handleServerSelfProfile);
   const isCombatRoom = Boolean(getRoomDefinition(socket.roomId).combatEnabled);
   useEffect(() => {
     if (isCombatRoom) setArmoryOpen(false);
@@ -254,7 +304,10 @@ export function App() {
   const handleSelectAvatar = useCallback(
     async (avatarId: AvatarId) => {
       setUser((prev) => (prev ? { ...prev, avatarId, avatarCustom: null } : prev));
-      socket.sendAvatar(avatarId);
+      if (socket.status === 'connected') {
+        socket.sendAvatar(avatarId);
+        return;
+      }
       await fetch('/api/auth/avatar', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -284,12 +337,19 @@ export function App() {
             }
           : prev
       );
-      socket.sendProfile(patch);
-      await fetch('/api/auth/profile', {
+      if (socket.status === 'connected') {
+        socket.sendProfile(patch);
+        return;
+      }
+      const res = await fetch('/api/auth/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (res && !res.ok) {
+        const data = (await res.json().catch(() => null)) as { user?: AuthUser } | null;
+        if (data?.user) setUser(data.user);
+      }
     },
     [socket]
   );

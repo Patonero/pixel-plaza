@@ -252,10 +252,21 @@ export interface PlazaSocketState {
   saveCombatTuning: () => void;
 }
 
+export interface SelfProfileSync {
+  avatarId?: AvatarId;
+  statusText?: string | null;
+  nameColor?: NameColorId;
+  avatarCustom?: AvatarCustomization | null;
+  username?: string;
+}
+
 export function usePlazaSocket(
   user: AuthUser | null,
-  initialRoom: RoomId = 'sunbeam-plaza'
+  initialRoom: RoomId = 'sunbeam-plaza',
+  onSelfProfile?: (profile: SelfProfileSync) => void
 ): PlazaSocketState {
+  const onSelfProfileRef = useRef(onSelfProfile);
+  onSelfProfileRef.current = onSelfProfile;
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
   const [roomId, setRoomId] = useState<string>(initialRoom);
   const [roomName, setRoomName] = useState('Sunbeam Plaza');
@@ -550,6 +561,9 @@ export function usePlazaSocket(
             break;
           case 'player_avatar':
             patchPlayer(msg.id, { avatarId: msg.avatarId, avatarCustom: null });
+            if (msg.id === selfIdRef.current) {
+              onSelfProfileRef.current?.({ avatarId: msg.avatarId, avatarCustom: null });
+            }
             break;
           case 'player_profile':
             patchPlayer(msg.id, {
@@ -558,6 +572,14 @@ export function usePlazaSocket(
               ...(msg.avatarCustom !== undefined ? { avatarCustom: msg.avatarCustom } : {}),
               ...(msg.username ? { username: msg.username } : {}),
             });
+            if (msg.id === selfIdRef.current) {
+              onSelfProfileRef.current?.({
+                statusText: msg.statusText,
+                nameColor: msg.nameColor,
+                avatarCustom: msg.avatarCustom,
+                username: msg.username,
+              });
+            }
             break;
           case 'chat':
             soundEngine.playChatPop(msg.message.playerId === selfIdRef.current);
