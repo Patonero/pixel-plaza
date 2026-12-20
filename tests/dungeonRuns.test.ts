@@ -65,7 +65,7 @@ describe('dungeon run records (#121)', () => {
     }
   });
 
-  it('aggregates metrics by node kind from path_json; rows written before it still read by row (#165)', () => {
+  it('aggregates metrics by node kind from path_json; rows written before it count in the totals only (#165)', () => {
     const store = new ProfileStore(':memory:');
     try {
       store.upsertProfile({ ...base, userId: 'discord-a', username: 'Alice' });
@@ -85,10 +85,25 @@ describe('dungeon run records (#121)', () => {
       delete old.wipeNodeKind;
       store.recordDungeonRun(old as DungeonRunRecord, [player('discord-a')]);
 
-      const [row] = store.getDungeonMetrics(0).rows;
-      expect(row).toMatchObject({ runs: 3, victories: 2, defeats: 1, avgRoomMs: [15_000, 50_000, 60_000], wipesByRoom: [0, 0, 1] });
+      // A room without a fight reads 0 ms and must not drag the average down (#205)
+      store.recordDungeonRun(
+        run({ runId: 'r-shrine', createdAt: 2, activeElapsedMs: 300_000, roomClearTimesMs: [10_000, 0, 70_000], path: [path[0]!, { id: '1.0', kind: 'event' }, path[2]!] }),
+        [player('discord-a')]
+      );
+
+      const { rows: [row], recent } = store.getDungeonMetrics(0);
+      expect(row).toMatchObject({ runs: 4, victories: 3, defeats: 1, avgClearMs: 500_000 });
       expect(row!.avgMsByKind).toEqual({ intro: 10_000, combat: 70_000 });
       expect(row!.wipesByKind).toEqual({ combat: 1 });
+
+      expect(recent[0]).toMatchObject({
+        runId: 'r-shrine',
+        isOldVersion: false,
+        rooms: [{ kind: 'intro', ms: 10_000 }, { kind: 'event', ms: 0 }, { kind: 'combat', ms: 70_000 }],
+        players: [{ username: 'Alice', damageDealt: 10, kills: 1, deaths: 0 }],
+      });
+      expect(recent.find((r) => r.runId === 'r-wipe')!.rooms[2]).toEqual({ kind: 'combat', ms: 0, wiped: true });
+      expect(recent.find((r) => r.runId === 'r-old')!.rooms[0]).toEqual({ kind: null, ms: 20_000, wiped: false });
     } finally {
       store.close();
     }

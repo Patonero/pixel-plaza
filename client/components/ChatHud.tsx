@@ -412,7 +412,7 @@ export function ChatHud({
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-3">
         {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu + Copy Invite + 1-Pin Quest Chip */}
-        <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+        <div className="flex flex-col items-start gap-1.5 *:pointer-events-auto">
           <div ref={roomMenuRef} className="relative flex items-center gap-1.5">
           <button
             type="button"

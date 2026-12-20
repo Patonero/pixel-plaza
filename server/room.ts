@@ -70,6 +70,7 @@ import {
   type TreatGiftEvent,
 } from '../shared/protocol.js';
 import {
+  DUNGEON_EXIT_SPAWN,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
@@ -2526,7 +2527,7 @@ export class RoomManager {
     const instance = this.rooms.get(instanceId);
     if (instance) {
       for (const connId of instance.getConnectionIdsForUser(userId)) {
-        this.switchRoom(connId, 'lantern-grove', { x: 985, y: 455 });
+        this.switchRoom(connId, 'lantern-grove', DUNGEON_EXIT_SPAWN);
       }
     }
 
@@ -2863,7 +2864,7 @@ export class RoomManager {
   }
 
   leaveDungeon(connectionId: string): boolean {
-    return this.switchRoom(connectionId, 'lantern-grove', { x: 985, y: 455 });
+    return this.switchRoom(connectionId, 'lantern-grove', DUNGEON_EXIT_SPAWN);
   }
 
   getClubLoungeOnlineCount(clubId: string): number {

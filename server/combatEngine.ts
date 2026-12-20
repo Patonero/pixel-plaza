@@ -83,6 +83,7 @@ import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
   getRoomDefinition,
+  isCampfireLit,
   isValidRoomId,
   resolveCollisions,
   setDungeonArena,
@@ -2441,8 +2442,7 @@ export class CombatEngine {
   restAtCampfire(connId: string, now: number = Date.now()): boolean {
     const player = this.players.get(connId);
     if (!player) return false;
-    // shortcut: shop nodes reuse the rest arena, so its fire is drawn but cold; give shops their own arena if players poke it
-    if (this.run?.room.kind === 'shop') return false;
+    if (!isCampfireLit(this.roomId)) return false;
     if (player.lastCampfireAt > 0 && now - player.lastCampfireAt < CAMPFIRE_COOLDOWN_MS) {
       return false;
     }
@@ -2450,11 +2450,9 @@ export class CombatEngine {
     const campfire = getRoomDefinition(this.roomId).props.find(
       (p) => p.kind === 'dungeon_campfire'
     );
-    if (campfire) {
-      const pos = this.getHumanPositions().find((h) => h.connectionId === connId);
-      if (!pos || Math.hypot(pos.x - campfire.x, pos.y - campfire.y) > CAMPFIRE_PROXIMITY_RADIUS) {
-        return false;
-      }
+    const pos = this.getHumanPositions().find((h) => h.connectionId === connId);
+    if (!campfire || !pos || Math.hypot(pos.x - campfire.x, pos.y - campfire.y) > CAMPFIRE_PROXIMITY_RADIUS) {
+      return false;
     }
 
     player.lastCampfireAt = now;
