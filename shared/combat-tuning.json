@@ -23,6 +23,11 @@
   "config.HAMMER_COMBO_STEPS.1.recoveryMs": 640,
   "config.HAMMER_COMBO_STEPS.1.stagger": 42,
   "tuning.hammer.recoveryFloorMs": 310,
+  "tuning.hammer.chargeTimeMs": 960,
+  "tuning.hammer.chargeTimeFloorMs": 630,
+  "tuning.hammer.chargeRange": 137,
+  "tuning.hammer.chargeWidth": 23,
+  "tuning.hammer.chargeRecoveryMs": 1030,
   "tuning.dodge.cooldownMs": 2260,
   "tuning.dodge.iframeMs": 230,
   "tuning.dodge.distance": 85
