@@ -167,10 +167,13 @@ export interface PlazaSocketState {
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
   chatMessages: ChatMessage[];
+  /** Latest whisper received from another player, for /r */
+  lastWhisper: ChatMessage | null;
   toast: string | null;
   showToast: (message: string) => void;
   sendMove: (x: number, y: number, facing: Direction, seated?: boolean) => void;
   sendChat: (text: string, scope?: ChatScope) => void;
+  sendWhisper: (targetName: string, text: string) => void;
   sendEmote: (emote: EmoteId) => void;
   sendAvatar: (avatarId: AvatarId) => void;
   sendProfile: (patch: {
@@ -325,6 +328,7 @@ export function usePlazaSocket(
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [lastWhisper, setLastWhisper] = useState<ChatMessage | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -584,6 +588,11 @@ export function usePlazaSocket(
           case 'chat':
             soundEngine.playChatPop(msg.message.playerId === selfIdRef.current);
             setChatMessages((prev) => [...prev.slice(-49), msg.message]);
+            if (msg.message.scope === 'whisper') {
+              // No speech bubble: a bubble reads as public speech
+              if (msg.message.playerId !== selfIdRef.current) setLastWhisper(msg.message);
+              break;
+            }
             patchPlayer(msg.message.playerId, {
               lastMessage: {
                 text: msg.message.text,
@@ -992,6 +1001,8 @@ export function usePlazaSocket(
         const trimmed = text.trim();
         if (trimmed) send({ type: 'chat', text: trimmed.slice(0, 160), scope });
       },
+      sendWhisper: (targetName: string, text: string) =>
+        send({ type: 'whisper', targetName, text: text.slice(0, 160) }),
       sendEmote: (emote: EmoteId) => send({ type: 'emote', emote }),
       sendAvatar: (avatarId: AvatarId) => send({ type: 'avatar', avatarId }),
       sendProfile: (patch: {
@@ -1164,6 +1175,7 @@ export function usePlazaSocket(
     players,
     liveCoordsRef,
     chatMessages,
+    lastWhisper,
     toast,
     showToast,
     ...actions,

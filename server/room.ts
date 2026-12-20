@@ -1353,6 +1353,17 @@ export class PlazaRoom {
     }
   }
 
+  /** Room chat and whispers share one rate bucket */
+  allowChat(client: ConnectedClient, now: number): boolean {
+    client.chatTimestamps = client.chatTimestamps.filter((ts) => now - ts < CHAT_RATE_WINDOW_MS);
+    if (client.chatTimestamps.length >= CHAT_RATE_MAX) {
+      client.send({ type: 'error', message: 'Slow down a tiny bit!' });
+      return false;
+    }
+    client.chatTimestamps.push(now);
+    return true;
+  }
+
   handleParsedMessage(connectionId: string, msg: ClientMessage): void {
     const client = this.clients.get(connectionId);
     if (!client) return;
@@ -1474,14 +1485,7 @@ export class PlazaRoom {
       }
       case 'chat': {
         const now = Date.now();
-        client.chatTimestamps = client.chatTimestamps.filter(
-          (ts) => now - ts < CHAT_RATE_WINDOW_MS
-        );
-        if (client.chatTimestamps.length >= CHAT_RATE_MAX) {
-          client.send({ type: 'error', message: 'Slow down a tiny bit!' });
-          return;
-        }
-        client.chatTimestamps.push(now);
+        if (!this.allowChat(client, now)) return;
 
         const scope: ChatScope = msg.scope ?? 'room';
         const cleanText = sanitizeChatText(msg.text);
@@ -2032,6 +2036,7 @@ export class PlazaRoom {
       case 'party_leave':
       case 'party_kick':
       case 'party_promote':
+      case 'whisper':
         // Handled by RoomManager / TradingManager / PartyManager
         break;
     }
@@ -3271,6 +3276,40 @@ export class RoomManager {
       applyTuningOverrides(msg.overrides);
       const payload: ServerMessage = { type: 'combat_tuning', overrides: getTuningOverrides() };
       for (const r of this.rooms.values()) r.broadcast(payload);
+      return;
+    }
+
+    if (msg.type === 'whisper') {
+      const now = Date.now();
+      if (!room.allowChat(client, now)) return;
+      const text = sanitizeChatText(msg.text);
+      if (!text) return;
+      const target = this.findOnlinePlayerByIdOrName(undefined, msg.targetName);
+      if (!target) {
+        client.send({ type: 'error', message: 'Not online' });
+        return;
+      }
+      if (target.userId === client.user.id) {
+        client.send({ type: 'error', message: 'Cannot whisper yourself' });
+        return;
+      }
+      // Direct delivery only: never broadcast, never kept in room chat history
+      const payload: ServerMessage = {
+        type: 'chat',
+        message: {
+          id: crypto.randomUUID(),
+          playerId: connectionId,
+          username: client.player.username,
+          provider: client.player.provider,
+          avatarId: client.player.avatarId,
+          text,
+          scope: 'whisper',
+          toName: target.username,
+          timestamp: now,
+        },
+      };
+      this.sendToUser(target.userId, payload);
+      client.send(payload);
       return;
     }
 

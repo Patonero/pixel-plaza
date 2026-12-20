@@ -158,6 +158,7 @@ export function App() {
     npcId: string;
     nonce: number;
   } | null>(null);
+  const [chatPrefill, setChatPrefill] = useState<{ text: string; nonce: number } | null>(null);
   const [canvasContextMenu, setCanvasContextMenu] = useState<{
     x: number;
     y: number;
@@ -1081,9 +1082,22 @@ export function App() {
         socket.adminCommand(cmd.cmd, cmd.arg);
         return;
       }
+      if (cmd.kind === 'whisper') {
+        socket.sendWhisper(cmd.targetName, cmd.text);
+        return;
+      }
+      if (cmd.kind === 'reply') {
+        const from = socket.lastWhisper;
+        if (!from || mutedPlayers.ids.has(from.playerId) || hiddenPlayers.ids.has(from.playerId)) {
+          socket.showToast('No one to reply to');
+        } else {
+          socket.sendWhisper(from.username, cmd.text);
+        }
+        return;
+      }
       socket.showToast(cmd.message);
     },
-    [socket, chatScope]
+    [socket, chatScope, mutedPlayers.ids, hiddenPlayers.ids]
   );
 
   const canEditLoft = Boolean(socket.loft?.canEdit);
@@ -1507,6 +1521,7 @@ export function App() {
           moderatedCount={moderatedCount}
           toast={socket.toast}
           onSendChat={handleSendChat}
+          chatPrefill={chatPrefill}
           onToggleChatScope={() => setChatScope((p) => (p === 'room' ? 'nearby' : 'room'))}
           onToggleMute={handleToggleMute}
           onPropInteract={handlePropInteract}
@@ -1598,6 +1613,11 @@ export function App() {
               : undefined
           }
           onWave={() => socket.sendEmote('wave')}
+          onWhisper={
+            selectedTarget.provider !== 'npc'
+              ? () => setChatPrefill({ text: `/w ${selectedTarget.username} `, nonce: Date.now() })
+              : undefined
+          }
           onInviteParty={
             canInviteSelectedTarget
               ? () => socket.inviteToParty({ targetId: selectedTarget.id })
