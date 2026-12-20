@@ -11,6 +11,7 @@ import {
   createDefaultCombatBuild,
   getMasteryRank,
   getShieldMaxHp,
+  hasFreeAbility,
   type AbilitySlot,
   type CombatPlayerState,
   type CombatProgressionState,
@@ -18,7 +19,8 @@ import {
   type StanceId,
 } from '@shared/combat';
 import { COMBAT_TUNING, getHasteFactor, getRunBuffAggregate, getWeaponAbilityTimings } from '@shared/combatTuning';
-import { ChevronUp, Lock, Shield } from 'lucide-react';
+import { ChevronUp, Lock, Plus, Shield } from 'lucide-react';
+import { RUN_BUFFS, RUN_BUFF_IDS } from '@shared/dungeons';
 import { useDismissible } from '../hooks/useUiHelpers';
 
 export interface LocalCombatHudState {
@@ -358,6 +360,21 @@ export function CombatBar({
               ★ {activeTitle}
             </span>
           )}
+
+          {RUN_BUFF_IDS.map((id) => {
+            const stacks = combatPlayer.runBuffs?.[id] ?? 0;
+            if (stacks <= 0) return null;
+            return (
+              <span
+                key={id}
+                title={RUN_BUFFS[id].label}
+                className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200"
+              >
+                {RUN_BUFFS[id].label.split(' ')[0]}
+                {stacks > 1 && <span className="tabular-nums opacity-80">×{stacks}</span>}
+              </span>
+            );
+          })}
         </div>
 
         {/* Gear Toggle Chip + Popover */}
@@ -659,6 +676,9 @@ export function CombatBar({
             : 1;
           const cdSweepPct = onCd ? Math.min(100, (cdRemMs / Math.max(1, cdTotalMs)) * 100) : 0;
           const disabled = !ability || onCd || combatPlayer.fainted;
+          const free =
+            !ability &&
+            hasFreeAbility(combatPlayer.stance, build.abilities[combatPlayer.stance] ?? [], combatProgress?.masteryXp ?? {});
           return (
             <AbilityTooltip
               key={keycap}
@@ -670,11 +690,11 @@ export function CombatBar({
               type="button"
               disabled={disabled}
               onClick={() => onCastAbility(slot)}
-              aria-label={ability?.name ?? `${keycap} Empty`}
+              aria-label={ability?.name ?? `${keycap} ${free ? 'Free' : 'Locked'}`}
               aria-describedby={ability ? `ability-tip-${keycap}` : undefined}
               className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
                 !ability
-                  ? 'cursor-not-allowed border-dashed border-white/20 bg-slate-950/50 text-slate-600'
+                  ? `cursor-not-allowed border-dashed bg-slate-950/50 ${free ? 'border-violet-300/45 text-violet-200' : 'border-white/20 text-slate-600'}`
                   : disabled
                     ? 'cursor-not-allowed border-white/10 bg-slate-950/80 text-slate-400'
                     : 'cursor-pointer border-violet-400/40 bg-violet-950/60 text-violet-50 hover:-translate-y-0.5 hover:border-violet-300/75 hover:bg-violet-900/70 active:translate-y-0'
@@ -690,6 +710,8 @@ export function CombatBar({
                     {ability.name.split(' ')[0]}
                   </span>
                 </>
+              ) : free ? (
+                <Plus className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               )}
