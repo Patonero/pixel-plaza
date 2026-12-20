@@ -479,13 +479,8 @@ export function isValidNameColorId(value: string): value is NameColorId {
 }
 
 export function getNameColorHex(
-  id: NameColorId | undefined,
+  _id: NameColorId | undefined,
   provider?: 'discord' | 'guest' | 'npc'
 ): string {
-  if (!id || id === 'default') {
-    if (provider === 'discord') return '#c7d2fe';
-    if (provider === 'npc') return '#fde68a';
-    return '#f8fafc';
-  }
-  return NAME_COLORS.find((c) => c.id === id)?.hex ?? '#f8fafc';
+  return provider === 'npc' ? '#fde68a' : '#f8fafc';
 }

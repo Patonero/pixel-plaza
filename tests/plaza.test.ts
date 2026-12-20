@@ -28,6 +28,7 @@ import {
 import {
   AVATAR_PRESETS,
   NAME_COLORS,
+  getNameColorHex,
   isValidAvatarId,
   isValidNameColorId,
   resolveAvatarAppearance,
@@ -235,6 +236,16 @@ describe('shared world & avatars', () => {
     expect(isValidAvatarId('unknown')).toBe(false);
     expect(isValidNameColorId('mint')).toBe(true);
     expect(isValidNameColorId('neon-invalid')).toBe(false);
+  });
+
+  it('unifies human player nameplate color to #f8fafc while keeping NPCs warm amber', () => {
+    expect(getNameColorHex('default', 'guest')).toBe('#f8fafc');
+    expect(getNameColorHex('default', 'discord')).toBe('#f8fafc');
+    expect(getNameColorHex('mint', 'guest')).toBe('#f8fafc');
+    expect(getNameColorHex('amber', 'discord')).toBe('#f8fafc');
+    expect(getNameColorHex(undefined, 'discord')).toBe('#f8fafc');
+    expect(getNameColorHex('default', 'npc')).toBe('#fde68a');
+    expect(getNameColorHex('mint', 'npc')).toBe('#fde68a');
   });
 
   it('clamps out-of-bounds positions inside the plaza', () => {

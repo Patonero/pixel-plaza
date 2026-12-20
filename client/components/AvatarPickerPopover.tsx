@@ -6,7 +6,6 @@ import {
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   HEAD_ACCESSORY_OPTIONS,
-  NAME_COLORS,
   OUTFIT_COLORS,
   SKIN_TONES,
   TOP_STYLE_OPTIONS,
@@ -15,7 +14,6 @@ import {
   sanitizeAvatarCustom,
   type AvatarCustomization,
   type AvatarId,
-  type NameColorId,
 } from '@shared/avatars';
 import { USERNAME_MAX, normalizeUsername, usernameError } from '@shared/names';
 import type { AuthUser } from '@shared/protocol';
@@ -43,7 +41,6 @@ function ColorSwatchRow<T extends SwatchOption>({
   ariaPrefix,
   options,
   isSelected,
-  activeLabel,
   onSelect,
   original,
 }: {
@@ -51,7 +48,6 @@ function ColorSwatchRow<T extends SwatchOption>({
   ariaPrefix: string;
   options: readonly T[];
   isSelected: (option: T) => boolean;
-  activeLabel?: string;
   onSelect: (option: T) => void;
   /** Leading swatch that clears the pick */
   original?: { selected: boolean; onSelect: () => void };
@@ -60,7 +56,6 @@ function ColorSwatchRow<T extends SwatchOption>({
     <div>
       <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] font-semibold text-slate-300">{label}</span>
-        {activeLabel && <span className="text-[10px] text-slate-400">{activeLabel}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-1">
         {original && (
@@ -141,7 +136,6 @@ interface AvatarPickerPopoverProps {
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: {
     statusText?: string;
-    nameColor?: NameColorId;
     avatarCustom?: AvatarCustomization | null;
   }) => void;
   onRename: (username: string) => Promise<string | null>;
@@ -208,7 +202,6 @@ export function AvatarPickerPopover({
   const updateCustom = (partial: AvatarCustomization) =>
     onUpdateProfile({ avatarCustom: sanitizeAvatarCustom({ ...user.avatarCustom, ...partial }) });
 
-  const activeColor = user.nameColor ?? 'default';
   const resolved = resolveAvatarAppearance(user.avatarId, user.avatarCustom);
 
   return (
@@ -399,17 +392,6 @@ export function AvatarPickerPopover({
           )}
         </div>
       )}
-
-      <div className="mt-2.5 border-t border-white/10 pt-2">
-        <ColorSwatchRow
-          label="Name color"
-          ariaPrefix="Name color"
-          options={NAME_COLORS}
-          activeLabel={NAME_COLORS.find((c) => c.id === activeColor)?.label}
-          isSelected={(s) => s.id === activeColor}
-          onSelect={(s) => onUpdateProfile({ nameColor: s.id })}
-        />
-      </div>
 
       <form onSubmit={handleNameSubmit} className="mt-2.5 border-t border-white/10 pt-2">
         <div className="mb-1 flex items-center justify-between">

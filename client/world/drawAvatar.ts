@@ -727,7 +727,7 @@ export function drawAvatarSprite(
     } else {
       ctx.textAlign = 'center';
       ctx.font = '600 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillStyle = isNpc ? '#fde68a' : getNameColorHex(opts.nameColor, opts.provider);
+      ctx.fillStyle = getNameColorHex(opts.nameColor, opts.provider);
       ctx.fillText(label, 0, textCenterY);
     }
 
