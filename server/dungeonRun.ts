@@ -326,6 +326,16 @@ export class DungeonRun {
   }
 
   /** A kill drops shards into the party pool, scaled by how many players are present. */
+  /** A kill in a Plates room takes time off the hold, held or not (#199). */
+  noteKill(): void {
+    if (this.room.roomEventId !== 'hold-plates' || this.roomState !== 'LOCKED_COMBAT') return;
+    const cut = COMBAT_TUNING.dungeonRun.roomEvents.plateKillCutMs;
+    if (this.eventEndsAt !== null) this.eventEndsAt -= cut;
+    else if (this.eventRemainingMs !== null) this.eventRemainingMs = Math.max(0, this.eventRemainingMs - cut);
+    else return;
+    this.host.broadcastState();
+  }
+
   addShardsForKill(kind: EnemyDef['kind']): void {
     if (this.lifecycle !== 'ACTIVE') return;
     const t = COMBAT_TUNING.dungeonRun.emberShards;
@@ -708,7 +718,7 @@ export class DungeonRun {
         this.eventProgress = { done: held, need };
         this.host.broadcastState();
       }
-      this.tickWaveClock(now);
+      this.tickWaveClock(now, t.plateMaxAlive);
       return true;
     }
     if (event === 'brazier-order' && this.eventProgress) {
@@ -770,14 +780,14 @@ export class DungeonRun {
   }
 
   /** Timed waves (Survive, Plates, Braziers): cycle the room's waves on a clock, capped by maxAlive. */
-  private tickWaveClock(now: number): void {
+  private tickWaveClock(now: number, maxAlive = COMBAT_TUNING.dungeonRun.roomEvents.maxAlive): void {
     const t = COMBAT_TUNING.dungeonRun.roomEvents;
     const delay = COMBAT_TUNING.dungeonRun.waveDelayMs;
     if (this.nextWaveAt === null || (this.host.aliveEnemyCount() === 0 && this.nextWaveAt - now > delay)) {
       this.nextWaveAt = now + (this.nextWaveAt === null ? Math.max(500, t.surviveWaveIntervalMs) : delay);
     }
     if (now >= this.nextWaveAt) {
-      if (this.host.aliveEnemyCount() < t.maxAlive) this.spawnNextWave(now);
+      if (this.host.aliveEnemyCount() < maxAlive) this.spawnNextWave(now);
       this.nextWaveAt = now + Math.max(500, t.surviveWaveIntervalMs);
     }
   }

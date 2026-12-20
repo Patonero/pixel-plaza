@@ -219,6 +219,8 @@ interface CombatPlayerRuntime {
   fortuneHits: number;
   fortuneMult: number;
   fortuneFace: number;
+  /** When the last Fortune charge was spent: later hits of the same swing reuse it */
+  fortuneSpentAt: number;
   /** Glaive: a primary attack before this time is a Sliding-Grip Lunge (set by dodgeRoll) */
   dashAttackUntil: number;
   /** Cindermaw Furnace Maw Heat; counts only while now < heatUntil */
@@ -953,6 +955,7 @@ export class CombatEngine {
       fortuneHits: 0,
       fortuneMult: 1,
       fortuneFace: 0,
+      fortuneSpentAt: -1,
       dashAttackUntil: 0,
       heat: 0,
       heatUntil: 0,
@@ -3559,9 +3562,15 @@ export class CombatEngine {
     this.lockBossScaleIfNeeded(enemy);
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
     let fortuneMult = 1;
-    if (stance === 'raven-glaive' && weaponHit && attacker && attacker.fortuneHits > 0) {
-      attacker.fortuneHits -= 1;
-      fortuneMult = attacker.fortuneMult;
+    if (stance === 'raven-glaive' && weaponHit && attacker) {
+      // One charge per swing (#202): every hit of a swing shares its timestamp.
+      // shortcut: keyed on `now`, so two swings in the same ms would share a charge; add a swing id if that ever happens
+      if (attacker.fortuneSpentAt === now) fortuneMult = attacker.fortuneMult;
+      else if (attacker.fortuneHits > 0) {
+        attacker.fortuneHits -= 1;
+        attacker.fortuneSpentAt = now;
+        fortuneMult = attacker.fortuneMult;
+      }
     }
     // Run buff applies to every hit here, shield bumps and Raven ticks included (#128)
     const buffMult = this.buffMult(attackerUserId, 'damageMult');
@@ -4649,6 +4658,7 @@ export class CombatEngine {
     const killer = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
     if (killer) killer.kills++;
     this.run?.addShardsForKill(enemy.def.kind);
+    this.run?.noteKill();
     if (this.run?.lifecycle === 'ACTIVE' && this.run.room.mutatorId === 'volatile') {
       const m = COMBAT_TUNING.dungeonRun.mutators;
       this.spawnHazardZone(enemy.x, enemy.y, m.volatilePoolRadiusPx, m.volatilePoolMs, now);

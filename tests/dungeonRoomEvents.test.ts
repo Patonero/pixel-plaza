@@ -145,6 +145,34 @@ describe('room events (#158)', () => {
     expect(alive()).toHaveLength(0);
   });
 
+  it('Hold the Plates: kills take time off the hold, held or paused; fewer enemies stay alive than in Survive (#199)', () => {
+    const { engine, step, pos, state, alive, internals, now } = setup('hold-plates');
+    const t = COMBAT_TUNING.dungeonRun.roomEvents;
+    (engine as unknown as { players: Map<string, { invulnUntil: number }> }).players.get('c1')!.invulnUntil = Number.POSITIVE_INFINITY;
+    const kill = () => (engine as unknown as { handleEnemyDefeated(e: Enemy, now: number): void }).handleEnemyDefeated(alive()[0]!, now());
+    step(COMBAT_TUNING.dungeonRun.waveDelayMs);
+    const first = alive().length;
+    expect(first).toBeGreaterThan(1);
+    // Paused: the time left drops
+    kill();
+    expect(state().eventRemainingMs).toBe(t.plateHoldMs - t.plateKillCutMs);
+    // Held: the end moves closer
+    Object.assign(pos, { x: state().eventMarkers[0]!.x, y: state().eventMarkers[0]!.y });
+    step(33);
+    const endsAt = state().eventEndsAt!;
+    kill();
+    expect(state().eventEndsAt).toBe(endsAt - t.plateKillCutMs);
+    // Off the plates, waves keep coming but stop at the Plates cap
+    Object.assign(pos, { x: 600, y: 160 });
+    step(33);
+    for (let i = 0; i < 40; i++) {
+      step(t.surviveWaveIntervalMs / 4);
+      expect(alive().length).toBeLessThanOrEqual(t.plateMaxAlive + first);
+    }
+    expect(internals.enemies.size).toBeGreaterThan(0);
+    expect(state().roomState).toBe('LOCKED_COMBAT');
+  });
+
   it('Hold the Plates: a solo player needs one plate', () => {
     const { step, pos, state } = setup('hold-plates');
     expect(state().eventProgress?.need).toBe(1);

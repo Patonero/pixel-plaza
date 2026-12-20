@@ -116,7 +116,7 @@ export const COMBAT_TUNING = {
     chargeRecoveryMs: 260,
     chargeRecoveryFloorMs: 160,
     // Fortune's Roll damage mult per face 1..6
-    fortuneMults: [0.5, 0.75, 1, 1.25, 1.5, 2],
+    fortuneMults: [1, 1.15, 1.3, 1.5, 1.75, 2.25],
   },
   hammer: {
     comboWindowMs: 950,
@@ -427,6 +427,10 @@ export const COMBAT_TUNING = {
       plateCount: 3,
       plateRadiusPx: 46,
       plateHoldMs: 20_000,
+      /** Plates rooms keep fewer enemies alive than Survive and Braziers (#199) */
+      plateMaxAlive: 6,
+      /** Each kill in a Plates room takes this off the hold time left (#199) */
+      plateKillCutMs: 1_000,
       brazierCount: 4,
       brazierRadiusPx: 34,
       /** Client flash per brazier while the order replays */
@@ -707,6 +711,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['plateCount', 'Plates', undefined, 6],
     ['plateRadiusPx', 'Plate radius', 'px'],
     ['plateHoldMs', 'Plate hold', 'ms'],
+    ['plateMaxAlive', 'Max alive (plates)', undefined, 30],
+    ['plateKillCutMs', 'Plate time per kill', 'ms'],
     ['brazierCount', 'Braziers', undefined, 6],
     ['brazierRadiusPx', 'Brazier radius', 'px'],
     ['brazierFlashStepMs', 'Brazier flash step', 'ms'],

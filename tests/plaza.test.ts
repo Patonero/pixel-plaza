@@ -5745,6 +5745,33 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(grt().fortuneFace).toBe(1);
   });
 
+  it("Raven Glaive: Fortune's Roll never lowers damage and spends one charge per swing, however many it hits (#202)", () => {
+    const { engine, ext, conn, wisp, place, equip, ready, grt } = bootGlaiveGrove();
+    expect(Math.min(...COMBAT_TUNING.glaive.fortuneMults)).toBeGreaterThanOrEqual(1);
+    place(255, 310);
+    equip('raven-glaive', 'fortunes-roll');
+    ready();
+    ext.random = () => 0.99;
+    expect(engine.castWeaponAbility(conn, 0, 310, 310, Date.now())).toBe(true);
+    const charges = grt().fortuneHits;
+    const priv = engine as unknown as {
+      players: Map<string, { userId: string }>;
+      applyEnemyHit(e: unknown, u: string, c: string, s: string, d: number, x: number, y: number, a: number, k: number, st: number, cr: boolean, now: number): void;
+    };
+    const hit = (now: number) => {
+      wisp.hp = 10_000;
+      priv.applyEnemyHit(wisp, priv.players.get(conn)!.userId, conn, 'raven-glaive', 100, wisp.x, wisp.y, 0, 0, 0, false, now);
+      return 10_000 - wisp.hp;
+    };
+    const now = Date.now();
+    const boosted = hit(now);
+    // A second target of the same swing: same boost, no extra charge
+    expect(hit(now)).toBe(boosted);
+    expect(grt().fortuneHits).toBe(charges - 1);
+    hit(now + 400);
+    expect(grt().fortuneHits).toBe(charges - 2);
+  });
+
   type HammerRt = { heat: number; heatUntil: number; braceUntil: number };
 
   it('Cindermaw: Drag Cleave -> Overhead Slam core + ring, Heat builds, full Heat breathes fire and resets', () => {
