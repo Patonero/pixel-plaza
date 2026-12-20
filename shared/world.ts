@@ -1073,6 +1073,10 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
   },
 };
 
+/** Where players land after a dungeon: beside the Grove gate. */
+const GROVE_GATE = ROOM_DEFINITIONS['lantern-grove'].props.find((p) => p.kind === 'dungeon_gate')!;
+export const DUNGEON_EXIT_SPAWN: WorldPoint = { x: GROVE_GATE.x + 70, y: GROVE_GATE.y };
+
 // Crypt run arenas (#126): by default a 1200x800 shell, spawns at the top centre, two exit gates in the east wall.
 // Larger arenas (#167) pass their own size, spawns and gates.
 const CRYPT_SPAWNS: readonly WorldPoint[] = [
@@ -1725,6 +1729,12 @@ export function clearDungeonArena(roomKey: string): void {
 
 export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | null {
   return dungeonArenas.get(roomKey) ?? null;
+}
+
+/** A run's campfire burns only in a cleared room, and never in a shop. One rule for healing, prompt and art. */
+export function isCampfireLit(roomKey: string): boolean {
+  const slot = dungeonArenas.get(roomKey);
+  return slot !== undefined && !slot.gateLocked && slot.kind !== 'shop';
 }
 
 /** Applies a run's arena and gate state; one rule for server and client. */

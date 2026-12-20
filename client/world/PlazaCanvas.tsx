@@ -72,6 +72,7 @@ import {
   findPath,
   findTriggeredPortal,
   getDungeonArena,
+  isCampfireLit,
   getRoomDefinition,
   getRoomSize,
   resolveCollisions,
@@ -749,6 +750,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       for (let i = 0; i < roomProps.length; i++) {
         const prop = roomProps[i]!;
         if (!COMBAT_WORLD_PROP_KINDS.has(prop.kind)) continue;
+        if (prop.kind === 'dungeon_campfire' && !isCampfireLit(roomId)) continue;
         const dx = worldPt.x - prop.x;
         const dy = worldPt.y - prop.y;
         const distSq = dx * dx + dy * dy;
