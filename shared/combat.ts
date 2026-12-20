@@ -1441,7 +1441,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'fortunes-roll': {
     id: 'fortunes-roll',
     name: "Fortune's Roll",
-    description: 'Rolls a die: your next {charges} hits deal {fortuneMin}x to {fortuneMax}x damage based on the result.',
+    description: 'Rolls a die: your next {charges} swings deal {fortuneMin}x to {fortuneMax}x damage based on the result.',
     emoji: '🎲',
     weapon: 'raven-glaive',
     unlockRank: 4,
