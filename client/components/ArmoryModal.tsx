@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import {
   COMBAT_STANCES,
   STANCE_IDS,
+  WEAPON_ABILITIES,
   createDefaultCombatBuild,
   getMasteryRank,
   getWeaponArchetype,
   getWeaponAbilityOptions,
+  hasFreeAbility,
   isAbilityUnlocked,
   validateCombatBuild,
   type CombatBuild,
   type CombatProgressionState,
   type StanceId,
 } from '@shared/combat';
-import { Lock, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import { AbilityTooltip } from './AbilityTooltip';
 
 export interface ArmoryModalProps {
@@ -170,7 +172,35 @@ export function ArmoryModal({ combatProgress, onSave, onClose }: ArmoryModalProp
                   </div>
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  {SLOT_KEYS.map((label, k) => {
+                    const id = abilitySlots[k];
+                    const socketed = id ? WEAPON_ABILITIES[id] : undefined;
+                    return (
+                      <div
+                        key={label}
+                        aria-label={`${COMBAT_STANCES[stance].name} ${label}: ${socketed?.name ?? 'Empty'}`}
+                        className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold ${
+                          socketed ? 'border-amber-300/50 bg-amber-400/10 text-white' : 'border-dashed border-white/20 text-slate-400'
+                        }`}
+                      >
+                        <span className="text-[10px] font-black text-amber-300/80">{label}</span>
+                        {socketed ? (
+                          <>
+                            <span>{socketed.emoji}</span>
+                            <span className="truncate">{socketed.name}</span>
+                          </>
+                        ) : hasFreeAbility(stance, abilitySlots, masteryXp) ? (
+                          <Plus className="h-3.5 w-3.5 text-amber-200" aria-hidden="true" />
+                        ) : (
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
                   {getWeaponAbilityOptions(stance).map((ability, col) => {
                     const unlocked = isAbilityUnlocked(ability, masteryXp);
                     const keyIdx = abilitySlots.indexOf(ability.id);

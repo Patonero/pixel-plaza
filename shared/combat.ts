@@ -1537,6 +1537,15 @@ export function isAbilityUnlocked(
   return getMasteryRank(masteryXp[ability.weapon] ?? 0) >= ability.unlockRank;
 }
 
+/** An unlocked ability of this weapon sits in neither slot, so an empty slot can take it (#203). */
+export function hasFreeAbility(
+  stance: StanceId,
+  slots: readonly (string | null)[],
+  masteryXp: Partial<Record<StanceId, number>>
+): boolean {
+  return getWeaponAbilityOptions(stance).some((a) => isAbilityUnlocked(a, masteryXp) && !slots.includes(a.id));
+}
+
 /** Returns an error message, or null when the build is valid. Server and client share this. */
 export function validateCombatBuild(
   build: CombatBuild,

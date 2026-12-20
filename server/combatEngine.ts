@@ -789,9 +789,16 @@ export class CombatEngine {
       spawnHearts: (at, count, now) => {
         for (let i = 0; i < count; i++) this.spawnPickup('heart', at.x, at.y, (i * Math.PI * 2) / count, 18, COMBAT_TUNING.global.heartHeal, now);
       },
-      chargeHpPct: (pct) => {
+      chargeHpPct: (pct, buffLabel, now) => {
+        const positions = this.getHumanPositions();
         for (const p of this.players.values()) {
-          if (!p.fainted) p.hp = Math.max(1, p.hp - Math.round(p.maxHp * pct));
+          if (p.fainted) continue;
+          const before = p.hp;
+          p.hp = Math.max(1, p.hp - Math.round(p.maxHp * pct));
+          const pos = positions.find((h) => h.connectionId === p.connectionId);
+          if (!pos) continue;
+          this.pushVfx({ kind: 'damage', x: pos.x, y: pos.y, value: before - p.hp, color: '#fb7185', targetId: p.connectionId }, now);
+          if (buffLabel) this.pushVfx({ kind: 'heal', x: pos.x, y: pos.y - 22, label: `+${buffLabel}`, color: '#fbbf24' }, now);
         }
       },
       livingPlayers: () =>

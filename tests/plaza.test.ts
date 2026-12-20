@@ -141,6 +141,7 @@ import {
   getDefaultWeaponForStance,
   getShieldMaxHp,
   getWeaponAbilityOptions,
+  hasFreeAbility,
   isAbilityUnlocked,
   isPointInAbilityShape,
   validateCombatBuild,
@@ -4798,6 +4799,12 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       }
     }
     expect(Object.keys(WEAPON_ABILITIES)).toHaveLength(STANCE_IDS.length * 3);
+    // #203: an empty slot shows + only when an unlocked ability is not slotted yet
+    const [first, second] = getWeaponAbilityOptions('lantern-blade');
+    expect(hasFreeAbility('lantern-blade', [first!.id, null], {})).toBe(false);
+    expect(hasFreeAbility('lantern-blade', [null, null], {})).toBe(true);
+    expect(hasFreeAbility('lantern-blade', [first!.id, null], { 'lantern-blade': 1e9 })).toBe(true);
+    expect(hasFreeAbility('lantern-blade', [first!.id, second!.id], { 'lantern-blade': 1e9 })).toBe(true);
     expect(TUNING_KNOBS.some((k) => k.path === 'weaponAbility.hunters-mark.markBonus')).toBe(true);
 
     const noXp = { 'lantern-blade': 0, starbow: 0, 'hearth-mender': 0 };

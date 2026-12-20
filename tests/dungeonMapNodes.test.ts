@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
-import type { RoomKind } from '../shared/dungeons.js';
+import { RUN_BUFFS, type RoomKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena } from '../shared/world.js';
 
@@ -23,18 +23,21 @@ function seedWith(kind: RoomKind): { seed: string; nodeId: string } {
 type Player = { hp: number; maxHp: number };
 
 function setup(seed: string) {
+  const vfx: { kind: string; value?: number; label?: string }[] = [];
   const pos = { connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 160, facing: 'down' as const };
   const engine = new CombatEngine({
     roomId: KEY,
     dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed },
     getHumanPositions: () => [pos],
     moveHuman: () => {},
-    broadcast: () => {},
+    broadcast: (m: { type: string; events?: { kind: string; value?: number; label?: string }[] }) => {
+      if (m.type === 'combat_vfx') vfx.push(...m.events!);
+    },
     onEnemyDefeatedReward: () => {},
   });
   engine.addPlayer('c1', 'u1');
   const internals = engine as unknown as { pickups: unknown[]; players: Map<string, Player>; enemies: Map<string, { enemyId: string; x: number; y: number }> };
-  return { engine, run: engine.dungeonRun!, internals, state: () => engine.getDungeonState()! };
+  return { engine, run: engine.dungeonRun!, internals, vfx, state: () => engine.getDungeonState()! };
 }
 
 describe('route-map nodes (#163)', () => {
@@ -52,13 +55,17 @@ describe('route-map nodes (#163)', () => {
 
   it('Shrine: every living player pays HP for one stack of the node buff', () => {
     const { seed, nodeId } = seedWith('event');
-    const { run, internals, state } = setup(seed);
+    const { engine, run, internals, vfx, state } = setup(seed);
     const p = internals.players.get('c1')!;
     const before = p.hp;
     run.jumpToNode(nodeId, 1_000);
     const buffId = run.room.merchantOfferIds![0]!;
     expect(p.hp).toBe(Math.max(1, before - Math.round(p.maxHp * COMBAT_TUNING.dungeonRun.map.shrineHpCostPct)));
     expect(run.players.get('u1')!.buffs[buffId]).toBe(1);
+    // The cost and the buff float over the player (#201)
+    engine.tick(33, 1_033);
+    expect(vfx.some((v) => v.kind === 'damage' && v.value === before - p.hp)).toBe(true);
+    expect(vfx.some((v) => v.label === `+${RUN_BUFFS[buffId].label}`)).toBe(true);
     expect(state().roomState).toBe('CLEARED');
   });
 

@@ -19,7 +19,7 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
@@ -89,8 +89,8 @@ export interface DungeonRunHost {
   swapArena(arenaId: DungeonArenaId): void;
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
-  /** Shrine trade (#163): every living player loses this share of max HP, never below 1. */
-  chargeHpPct(pct: number): void;
+  /** Shrine trade (#163): every living player loses this share of max HP, never below 1; floats the cost and the buff gained (#201). */
+  chargeHpPct(pct: number, buffLabel: string | null, now: number): void;
   /** Living (not fainted) players in the instance, by account. */
   livingPlayers(): ReadonlyArray<{ accountId: string; x: number; y: number }>;
   presentAccountIds(): ReadonlySet<string>;
@@ -621,7 +621,7 @@ export class DungeonRun {
     } else {
       // Shrine: pay HP, gain one stack of the node's buff (cap respected)
       const buffId = this.room.merchantOfferIds?.[0];
-      this.host.chargeHpPct(t.shrineHpCostPct);
+      this.host.chargeHpPct(t.shrineHpCostPct, buffId ? RUN_BUFFS[buffId].label : null, now);
       const living = new Set(this.host.livingPlayers().map((p) => p.accountId));
       for (const snap of this.players.values()) {
         if (!buffId || !living.has(snap.accountId)) continue;
