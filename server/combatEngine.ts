@@ -2215,7 +2215,7 @@ export class CombatEngine {
       player.parryUntil = Math.max(player.parryUntil, now + SHIELD_CONFIG.perfectGuardWindowMs);
     }
 
-    // Shield Bump: knockback + stagger. Costs shield HP.
+    // Shield Bump: knockback + light chip damage (never breaks enemy poise). Costs shield HP.
     if (pos && now - player.lastBumpAt >= SHIELD_CONFIG.bumpCooldownMs) {
       const bumped: CombatEnemyRuntime[] = [];
       for (const enemy of this.enemies.values()) {
@@ -2254,6 +2254,8 @@ export class CombatEngine {
             COMBAT_TUNING.shield.bumpStagger,
             false,
             now,
+            false,
+            undefined,
             false
           );
         }
@@ -3541,7 +3543,8 @@ export class CombatEngine {
     isCrit: boolean,
     now: number,
     weaponHit = true, // false for shield bump and Raven Call ticks: they do not feed Bloodthirst / Fortune's Roll
-    zone?: 'blade' | 'haft' // Raven Glaive hit zone, echoed on the damage VFX
+    zone?: 'blade' | 'haft', // Raven Glaive hit zone, echoed on the damage VFX
+    canBreakPoise = true
   ): void {
     // Single choke point for every player-to-enemy hit
     const attacker = this.players.get(attackerConnId);
@@ -3596,8 +3599,14 @@ export class CombatEngine {
     }
 
     if (stagger > 0 && enemy.hp > 0 && now >= enemy.staggerImmuneUntil) {
-      enemy.poise += stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
-      if (enemy.poise >= getPoiseMax(enemy.def.kind)) this.breakEnemyPoise(enemy, now);
+      const poiseMax = getPoiseMax(enemy.def.kind);
+      const nextPoise = enemy.poise + stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
+      if (canBreakPoise) {
+        enemy.poise = nextPoise;
+        if (enemy.poise >= poiseMax) this.breakEnemyPoise(enemy, now);
+      } else {
+        enemy.poise = Math.min(nextPoise, Math.max(enemy.poise, poiseMax - 1));
+      }
     }
 
     if (stance === 'ember-axe' && weaponHit) this.applyBloodthirst(attackerConnId, dmg, now);
