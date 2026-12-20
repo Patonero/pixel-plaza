@@ -131,8 +131,8 @@ export const COMBAT_GEAR: readonly CombatGearDef[] = [
   },
   {
     id: 'hearth-staff-starter',
-    name: 'Hearth Staff',
-    emoji: '🏮',
+    name: 'Hearth Bombs',
+    emoji: '💣',
     slot: 'weapon',
     stance: 'hearth-mender',
     power: 8,
@@ -357,16 +357,16 @@ export interface SwordComboStepDef {
   /** Poise damage dealt per hit (see enemy poise in combatTuning) */
   stagger: number;
   visual:
-    | 'sword-c1'
-    | 'sword-c2'
-    | 'sword-c3'
-    | 'axe-c1'
-    | 'axe-c2'
-    | 'glaive-c1'
-    | 'glaive-c2'
-    | 'glaive-c3'
-    | 'hammer-c1'
-    | 'hammer-c2';
+  | 'sword-c1'
+  | 'sword-c2'
+  | 'sword-c3'
+  | 'axe-c1'
+  | 'axe-c2'
+  | 'glaive-c1'
+  | 'glaive-c2'
+  | 'glaive-c3'
+  | 'hammer-c1'
+  | 'hammer-c2';
   hitstopMs: number;
   shake: number;
   /** Glaive sweeps: 1 = clockwise on screen (aim-half to aim+half), -1 = counter-clockwise */
@@ -1098,7 +1098,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'lunge-strike': {
     id: 'lunge-strike',
     name: 'Lunge Strike',
-    description: 'Dash forward and slash. Close gaps or chase a fleeing target.',
+    description: 'Dash forward and slash.',
     emoji: '💨',
     weapon: 'lantern-blade',
     unlockRank: 0,
@@ -1149,7 +1149,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     lockMs: 450,
     knockback: 50,
     stagger: 20,
-    riposteWindowMs: 600,
+    riposteWindowMs: 800,
     riposteMult: 2,
     effects: [{ kind: 'damage', amount: 34, target: 'enemy' }],
     visual: 'riposte-spin',
@@ -1158,7 +1158,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'roll-reload': {
     id: 'roll-reload',
     name: 'Roll Reload',
-    description: 'Short roll that refills your clip. Reposition without losing tempo.',
+    description: 'Short roll that refills your clip.',
     emoji: '🔄',
     weapon: 'starbow',
     unlockRank: 0,
@@ -1177,7 +1177,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'scatter-shot': {
     id: 'scatter-shot',
     name: 'Scatter Shot',
-    description: '5-bolt cone with knockback. Clears enemies that crowd you.',
+    description: 'Short-range shot that deals damage to enemies in a cone to knock them back.',
     emoji: '🎆',
     weapon: 'starbow',
     unlockRank: 2,
@@ -1196,7 +1196,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'hunters-mark': {
     id: 'hunters-mark',
     name: "Hunter's Mark",
-    description: 'Marked enemy takes +{markPct}% damage from everyone. Open a boss fight with it.',
+    description: 'Marks an enemy for {durationS} seconds. Marked enemy takes +{markPct}% damage from all sources.',
     emoji: '🎯',
     weapon: 'starbow',
     unlockRank: 4,
@@ -1218,7 +1218,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'healing-mist': {
     id: 'healing-mist',
     name: 'Healing Mist',
-    description: 'Zone that heals allies (not you). Drop it where your team fights.',
+    description: 'Places a zone that heals other players. Heals 6 health per second for {durationMs/1000} seconds.',
     emoji: '💧', // 🌫️ (U+1F32B + VS16) rendered as a box in headless Chrome
     weapon: 'hearth-mender',
     unlockRank: 0,
@@ -1238,7 +1238,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'sticky-bomb': {
     id: 'sticky-bomb',
     name: 'Sticky Bomb',
-    description: 'Sticks to an enemy. Short fuse, heavy stagger.',
+    description: 'Throws a bomb that sticks to an enemy and explodes after a short fuse.',
     emoji: '🧲',
     weapon: 'hearth-mender',
     unlockRank: 2,
@@ -1259,7 +1259,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'gravity-well': {
     id: 'gravity-well',
     name: 'Gravity Well',
-    description: 'Pulls enemies to one point. No damage: follow up with a bomb.',
+    description: 'A bomb that pulls enemies towards the center.',
     emoji: '🌀',
     weapon: 'hearth-mender',
     unlockRank: 4,
@@ -1299,7 +1299,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'glacial-path': {
     id: 'glacial-path',
     name: 'Glacial Path',
-    description: 'Icy zone that slows enemies inside. Cover a chokepoint or your retreat.',
+    description: 'Icy zone that slows enemies inside.',
     emoji: '🧊',
     weapon: 'frost-staff',
     unlockRank: 2,
@@ -1319,7 +1319,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   shatter: {
     id: 'shatter',
     name: 'Shatter',
-    description: 'Frozen enemies take {shatterMult}× damage. Freeze them first.',
+    description: 'Deal {damage} in an area around you. Frozen enemies take {shatterMult}× damage.',
     emoji: '💎',
     weapon: 'frost-staff',
     unlockRank: 4,
@@ -1339,7 +1339,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'leap-slam': {
     id: 'leap-slam',
     name: 'Leap Slam',
-    description: 'Leap to the aim point and hit everything where you land.',
+    description: 'Leap towards your target and hits everything where you land.',
     emoji: '💥',
     weapon: 'ember-axe',
     unlockRank: 0,
@@ -1358,7 +1358,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'war-cry': {
     id: 'war-cry',
     name: 'War Cry',
-    description: 'Taunt nearby enemies onto you and take less damage. Protect allies.',
+    description: 'Roars to reduce damage taken by {damageReduction}% for {durationS} seconds.',
     emoji: '📯',
     weapon: 'ember-axe',
     unlockRank: 2,
@@ -1419,7 +1419,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'raven-call': {
     id: 'raven-call',
     name: 'Raven Call',
-    description: 'Ravens strike an area and mark enemies inside. Mark, then sweep them.',
+    description: 'Ravens strike an area and mark enemies inside. Marked enemies take +{markPct}% damage from all sources.',
     emoji: '🪶',
     weapon: 'raven-glaive',
     unlockRank: 2,
@@ -1434,13 +1434,14 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     durationMs: 4000,
     tickMs: 500,
     markMs: 1500,
+    markBonus: 0.25,
     effects: [{ kind: 'damage', amount: 6, target: 'enemy' }], // per tick
     visual: 'raven-call',
   },
   'fortunes-roll': {
     id: 'fortunes-roll',
     name: "Fortune's Roll",
-    description: 'Roll a die: your next {charges} hits deal ×{fortuneMin} to ×{fortuneMax}. Gamble before a big combo.',
+    description: 'Rolls a die: your next {charges} hits deal {fortuneMin}x to {fortuneMax}x damage based on the result.',
     emoji: '🎲',
     weapon: 'raven-glaive',
     unlockRank: 4,
@@ -1460,20 +1461,20 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'battering-charge': {
     id: 'battering-charge',
     name: 'Battering Charge',
-    description: 'Charge forward, plowing enemies ahead. Pinned to a wall = big stagger.',
+    description: 'Charge forward, plowing enemies ahead and dealing {damage} damage.',
     emoji: '🐺',
     weapon: 'cindermaw',
     unlockRank: 0,
     shape: 'line', // hits along the charge path (radius = length, width = half-width)
     range: 0,
-    radius: 190,
+    radius: 95,
     width: 26,
     telegraphMs: 0,
     cooldownMs: 8000,
     lockMs: 420,
     knockback: 130,
     stagger: 30,
-    dashDistance: 190,
+    dashDistance: 95,
     wallStaggerMult: 2.5,
     effects: [{ kind: 'damage', amount: 24, target: 'enemy' }],
     visual: 'battering-charge',
@@ -1481,7 +1482,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'stoke-the-furnace': {
     id: 'stoke-the-furnace',
     name: 'Stoke the Furnace',
-    description: 'Max Heat and brace (less damage) for {durationS}s. Pop before a big slam.',
+    description: 'Gain maximum heat and take less damage for {durationS} seconds.',
     emoji: '🔥',
     weapon: 'cindermaw',
     unlockRank: 2,
@@ -1500,7 +1501,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'crater-of-doom': {
     id: 'crater-of-doom',
     name: 'Crater of Doom',
-    description: 'Leap-slam a burning, slowing crater. Drop it on bosses or chokepoints.',
+    description: 'Leaps towards your target and creates a crater that deals {burnDamage} every {tickS}s and slows enemies by {slowAmount}%.',
     emoji: '🌋',
     weapon: 'cindermaw',
     unlockRank: 4,
@@ -1514,7 +1515,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     stagger: 70,
     dashDistance: 150,
     durationMs: 4000,
-    tickMs: 500,
+    tickMs: 1000,
     slowAmount: 0.4,
     burnDamage: 5,
     effects: [{ kind: 'damage', amount: 44, target: 'enemy' }],
@@ -2107,22 +2108,22 @@ export interface ActiveTelegraphState {
 export interface CombatVfxEvent {
   id: string;
   kind:
-    | 'damage'
-    | 'heal'
-    | 'shield'
-    | 'shield_block'
-    | 'shield_break'
-    | 'shield_bump'
-    | 'charge_ready'
-    | 'explosion'
-    | 'pickup'
-    | 'knockback'
-    | 'parry'
-    | 'dodge'
-    | 'revive'
-    | 'stagger'
-    | 'freeze'
-    | 'cast';
+  | 'damage'
+  | 'heal'
+  | 'shield'
+  | 'shield_block'
+  | 'shield_break'
+  | 'shield_bump'
+  | 'charge_ready'
+  | 'explosion'
+  | 'pickup'
+  | 'knockback'
+  | 'parry'
+  | 'dodge'
+  | 'revive'
+  | 'stagger'
+  | 'freeze'
+  | 'cast';
   x: number;
   y: number;
   value?: number;

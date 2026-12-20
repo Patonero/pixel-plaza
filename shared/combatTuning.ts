@@ -1300,15 +1300,22 @@ export function pickAbilityTarget<E extends { x: number; y: number; alive: boole
 
 /** Tooltip text with live numbers from the ability def and COMBAT_TUNING, so bench edits never leave stale copy (#68). */
 export function describeAbility(def: WeaponAbilityDef): string {
-  const mults = COMBAT_TUNING.glaive.fortuneMults;
+  const glaiveMults = COMBAT_TUNING.glaive.fortuneMults;
+
   const values: Record<string, number> = {
     markPct: (def.markBonus ?? 0) * 100,
     riposteMult: def.riposteMult ?? 1,
     shatterMult: def.shatterMult ?? 1,
     charges: def.charges ?? 0,
     durationS: (def.durationMs ?? 0) / 1000,
-    fortuneMin: Math.min(...mults),
-    fortuneMax: Math.max(...mults),
+    fortuneMin: Math.min(...glaiveMults),
+    fortuneMax: Math.max(...glaiveMults),
+    damageReduction: (def.damageReduction ?? 0) * 100,
+    damage: (def.effects.find((e) => e.kind === 'damage')?.amount ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
+    markDurationS: (def.markMs ?? 0) / 1000,
+    slowAmount: (def.slowAmount ?? 0) * 100,
+    tickS: (def.tickMs ?? 0) / 1000,
+    burnDamage: (def.burnDamage ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
   };
   // toFixed(2) then Number: 0.1 * 3 shows as 0.3, 2 shows as 2
   return def.description.replace(/\{(\w+)\}/g, (token, name: string) =>

@@ -3037,13 +3037,13 @@ export class CombatEngine {
               const telegraphMs =
                 ability.telegraphMs > 0
                   ? Math.max(
-                      COMBAT_TUNING.enemy.minTelegraphMs,
-                      Math.round(
-                        ability.telegraphMs *
-                          COMBAT_TUNING.global.telegraphTimeMult *
-                          (difficultyMod?.telegraphSpeedScale ?? 1)
-                      )
+                    COMBAT_TUNING.enemy.minTelegraphMs,
+                    Math.round(
+                      ability.telegraphMs *
+                      COMBAT_TUNING.global.telegraphTimeMult *
+                      (difficultyMod?.telegraphSpeedScale ?? 1)
                     )
+                  )
                   : 0;
               if (telegraphMs > 0) {
                 this.telegraphs.push({
