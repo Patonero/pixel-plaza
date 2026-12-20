@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { ProfileStore, type DungeonRunPlayerRecord, type DungeonRunRecord } from '../server/db';
 import { GENERATOR_VERSION } from '../shared/dungeonGenerator';
@@ -106,6 +110,43 @@ describe('dungeon run records (#121)', () => {
       expect(recent.find((r) => r.runId === 'r-old')!.rooms[0]).toEqual({ kind: null, ms: 20_000, wiped: false });
     } finally {
       store.close();
+    }
+  });
+
+  it('adds node times and death logs to a pre-#204 database; old rows stay readable', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-204-'));
+    const dbFile = path.join(tmpDir, 'store.sqlite');
+    const legacy = new DatabaseSync(dbFile);
+    legacy.exec(`CREATE TABLE dungeon_runs (run_id TEXT PRIMARY KEY, dungeon_id TEXT NOT NULL, difficulty TEXT NOT NULL,
+        seed TEXT NOT NULL, generator_version INTEGER NOT NULL, outcome TEXT NOT NULL, rank TEXT, score INTEGER NOT NULL DEFAULT 0,
+        active_elapsed_ms INTEGER NOT NULL, party_size_peak INTEGER NOT NULL, rooms_cleared INTEGER NOT NULL, wipe_room_index INTEGER,
+        room_clear_times_json TEXT NOT NULL, is_unranked INTEGER NOT NULL DEFAULT 0, god_mode_used INTEGER NOT NULL DEFAULT 0,
+        anomaly_flags_json TEXT, created_at INTEGER NOT NULL);
+      CREATE TABLE dungeon_run_players (run_id TEXT NOT NULL, account_id TEXT NOT NULL, weapons_json TEXT NOT NULL,
+        buffs_json TEXT NOT NULL, damage_dealt INTEGER NOT NULL, kills INTEGER NOT NULL, deaths INTEGER NOT NULL,
+        revives INTEGER NOT NULL, poise_breaks INTEGER NOT NULL, award_card_id TEXT, PRIMARY KEY (run_id, account_id));
+      INSERT INTO dungeon_runs VALUES ('r-old', 'sunken-crypt', 'normal', 'S', ${GENERATOR_VERSION}, 'VICTORY', 'A', 1, 1000, 1, 1, NULL, '[1000]', 0, 0, NULL, 1);
+      INSERT INTO dungeon_run_players VALUES ('r-old', 'discord-a', '"sword"', '[]', 1, 1, 0, 0, 0, NULL);`);
+    legacy.close();
+
+    const store = new ProfileStore(dbFile);
+    try {
+      const nodeTimesMs = [{ enterMs: 0, clearMs: 900, exitMs: 1000 }];
+      const deathLog = [{ room: 0, kind: 'intro', source: 'hazard' }];
+      store.recordDungeonRun(run({ runId: 'r-new', createdAt: 2, nodeTimesMs }), [{ ...player('discord-a'), deathLog }]);
+      expect(store.getDungeonMetrics(0).recent.map((r) => r.runId)).toEqual(['r-new', 'r-old']);
+      const db = (store as unknown as { db: DatabaseSync }).db;
+      expect(db.prepare('SELECT run_id, node_times_json FROM dungeon_runs ORDER BY run_id').all()).toEqual([
+        { run_id: 'r-new', node_times_json: JSON.stringify(nodeTimesMs) },
+        { run_id: 'r-old', node_times_json: null },
+      ]);
+      expect(db.prepare('SELECT deaths_json FROM dungeon_run_players ORDER BY run_id').all()).toEqual([
+        { deaths_json: JSON.stringify(deathLog) },
+        { deaths_json: null },
+      ]);
+    } finally {
+      store.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

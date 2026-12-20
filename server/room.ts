@@ -3246,7 +3246,14 @@ export class RoomManager {
         client.send({ type: 'error', message: 'Only party leader can restart' });
         return;
       }
-      this.getRoom(roomKey).combat?.restartRun(msg.action === 'replay');
+      const room = this.getRoom(roomKey);
+      const dungeon = room.combat?.restartRun(msg.action === 'replay') ? room.combat.getDungeonState() : null;
+      // A restart is a new entry for the funnel (#204)
+      if (dungeon) {
+        for (const c of room.getConnectedClientSnapshots()) {
+          this.onPlayerAction?.(c.userId, { kind: 'dungeon_enter', dungeonId: dungeon.dungeonId, difficulty: dungeon.difficulty });
+        }
+      }
       return;
     }
 

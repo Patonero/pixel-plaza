@@ -16,6 +16,7 @@ import {
   type RoomEventMarker,
   type RunDoor,
   type RunMapNode,
+  type StanceId,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
@@ -55,6 +56,23 @@ export interface PlayerRunSnapshot {
   carry: CombatCarry | null;
   /** Run buff stacks bought at the merchant (#128); gone with the run. */
   buffs: RunBuffStacks;
+  /** Both build weapons at the last leave, for the run record of a player who left (#204). */
+  weapons: [StanceId, StanceId] | null;
+  /** Path step, node kind and killing-hit source (enemy def id or 'hazard') per death (#204). */
+  deathLog: RunDeath[];
+}
+
+export interface RunDeath {
+  room: number;
+  kind: RoomKind;
+  source: string;
+}
+
+/** Active-time ms at node enter, clear and exit, parallel to pathNodeIds (#204); null until it happens. */
+export interface RunNodeTimes {
+  enterMs: number;
+  clearMs: number | null;
+  exitMs: number | null;
 }
 
 const TIME_KEY = /(At|Until)$/;
@@ -160,6 +178,7 @@ export class DungeonRun {
   roomState: DungeonRoomState = 'LOCKED_COMBAT';
   activeElapsedMs = 0;
   readonly roomClearTimesMs: number[] = [];
+  readonly nodeTimesMs: RunNodeTimes[] = [];
   partySizePeak = 0;
   readonly players = new Map<string, PlayerRunSnapshot>();
   clearedAt: number | null = null;
@@ -247,6 +266,8 @@ export class DungeonRun {
         stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0 },
         carry: null,
         buffs: {},
+        weapons: null,
+        deathLog: [],
       });
     }
     this.partySizePeak = Math.max(this.partySizePeak, this.host.presentAccountIds().size);
@@ -366,6 +387,7 @@ export class DungeonRun {
   private finish(outcome: RunEndOutcome): void {
     if (this.ended) return;
     this.ended = true;
+    this.closeNodeTime();
     const snaps = Array.from(this.players.values());
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
     const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()), this.activeElapsedMs, deaths, this.objectivePoints) : 0;
@@ -517,6 +539,11 @@ export class DungeonRun {
     this.node = node;
     this.currentRoomIndex = node.row;
     if (this.pathNodeIds[this.pathNodeIds.length - 1] !== node.id) this.pathNodeIds.push(node.id);
+    // A loop, so dev jumps that skip the entry still keep this parallel to pathNodeIds
+    while (this.nodeTimesMs.length < this.pathNodeIds.length) {
+      this.closeNodeTime();
+      this.nodeTimesMs.push({ enterMs: Math.round(this.activeElapsedMs), clearMs: null, exitMs: null });
+    }
     // The entry node is the arena the instance opened in
     if (swap) this.host.swapArena(node.templateId);
     this.roomStartElapsedMs = this.activeElapsedMs;
@@ -823,8 +850,15 @@ export class DungeonRun {
     return { x: Math.round(z.x + this.eventRng() * z.width), y: Math.round(z.y + this.eventRng() * z.height) };
   }
 
+  private closeNodeTime(): void {
+    const last = this.nodeTimesMs[this.nodeTimesMs.length - 1];
+    if (last && last.exitMs === null) last.exitMs = Math.round(this.activeElapsedMs);
+  }
+
   private clearRoom(now: number): void {
     this.roomClearTimesMs.push(Math.round(this.activeElapsedMs - this.roomStartElapsedMs));
+    const times = this.nodeTimesMs[this.nodeTimesMs.length - 1];
+    if (times) times.clearMs = Math.round(this.activeElapsedMs);
     this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.bonusObjectivePoints[this.room.kind];
     this.roomState = 'CLEARED';
     if (this.room.id === this.generated.bossId) {

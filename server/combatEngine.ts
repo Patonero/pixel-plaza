@@ -994,7 +994,10 @@ export class CombatEngine {
       abilityCooldownEndsAt: p.abilityCooldownEndsAt,
     };
     const snap = this.run?.players.get(p.userId);
-    if (snap) snap.carry = structuredClone(carry);
+    if (snap) {
+      snap.carry = structuredClone(carry);
+      snap.weapons = [...p.loadout.build.weapons];
+    }
     return carry;
   }
 
@@ -3659,7 +3662,8 @@ export class CombatEngine {
   }
 
   private breakEnemyPoise(enemy: CombatEnemyRuntime, now: number): void {
-    const breaker = enemy.lastHitBy ? this.runStats(enemy.lastHitBy) : null;
+    // Poise Breaker counts boss and elite staggers only (TDD award spec, #204)
+    const breaker = enemy.lastHitBy && enemy.def.kind !== 'critter' ? this.runStats(enemy.lastHitBy) : null;
     if (breaker) breaker.poiseBreaks++;
     const staggerMs = getStaggerMs(enemy.def.kind);
     enemy.poise = 0;
@@ -4036,18 +4040,21 @@ export class CombatEngine {
       target.heat = 0;
       target.braceUntil = 0;
       target.reviveTargetId = null;
-      if (this.run) this.onRunPlayerDown(target, pos, now);
+      if (this.run) this.onRunPlayerDown(target, pos, casterEnemy?.def.id ?? 'hazard', now);
     }
 
     return false;
   }
 
   /** Run rules at 0 HP (TDD 4.3): solo spends a life on Second Wind, a party member goes DOWNED. */
-  private onRunPlayerDown(target: CombatPlayerRuntime, pos: HumanCombatPosition, now: number): void {
+  private onRunPlayerDown(target: CombatPlayerRuntime, pos: HumanCombatPosition, source: string, now: number): void {
     const run = this.run!;
     const t = COMBAT_TUNING.dungeonRun;
     const snap = run.players.get(target.userId);
-    if (snap) snap.stats.deaths++;
+    if (snap) {
+      snap.stats.deaths++;
+      snap.deathLog.push({ room: run.currentRoomIndex, kind: run.room.kind, source });
+    }
     const solo = this.players.size === 1;
     if (!solo) {
       target.faintRecoverAt = now + t.downedBleedoutMs;
@@ -4217,6 +4224,7 @@ export class CombatEngine {
         wipeNodeKind: outcome === 'DEFEAT' ? run.room.kind : null,
         path: run.pathNodeIds.map((id, i) => ({ id, kind: kinds[i]! })),
         roomClearTimesMs: [...run.roomClearTimesMs],
+        nodeTimesMs: run.nodeTimesMs,
         isUnranked: Boolean(cfg.unranked) || run.godModeUsed,
         godModeUsed: run.godModeUsed,
         anomalyFlags: anomalyFlags(run.roomClearTimesMs, kinds, run.activeElapsedMs, snaps),
@@ -4224,8 +4232,9 @@ export class CombatEngine {
       },
       players: snaps.map((s) => ({
         accountId: s.accountId,
-        weapons: presentByAccount.get(s.accountId)?.loadout.weaponId ?? null,
-        buffs: [],
+        weapons: presentByAccount.get(s.accountId)?.loadout.build.weapons ?? s.weapons,
+        buffs: s.buffs,
+        deathLog: s.deathLog,
         damageDealt: s.stats.damageDealt,
         kills: s.stats.kills,
         deaths: s.stats.deaths,
