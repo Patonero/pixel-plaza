@@ -5844,7 +5844,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       freshWisp(300, 310);
       expect(engine.castWeaponAbility(conn, 0, 900, 310, Date.now())).toBe(true);
       expect(wisp.poise).toBeCloseTo(charge.stagger, 5);
-      place(250, 310);
+      place(wisp.def.radius + charge.dashDistance!, 310);
       ready();
       freshWisp(wisp.def.radius + 2, 310);
       expect(engine.castWeaponAbility(conn, 0, 0, 310, Date.now())).toBe(true);

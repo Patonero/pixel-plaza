@@ -570,7 +570,7 @@ for (const mod of Object.values(DIFFICULTY_MODIFIERS)) {
 export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('global', 'tuning.global', [
     ['playerDamageMult', 'Player dmg', 'x', 5],
-    ['playerHealMult', 'Player heal', 'x', 1],
+    ['playerHealMult', 'Player heal', 'x', 5],
     ['enemyHpMult', 'Enemy HP', 'x', 5],
     ['enemyDamageMult', 'Enemy dmg', 'x', 5],
     ['telegraphTimeMult', 'Telegraph time', 'x', 3],
@@ -1313,11 +1313,11 @@ export function describeAbility(def: WeaponAbilityDef): string {
     fortuneMin: Math.min(...glaiveMults),
     fortuneMax: Math.max(...glaiveMults),
     damageReduction: (def.damageReduction ?? 0) * 100,
-    damage: (def.effects.find((e) => e.kind === 'damage')?.amount ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
+    damage: (def.effects.find((e) => e.kind === 'damage')?.amount ?? 0) * COMBAT_TUNING.global.playerDamageMult,
     markDurationS: (def.markMs ?? 0) / 1000,
     slowAmount: (def.slowAmount ?? 0) * 100,
     tickS: (def.tickMs ?? 0) / 1000,
-    burnDamage: (def.burnDamage ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
+    burnDamage: (def.burnDamage ?? 0) * COMBAT_TUNING.global.playerDamageMult,
     healAmount: (def.effects.find((e) => e.kind === 'heal')?.amount ?? 0) * COMBAT_TUNING.global.playerHealMult,
     fuseS: (def.fuseMs ?? 0) / 1000,
     healPct: (def.healPct ?? 0) * 100,

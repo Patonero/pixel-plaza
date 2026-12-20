@@ -1280,7 +1280,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'frost-nova': {
     id: 'frost-nova',
     name: 'Frost Nova',
-    description: 'Emites a cold burst around you that deals {damage} damage and builds Chill.',
+    description: 'Emits a cold burst around you that deals {damage} damage and builds Chill.',
     emoji: '❄️',
     weapon: 'frost-staff',
     unlockRank: 0,
