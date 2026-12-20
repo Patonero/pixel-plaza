@@ -105,6 +105,7 @@ export function createAuthRouter(
 ): Hono {
   const auth = new Hono();
   const renameLimiter = new SlidingWindowLimiter({ windowMs: RENAME_WINDOW_MS, max: 1 });
+  const profileLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
 
   const getSessionUser = (c: Context): AuthUser | null => {
     const cookies = parseCookies(c.req.header('cookie'));
@@ -250,6 +251,13 @@ export function createAuthRouter(
           to: next,
         });
       }
+    }
+
+    if (username === undefined && !profileLimiter.allow(user.id).ok) {
+      return c.json(
+        { error: 'Slow down a tiny bit!', user: hydrateUserFromStore(user, profiles) },
+        429
+      );
     }
 
     const normalizedStatus =

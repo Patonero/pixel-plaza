@@ -9425,3 +9425,187 @@ describe('Party Enemy Scaling (#101)', () => {
     expect(duoAfterLeave).toBe(Math.round(soloDefault * 1.5));
   });
 });
+
+describe('Issue #187: Profile update throttle reconciliation', () => {
+  it('RoomManager Slow down cooldown resends authoritative player_profile only to throttled client', () => {
+    const prevLimits = { ...COMBAT_TUNING.limits };
+    Object.assign(COMBAT_TUNING.limits, { msgBurst: 25, cooldownBurst: 3, profileCooldownMs: 800 });
+    const manager = new RoomManager({ enableNpcLoop: false });
+    try {
+      const aInbox: ServerMessage[] = [];
+      const bInbox: ServerMessage[] = [];
+      const userA: AuthUser = {
+        id: `throttle-rm-a-${Date.now()}`,
+        username: 'FastHats',
+        avatarId: 'sprout',
+        provider: 'guest',
+      };
+      const userB: AuthUser = {
+        id: `throttle-rm-b-${Date.now()}`,
+        username: 'Watcher',
+        avatarId: 'cosmo',
+        provider: 'guest',
+      };
+
+      const aId = manager.addPlayer(userA, (m) => aInbox.push(m), 'sunbeam-plaza');
+      manager.addPlayer(userB, (m) => bInbox.push(m), 'sunbeam-plaza');
+      aInbox.length = 0;
+      bInbox.length = 0;
+
+      // cooldownBurst = 3 rapid profile changes succeed; 4th hits RoomManager 'Slow down'
+      for (const hat of ['sprout-leaf', 'cat-beanie', 'headphones'] as const) {
+        manager.handleClientRawMessage(
+          aId,
+          JSON.stringify({ type: 'profile', avatarCustom: { headAccessory: hat } })
+        );
+      }
+      aInbox.length = 0;
+      bInbox.length = 0;
+
+      manager.handleClientRawMessage(
+        aId,
+        JSON.stringify({ type: 'profile', avatarCustom: { headAccessory: 'wizard-hat' } })
+      );
+
+      expect(aInbox).toHaveLength(2);
+      expect(aInbox[0]).toEqual({ type: 'error', message: 'Slow down' });
+      expect(aInbox[1]).toMatchObject({
+        type: 'player_profile',
+        id: aId,
+        avatarCustom: { headAccessory: 'headphones' },
+        username: 'FastHats',
+      });
+      expect(bInbox).toHaveLength(0);
+    } finally {
+      manager.stopAll();
+      Object.assign(COMBAT_TUNING.limits, prevLimits);
+    }
+  });
+
+  it('WS profile throttle resends authoritative player_profile only to the throttled client', () => {
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const aInbox: ServerMessage[] = [];
+    const bInbox: ServerMessage[] = [];
+    const userA: AuthUser = {
+      id: `throttle-ws-a-${Date.now()}`,
+      username: 'HatSpammer',
+      avatarId: 'sprout',
+      provider: 'guest',
+    };
+    const userB: AuthUser = {
+      id: `throttle-ws-b-${Date.now()}`,
+      username: 'Bystander',
+      avatarId: 'cosmo',
+      provider: 'guest',
+    };
+
+    const aId = room.addPlayer(userA, (m) => aInbox.push(m));
+    room.addPlayer(userB, (m) => bInbox.push(m));
+    aInbox.length = 0;
+    bInbox.length = 0;
+
+    const hats = [
+      'sprout-leaf',
+      'cat-beanie',
+      'headphones',
+      'wizard-hat',
+      'cowboy-hat',
+      'tricorne',
+      'viking-helmet',
+      'royal-crown',
+      'propeller-beanie',
+      'knight-helmet',
+    ] as const;
+
+    // 10 allowed rapid updates — last accepted hat is knight-helmet
+    for (const hat of hats) {
+      room.handleClientRawMessage(
+        aId,
+        JSON.stringify({ type: 'profile', avatarCustom: { headAccessory: hat } })
+      );
+    }
+    aInbox.length = 0;
+    bInbox.length = 0;
+
+    // 11th update within 10s hits profileLimiter -> authoritative player_profile + error to sender only
+    room.handleClientRawMessage(
+      aId,
+      JSON.stringify({ type: 'profile', avatarCustom: { headAccessory: 'santa-hat' } })
+    );
+
+    expect(aInbox).toHaveLength(2);
+    expect(aInbox[0]).toMatchObject({
+      type: 'player_profile',
+      id: aId,
+      avatarCustom: { headAccessory: 'knight-helmet' },
+      username: 'HatSpammer',
+    });
+    expect(aInbox[1]).toEqual({ type: 'error', message: 'Slow down a tiny bit!' });
+    expect(bInbox).toHaveLength(0);
+  });
+
+  it('HTTP PATCH /api/auth/profile returns 429 with authoritative user and preserves persisted state', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-187-'));
+    const srv = createPlazaServer({
+      port: 0,
+      clientOrigin: 'http://localhost:5173',
+      sessionSecret: 'test-secret-187-reconcile',
+      databasePath: path.join(tmpDir, 'test.sqlite'),
+      discordClientId: '',
+      discordClientSecret: '',
+      discordRedirectUri: 'http://localhost:3001/api/auth/discord/callback',
+      isDiscordConfigured: false,
+      isProduction: false,
+    });
+    try {
+      const guestRes = await srv.app.request('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'WardrobeFast' }),
+      });
+      expect(guestRes.status).toBe(200);
+      const cookie = guestRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+      const hats = [
+        'sprout-leaf',
+        'cat-beanie',
+        'headphones',
+        'wizard-hat',
+        'cowboy-hat',
+        'tricorne',
+        'viking-helmet',
+        'royal-crown',
+        'propeller-beanie',
+        'knight-helmet',
+      ] as const;
+
+      for (const hat of hats) {
+        const res = await srv.app.request('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ avatarCustom: { headAccessory: hat } }),
+        });
+        expect(res.status).toBe(200);
+      }
+
+      // 11th request within 10s returns 429 + authoritative persisted user (knight-helmet)
+      const throttled = await srv.app.request('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ avatarCustom: { headAccessory: 'santa-hat' } }),
+      });
+      expect(throttled.status).toBe(429);
+      const body = (await throttled.json()) as { error?: string; user?: AuthUser };
+      expect(body.error).toBe('Slow down a tiny bit!');
+      expect(body.user?.avatarCustom).toEqual({ headAccessory: 'knight-helmet' });
+
+      // Reload (/api/auth/me) confirms SQLite was NOT overwritten with santa-hat
+      const meRes = await srv.app.request('/api/auth/me', { headers: { Cookie: cookie } });
+      const me = (await meRes.json()) as { user?: AuthUser };
+      expect(me.user?.avatarCustom).toEqual({ headAccessory: 'knight-helmet' });
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
