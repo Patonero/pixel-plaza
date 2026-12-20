@@ -1061,6 +1061,8 @@ async function main() {
       async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'false',
       'Releasing RMB lowers Shield'
     );
+    // A quick tap can release before the server echoes the raise; let that echo pass
+    await page.waitForTimeout(400);
 
     // Out of combat: RMB on SunnyPeer opens Context Menu with Invite (does NOT raise Shield)
     await page.mouse.click(grovePeerPt.x, grovePeerPt.y, { button: 'right' });
@@ -1332,10 +1334,10 @@ async function main() {
     );
 
     // 13. P3.2 Tiered Adventure Content: Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard)
-    // Click grove-dungeon-gate directly on east clearing -> walks up & opens Adventure Gate
-    // Grove is 2400px wide, so the camera follows: near spawn the view starts at world x=0 (world 1055, 455 -> screen 1055, 455)
+    // Click grove-dungeon-gate directly on the northwest clearing -> walks up & opens Adventure Gate
+    // Grove is 2400px wide, so the camera follows: near spawn the view starts at world x=0 (world 255, 155 -> screen 255, 155)
     await saveShot(page, 'e2e-p32-before-gate.png');
-    await page.mouse.click(1055, 455);
+    await page.mouse.click(255, 155);
     const gateDialog = page.getByRole('dialog', { name: 'Adventure Gate' });
     await gateDialog.waitFor({ timeout: 10000 });
     await gateDialog.getByRole('heading', { name: 'Sunken Lantern Crypt' }).waitFor({ timeout: 4000 });
@@ -1469,15 +1471,15 @@ async function main() {
     await introBanner.waitFor({ timeout: 6000 });
     assert(live.dungeon?.instanceId === runInstanceId, 'Run Again should stay in the same instance');
 
-    // Exit back to Lantern Grove (spawns at 985, 455 right beside grove-dungeon-gate)
+    // Exit back to Lantern Grove (spawns right beside grove-dungeon-gate)
     await dungeonExitBtn.click();
     await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
 
     // Re-click grove-dungeon-gate directly and enter Tier 3 Eclipse Sanctum (Starlit Hard Mode)
-    // Camera snaps onto the spawn (985, 455): screen = world - (345, 0), so the gate sits at screen (710, 455)
+    // The exit spawn is near the west edge, so the camera stays at world x=0 and the gate at screen (255, 155)
     await page.waitForTimeout(400);
-    await page.mouse.click(710, 455);
+    await page.mouse.click(255, 155);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).nth(1).click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1521,9 +1523,9 @@ async function main() {
     const partyPeerFrame = partyPeerPage.locator('section[aria-label="Party"]');
     await partyPeerFrame.waitFor({ timeout: 5000 });
 
-    // Leader BraveE2E Prime opens gate (screen 710, 455) and enters Sunken Lantern Crypt
+    // Leader BraveE2E Prime opens gate (screen 255, 155) and enters Sunken Lantern Crypt
     await page.waitForTimeout(300);
-    await page.mouse.click(710, 455);
+    await page.mouse.click(255, 155);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).first().click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1554,7 +1556,7 @@ async function main() {
     await partyFrame.waitFor({ state: 'hidden', timeout: 5000 });
     assert(await dungeonExitBtn.isVisible(), 'Leader should remain inside dungeon after peer leaves party');
 
-    // BraveE2E Prime exits cleanly back to Lantern Grove (985, 455) and close partyPeerPage
+    // BraveE2E Prime exits cleanly back to Lantern Grove and close partyPeerPage
     await dungeonExitBtn.click();
     await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });

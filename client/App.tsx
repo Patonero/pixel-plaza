@@ -36,7 +36,7 @@ import {
   type MarketStallState,
   type PlayerState,
 } from '@shared/protocol';
-import { getRoomDefinition, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
+import { getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './world/loftEdit';
@@ -926,6 +926,7 @@ export function App() {
       } else if (prop.kind === 'dungeon_merchant') {
         setMerchantOpen(true);
       } else if (prop.kind === 'dungeon_campfire') {
+        if (!isCampfireLit(socket.roomId)) return;
         restAtDungeonCampfire();
         soundEngine.playCombatHeal();
         showToast('🔥 Rested at Campfire');
@@ -952,6 +953,7 @@ export function App() {
       leaveSketch,
       startTileFlip,
       restAtDungeonCampfire,
+      socket.roomId,
       showToast,
       startFishing,
       handleForage,
@@ -1485,7 +1487,8 @@ export function App() {
             activeSketchProp ||
             activeArcadeGame ||
             activeDecorSlotId ||
-            loftEditActive
+            loftEditActive ||
+            (nearbyProp?.kind === 'dungeon_campfire' && !isCampfireLit(socket.roomId))
               ? null
               : nearbyProp
           }
