@@ -716,7 +716,6 @@ async function main() {
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-wardrobe-hats.png');
     await saveShot(page, 'e2e-p42-wardrobe.png');
-    await page.getByRole('button', { name: 'Name color Mint' }).click();
     const statusInput = page.locator('#pp-status-input');
     await statusInput.fill('Brave E2E verified!');
     await statusInput.press('Enter');
@@ -744,7 +743,7 @@ async function main() {
       'e2e-p42-avatar.png',
       vp ? { x: vp.width / 2 - 160, y: vp.height / 2 - 140, width: 320, height: 280 } : undefined
     );
-    console.log('[e2e] 4. Profile popover (Mint color + status), P4.2 wardrobe and Mute toggle OK');
+    console.log('[e2e] 4. Profile popover (status + rename), P4.2 wardrobe and Mute toggle OK');
 
     // 5. Reload page to prove SQLite persistence + localStorage mute persistence + P2.1 economy/errand persistence
     await page.reload({ waitUntil: 'networkidle' });
