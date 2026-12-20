@@ -570,6 +570,7 @@ for (const mod of Object.values(DIFFICULTY_MODIFIERS)) {
 export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('global', 'tuning.global', [
     ['playerDamageMult', 'Player dmg', 'x', 5],
+    ['playerHealMult', 'Player heal', 'x', 1],
     ['enemyHpMult', 'Enemy HP', 'x', 5],
     ['enemyDamageMult', 'Enemy dmg', 'x', 5],
     ['telegraphTimeMult', 'Telegraph time', 'x', 3],
@@ -1318,6 +1319,8 @@ export function describeAbility(def: WeaponAbilityDef): string {
     tickS: (def.tickMs ?? 0) / 1000,
     burnDamage: (def.burnDamage ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
     healAmount: (def.effects.find((e) => e.kind === 'heal')?.amount ?? 0) * COMBAT_TUNING.global.playerHealMult,
+    fuseS: (def.fuseMs ?? 0) / 1000,
+    healPct: (def.healPct ?? 0) * 100,
   };
   // toFixed(2) then Number: 0.1 * 3 shows as 0.3, 2 shows as 2
   return def.description.replace(/\{(\w+)\}/g, (token, name: string) =>

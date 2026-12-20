@@ -4455,7 +4455,7 @@ export class CombatEngine {
             1,
             Math.round(
               casterStats
-                ? effect.amount * (1 + casterStats.power * COMBAT_TUNING.scaling.powerHeal)
+                ? effect.amount * (1 + casterStats.power * COMBAT_TUNING.scaling.powerHeal) * COMBAT_TUNING.global.playerHealMult
                 : effect.amount
             )
           );

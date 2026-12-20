@@ -1118,7 +1118,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'guard-breaker': {
     id: 'guard-breaker',
     name: 'Guard Breaker',
-    description: 'Low-damage thrust with heavy stagger. Use it to break poise fast.',
+    description: 'Thrusts forward, dealing {damage} damage and dealing heavy stagger.',
     emoji: '🔨',
     weapon: 'lantern-blade',
     unlockRank: 2,
@@ -1137,7 +1137,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'riposte-spin': {
     id: 'riposte-spin',
     name: 'Riposte Spin',
-    description: '360° spin. {riposteMult}× damage right after a Perfect Guard.',
+    description: 'Deals {damage} damage in a circle. Deals {riposteMult}× damage if used right after a Perfect Guard.',
     emoji: '🌪️',
     weapon: 'lantern-blade',
     unlockRank: 4,
@@ -1177,7 +1177,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'scatter-shot': {
     id: 'scatter-shot',
     name: 'Scatter Shot',
-    description: 'Short-range shot that deals damage to enemies in a cone to knock them back.',
+    description: 'Short-range shot that deals {damage} damage in a cone and knocks them back.',
     emoji: '🎆',
     weapon: 'starbow',
     unlockRank: 2,
@@ -1238,7 +1238,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'sticky-bomb': {
     id: 'sticky-bomb',
     name: 'Sticky Bomb',
-    description: 'Throws a bomb that sticks to an enemy and explodes after a short fuse.',
+    description: 'Throws a bomb that sticks to an enemy and explodes after {fuseS}s, dealing {damage} damage.',
     emoji: '🧲',
     weapon: 'hearth-mender',
     unlockRank: 2,
@@ -1280,7 +1280,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'frost-nova': {
     id: 'frost-nova',
     name: 'Frost Nova',
-    description: 'Cold burst around you that builds Chill. Freeze crowds at close range.',
+    description: 'Emites a cold burst around you that deals {damage} damage and builds Chill.',
     emoji: '❄️',
     weapon: 'frost-staff',
     unlockRank: 0,
@@ -1299,7 +1299,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'glacial-path': {
     id: 'glacial-path',
     name: 'Glacial Path',
-    description: 'Icy zone that slows enemies inside.',
+    description: 'Creates an icy zone for {durationS}s that slows enemies inside by {slowAmount}%.',
     emoji: '🧊',
     weapon: 'frost-staff',
     unlockRank: 2,
@@ -1378,7 +1378,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   bloodthirst: {
     id: 'bloodthirst',
     name: 'Bloodthirst',
-    description: 'Your next {charges} axe hits heal you for part of the damage dealt.',
+    description: 'Your next {charges} axe hits heal you for {healPct}% of the damage dealt.',
     emoji: '🩸',
     weapon: 'ember-axe',
     unlockRank: 4,
@@ -1399,7 +1399,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'pole-vault': {
     id: 'pole-vault',
     name: 'Pole Vault',
-    description: 'Vault toward the aim point, untouchable mid-air. Escape or re-space.',
+    description: 'Vault towards your target, becoming untouchable for {durationS}s.',
     emoji: '🤸',
     weapon: 'raven-glaive',
     unlockRank: 0,
@@ -1419,7 +1419,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'raven-call': {
     id: 'raven-call',
     name: 'Raven Call',
-    description: 'Ravens strike an area and mark enemies inside. Marked enemies take +{markPct}% damage from all sources.',
+    description: 'Ravens strike an area for {durationS}s and mark enemies inside. Marked enemies take +{markPct}% damage from all sources.',
     emoji: '🪶',
     weapon: 'raven-glaive',
     unlockRank: 2,
@@ -1435,7 +1435,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     tickMs: 500,
     markMs: 1500,
     markBonus: 0.25,
-    effects: [{ kind: 'damage', amount: 6, target: 'enemy' }], // per tick
+    effects: [{ kind: 'damage', amount: 5, target: 'enemy' }], // per tick
     visual: 'raven-call',
   },
   'fortunes-roll': {
