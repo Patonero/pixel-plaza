@@ -1062,6 +1062,8 @@ async function main() {
       async () => (await groveShieldBtn.getAttribute('aria-pressed')) === 'false',
       'Releasing RMB lowers Shield'
     );
+    // A quick tap can release before the server echoes the raise; let that echo pass
+    await page.waitForTimeout(400);
 
     // Out of combat: RMB on SunnyPeer opens Context Menu with Invite (does NOT raise Shield)
     await page.mouse.click(grovePeerPt.x, grovePeerPt.y, { button: 'right' });
