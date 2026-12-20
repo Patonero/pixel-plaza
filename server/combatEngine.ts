@@ -4056,6 +4056,12 @@ export class CombatEngine {
     // Solo with no lives stays down; the tick's wipe check ends the run
     target.faintRecoverAt = 0;
     if (!run.spendLife()) return;
+    this.secondWind(target, pos, now);
+  }
+
+  /** Second Wind (solo down, or the last party member down with a life left, #200): back up, invulnerable, enemies pushed off. */
+  private secondWind(target: CombatPlayerRuntime, pos: HumanCombatPosition, now: number): void {
+    const t = COMBAT_TUNING.dungeonRun;
     this.reviveInRun(target, t.soloSecondWindHpRatio, null, 'SECOND WIND', now, pos);
     target.invulnUntil = now + t.soloSecondWindInvulnMs;
     const impulse = Math.min(MAX_KNOCKBACK_SPEED, t.secondWindKnockbackPx * KNOCKBACK_DECAY_RATE);
@@ -4301,7 +4307,18 @@ export class CombatEngine {
         break;
       }
     }
-    if (allDown && run.wipe()) changed = true;
+    if (!allDown) return changed;
+    // A party with a life left gets a Second Wind for whoever fell first, instead of a wipe (#200)
+    let first: CombatPlayerRuntime | null = null;
+    for (const player of this.players.values()) {
+      if (!first || (player.faintRecoverAt > 0 && (first.faintRecoverAt <= 0 || player.faintRecoverAt < first.faintRecoverAt))) first = player;
+    }
+    const pos = first && this.getHumanPositions().find((h) => h.connectionId === first.connectionId);
+    if (first && pos && run.spendLife()) {
+      this.secondWind(first, pos, now);
+      return true;
+    }
+    if (run.wipe()) changed = true;
     return changed;
   }
 
