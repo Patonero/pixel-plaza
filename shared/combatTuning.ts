@@ -226,6 +226,7 @@ export const COMBAT_TUNING = {
   },
   global: {
     playerDamageMult: 1,
+    playerHealMult: 1,
     enemyHpMult: 1,
     enemyDamageMult: 1,
     telegraphTimeMult: 1,
@@ -1316,6 +1317,7 @@ export function describeAbility(def: WeaponAbilityDef): string {
     slowAmount: (def.slowAmount ?? 0) * 100,
     tickS: (def.tickMs ?? 0) / 1000,
     burnDamage: (def.burnDamage ?? 0) * COMBAT_TUNING.global.enemyDamageMult,
+    healAmount: (def.effects.find((e) => e.kind === 'heal')?.amount ?? 0) * COMBAT_TUNING.global.playerHealMult,
   };
   // toFixed(2) then Number: 0.1 * 3 shows as 0.3, 2 shows as 2
   return def.description.replace(/\{(\w+)\}/g, (token, name: string) =>

@@ -1218,7 +1218,7 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
   'healing-mist': {
     id: 'healing-mist',
     name: 'Healing Mist',
-    description: 'Places a zone that heals other players. Heals 6 health per second for {durationMs/1000} seconds.',
+    description: 'Places a zone that heals other players. Heals {healAmount} health per {tickS}s for {durationS}s.',
     emoji: '💧', // 🌫️ (U+1F32B + VS16) rendered as a box in headless Chrome
     weapon: 'hearth-mender',
     unlockRank: 0,
@@ -1231,8 +1231,8 @@ export const WEAPON_ABILITIES: Record<string, WeaponAbilityDef> = {
     knockback: 0,
     stagger: 0,
     durationMs: 4000,
-    tickMs: 500,
-    effects: [{ kind: 'heal', amount: 6, target: 'ally' }], // per tick, allies only
+    tickMs: 1000,
+    effects: [{ kind: 'heal', amount: 8, target: 'ally' }], // per tick, allies only
     visual: 'healing-mist',
   },
   'sticky-bomb': {
