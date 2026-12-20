@@ -4,6 +4,7 @@ import path from 'node:path';
 import { nodeOfKind } from './runHelpers.js';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
+  DUNGEON_EXIT_SPAWN,
   CLUB_LOUNGE_ROOM_DEFINITION,
   ROOM_IDS,
   findNearestProp,
@@ -6102,11 +6103,11 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     // Place both friends at the Crypt Gate in lantern-grove
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1000, spawnY: 560 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1100, spawnY: 560 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
     );
 
     // Locked BoP crypt-cloak is rejected before clearing Sunken Crypt
@@ -6286,7 +6287,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     }
   });
 
-  it('applies Tier 3 Eclipse Sanctum Starlit Hard Mode modifiers, heals via Campfire Checkpoint, and grants BoP prestige rewards', () => {
+  it('applies Tier 3 Eclipse Sanctum Starlit Hard Mode modifiers, keeps the Campfire cold mid-fight, and grants BoP prestige rewards', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-11T03:30:00Z'));
 
@@ -6297,7 +6298,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
 
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 1000, spawnY: 560 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
     );
 
     // Enter Eclipse Sanctum in Starlit Hard Mode, then jump the run to its boss room
@@ -6344,7 +6345,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     );
     expect(telegraph!.resolvesAt - telegraph!.startedAt).toBe(expectedTelegraphMs);
 
-    // Let the beam resolve so player takes damage, then restore to 100% HP via dungeon_campfire_rest
+    // Let the beam resolve so player takes damage, and the campfire refuses to heal mid-fight
     const startMaxHp = latestCombatState(inbox)!.players.find(
       (p) => p.connectionId === conn
     )!.maxHp;
@@ -6358,9 +6359,10 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       conn,
       JSON.stringify({ type: 'dungeon_campfire_rest' })
     );
-    const healedPlayer = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!;
-    expect(healedPlayer.hp).toBe(startMaxHp);
-    expect(collectVfx(inbox).some((v) => v.kind === 'heal' && v.label === 'CAMPFIRE')).toBe(true);
+    expect(collectVfx(inbox).some((v) => v.label === 'CAMPFIRE')).toBe(false);
+    const combatPlayers = (sanctumRoom.combat as unknown as { players: Map<string, { hp: number }> }).players;
+    expect(combatPlayers.get(conn)!.hp).toBeLessThan(startMaxHp);
+    combatPlayers.get(conn)!.hp = startMaxHp;
 
     // Defeat eclipse-archon and verify Starlit Hard prestige rewards
     walkPlayerTo(srv, conn, archon.x, archon.y - 45);
@@ -7916,11 +7918,11 @@ describe('Movement and room-entry trust (#81)', () => {
     const manager = new RoomManager({ enableNpcLoop: false });
     const inbox: ServerMessage[] = [];
     const id = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
-    manager.switchRoom(id, 'lantern-grove', { x: 300, y: 300 });
+    manager.switchRoom(id, 'lantern-grove', { x: DUNGEON_EXIT_SPAWN.x + 700, y: 500 });
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(manager.getClientInfo(id)?.roomId).toBe('lantern-grove');
 
-    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, { x: 1000, y: 560 });
+    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, DUNGEON_EXIT_SPAWN);
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(manager.getClientInfo(id)?.roomId?.startsWith('dungeon:sunken-crypt:')).toBe(true);
   });
@@ -8827,8 +8829,8 @@ describe('Party Dungeons (#100)', () => {
 
     // Move farGroveMate far away from the gate inside lantern-grove
     const farClient = rm.getRoom('lantern-grove').getClient(farGroveMate.connId)!;
-    farClient.player.x = 120;
-    farClient.player.y = 120;
+    farClient.player.x = DUNGEON_EXIT_SPAWN.x + 700;
+    farClient.player.y = 500;
 
     const partyId = formParty(leader, [gateMate, awayMate, farGroveMate]);
     for (const p of [leader, gateMate, awayMate, farGroveMate, bystander]) p.inbox.length = 0;
@@ -8968,13 +8970,13 @@ describe('Party Dungeons (#100)', () => {
     const instanceId = `dungeon:sunken-crypt:${partyId}`;
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(3);
 
-    // Leader kicks p2 -> p2 is sent out to lantern-grove gate (985, 455), p1 & p3 remain
+    // Leader kicks p2 -> p2 is sent out to lantern-grove gate, p1 & p3 remain
     for (const p of [p1, p2, p3]) p.inbox.length = 0;
     send(p1.connId, { type: 'party_kick', targetId: p2.connId });
     expect(lastWelcome(p2.inbox)?.roomId).toBe('lantern-grove');
     const p2Client = rm.getRoom('lantern-grove').getClient(p2.connId)!;
-    expect(p2Client.player.x).toBe(985);
-    expect(p2Client.player.y).toBe(455);
+    expect(p2Client.player.x).toBe(DUNGEON_EXIT_SPAWN.x);
+    expect(p2Client.player.y).toBe(DUNGEON_EXIT_SPAWN.y);
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
     expect(rm.getDungeonPartyId(instanceId)).toBe(partyId);
 
@@ -8983,8 +8985,8 @@ describe('Party Dungeons (#100)', () => {
     send(p3.connId, { type: 'party_leave' });
     expect(lastWelcome(p3.inbox)?.roomId).toBe('lantern-grove');
     const p3Client = rm.getRoom('lantern-grove').getClient(p3.connId)!;
-    expect(p3Client.player.x).toBe(985);
-    expect(p3Client.player.y).toBe(455);
+    expect(p3Client.player.x).toBe(DUNGEON_EXIT_SPAWN.x);
+    expect(p3Client.player.y).toBe(DUNGEON_EXIT_SPAWN.y);
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(1);
     expect(rm.getRoom(instanceId).getClient(p1.connId)).toBeDefined();
     expect(rm.getDungeonPartyId(instanceId)).toBeNull();

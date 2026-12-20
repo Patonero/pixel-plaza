@@ -4,7 +4,7 @@ import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
 import type { RoomKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
-import { clearDungeonArena, getDungeonArena } from '../shared/world.js';
+import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:map-test';
 afterEach(() => clearDungeonArena(KEY));
@@ -74,6 +74,37 @@ describe('route-map nodes (#163)', () => {
     engine.tick(1_000, 2_000);
     expect(state().activeElapsedMs).toBeGreaterThan(elapsed);
     expect(engine.restAtCampfire('c1', 3_000)).toBe(false);
+  });
+
+  it('Campfire: heals beside a lit fire only; never mid-fight, from afar, or in a room without one', () => {
+    const { engine, run, internals, state } = setup('CRYPT-7K4M9P');
+    const p = internals.players.get('c1')!;
+    const pos = (engine as unknown as { getHumanPositions: () => Array<{ x: number; y: number }> }).getHumanPositions()[0]!;
+    let now = 1_000;
+    const rest = (x: number, y: number): boolean => {
+      Object.assign(pos, { x, y });
+      p.hp = 1;
+      now += 10_000;
+      const ok = engine.restAtCampfire('c1', now);
+      expect(p.hp).toBe(ok ? p.maxHp : 1);
+      return ok;
+    };
+    const jump = (kind: RoomKind) => {
+      run.jumpToNode(run.generated.nodes.find((n) => n.kind === kind)!.id, now);
+      return DUNGEON_ROOM_DEFINITIONS[state().arenaId].props.find((d) => d.kind === 'dungeon_campfire');
+    };
+
+    for (const kind of ['intro', 'boss'] as const) {
+      const fire = jump(kind)!;
+      expect(state().roomState).toBe('LOCKED_COMBAT');
+      expect(rest(fire.x, fire.y)).toBe(false);
+    }
+    expect(jump('elite')).toBeUndefined();
+    expect(rest(600, 400)).toBe(false);
+
+    const fire = jump('rest')!;
+    expect(rest(fire.x + 400, fire.y)).toBe(false);
+    expect(rest(fire.x, fire.y)).toBe(true);
   });
 
   it('the path walked never changes a later node: same waves through either column', () => {
