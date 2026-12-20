@@ -7,8 +7,10 @@ import {
   DUNGEON_EXIT_SPAWN,
   CLUB_LOUNGE_ROOM_DEFINITION,
   ROOM_IDS,
+  findFreeSeat,
   findNearestProp,
   findPath,
+  getPropSeats,
   findTriggeredPortal,
   getActiveSeason,
   getRoomDefinition,
@@ -637,7 +639,7 @@ describe('PlazaRoom realtime logic', () => {
     room.getClient(idA)!.player.y = 230;
     room.handleClientRawMessage(
       idA,
-      JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true })
+      JSON.stringify({ type: 'move', x: 932, y: 168, facing: 'down', seated: true })
     );
     room.flushMovementTick();
     expect(
@@ -7952,8 +7954,68 @@ describe('Security quick wins (#80, #81, #83, #86)', () => {
     // Walk next to the Sakura Bench, then sit
     room.getClient(id)!.player.x = 950;
     room.getClient(id)!.player.y = 230;
-    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 950, y: 168, facing: 'down', seated: true }));
-    expect(pos()).toEqual({ x: 950, y: 168 });
+    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 932, y: 168, facing: 'down', seated: true }));
+    expect(pos()).toEqual({ x: 932, y: 168 });
+  });
+
+  it('benches seat players side by side and reject a held seat (#190)', () => {
+    const bench = getRoomDefinition('sunbeam-plaza').props.find((p) => p.id === 'sakura-bench')!;
+    expect(getPropSeats(bench)).toEqual([
+      { x: 932, y: 168 },
+      { x: 968, y: 168 },
+    ]);
+    // Nearest free seat, then the other one, then none
+    expect(findFreeSeat(bench, 990, 230, [])).toEqual({ x: 968, y: 168 });
+    expect(findFreeSeat(bench, 990, 230, [{ x: 968, y: 168, seated: true }])).toEqual({ x: 932, y: 168 });
+    expect(findFreeSeat(bench, 990, 230, [{ x: 968, y: 168, seated: false }])).toEqual({ x: 968, y: 168 });
+    expect(
+      findFreeSeat(bench, 990, 230, [
+        { x: 932, y: 168, seated: true },
+        { x: 968, y: 168, seated: true },
+      ])
+    ).toBeNull();
+    // Single-seat props keep one spot; rotated loft benches spread along y
+    const chair = getRoomDefinition('sunbeam-plaza').props.find((p) => p.id === 'campfire-log-left')!;
+    expect(getPropSeats(chair)).toEqual([{ x: 191, y: 608 }]);
+    const loft = compileLoftRoom([{ itemId: 'bench', gx: 4, gy: 4, rot: 1 }]);
+    expect(getPropSeats(loft.props[0]!)).toHaveLength(2);
+    expect(new Set(getPropSeats(loft.props[0]!).map((s) => s.x)).size).toBe(1);
+
+    const room = new PlazaRoom({ enableNpcLoop: false });
+    const idA = room.addPlayer(TEST_USER, () => {});
+    const idB = room.addPlayer({ ...TEST_USER, id: 'guest-bench', username: 'Bencher', provider: 'guest' }, () => {});
+    const a = room.getClient(idA)!.player;
+    const b = room.getClient(idB)!.player;
+    const sit = (id: string, x: number) =>
+      room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x, y: 168, facing: 'down', seated: true }));
+    a.x = b.x = 950;
+    a.y = b.y = 230;
+    sit(idA, 932);
+    expect(a).toMatchObject({ x: 932, y: 168, seated: true });
+    // Held seat: no stacking
+    sit(idB, 932);
+    expect(b.seated).toBe(false);
+    expect(b.x === 932 && b.y === 168).toBe(false);
+    b.x = 950;
+    b.y = 230;
+    sit(idB, 968);
+    expect(b).toMatchObject({ x: 968, y: 168, seated: true });
+    // Re-sending your own seat is fine; standing frees it
+    sit(idA, 932);
+    expect(a.seated).toBe(true);
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'move', x: 932, y: 200, facing: 'down' }));
+    expect(a.seated).toBe(false);
+    b.x = 950;
+    b.y = 230;
+    room.removePlayer(idB);
+    const idC = room.addPlayer({ ...TEST_USER, id: 'guest-bench-2', username: 'Sitter', provider: 'guest' }, () => {});
+    const c = room.getClient(idC)!.player;
+    c.x = 950;
+    c.y = 230;
+    sit(idC, 968);
+    expect(c.seated).toBe(true);
+    sit(idC, 932);
+    expect(c).toMatchObject({ x: 932, y: 168, seated: true });
   });
 
   it('guest ids are full UUIDs', async () => {

@@ -71,6 +71,8 @@ import {
 } from '../shared/protocol.js';
 import {
   DUNGEON_EXIT_SPAWN,
+  getPropSeats,
+  isSeatTaken,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
@@ -1197,7 +1199,7 @@ export class PlazaRoom {
     const props = getRoomDefinition(this.roomId).props;
     for (const c of this.clients.values()) {
       const { x, y } = c.player;
-      if (c.player.seated && props.some((p) => p.seatX === x && p.seatY === y)) continue;
+      if (c.player.seated && props.some((p) => getPropSeats(p).some((s) => s.x === x && s.y === y))) continue;
       const free = resolveCollisions(x, y, PLAYER_RADIUS, this.roomId);
       if (free.x === x && free.y === y && !c.player.seated) continue;
       c.player.x = free.x;
@@ -1393,17 +1395,22 @@ export class PlazaRoom {
 
         const prevX = client.player.x;
         const prevY = client.player.y;
-        // Seated moves skip the speed and wall checks, so they must land on a real seat near the player (#81)
+        // Seated moves skip the speed and wall checks, so they must land on a real, free seat near the player (#81, #190)
         const seated =
           !this.combat &&
           Boolean(msg.seated) &&
-          getRoomDefinition(this.roomId).props.some(
-            (p) =>
-              p.seatX !== undefined &&
-              p.seatY !== undefined &&
-              Math.abs(p.seatX - msg.x) <= 2 &&
-              Math.abs(p.seatY - msg.y) <= 2 &&
-              Math.hypot(p.seatX - prevX, p.seatY - prevY) <= p.radius + COMBAT_TUNING.world.propReachPx
+          getRoomDefinition(this.roomId).props.some((p) =>
+            getPropSeats(p).some(
+              (s) =>
+                Math.abs(s.x - msg.x) <= 2 &&
+                Math.abs(s.y - msg.y) <= 2 &&
+                Math.hypot(s.x - prevX, s.y - prevY) <= p.radius + COMBAT_TUNING.world.propReachPx
+            )
+          ) &&
+          !isSeatTaken(
+            msg.x,
+            msg.y,
+            [...this.clients.values()].filter((c) => c !== client).map((c) => c.player)
           );
         const dx = targetX - prevX;
         const dy = targetY - prevY;
