@@ -164,7 +164,7 @@ export const COMBAT_TUNING = {
   },
   shield: {
     bumpDamage: 6,
-    bumpStagger: 12,
+    bumpStagger: 0,
     // Fraction of shield max HP spent per bump that hits; can break the shield
     bumpShieldCostPct: 0.15,
     breakRefill: 0.45,

@@ -4449,7 +4449,11 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       (grove.combat as unknown as { players: Map<string, { shieldHp: number }> }).players.get(conn)!;
     const shieldMax = getShieldMaxHp(computeCombatStats(DEFAULT_COMBAT_LOADOUT).spirit);
     const enemyRt = (id: string) =>
-      (grove.combat as unknown as { enemies: Map<string, { poise: number; lastHitAt: number }> }).enemies.get(id)!;
+      (
+        grove.combat as unknown as {
+          enemies: Map<string, { poise: number; lastHitAt: number; stunUntil: number; vx: number; vy: number }>;
+        }
+      ).enemies.get(id)!;
 
     // Lower lag: away from enemies, lowering the shield blocks attack and charge for lowerLagMs
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
@@ -4476,7 +4480,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     grove.tickCombat(500, Date.now());
     expect(runtime().shieldHp).toBeGreaterThan(shieldMax / 2);
 
-    // Critter bump that fills poise: costs shield HP, staggers, clears the wisp telegraph
+    // Critter bump near poise cap: costs shield HP and knocks back, but never breaks poise or clears telegraph
     send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
     vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
@@ -4485,18 +4489,25 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       latestCombatState(inbox)!.telegraphs.find((t) => t.casterId === 'grove-wisp-west');
     expect(wispTell()).toBeDefined();
     const hpBefore = self().shieldHp;
-    Object.assign(enemyRt('grove-wisp-west'), {
-      poise: COMBAT_TUNING.enemy.poiseCritter - COMBAT_TUNING.shield.bumpStagger,
+    const wisp = enemyRt('grove-wisp-west');
+    Object.assign(wisp, {
+      poise: COMBAT_TUNING.enemy.poiseCritter - 1,
       lastHitAt: Date.now(),
+      stunUntil: 0,
+      vx: 0,
+      vy: 0,
     });
     send({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 });
     expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
-    expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(true);
-    expect(wispTell()).toBeUndefined();
+    expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(false);
+    expect(wisp.stunUntil).toBe(0);
+    expect(wisp.poise).toBe(COMBAT_TUNING.enemy.poiseCritter - 1);
+    expect(Math.hypot(wisp.vx, wisp.vy)).toBeGreaterThan(0);
+    expect(wispTell()).toBeDefined();
     expect(self().shieldHp).toBeCloseTo(hpBefore - shieldMax * COMBAT_TUNING.shield.bumpShieldCostPct, 0); // snapshot rounds
     send({ type: 'combat_shield', active: false });
 
-    // Miniboss bump: adds stagger below max, telegraph survives; full-cost bump breaks the shield
+    // Miniboss bump: adds no poise break, telegraph survives; full-cost bump breaks the shield
     applyTuningOverrides({ 'tuning.shield.bumpShieldCostPct': 1 });
     try {
       send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
@@ -4517,6 +4528,50 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       expect(self().shieldActive).toBe(false);
       expect(self().shieldBrokenUntil).toBe(Date.now() + SHIELD_CONFIG.brokenDurationMs);
       expect(self().parryUntil).toBe(0);
+    } finally {
+      resetTuning();
+    }
+  });
+
+  it('shield bump never triggers enemy poise break even when bumpStagger is tuned non-zero (#185)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:45:00Z'));
+
+    expect(COMBAT_TUNING.shield.bumpStagger).toBe(0);
+
+    const srv = bootCombatServer();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
+    const send = (msg: object) => srv.roomManager.handleClientRawMessage(conn, JSON.stringify(msg));
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const enemyRt = (id: string) =>
+      (
+        grove.combat as unknown as {
+          enemies: Map<string, { poise: number; lastHitAt: number; stunUntil: number; vx: number; vy: number }>;
+        }
+      ).enemies.get(id)!;
+
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
+    vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
+    grove.tickCombat(100, Date.now());
+
+    applyTuningOverrides({ 'tuning.shield.bumpStagger': 50 });
+    try {
+      const wisp = enemyRt('grove-wisp-west');
+      Object.assign(wisp, {
+        poise: COMBAT_TUNING.enemy.poiseCritter - 1,
+        lastHitAt: Date.now(),
+        stunUntil: 0,
+        vx: 0,
+        vy: 0,
+      });
+      inbox.length = 0;
+      send({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 });
+      expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
+      expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(false);
+      expect(wisp.stunUntil).toBe(0);
+      expect(wisp.poise).toBeLessThan(COMBAT_TUNING.enemy.poiseCritter);
+      expect(Math.hypot(wisp.vx, wisp.vy)).toBeGreaterThan(0);
     } finally {
       resetTuning();
     }
