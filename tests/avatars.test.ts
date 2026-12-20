@@ -6,7 +6,10 @@ import {
   HAIR_COLOR_IDS,
   HAIR_STYLE_IDS,
   HEAD_ACCESSORY_IDS,
+  OUTFIT_COLORS,
   OUTFIT_COLOR_IDS,
+  SKIN_TONES,
+  TOP_SIGNATURE_COLORS,
   TOP_STYLE_IDS,
   randomAvatarCustom,
   resolveAvatarAppearance,
@@ -145,6 +148,61 @@ describe('P4.2 paper-doll avatar customization', () => {
     expect(sanitizeAvatarCustom({ headAccessory: 'cyber-visor' })).toBeNull();
     expect(AvatarCustomSchema.safeParse({ headAccessory: 'cyber-visor' }).success).toBe(false);
     expect(AvatarCustomSchema.safeParse({ accessory: 'monocle' }).success).toBe(false);
+  });
+
+  it('every top, outfit colour and skin tone passes sanitize, schema and resolve (#183)', () => {
+    for (const [slot, ids] of [
+      ['topStyle', TOP_STYLE_IDS],
+      ['outfitColor', OUTFIT_COLOR_IDS],
+      ['skinTone', SKIN_TONES.map((t) => t.id)],
+    ] as const) {
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const id of ids) {
+        expect(sanitizeAvatarCustom({ [slot]: id })).toEqual({ [slot]: id });
+        expect(AvatarCustomSchema.parse({ [slot]: id })).toEqual({ [slot]: id });
+      }
+      expect(sanitizeAvatarCustom({ [slot]: 'nope' })).toBeNull();
+      expect(AvatarCustomSchema.safeParse({ [slot]: 'nope' }).success).toBe(false);
+    }
+    for (const palette of [OUTFIT_COLORS, SKIN_TONES]) expect(new Set(palette.map((c) => c.hex)).size).toBe(palette.length);
+    // Saved looks from before #183 keep their colour
+    const hex = Object.fromEntries(OUTFIT_COLORS.map((c) => [c.id, c.hex]));
+    expect(hex).toMatchObject({
+      emerald: '#4ade80',
+      indigo: '#6366f1',
+      rose: '#fb7185',
+      amber: '#f59e0b',
+      sky: '#38bdf8',
+      violet: '#a855f7',
+      teal: '#14b8a6',
+      slate: '#475569',
+    });
+  });
+
+  it('a top shows its signature colour until a colour is picked; clearing restores it (#183)', () => {
+    const robe = { topStyle: 'wizard-robe' } as const;
+    const signature = TOP_SIGNATURE_COLORS['wizard-robe'];
+    expect(resolveAvatarAppearance('sprout', robe).bodyColor).toBe(signature);
+    const picked = { ...robe, outfitColor: 'amber' } as const;
+    expect(resolveAvatarAppearance('sprout', picked).bodyColor).toBe('#f59e0b');
+    const cleared = sanitizeAvatarCustom({ ...picked, outfitColor: undefined });
+    expect(cleared).toEqual(robe);
+    expect(resolveAvatarAppearance('sprout', cleared).bodyColor).toBe(signature);
+    expect(sanitizeAvatarCustom({ outfitColor: undefined })).toBeNull();
+    // Tops from before #183 keep the preset colour
+    for (const topStyle of ['tee', 'hoodie', 'stripes', 'overalls', 'vest'] as const) {
+      expect(resolveAvatarAppearance('sprout', { topStyle }).bodyColor).toBe('#4ade80');
+    }
+  });
+
+  it('skin tone overrides the preset skin, and the palette holds every preset skin (#183)', () => {
+    expect(resolveAvatarAppearance('sprout', { topStyle: 'tee' }).skinColor).toBe('#fde6c4');
+    expect(resolveAvatarAppearance('sprout', { skinTone: 'tone-11' }).skinColor).toBe('#4a2c1d');
+    const tones: readonly string[] = SKIN_TONES.map((t) => t.hex);
+    for (const preset of AVATAR_PRESETS) expect(tones).toContain(preset.skinColor);
+    // Surprise Me keeps the chosen skin and never picks one by itself
+    expect(randomAvatarCustom(() => 0.5, 'tone-09').skinTone).toBe('tone-09');
+    expect('skinTone' in randomAvatarCustom(() => 0.5)).toBe(false);
   });
 
   it('Surprise Me fills every slot with valid values (injected RNG)', () => {

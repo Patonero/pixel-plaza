@@ -8,9 +8,11 @@ import {
   HEAD_ACCESSORY_OPTIONS,
   NAME_COLORS,
   OUTFIT_COLORS,
+  SKIN_TONES,
   TOP_STYLE_OPTIONS,
   randomAvatarCustom,
   resolveAvatarAppearance,
+  sanitizeAvatarCustom,
   type AvatarCustomization,
   type AvatarId,
   type NameColorId,
@@ -43,6 +45,7 @@ function ColorSwatchRow<T extends SwatchOption>({
   isSelected,
   activeLabel,
   onSelect,
+  original,
 }: {
   label: string;
   ariaPrefix: string;
@@ -50,6 +53,8 @@ function ColorSwatchRow<T extends SwatchOption>({
   isSelected: (option: T) => boolean;
   activeLabel?: string;
   onSelect: (option: T) => void;
+  /** Leading swatch that clears the pick */
+  original?: { selected: boolean; onSelect: () => void };
 }) {
   return (
     <div>
@@ -58,18 +63,35 @@ function ColorSwatchRow<T extends SwatchOption>({
         {activeLabel && <span className="text-[10px] text-slate-400">{activeLabel}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-1">
+        {original && (
+          <button
+            type="button"
+            title="Original"
+            aria-label={`${ariaPrefix} Original`}
+            aria-pressed={original.selected}
+            onClick={original.onSelect}
+            className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 bg-white/10 text-slate-200 transition ${
+              original.selected
+                ? 'scale-110 border-white ring-2 ring-amber-300/60'
+                : 'border-white/25 hover:scale-105'
+            }`}
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
+        )}
         {options.map((swatch) => (
           <button
             key={swatch.id}
             type="button"
             title={swatch.label}
             aria-label={`${ariaPrefix} ${swatch.label}`}
+            aria-pressed={isSelected(swatch)}
             onClick={() => onSelect(swatch)}
             style={{ backgroundColor: swatch.hex }}
             className={`h-6 w-6 cursor-pointer rounded-full border-2 transition ${
               isSelected(swatch)
                 ? 'scale-110 border-white ring-2 ring-amber-300/60'
-                : 'border-slate-800 hover:scale-105'
+                : 'border-white/25 hover:scale-105'
             }`}
           />
         ))}
@@ -182,8 +204,9 @@ export function AvatarPickerPopover({
     commitStatus();
   };
 
+  // Sanitizing drops cleared slots and turns an empty look into null, the same as the server
   const updateCustom = (partial: AvatarCustomization) =>
-    onUpdateProfile({ avatarCustom: { ...(user.avatarCustom ?? {}), ...partial } });
+    onUpdateProfile({ avatarCustom: sanitizeAvatarCustom({ ...user.avatarCustom, ...partial }) });
 
   const activeColor = user.nameColor ?? 'default';
   const resolved = resolveAvatarAppearance(user.avatarId, user.avatarCustom);
@@ -260,7 +283,11 @@ export function AvatarPickerPopover({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onUpdateProfile({ avatarCustom: randomAvatarCustom() })}
+                onClick={() =>
+                  onUpdateProfile({
+                    avatarCustom: randomAvatarCustom(Math.random, user.avatarCustom?.skinTone),
+                  })
+                }
                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
               >
                 <Dices className="h-3 w-3" />
@@ -317,12 +344,21 @@ export function AvatarPickerPopover({
           )}
 
           {wardrobeTab === 'face' && (
-            <OptionChipRow
-              label="Face"
-              options={FACE_ACCESSORY_OPTIONS}
-              value={resolved.faceAccessory}
-              onSelect={(id) => updateCustom({ faceAccessory: id })}
-            />
+            <div className="space-y-2.5">
+              <ColorSwatchRow
+                label="Skin"
+                ariaPrefix="Skin tone"
+                options={SKIN_TONES}
+                isSelected={(s) => resolved.skinColor === s.hex}
+                onSelect={(s) => updateCustom({ skinTone: s.id })}
+              />
+              <OptionChipRow
+                label="Face"
+                options={FACE_ACCESSORY_OPTIONS}
+                value={resolved.faceAccessory}
+                onSelect={(id) => updateCustom({ faceAccessory: id })}
+              />
+            </div>
           )}
 
           {wardrobeTab === 'outfit' && (
@@ -331,8 +367,12 @@ export function AvatarPickerPopover({
                 label="Outfit"
                 ariaPrefix="Outfit color"
                 options={OUTFIT_COLORS}
-                isSelected={(s) => resolved.bodyColor === s.hex}
+                isSelected={(s) => user.avatarCustom?.outfitColor === s.id}
                 onSelect={(s) => updateCustom({ outfitColor: s.id })}
+                original={{
+                  selected: !user.avatarCustom?.outfitColor,
+                  onSelect: () => updateCustom({ outfitColor: undefined }),
+                }}
               />
               <OptionChipRow
                 label="Top"
