@@ -80,10 +80,10 @@ Do the legwork silently before interrupting the user:
 
 Print a compact **Execution Plan** listing exact GitHub creations/comments, parking-lot additions, and exact `beta_feedback.id` rows to resolve, then execute once confirmed:
 
-1. **GitHub issues/comments:**
+1. **GitHub issues/comments:** Always pass bodies via `--body-file` (or Node `execFileSync`) rather than inline PowerShell double-quoted strings so markdown backticks never get mangled:
    ```powershell
-   gh issue create --title "..." --body "..." --label "player-feedback,bug"
-   gh issue comment <num> --body "..."
+   gh issue create --title "..." --body-file <file> --label "player-feedback,bug"
+   gh issue comment <num> --body-file <file>
    ```
 2. **Resolve approved prod DB rows** (never delete; use `busy_timeout=5000`):
    ```powershell
