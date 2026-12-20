@@ -327,13 +327,17 @@ describe('Obs-B: admin API', () => {
     }
 
     const metrics = (await (await get(srv, '/api/admin/dungeons?days=7', ADMIN)).json()) as {
-      rows: Array<{ runs: number; victories: number; defeats: number; avgRoomMs: number[]; wipesByRoom: number[] }>;
+      rows: Array<{ runs: number; victories: number; defeats: number; avgClearMs: number; wipesByKind: Record<string, number> }>;
+      recent: Array<{ runId: string; isUnranked: boolean; rooms: Array<{ ms: number; wiped: boolean }> }>;
       anomalies: Array<{ runId: string; flags: string[] }>;
     };
     // The god-mode run is unranked: it stays out of the health rows, but its anomaly is listed
     expect(metrics.rows).toEqual([
-      expect.objectContaining({ runs: 2, victories: 1, defeats: 1, avgRoomMs: record.roomClearTimesMs, wipesByRoom: [0, 0, 0, 0, 1] }),
+      expect.objectContaining({ runs: 2, victories: 1, defeats: 1, avgClearMs: record.activeElapsedMs }),
     ]);
+    expect(new Set(metrics.recent.map((r) => r.runId))).toEqual(new Set(['run-to-clone', 'run-wipe', 'run-god']));
+    expect(metrics.recent.find((r) => r.runId === 'run-god')!.isUnranked).toBe(true);
+    expect(metrics.recent.find((r) => r.runId === 'run-wipe')!.rooms.findIndex((r) => r.wiped)).toBe(4);
     expect(metrics.anomalies).toEqual([expect.objectContaining({ runId: 'run-god', flags: ['fast-room'] })]);
   });
 

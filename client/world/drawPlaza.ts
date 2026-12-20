@@ -30,6 +30,7 @@ import {
   getRoomSize,
   resolveRoomTemplateId,
   getDungeonArena,
+  isCampfireLit,
   DUNGEON_ROOM_DEFINITIONS,
   type InteractiveProp,
   type PortalDefinition,
@@ -460,7 +461,7 @@ export function drawRoomGround(
     } else if (prop.kind === 'armory') {
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
-      drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum' || tpl.startsWith('sanctum-'));
+      drawDungeonCampfireProp(ctx, prop, time, tpl === 'eclipse-sanctum' || tpl.startsWith('sanctum-'), isCampfireLit(roomId));
     } else if (prop.kind === 'dungeon_merchant') {
       drawDungeonMerchantProp(ctx, prop, time);
     }
@@ -4495,7 +4496,8 @@ function drawDungeonCampfireProp(
   ctx: CanvasRenderingContext2D,
   prop: InteractiveProp,
   time: number,
-  starlit: boolean
+  starlit: boolean,
+  lit: boolean
 ): void {
   const x = prop.x;
   const y = prop.y;
@@ -4504,21 +4506,23 @@ function drawDungeonCampfireProp(
 
   ctx.save();
 
-  // Gentle pulsing golden heal aura ring
-  ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * auraPulse})`;
-  ctx.beginPath();
-  ctx.arc(x, y, 42 + auraPulse * 4, 0, Math.PI * 2);
-  ctx.fill();
+  if (lit) {
+    // Gentle pulsing golden heal aura ring
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * auraPulse})`;
+    ctx.beginPath();
+    ctx.arc(x, y, 42 + auraPulse * 4, 0, Math.PI * 2);
+    ctx.fill();
 
-  ctx.strokeStyle = starlit
-    ? `rgba(250, 204, 21, ${0.42 * auraPulse})`
-    : `rgba(52, 211, 153, ${0.38 * auraPulse})`;
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash(RUNE_RING_DASH);
-  ctx.beginPath();
-  ctx.arc(x, y, 32, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    ctx.strokeStyle = starlit
+      ? `rgba(250, 204, 21, ${0.42 * auraPulse})`
+      : `rgba(52, 211, 153, ${0.38 * auraPulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(RUNE_RING_DASH);
+    ctx.beginPath();
+    ctx.arc(x, y, 32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Stone fire pit ring
   for (let i = 0; i < 8; i++) {
@@ -4545,6 +4549,11 @@ function drawDungeonCampfireProp(
   ctx.moveTo(x + 10, y - 6);
   ctx.lineTo(x - 10, y + 6);
   ctx.stroke();
+
+  if (!lit) {
+    ctx.restore();
+    return;
+  }
 
   // Warm crackling multi-layered flames
   const flameH = 16 + Math.sin(time * 0.019) * 3.2;

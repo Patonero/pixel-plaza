@@ -168,7 +168,7 @@ export const CODEX_SPECIES = [
   {
     id: 'tide-silverfish',
     name: 'Tide Silverfish',
-    emoji: '🐟',
+    emoji: '🦈',
     category: 'fish',
     rarity: 'uncommon',
     habitats: ['harbor-boardwalk'],
@@ -257,7 +257,7 @@ export const CODEX_SPECIES = [
   {
     id: 'meadow-firefly',
     name: 'Meadow Firefly',
-    emoji: '🪲',
+    emoji: '🦋',
     category: 'forage',
     rarity: 'uncommon',
     habitats: ['whispering-meadow'],
