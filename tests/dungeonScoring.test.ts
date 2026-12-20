@@ -11,7 +11,7 @@ import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, generateDungeon } from '../shared/dungeonGenerator.js';
 import { MAP_ROWS, type RoomKind } from '../shared/dungeons.js';
-import { jumpToKind, nodeOfKind } from './runHelpers.js';
+import { jumpToKind, nodeOfKind, rowOf } from './runHelpers.js';
 import { STARTING_SUNBEAMS } from '../shared/economy.js';
 import { clearDungeonArena } from '../shared/world.js';
 
@@ -182,10 +182,47 @@ describe('dungeon run results & payouts (#130)', () => {
     expect(result!.record.rank).toBeNull();
     expect(result!.record.wipeRoomIndex).toBe(nodeOfKind(generateDungeon({ seed: 'CRYPT-SCORE1', generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt', difficulty: 'normal' }), 'combat').row);
     expect(result!.players).toEqual([expect.objectContaining({ accountId: 'u1', deaths: 1 })]);
+    // #204: both weapons, the death's room and source, and enter/clear/exit per walked node
+    const [p] = result!.players;
+    expect(p!.weapons).toHaveLength(2);
+    expect(p!.deathLog).toEqual([{ room: result!.record.wipeRoomIndex, kind: 'combat', source: 'hazard' }]);
+    const times = result!.record.nodeTimesMs!;
+    expect(times).toHaveLength(result!.record.path.length);
+    expect(times.at(-1)).toMatchObject({ clearMs: null, exitMs: expect.any(Number) });
 
     const srv = boot();
     srv.profiles.recordDungeonRun(result!.record, result!.players);
     expect(srv.profiles.getDungeonRunSpec(result!.record.runId)?.seed).toBe('CRYPT-SCORE1');
+  });
+
+  it('records buffs and both weapons of a player who left; Poise Breaker counts boss and elite staggers only (#204)', () => {
+    const results: DungeonRunResult[] = [];
+    const engine = new CombatEngine({
+      roomId: KEY,
+      dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: 'CRYPT-SCORE1' },
+      getHumanPositions: () => [{ connectionId: 'c1', userId: 'u1', username: 'Solo', x: 600, y: 450, facing: 'down' as const }],
+      moveHuman: () => {},
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+      onDungeonRunEnded: (r) => results.push(r),
+    });
+    engine.addPlayer('c1', 'u1');
+    const run = engine.dungeonRun!;
+    jumpToKind(run, 'combat', 0);
+    run.players.get('u1')!.buffs['keen-edge'] = 1;
+    const internals = engine as unknown as { breakEnemyPoise(e: unknown, now: number): void };
+    for (const kind of ['critter', 'miniboss', 'boss'] as const) {
+      internals.breakEnemyPoise({ id: kind, def: { kind }, lastHitBy: 'u1', x: 0, y: 0, stunUntil: 0, nextCastAt: 0 }, 100);
+    }
+    const weapons = (engine as unknown as { players: Map<string, { loadout: { build: { weapons: string[] } } }> }).players.get('c1')!
+      .loadout.build.weapons;
+    run.jumpToRoom(rowOf('rest'), 200); // rest opens cleared on entry
+    engine.removePlayer('c1');
+    engine.abandonRun();
+    expect(results[0]!.players[0]).toMatchObject({ weapons, buffs: { 'keen-edge': 1 }, poiseBreaks: 2 });
+    const [combat, rest] = results[0]!.record.nodeTimesMs!.slice(-2);
+    expect(combat!.exitMs).toBe(rest!.enterMs);
+    expect(rest).toMatchObject({ clearMs: rest!.enterMs, exitMs: expect.any(Number) });
   });
 
   it('a ranked clear pays base x difficulty x rank bonus plus clear mastery XP; an unranked run pays nothing', () => {

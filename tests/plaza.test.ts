@@ -8043,6 +8043,23 @@ describe('Movement and room-entry trust (#81)', () => {
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(manager.getClientInfo(id)?.roomId?.startsWith('dungeon:sunken-crypt:')).toBe(true);
   });
+
+  it('Run Again counts as a dungeon entry (#204)', () => {
+    const entries: string[] = [];
+    const manager = new RoomManager({
+      enableNpcLoop: false,
+      onPlayerAction: (userId, a) => {
+        if (a.kind === 'dungeon_enter') entries.push(`${userId}:${a.dungeonId}`);
+      },
+    });
+    const id = manager.addPlayer(TEST_USER, () => {});
+    manager.switchRoom(id, 'lantern-grove', DUNGEON_EXIT_SPAWN);
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
+    expect(entries).toHaveLength(1);
+    manager.getRoom(manager.getClientInfo(id)!.roomId).combat!.dungeonRun!.wipe();
+    manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_post_action', action: 'again' }));
+    expect(entries).toEqual([entries[0], entries[0]]);
+  });
 });
 
 describe('Server-side checks on Sunbeam sources (#82)', () => {

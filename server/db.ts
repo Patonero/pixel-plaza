@@ -130,6 +130,8 @@ export interface DungeonRunRecord extends DungeonRunSpec {
   /** Nodes walked, entry first; parallel to roomClearTimesMs (#165). */
   path: Array<{ id: string; kind: string }>;
   roomClearTimesMs: number[];
+  /** Enter, clear and exit active-time ms per path node (#204). */
+  nodeTimesMs?: Array<{ enterMs: number; clearMs: number | null; exitMs: number | null }>;
   isUnranked: boolean;
   godModeUsed: boolean;
   anomalyFlags: string[] | null;
@@ -146,6 +148,8 @@ export interface DungeonRunPlayerRecord {
   revives: number;
   poiseBreaks: number;
   awardCardId: string | null;
+  /** Path step, node kind and killing-hit source per death (#204). */
+  deathLog?: Array<{ room: number; kind: string; source: string }>;
 }
 
 /** Dungeon health for the admin page (#132); ranked runs only, so god mode and replays stay out. */
@@ -644,9 +648,11 @@ export class ProfileStore {
       CREATE INDEX IF NOT EXISTS idx_dungeon_runs_board_v
         ON dungeon_runs (dungeon_id, difficulty, generator_version, is_unranked, outcome, score DESC, active_elapsed_ms ASC);
     `);
-    for (const col of ['path_json TEXT', 'wipe_node_kind TEXT']) {
+    // Nullable adds: rows from before each column stay readable
+    for (const col of ['dungeon_runs ADD COLUMN path_json TEXT', 'dungeon_runs ADD COLUMN wipe_node_kind TEXT',
+      'dungeon_runs ADD COLUMN node_times_json TEXT', 'dungeon_run_players ADD COLUMN deaths_json TEXT']) {
       try {
-        this.db.exec(`ALTER TABLE dungeon_runs ADD COLUMN ${col};`);
+        this.db.exec(`ALTER TABLE ${col};`);
       } catch {
         // Column already exists
       }
@@ -1101,8 +1107,8 @@ export class ProfileStore {
         .prepare(
           `INSERT INTO dungeon_runs (run_id, dungeon_id, difficulty, seed, generator_version, outcome, rank, score,
              active_elapsed_ms, party_size_peak, rooms_cleared, wipe_room_index, room_clear_times_json,
-             is_unranked, god_mode_used, anomaly_flags_json, created_at, path_json, wipe_node_kind)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             is_unranked, god_mode_used, anomaly_flags_json, created_at, path_json, wipe_node_kind, node_times_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           run.runId,
@@ -1123,12 +1129,13 @@ export class ProfileStore {
           run.anomalyFlags ? JSON.stringify(run.anomalyFlags) : null,
           run.createdAt,
           run.path ? JSON.stringify(run.path) : null,
-          run.wipeNodeKind ?? null
+          run.wipeNodeKind ?? null,
+          run.nodeTimesMs ? JSON.stringify(run.nodeTimesMs) : null
         );
       const insertPlayer = this.db.prepare(
         `INSERT INTO dungeon_run_players (run_id, account_id, weapons_json, buffs_json, damage_dealt, kills,
-           deaths, revives, poise_breaks, award_card_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           deaths, revives, poise_breaks, award_card_id, deaths_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const p of players) {
         insertPlayer.run(
@@ -1141,7 +1148,8 @@ export class ProfileStore {
           p.deaths,
           p.revives,
           p.poiseBreaks,
-          p.awardCardId
+          p.awardCardId,
+          p.deathLog ? JSON.stringify(p.deathLog) : null
         );
       }
       return {};
