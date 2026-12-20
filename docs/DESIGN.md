@@ -276,7 +276,7 @@ A build is 2 weapons plus 2 chosen abilities per weapon. The weapon pair is the 
 - **Share codes:** `PPL1.` + base64url(JSON layout). Importing one runs the same validator and replaces the layout after a confirmation.
 - **Storage:** `player_rooms (user_id PK, layout_json, door, updated_at)`.
 - **Out of scope:** crafted or bought furniture, wallpaper, loft expansions, trophies.
-- **Layered Paper-Doll Cosmetics:** Extend `AvatarCustomization` with `topStyle`, `backItem` (capes/wings/satchels), and split `headAccessory` + `faceAccessory` slots rendered procedurally with zero sprite-sheet bloat.
+- **Layered Paper-Doll Cosmetics:** Extend `AvatarCustomization` with `topStyle`, `backItem` (capes/wings/satchels), split `headAccessory` + `faceAccessory` slots, and `skinTone` (#183), rendered procedurally with zero sprite-sheet bloat.
 
 ---
 

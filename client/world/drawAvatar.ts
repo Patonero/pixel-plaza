@@ -9,13 +9,13 @@ import {
   type HairStyle,
   type HeadAccessory,
   type NameColorId,
-  type TopStyle,
 } from '@shared/avatars';
 import { getEmoteEmoji, type ChatScope, type Direction, type EmoteId } from '@shared/protocol';
 import { getPocketItemDef, type HeldVisualId, type PocketItemId } from '@shared/economy';
 import { getClubEmblemDef, type ClubBadge, type ClubEmblemId } from '@shared/clubs';
 import type { WeaponArchetype } from '@shared/combat';
-import { roundRectPath } from './canvasUtils';
+import { hexLuminance, roundRectPath } from './canvasUtils';
+import { OUTFIT_CAPES, drawCloakCape, drawSleeves, drawTopStyle } from './drawOutfit';
 
 const NPC_GROUND_RING_DASH = [4, 3];
 
@@ -545,10 +545,19 @@ export function drawAvatarSprite(
     drawCloakCape(ctx, opts.cloakColor, opts.facing, opts.isMoving && !opts.seated, opts.time, opts.x);
   }
 
+  // A top's own cape gives way to a worn back cape or combat cloak, so two never stack (#183)
+  const outfitCape = preset.backItem === 'cape' || opts.cloakColor ? undefined : OUTFIT_CAPES[preset.topStyle];
+  if (outfitCape && opts.facing !== 'up') {
+    drawCloakCape(ctx, outfitCape, opts.facing, opts.isMoving && !opts.seated, opts.time, opts.x);
+  }
+
   // Paper-doll back item: behind the torso unless facing away
   drawBackItem(ctx, preset, opts.facing, false, opts.isMoving && !opts.seated, opts.time, opts.x);
 
   const hairMoving = opts.isMoving && !opts.seated;
+  const skinLuminance = hexLuminance(preset.skinColor);
+  const deepSkin = skinLuminance < DEEP_SKIN_LUMINANCE;
+  setSkinInk(deepSkin, preset.hairColor);
   // Back hair layer (behind torso & head when facing front/side)
   drawHairBack(ctx, preset.hairStyle, preset, opts.facing, hairMoving, opts.walkPhase, opts.time);
 
@@ -565,7 +574,10 @@ export function drawAvatarSprite(
   roundRectPath(ctx, -9.5, -5.5, 19, 5, 3);
   ctx.fill();
 
-  drawTopStyle(ctx, preset.topStyle, preset, opts.facing);
+  drawTopStyle(ctx, preset, opts.facing);
+  if (outfitCape && opts.facing === 'up') {
+    drawCloakCape(ctx, outfitCape, opts.facing, opts.isMoving && !opts.seated, opts.time, opts.x);
+  }
   drawBackItem(ctx, preset, opts.facing, true, opts.isMoving && !opts.seated, opts.time, opts.x);
 
   // Fluttering Cloak cape over back when facing up
@@ -579,13 +591,14 @@ export function drawAvatarSprite(
   ctx.arc(-12, 2 - footSwing * 0.4, 3.2, 0, Math.PI * 2);
   ctx.arc(12, 2 + footSwing * 0.4, 3.2, 0, Math.PI * 2);
   ctx.fill();
+  drawSleeves(ctx, preset, footSwing);
 
   // Head
   ctx.fillStyle = preset.skinColor;
   ctx.beginPath();
   ctx.arc(0, -14, 12.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.strokeStyle = deepSkin ? 'rgba(255, 228, 206, 0.4)' : 'rgba(15, 23, 42, 0.22)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -604,7 +617,14 @@ export function drawAvatarSprite(
     ctx.ellipse(6.5 + eyeShiftX * 0.7, eyeY + 3, 2.5, 1.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Eyes
+    // Eyes; a light rim keeps them readable on deep skin
+    if (deepSkin) {
+      ctx.fillStyle = '#f5e6d8';
+      ctx.beginPath();
+      ctx.arc(-4 + eyeShiftX, eyeY, 2.35, 0, Math.PI * 2);
+      ctx.arc(4 + eyeShiftX, eyeY, 2.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.arc(-4 + eyeShiftX, eyeY, 1.85, 0, Math.PI * 2);
@@ -619,7 +639,7 @@ export function drawAvatarSprite(
     ctx.fill();
 
     // Warm little smile
-    ctx.strokeStyle = '#7c2d12';
+    ctx.strokeStyle = deepSkin ? '#fda4af' : skinLuminance < 0.25 ? '#451a03' : '#7c2d12';
     ctx.lineWidth = 1.25;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1822,139 +1842,6 @@ function drawCombatBomb(
   ctx.restore();
 }
 
-function drawCloakCape(
-  ctx: CanvasRenderingContext2D,
-  color: string,
-  facing: Direction,
-  isWalking: boolean,
-  time: number,
-  seedX: number
-): void {
-  const flutter =
-    Math.sin(time * (isWalking ? 0.015 : 0.0055) + seedX * 0.05) * (isWalking ? 3.2 : 1.3);
-  const sideTrail = facing === 'left' ? 4.2 : facing === 'right' ? -4.2 : 0;
-  const hemLift = isWalking ? Math.abs(Math.sin(time * 0.012)) * 1.4 : 0;
-
-  ctx.save();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(-9.5, -4.5);
-  ctx.lineTo(9.5, -4.5);
-  ctx.quadraticCurveTo(13 + sideTrail * 0.6, 3, 13.5 + sideTrail + flutter, 11.5 - hemLift);
-  ctx.quadraticCurveTo(sideTrail * 0.8 + flutter * 0.7, 14 - hemLift, -13.5 + sideTrail + flutter, 11.5 - hemLift);
-  ctx.quadraticCurveTo(-13 + sideTrail * 0.6, 3, -9.5, -4.5);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
-  ctx.lineWidth = 1.15;
-  ctx.stroke();
-
-  // Subtle golden collar clasp when cape drapes down the back
-  if (facing === 'up') {
-    ctx.fillStyle = '#fde047';
-    ctx.beginPath();
-    ctx.arc(0, -3.5, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-const DENIM = 'rgba(30, 64, 175, 0.9)';
-const SHADE = 'rgba(15, 23, 42, 0.22)';
-
-/** Torso overlay drawn over the base outfit and collar, clipped to the torso shape. */
-function drawTopStyle(
-  ctx: CanvasRenderingContext2D,
-  style: TopStyle,
-  preset: AvatarPreset,
-  facing: Direction
-): void {
-  if (style === 'tee') return;
-  const front = facing !== 'up';
-  ctx.save();
-  roundRectPath(ctx, -11.5, -6, 23, 17, 7);
-  ctx.clip();
-  switch (style) {
-    case 'hoodie': {
-      // Hood rim replaces the collar; bunched hood on the back
-      ctx.fillStyle = preset.bodyColor;
-      roundRectPath(ctx, -10, -6.5, 20, front ? 5 : 8, 3);
-      ctx.fill();
-      ctx.fillStyle = SHADE;
-      ctx.fill();
-      if (front) {
-        ctx.strokeStyle = preset.accentColor;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(-2.5, -2);
-        ctx.lineTo(-2.5, 2.5);
-        ctx.moveTo(2.5, -2);
-        ctx.lineTo(2.5, 2.5);
-        ctx.stroke();
-        ctx.fillStyle = SHADE;
-        roundRectPath(ctx, -6.5, 4, 13, 5, 2);
-        ctx.fill();
-      }
-      break;
-    }
-    case 'stripes': {
-      ctx.fillStyle = preset.accentColor;
-      ctx.globalAlpha = 0.75;
-      ctx.fillRect(-12, 1, 24, 2);
-      ctx.fillRect(-12, 5.5, 24, 2);
-      break;
-    }
-    case 'overalls': {
-      ctx.fillStyle = DENIM;
-      ctx.fillRect(-12, 5, 24, 7);
-      if (front) {
-        roundRectPath(ctx, -6, -2.5, 12, 9, 2);
-        ctx.fill();
-      }
-      ctx.strokeStyle = DENIM;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      if (front) {
-        ctx.moveTo(-5, -1);
-        ctx.lineTo(-7, -6);
-        ctx.moveTo(5, -1);
-        ctx.lineTo(7, -6);
-      } else {
-        ctx.moveTo(-7, -6);
-        ctx.lineTo(6, 6);
-        ctx.moveTo(7, -6);
-        ctx.lineTo(-6, 6);
-      }
-      ctx.stroke();
-      if (front) {
-        ctx.fillStyle = '#fde68a';
-        ctx.beginPath();
-        ctx.arc(-4.5, -0.5, 0.9, 0, Math.PI * 2);
-        ctx.arc(4.5, -0.5, 0.9, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      break;
-    }
-    case 'vest': {
-      ctx.fillStyle = SHADE;
-      if (front) {
-        ctx.fillRect(-12, -6, 7.5, 18);
-        ctx.fillRect(4.5, -6, 7.5, 18);
-        ctx.fillStyle = preset.accentColor;
-        ctx.beginPath();
-        ctx.arc(-5.8, 3, 0.9, 0, Math.PI * 2);
-        ctx.arc(-5.8, 7, 0.9, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillRect(-12, -6, 24, 18);
-      }
-      break;
-    }
-  }
-  ctx.restore();
-}
-
 /**
  * Back slot, called twice: `front=false` before the torso, `front=true` after it.
  * Back-mounted items go in the front pass only when facing away (up).
@@ -2239,7 +2126,7 @@ function drawHandlebarMustache(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 1.1 / scale;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -2558,7 +2445,7 @@ function drawFaceAccessory(
       ctx.arc(0, -14, 12.25, 0, Math.PI * 2);
       ctx.clip();
 
-      ctx.strokeStyle = '#0f172a';
+      ctx.strokeStyle = patchRim;
       ctx.lineWidth = 2.3;
       ctx.beginPath();
       if (facing === 'up') {
@@ -2583,7 +2470,7 @@ function drawFaceAccessory(
         ctx.rotate(-0.16);
 
         // Matte dark shield-shaped eye patch over left eye
-        ctx.strokeStyle = '#0f172a';
+        ctx.strokeStyle = patchRim;
         ctx.lineWidth = 1.15;
         ctx.beginPath();
         ctx.moveTo(-3.6, -1.7);
@@ -3144,7 +3031,7 @@ function drawFaceAccessory(
       ctx.save();
       ctx.translate(cx, 0);
       ctx.scale(sx, 1);
-      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.strokeStyle = hairOutline;
       ctx.lineWidth = 1.15 / sx;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -3278,7 +3165,20 @@ function drawAccessory(
   }
 }
 
-const HAIR_OUTLINE = 'rgba(15, 23, 42, 0.55)';
+// Skin below this luminance swallows dark ink, so eyes, smile, outlines and dark hair get light strokes (#183)
+const DEEP_SKIN_LUMINANCE = 0.13;
+// Set once per avatar by setSkinInk and read by the hair, beard and eye-patch paths
+let hairOutline = 'rgba(15, 23, 42, 0.55)';
+let scalpShade = 'rgba(15, 23, 42, 0.2)';
+let patchRim = '#0f172a';
+
+function setSkinInk(deepSkin: boolean, hairColor: string): void {
+  hairOutline =
+    deepSkin && hexLuminance(hairColor) < DEEP_SKIN_LUMINANCE ? 'rgba(255, 228, 206, 0.28)' : 'rgba(15, 23, 42, 0.55)';
+  scalpShade = deepSkin ? 'rgba(255, 228, 206, 0.2)' : 'rgba(15, 23, 42, 0.2)';
+  patchRim = deepSkin ? '#94a3b8' : '#0f172a';
+}
+
 const HAIR_HIGHLIGHT = 'rgba(255, 255, 255, 0.24)';
 const HAIR_SHADOW = 'rgba(15, 23, 42, 0.18)';
 
@@ -3363,7 +3263,7 @@ function drawOutlinedPuffs(
   oy: number,
   fill: string
 ): void {
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 2.2;
   for (let i = 0; i < puffs.length; i++) {
     const p = puffs[i]!;
@@ -3392,7 +3292,7 @@ function drawBun(
   tieOffsetX: number,
   tieOffsetY: number
 ): void {
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
@@ -3416,7 +3316,7 @@ function drawBun(
   ctx.save();
   ctx.translate(cx + tieOffsetX, cy + tieOffsetY);
   ctx.rotate(tieAngle);
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 0.9;
   roundRectPath(ctx, -3.6, -1.35, 7.2, 2.7, 1.3);
   fillOutlined(ctx, accentColor);
@@ -3433,7 +3333,7 @@ function drawPigtailBow(
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(tilt);
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 0.9;
   ctx.beginPath();
   ctx.ellipse(-2.3, 0, 2.4, 1.5, -0.3, 0, Math.PI * 2);
@@ -3453,7 +3353,7 @@ function drawBraidStrand(
   hairColor: string,
   accentColor: string
 ): void {
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 1.05;
   for (let i = 0; i < 4; i++) {
     const t = i / 3;
@@ -3472,7 +3372,7 @@ function drawBraidStrand(
     ctx.moveTo(bx - rx * 0.5, by - 0.5);
     ctx.lineTo(bx + rx * 0.5, by + 0.6);
     ctx.stroke();
-    ctx.strokeStyle = HAIR_OUTLINE;
+    ctx.strokeStyle = hairOutline;
     ctx.lineWidth = 1.05;
   }
 
@@ -3511,7 +3411,7 @@ function drawHairBack(
   const bounce = isMoving ? Math.sin(walkPhase) * 1.15 : Math.sin(time * 0.0035) * 0.35;
 
   ctx.save();
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 1.1;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -3616,7 +3516,7 @@ function drawHairBack(
       ctx.save();
       ctx.translate(tieX + side * 0.7, tieY);
       ctx.rotate(side * 0.45);
-      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.strokeStyle = hairOutline;
       ctx.lineWidth = 0.9;
       roundRectPath(ctx, -1.7, -3.1, 3.4, 6.2, 1.4);
       fillOutlined(ctx, preset.accentColor);
@@ -3719,7 +3619,7 @@ function drawHairFront(
   const bounce = isMoving ? Math.sin(walkPhase) * 1.15 : Math.sin(time * 0.0035) * 0.35;
 
   ctx.save();
-  ctx.strokeStyle = HAIR_OUTLINE;
+  ctx.strokeStyle = hairOutline;
   ctx.lineWidth = 1.1;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -3793,7 +3693,7 @@ function drawHairFront(
       }
       case 'mohawk': {
         // Subtle shaved scalp back
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillStyle = scalpShade;
         ctx.beginPath();
         ctx.arc(0, -14.2, 12.2, 0, Math.PI * 2);
         ctx.fill();
@@ -3916,7 +3816,7 @@ function drawHairFront(
         ctx.stroke();
 
         // Elastic tie
-        ctx.strokeStyle = HAIR_OUTLINE;
+        ctx.strokeStyle = hairOutline;
         ctx.lineWidth = 0.9;
         roundRectPath(ctx, -3.8, -23.0, 7.6, 3.0, 1.3);
         fillOutlined(ctx, preset.accentColor);
@@ -3955,7 +3855,7 @@ function drawHairFront(
         for (let side = -1; side <= 1; side += 2) {
           const ax = side * 10.8;
           const ay = -19.0;
-          ctx.strokeStyle = HAIR_OUTLINE;
+          ctx.strokeStyle = hairOutline;
           ctx.lineWidth = 1.1;
           ctx.beginPath();
           ctx.moveTo(ax, ay - 2.0);
@@ -4168,7 +4068,7 @@ function drawHairFront(
     case 'afro': {
       // Soft scalloped hairline blending seamlessly into the outer afro cloud (stroke bottom edge only)
       const ox = sx * 0.35;
-      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.strokeStyle = hairOutline;
       ctx.lineWidth = 1.8;
       for (let i = 0; i < AFRO_FRONT_FRINGE.length; i++) {
         const p = AFRO_FRONT_FRINGE[i]!;
@@ -4231,7 +4131,7 @@ function drawHairFront(
     }
     case 'mohawk': {
       // Subtle shaved/stippled scalp sides
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+      ctx.fillStyle = scalpShade;
       ctx.beginPath();
       ctx.arc(0, -14.2, 12.15, Math.PI * 0.98, Math.PI * 2.02);
       ctx.quadraticCurveTo(5, -18.8, 0, -19.4);
@@ -4647,7 +4547,7 @@ function drawHairFront(
       ctx.stroke();
 
       // Accent wrap band sits crisply right on top of the pulled-back crown!
-      ctx.strokeStyle = HAIR_OUTLINE;
+      ctx.strokeStyle = hairOutline;
       ctx.lineWidth = 0.9;
       roundRectPath(ctx, -3.7 - sx * 0.22, -26.8, 7.4, 2.6, 1.3);
       fillOutlined(ctx, preset.accentColor);

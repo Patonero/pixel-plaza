@@ -660,6 +660,10 @@ async function main() {
     // Face sub-tab
     await page.getByRole('button', { name: /^Face$/i }).click();
     await page.getByRole('button', { name: /^Face$/i, pressed: true }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Skin tone 10' }).click();
+    await page
+      .getByRole('button', { name: 'Skin tone 10', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.getByRole('button', { name: 'Face Pixel' }).click();
     await page
       .getByRole('button', { name: 'Face Pixel', pressed: true })
@@ -676,13 +680,27 @@ async function main() {
     await page.getByRole('button', { name: /^Outfit$/i }).click();
     await page.getByRole('button', { name: /^Outfit$/i, pressed: true }).waitFor({ timeout: 3000 });
     await page.getByRole('button', { name: 'Outfit color Amber' }).click();
-    await page.getByRole('button', { name: 'Top Hoodie' }).click();
+    await page
+      .getByRole('button', { name: 'Outfit color Amber', pressed: true })
+      .waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Top Robe' }).click();
+    await page.getByRole('button', { name: 'Outfit color Original' }).click();
+    await page
+      .getByRole('button', { name: 'Outfit color Original', pressed: true })
+      .waitFor({ timeout: 3000 });
     await page.getByRole('button', { name: 'Back Wings' }).click();
     await page
       .getByRole('button', { name: 'Back Wings', pressed: true })
       .waitFor({ timeout: 3000 });
     await page.waitForTimeout(200);
+    const outfitChatBox = await bottomChatInput.boundingBox();
+    assert(
+      outfitChatBox && vp && outfitChatBox.y >= 0 && outfitChatBox.y + outfitChatBox.height <= vp.height,
+      `Bottom chat input must sit fully inside viewport while Wardrobe Outfit tab is open (box=${JSON.stringify(outfitChatBox)}, vp=${JSON.stringify(vp)})`
+    );
     await saveShot(page, 'e2e-wardrobe-outfit.png');
+    // The server allows 10 profile updates per 10 s; start the next batch in a fresh window
+    await page.waitForTimeout(10_000);
 
     // Hats sub-tab (#117 hats)
     await page.getByRole('button', { name: /^Hats$/i }).click();
@@ -746,6 +764,13 @@ async function main() {
     await page
       .getByRole('button', { name: 'Face Pixel', pressed: true })
       .waitFor({ timeout: 3000 });
+    await page
+      .getByRole('button', { name: 'Skin tone 10', pressed: true })
+      .waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: /^Outfit$/i }).click();
+    for (const name of ['Outfit color Original', 'Top Robe', 'Back Wings']) {
+      await page.getByRole('button', { name, pressed: true }).waitFor({ timeout: 3000 });
+    }
     await page.keyboard.press('Escape');
     console.log(
       `[e2e] 5. Reload persistence (SQLite profile, ${afterP25Brave} Sunbeams, pinned errand & Mute state) OK`

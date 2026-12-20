@@ -82,9 +82,41 @@ export const TOP_STYLE_OPTIONS = [
   { id: 'stripes', label: 'Stripes' },
   { id: 'overalls', label: 'Overalls' },
   { id: 'vest', label: 'Vest' },
+  { id: 'adventurer-vest', label: 'Adventurer' },
+  { id: 'hawaiian-shirt', label: 'Hawaiian' },
+  { id: 'royal-cape', label: 'Royal' },
+  { id: 'space-suit', label: 'Space' },
+  { id: 'pirate-vest', label: 'Pirate' },
+  { id: 'hazmat-suit', label: 'Hazmat' },
+  { id: 'superhero-suit', label: 'Superhero' },
+  { id: 'wizard-robe', label: 'Robe' },
+  { id: 'leather-jacket', label: 'Leather' },
+  { id: 'suspenders', label: 'Suspenders' },
+  { id: 'chef-coat', label: 'Chef' },
+  { id: 'ninja-gi', label: 'Ninja' },
+  { id: 'football-jersey', label: 'Jersey' },
+  { id: 'camo-fatigues', label: 'Camo' },
 ] as const;
 export type TopStyle = (typeof TOP_STYLE_OPTIONS)[number]['id'];
 export const TOP_STYLE_IDS = TOP_STYLE_OPTIONS.map((a) => a.id) as [TopStyle, ...TopStyle[]];
+
+/** Main fabric of a top while the player has no outfit colour (#183). Older tops keep the preset colour. */
+export const TOP_SIGNATURE_COLORS: Partial<Record<TopStyle, string>> = {
+  'adventurer-vest': '#8a6d3b',
+  'hawaiian-shirt': '#ef4444',
+  'royal-cape': '#b91c1c',
+  'space-suit': '#e2e8f0',
+  'pirate-vest': '#6b3f22',
+  'hazmat-suit': '#facc15',
+  'superhero-suit': '#2563eb',
+  'wizard-robe': '#6d28d9',
+  'leather-jacket': '#1f2937',
+  suspenders: '#f1f5f9',
+  'chef-coat': '#f8fafc',
+  'ninja-gi': '#1e293b',
+  'football-jersey': '#15803d',
+  'camo-fatigues': '#5b6b3a',
+};
 
 export const BACK_ITEM_OPTIONS = [
   { id: 'none', label: 'None' },
@@ -96,15 +128,37 @@ export const BACK_ITEM_OPTIONS = [
 export type BackItem = (typeof BACK_ITEM_OPTIONS)[number]['id'];
 export const BACK_ITEM_IDS = BACK_ITEM_OPTIONS.map((a) => a.id) as [BackItem, ...BackItem[]];
 
+// Hue order. Saved looks store the ids, so never rename one.
 export const OUTFIT_COLORS = [
-  { id: 'emerald', label: 'Sage', hex: '#4ade80' },
-  { id: 'indigo', label: 'Indigo', hex: '#6366f1' },
+  { id: 'blush', label: 'Blush', hex: '#fbcfe8' },
   { id: 'rose', label: 'Rose', hex: '#fb7185' },
+  { id: 'fuchsia', label: 'Fuchsia', hex: '#ec4899' },
+  { id: 'ruby', label: 'Ruby', hex: '#dc2626' },
+  { id: 'maroon', label: 'Maroon', hex: '#7f1d1d' },
+  { id: 'orange', label: 'Orange', hex: '#f97316' },
+  { id: 'peach', label: 'Peach', hex: '#fdba74' },
   { id: 'amber', label: 'Amber', hex: '#f59e0b' },
-  { id: 'sky', label: 'Sky', hex: '#38bdf8' },
-  { id: 'violet', label: 'Violet', hex: '#a855f7' },
+  { id: 'sunny', label: 'Sunny', hex: '#facc15' },
+  { id: 'cream', label: 'Cream', hex: '#fef3c7' },
+  { id: 'khaki', label: 'Khaki', hex: '#c2a878' },
+  { id: 'cocoa', label: 'Cocoa', hex: '#78350f' },
+  { id: 'olive', label: 'Olive', hex: '#657a35' },
+  { id: 'lime', label: 'Lime', hex: '#a3e635' },
+  { id: 'emerald', label: 'Sage', hex: '#4ade80' },
+  { id: 'forest', label: 'Forest', hex: '#15803d' },
+  { id: 'mint', label: 'Mint', hex: '#99f6e4' },
   { id: 'teal', label: 'Teal', hex: '#14b8a6' },
+  { id: 'sky', label: 'Sky', hex: '#38bdf8' },
+  { id: 'cobalt', label: 'Cobalt', hex: '#2563eb' },
+  { id: 'navy', label: 'Navy', hex: '#1e3a8a' },
+  { id: 'indigo', label: 'Indigo', hex: '#6366f1' },
+  { id: 'lavender', label: 'Lavender', hex: '#c4b5fd' },
+  { id: 'violet', label: 'Violet', hex: '#a855f7' },
+  { id: 'plum', label: 'Plum', hex: '#6b21a8' },
+  { id: 'white', label: 'White', hex: '#f8fafc' },
+  { id: 'silver', label: 'Silver', hex: '#cbd5e1' },
   { id: 'slate', label: 'Ink', hex: '#475569' },
+  { id: 'black', label: 'Black', hex: '#1e293b' },
 ] as const;
 
 export type OutfitColorId = (typeof OUTFIT_COLORS)[number]['id'];
@@ -164,7 +218,27 @@ export const HAIR_COLOR_IDS = HAIR_COLORS.map((c) => c.id) as [
   ...HairColorId[],
 ];
 
+// Light to deep; the first six are the preset skins (#183)
+export const SKIN_TONES = [
+  { id: 'tone-01', label: '01', hex: '#ffedd5' },
+  { id: 'tone-02', label: '02', hex: '#fde6c4' },
+  { id: 'tone-03', label: '03', hex: '#f5d0b5' },
+  { id: 'tone-04', label: '04', hex: '#f1d2b6' },
+  { id: 'tone-05', label: '05', hex: '#e5b887' },
+  { id: 'tone-06', label: '06', hex: '#d9a477' },
+  { id: 'tone-07', label: '07', hex: '#c68a5e' },
+  { id: 'tone-08', label: '08', hex: '#a86b42' },
+  { id: 'tone-09', label: '09', hex: '#8a5230' },
+  { id: 'tone-10', label: '10', hex: '#6b3e26' },
+  { id: 'tone-11', label: '11', hex: '#4a2c1d' },
+  { id: 'tone-12', label: '12', hex: '#352017' },
+] as const;
+
+export type SkinToneId = (typeof SKIN_TONES)[number]['id'];
+export const SKIN_TONE_IDS = SKIN_TONES.map((c) => c.id) as [SkinToneId, ...SkinToneId[]];
+
 export interface AvatarCustomization {
+  skinTone?: SkinToneId;
   outfitColor?: OutfitColorId;
   hairColor?: HairColorId;
   hairStyle?: HairStyle;
@@ -303,9 +377,14 @@ export function resolveAvatarAppearance(
   const hairHex = custom.hairColor
     ? HAIR_COLORS.find((c) => c.id === custom.hairColor)?.hex
     : undefined;
+  const signatureHex = custom.topStyle ? TOP_SIGNATURE_COLORS[custom.topStyle] : undefined;
+  const skinHex = custom.skinTone
+    ? SKIN_TONES.find((c) => c.id === custom.skinTone)?.hex
+    : undefined;
   return {
     ...base,
-    bodyColor: outfitHex ?? base.bodyColor,
+    skinColor: skinHex ?? base.skinColor,
+    bodyColor: outfitHex ?? signatureHex ?? base.bodyColor,
     hairColor: hairHex ?? base.hairColor,
     hairStyle: custom.hairStyle ?? base.hairStyle,
     topStyle: custom.topStyle ?? base.topStyle,
@@ -331,6 +410,7 @@ export function sanitizeAvatarCustom(raw: unknown): AvatarCustomization | null {
   ) {
     out.hairColor = obj.hairColor as HairColorId;
   }
+  if (isOneOf(obj.skinTone, SKIN_TONE_IDS)) out.skinTone = obj.skinTone;
   if (isOneOf(obj.hairStyle, HAIR_STYLE_IDS)) out.hairStyle = obj.hairStyle;
   if (isOneOf(obj.topStyle, TOP_STYLE_IDS)) out.topStyle = obj.topStyle;
   if (isOneOf(obj.backItem, BACK_ITEM_IDS)) out.backItem = obj.backItem;
@@ -355,8 +435,11 @@ function isOneOf<T extends string>(value: unknown, ids: readonly T[]): value is 
   return typeof value === 'string' && (ids as readonly string[]).includes(value);
 }
 
-/** Randomizes every cosmetic slot; the base avatar id stays with the caller. */
-export function randomAvatarCustom(rng: () => number = Math.random): AvatarCustomization {
+/** Randomizes every cosmetic slot except skin, which is kept; the base avatar id stays with the caller. */
+export function randomAvatarCustom(
+  rng: () => number = Math.random,
+  skinTone?: SkinToneId
+): AvatarCustomization {
   const pick = <T>(ids: readonly T[]): T => ids[Math.floor(rng() * ids.length) % ids.length]!;
   return {
     outfitColor: pick(OUTFIT_COLOR_IDS),
@@ -366,6 +449,7 @@ export function randomAvatarCustom(rng: () => number = Math.random): AvatarCusto
     backItem: pick(BACK_ITEM_IDS),
     headAccessory: pick(HEAD_ACCESSORY_IDS),
     faceAccessory: pick(FACE_ACCESSORY_IDS),
+    ...(skinTone && { skinTone }),
   };
 }
 

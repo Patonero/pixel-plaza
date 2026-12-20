@@ -33,3 +33,19 @@ export function evictOtherArenaLayers<V>(cache: Map<string, V>, keep: string): v
   if (!isArenaTemplate(keep)) return;
   for (const key of cache.keys()) if (key !== keep && isArenaTemplate(key)) cache.delete(key);
 }
+
+const luminanceCache = new Map<string, number>();
+
+/** WCAG relative luminance (0..1) of a #rrggbb colour. Cached: avatar palettes are small and drawn every frame. */
+export function hexLuminance(hex: string): number {
+  const cached = luminanceCache.get(hex);
+  if (cached !== undefined) return cached;
+  const n = parseInt(hex.slice(1), 16);
+  const linear = (byte: number): number => {
+    const v = byte / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * linear((n >> 16) & 255) + 0.7152 * linear((n >> 8) & 255) + 0.0722 * linear(n & 255);
+  luminanceCache.set(hex, lum);
+  return lum;
+}

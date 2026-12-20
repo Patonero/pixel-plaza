@@ -10,6 +10,7 @@ import {
   HAIR_STYLE_IDS,
   NAME_COLOR_IDS,
   OUTFIT_COLOR_IDS,
+  SKIN_TONE_IDS,
   type AvatarCustomization,
   type AvatarId,
   type NameColorId,
@@ -76,6 +77,7 @@ export const WS_CLOSE_SIGNED_OUT = 4002;
 
 export const AvatarCustomSchema = z
   .object({
+    skinTone: z.enum(SKIN_TONE_IDS).optional(),
     outfitColor: z.enum(OUTFIT_COLOR_IDS).optional(),
     hairColor: z.enum(HAIR_COLOR_IDS).optional(),
     hairStyle: z.enum(HAIR_STYLE_IDS).optional(),
