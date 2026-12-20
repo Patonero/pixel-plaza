@@ -271,9 +271,11 @@ export type SlashCommand =
   | { kind: 'invite'; targetName: string }
   | { kind: 'leave' }
   | { kind: 'admin'; cmd: DungeonAdminCmd; arg?: string }
+  | { kind: 'whisper'; targetName: string; text: string }
+  | { kind: 'reply'; text: string }
   | { kind: 'error'; message: string };
 
-/** Parse chat slash commands (/inv, /invite, /leave). Returns null for normal chat. */
+/** Parse chat slash commands (/inv, /leave, /w, /r, /admin). Returns null for normal chat. */
 export function parseSlashCommand(raw: string): SlashCommand | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('/')) return null;
@@ -294,6 +296,16 @@ export function parseSlashCommand(raw: string): SlashCommand | null {
     const adminCmd = DUNGEON_ADMIN_CMDS.find((c) => c === sub);
     if (adminCmd && parts.length <= 3) return { kind: 'admin', cmd: adminCmd, ...(parts[2] ? { arg: parts[2] } : {}) };
     return { kind: 'error', message: `Usage: /admin ${DUNGEON_ADMIN_CMDS.join('|')} [arg]` };
+  }
+  if (cmd === '/w' || cmd === '/whisper') {
+    const text = parts.slice(2).join(' ');
+    if (parts[1] && text) return { kind: 'whisper', targetName: parts[1], text };
+    return { kind: 'error', message: 'Usage: /w name message' };
+  }
+  if (cmd === '/r') {
+    const text = parts.slice(1).join(' ');
+    if (text) return { kind: 'reply', text };
+    return { kind: 'error', message: 'Usage: /r message' };
   }
   return { kind: 'error', message: 'Unknown command' };
 }
@@ -355,7 +367,9 @@ export interface ChatMessage {
   provider: 'discord' | 'guest' | 'npc';
   avatarId: AvatarId;
   text: string;
-  scope?: ChatScope;
+  scope?: ChatScope | 'whisper';
+  /** Whisper recipient, so the sender's echo reads "To X" */
+  toName?: string;
   timestamp: number;
 }
 
@@ -395,6 +409,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('chat'),
     text: z.string().trim().min(1).max(160),
     scope: z.enum(['room', 'nearby']).optional(),
+  }),
+  z.object({
+    type: z.literal('whisper'),
+    targetName: z.string().trim().min(1).max(32),
+    text: z.string().trim().min(1).max(160),
   }),
   z.object({
     type: z.literal('emote'),

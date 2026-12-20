@@ -33,6 +33,7 @@ export interface TargetActionProps {
   isHidden: boolean;
   onTalkNpc?: () => void;
   onWave: () => void;
+  onWhisper?: () => void;
   onInviteParty?: () => void;
   onKickParty?: () => void;
   onPromoteParty?: () => void;
@@ -70,6 +71,7 @@ export function TargetContextMenu({
   isHidden,
   onTalkNpc,
   onWave,
+  onWhisper,
   onInviteParty,
   onKickParty,
   onPromoteParty,
@@ -188,6 +190,21 @@ export function TargetContextMenu({
             <Hand className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
             <span>Wave</span>
           </button>
+
+          {onWhisper && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onWhisper();
+                onClose();
+              }}
+              className={itemBtnClass}
+            >
+              <MessageCircle className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
+              <span>Whisper</span>
+            </button>
+          )}
 
           {onInviteParty && (
             <button

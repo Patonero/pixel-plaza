@@ -106,6 +106,8 @@ interface ChatHudProps {
   showControlsHint?: boolean;
   toast: string | null;
   onSendChat: (text: string) => void;
+  /** New nonce replaces the draft and focuses the input */
+  chatPrefill?: { text: string; nonce: number } | null;
   onToggleChatScope: () => void;
   onToggleMute: () => void;
   onPropInteract: (prop: InteractiveProp) => void;
@@ -187,6 +189,7 @@ export function ChatHud({
   moderatedCount,
   toast,
   onSendChat,
+  chatPrefill,
   onToggleChatScope,
   onToggleMute,
   onPropInteract,
@@ -350,6 +353,12 @@ export function ChatHud({
   const roomMenuRef = useRef<HTMLDivElement | null>(null);
 
   useDismissible(roomMenuRef, roomsOpen, () => setRoomsOpen(false));
+
+  useEffect(() => {
+    if (!chatPrefill) return;
+    setDraft(chatPrefill.text);
+    inputRef.current?.focus();
+  }, [chatPrefill]);
 
   // Auto-scroll chat drawer when new messages arrive
   useEffect(() => {
@@ -1389,7 +1398,15 @@ export function ChatHud({
                 </div>
               </div>
               <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2 text-xs">
-                {chatMessages.map((msg) => (
+                {chatMessages.map((msg) =>
+                  msg.scope === 'whisper' ? (
+                    <div key={msg.id} className="leading-snug text-fuchsia-200">
+                      <span className="mr-1.5 font-bold text-fuchsia-300">
+                        {msg.playerId === selfId ? `To ${msg.toName ?? '?'}` : `From ${msg.username}`}:
+                      </span>
+                      <span className="break-words">{msg.text}</span>
+                    </div>
+                  ) : (
                   <div key={msg.id} className="leading-snug text-slate-100">
                     {msg.scope === 'nearby' && (
                       <span className="mr-1 rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-indigo-200">
@@ -1408,7 +1425,8 @@ export function ChatHud({
                     </span>
                     <span className="break-words text-slate-200">{msg.text}</span>
                   </div>
-                ))}
+                  )
+                )}
                 <div ref={logEndRef} />
               </div>
             </div>
