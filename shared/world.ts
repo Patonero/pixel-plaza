@@ -7,6 +7,8 @@ export const WORLD_WIDTH = 1200;
 export const WORLD_HEIGHT = 800;
 export const WORLD_PADDING = 36;
 export const PLAYER_RADIUS = 16;
+/** Two avatars side by side on the 76px plaza bench art */
+const BENCH_SEAT_OFFSETS = [-18, 18] as const;
 export const PLAYER_SPEED = 195; // pixels per second
 export const PROXIMITY_CHAT_RADIUS = 260; // pixels for Nearby chat mode
 
@@ -136,6 +138,8 @@ export interface InteractiveProp {
   seatX?: number;
   seatY?: number;
   seatFacing?: 'up' | 'down' | 'left' | 'right';
+  /** Extra seats: offsets from seatX/seatY across the facing axis (benches, #190) */
+  seatOffsets?: readonly number[];
   loreLine?: string;
   arcadeGameId?: 'star-catch' | 'meteor-dodge' | 'synth-tap';
   tabletopGame?: 'connect4' | 'card-duel';
@@ -393,6 +397,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         seatX: 950,
         seatY: 168,
         seatFacing: 'down',
+        seatOffsets: BENCH_SEAT_OFFSETS,
       },
       {
         id: 'campfire-log-left',
@@ -743,6 +748,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         seatX: 245,
         seatY: 550,
         seatFacing: 'down',
+        seatOffsets: BENCH_SEAT_OFFSETS,
       },
       {
         id: 'harbor-tide-bell',
@@ -826,6 +832,7 @@ export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = {
         seatX: 600,
         seatY: 474,
         seatFacing: 'down',
+        seatOffsets: BENCH_SEAT_OFFSETS,
       },
       {
         id: 'market-mat-1',
@@ -1954,6 +1961,45 @@ export function findNearestProp(
     }
   }
   return nearest;
+}
+
+/** Seat spots of a prop; multi-seat props spread across their facing axis */
+export function getPropSeats(prop: InteractiveProp): WorldPoint[] {
+  const { seatX, seatY } = prop;
+  if (seatX === undefined || seatY === undefined) return [];
+  const alongY = prop.seatFacing === 'left' || prop.seatFacing === 'right';
+  return (prop.seatOffsets ?? [0]).map((o) => (alongY ? { x: seatX, y: seatY + o } : { x: seatX + o, y: seatY }));
+}
+
+/** A seated occupant within 2px holds the spot */
+export function isSeatTaken(
+  x: number,
+  y: number,
+  occupants: Iterable<{ x: number; y: number; seated?: boolean }>
+): boolean {
+  for (const o of occupants) {
+    if (o.seated && Math.abs(o.x - x) <= 2 && Math.abs(o.y - y) <= 2) return true;
+  }
+  return false;
+}
+
+/** Nearest free seat of a prop, or null when every seat is held */
+export function findFreeSeat(
+  prop: InteractiveProp,
+  fromX: number,
+  fromY: number,
+  occupants: readonly { x: number; y: number; seated?: boolean }[]
+): WorldPoint | null {
+  let best: WorldPoint | null = null;
+  let bestDist = Infinity;
+  for (const seat of getPropSeats(prop)) {
+    const d = Math.hypot(seat.x - fromX, seat.y - fromY);
+    if (d < bestDist && !isSeatTaken(seat.x, seat.y, occupants)) {
+      best = seat;
+      bestDist = d;
+    }
+  }
+  return best;
 }
 
 // === LIGHTWEIGHT A* CLICK-TO-MOVE PATHFINDING ===

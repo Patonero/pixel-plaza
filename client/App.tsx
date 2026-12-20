@@ -36,7 +36,7 @@ import {
   type MarketStallState,
   type PlayerState,
 } from '@shared/protocol';
-import { getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
+import { findFreeSeat, getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './world/loftEdit';
@@ -881,13 +881,12 @@ export function App() {
         joinSketch(prop.id);
         return;
       }
-      if (prop.kind === 'seat' && prop.seatX !== undefined && prop.seatY !== undefined) {
-        setSitRequest({
-          x: prop.seatX,
-          y: prop.seatY,
-          facing: prop.seatFacing ?? 'down',
-          nonce: Date.now(),
-        });
+      if (prop.kind === 'seat') {
+        const coords = socket.liveCoordsRef.current;
+        const self = socket.selfId ? coords.get(socket.selfId) : undefined;
+        const others = [...coords].filter(([id]) => id !== socket.selfId).map(([, c]) => c);
+        const seat = findFreeSeat(prop, self?.x ?? prop.x, self?.y ?? prop.y, others);
+        if (seat) setSitRequest({ ...seat, facing: prop.seatFacing ?? 'down', nonce: Date.now() });
       } else if (prop.kind === 'jukebox') {
         handleCycleJukebox();
       } else if (prop.kind === 'arcade') {
@@ -943,6 +942,8 @@ export function App() {
       handleCycleJukebox,
       postEconomyAction,
       socket.stalls,
+      socket.liveCoordsRef,
+      socket.selfId,
       socket.clubLounge?.canDecorate,
       activeFishing,
       activeTabletopProp,

@@ -28,6 +28,8 @@ export interface LoftItemDef {
   blocks: boolean;
   /** Seat at the footprint center, facing at rot 0 */
   seat?: Facing;
+  /** Extra seats: offsets from the center across the facing axis */
+  seatOffsets?: readonly number[];
   color: string;
   accent: string;
 }
@@ -36,7 +38,7 @@ export const LOFT_ITEMS = [
   { id: 'sofa', name: 'Sofa', tab: 'seating', w: 2, h: 1, blocks: true, seat: 'down', color: '#b45309', accent: '#fcd34d' },
   { id: 'armchair', name: 'Armchair', tab: 'seating', w: 1, h: 1, blocks: true, seat: 'down', color: '#9f1239', accent: '#fda4af' },
   { id: 'stool', name: 'Stool', tab: 'seating', w: 1, h: 1, blocks: false, seat: 'down', color: '#78350f', accent: '#d6a76c' },
-  { id: 'bench', name: 'Bench', tab: 'seating', w: 2, h: 1, blocks: true, seat: 'down', color: '#713f12', accent: '#ca8a04' },
+  { id: 'bench', name: 'Bench', tab: 'seating', w: 2, h: 1, blocks: true, seat: 'down', seatOffsets: [-24, 24], color: '#713f12', accent: '#ca8a04' },
   { id: 'bookshelf', name: 'Bookshelf', tab: 'decor', w: 2, h: 1, blocks: true, color: '#5b3a1e', accent: '#60a5fa' },
   { id: 'plant', name: 'Plant', tab: 'decor', w: 1, h: 1, blocks: true, color: '#15803d', accent: '#a16207' },
   { id: 'table', name: 'Table', tab: 'decor', w: 2, h: 2, blocks: true, color: '#92400e', accent: '#fde68a' },
@@ -199,6 +201,7 @@ export function compileLoftRoom(layout: readonly LoftLayoutItem[]): RoomDefiniti
         seatX: cx,
         seatY: cy,
         seatFacing: FACING_CW[(FACING_CW.indexOf(def.seat) + item.rot) % 4],
+        ...(def.seatOffsets ? { seatOffsets: def.seatOffsets } : {}),
       });
     }
   });
