@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
 import type { DailyStats } from '@shared/analytics';
+import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS, type DifficultyId, type DungeonId } from '@shared/combat';
+import { NODE_KIND_ICONS, NODE_KIND_LABELS, ROOM_KINDS, type RoomKind } from '@shared/dungeons';
 
 interface Me {
   userId: string;
@@ -59,18 +61,31 @@ type Tab = 'status' | 'stats' | 'feedback' | 'players' | 'dungeons';
 interface DungeonMetrics {
   days: number;
   rows: Array<{
-    dungeonId: string;
-    difficulty: string;
+    dungeonId: DungeonId;
+    difficulty: DifficultyId;
     runs: number;
     victories: number;
     defeats: number;
     abandons: number;
-    avgRoomMs: number[];
-    wipesByRoom: number[];
-    avgMsByKind: Record<string, number>;
-    wipesByKind: Record<string, number>;
+    avgClearMs: number;
+    avgMsByKind: Partial<Record<RoomKind, number>>;
+    wipesByKind: Partial<Record<RoomKind, number>>;
   }>;
-  anomalies: Array<{ runId: string; dungeonId: string; difficulty: string; flags: string[]; createdAt: number }>;
+  recent: Array<{
+    runId: string;
+    seed: string;
+    dungeonId: DungeonId;
+    difficulty: DifficultyId;
+    outcome: 'VICTORY' | 'DEFEAT' | 'ABANDONED';
+    rank: string | null;
+    activeElapsedMs: number;
+    isUnranked: boolean;
+    isOldVersion: boolean;
+    createdAt: number;
+    rooms: Array<{ kind: RoomKind | null; ms: number; wiped: boolean }>;
+    players: Array<{ username: string; damageDealt: number; kills: number; deaths: number }>;
+  }>;
+  anomalies: Array<{ runId: string; dungeonId: DungeonId; difficulty: DifficultyId; flags: string[]; createdAt: number }>;
 }
 
 const getJson = async <T,>(url: string): Promise<T> => {
@@ -680,7 +695,125 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
   );
 }
 
-/** Dungeon health and run cloning (#132); ranked runs only. */
+const clock = (ms: number): string => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function DungeonName({ id, difficulty }: { id: DungeonId; difficulty: DifficultyId }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="font-extrabold text-white">{DUNGEON_DEFS[id]?.name ?? id}</span>
+      <span
+        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+          difficulty === 'normal' ? 'bg-sky-400/15 text-sky-300' : 'bg-violet-400/15 text-violet-300'
+        }`}
+      >
+        {(DIFFICULTY_MODIFIERS[difficulty]?.label ?? difficulty).replace(' Mode', '')}
+      </span>
+    </span>
+  );
+}
+
+const OUTCOMES = {
+  VICTORY: { label: 'Win', style: 'bg-emerald-400/15 text-emerald-300' },
+  DEFEAT: { label: 'Wipe', style: 'bg-rose-400/15 text-rose-300' },
+  ABANDONED: { label: 'Left', style: 'bg-slate-400/15 text-slate-300' },
+} as const;
+
+/** Ranked totals for one dungeon and difficulty, with time and wipes per room type. */
+function DungeonHealth({ row }: { row: DungeonMetrics['rows'][number] }) {
+  const kinds = ROOM_KINDS.filter((k) => row.avgMsByKind[k] || row.wipesByKind[k]);
+  const longest = Math.max(1, ...kinds.map((k) => row.avgMsByKind[k] ?? 0));
+  const stats: Array<[string, string | number]> = [
+    ['Runs', row.runs],
+    ['Clear', `${Math.round((row.victories / Math.max(1, row.runs)) * 100)}%`],
+    ['Wipes', row.defeats],
+    ['Left', row.abandons],
+    ['Avg clear', row.avgClearMs > 0 ? clock(row.avgClearMs) : '—'],
+  ];
+  return (
+    <section className="rounded-2xl border border-white/10 bg-slate-900/80 p-4 text-sm">
+      <DungeonName id={row.dungeonId} difficulty={row.difficulty} />
+      <dl className="mt-3 grid grid-cols-5 gap-2">
+        {stats.map(([label, value]) => (
+          <div key={label} className="flex flex-col-reverse">
+            <dt className="text-[11px] text-slate-400">{label}</dt>
+            <dd className="text-lg font-extrabold tabular-nums text-white">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {kinds.length > 0 && (
+        <ul className="mt-4 space-y-1.5 text-xs">
+          {kinds.map((k) => {
+            const ms = row.avgMsByKind[k] ?? 0;
+            const wipes = row.wipesByKind[k] ?? 0;
+            return (
+              <li key={k} className="grid grid-cols-[5rem_1fr_3rem_4rem] items-center gap-2">
+                <span className="text-slate-300">
+                  {NODE_KIND_ICONS[k]} {NODE_KIND_LABELS[k]}
+                </span>
+                <span className="h-2 overflow-hidden rounded-full bg-white/5">
+                  <span className="block h-full rounded-full bg-sky-400/70" style={{ width: `${(ms / longest) * 100}%` }} />
+                </span>
+                <span className="text-right font-bold tabular-nums text-slate-200">{ms > 0 ? clock(ms) : '—'}</span>
+                <span className="text-right tabular-nums text-rose-300">{wipes > 0 && `${wipes} ${wipes === 1 ? 'wipe' : 'wipes'}`}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RecentRun({ run, onClone }: { run: DungeonMetrics['recent'][number]; onClone: () => void }) {
+  const outcome = OUTCOMES[run.outcome];
+  return (
+    <li className="space-y-2.5 border-t border-white/5 py-3 text-sm first:border-t-0 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${outcome.style}`}>
+          {outcome.label}
+          {run.rank && ` · ${run.rank}`}
+        </span>
+        <DungeonName id={run.dungeonId} difficulty={run.difficulty} />
+        <span className="font-bold tabular-nums text-slate-200">{clock(run.activeElapsedMs)}</span>
+        {run.isUnranked && <span className="text-xs text-amber-300">Unranked</span>}
+        {run.isOldVersion && <span className="text-xs text-slate-400">Old version</span>}
+        <span className="text-xs text-slate-400">{ago(run.createdAt)}</span>
+        <button type="button" title={run.seed} onClick={onClone} className="ml-auto cursor-pointer text-xs font-bold text-sky-300 hover:underline">
+          Clone
+        </button>
+      </div>
+      <ol className="flex flex-wrap gap-1">
+        {run.rooms.map((room, i) => (
+          <li
+            key={i}
+            title={room.kind ? NODE_KIND_LABELS[room.kind] : `${i + 1}`}
+            className={`flex min-w-12 flex-col items-center rounded-lg px-2 py-1 text-xs ${
+              room.wiped ? 'bg-rose-500/20 ring-1 ring-rose-400/60' : 'bg-white/5'
+            }`}
+          >
+            <span>{room.kind ? NODE_KIND_ICONS[room.kind] : i + 1}</span>
+            <span className={`tabular-nums ${room.wiped ? 'font-bold text-rose-300' : 'text-slate-300'}`}>
+              {room.wiped ? 'Wipe' : room.ms > 0 ? clock(room.ms) : '—'}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <ul className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-400">
+        {run.players.map((p, i) => (
+          <li key={i} className="tabular-nums">
+            <span className="font-bold text-slate-200">{p.username}</span> {p.damageDealt.toLocaleString()} dmg · {p.kills} kills ·{' '}
+            {p.deaths} {p.deaths === 1 ? 'death' : 'deaths'}
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+/** Dungeon health, recent runs and run cloning (#132, #205). */
 function DungeonsTab() {
   const [data, setData] = useState<DungeonMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -708,10 +841,27 @@ function DungeonsTab() {
 
   if (error) return <p className="text-sm text-rose-300">Dungeons failed ({error})</p>;
   if (!data) return <p className="text-sm text-slate-400">Loading…</p>;
-  const secs = (ms: number) => (ms > 0 ? `${Math.round(ms / 1000)}s` : '—');
 
   return (
     <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        {data.rows.map((r) => (
+          <DungeonHealth key={`${r.dungeonId}:${r.difficulty}`} row={r} />
+        ))}
+      </div>
+
+      <Panel title={`Recent runs · ${data.days} days`}>
+        {data.recent.length === 0 ? (
+          <p className="text-sm text-slate-400">None</p>
+        ) : (
+          <ul>
+            {data.recent.map((r) => (
+              <RecentRun key={r.runId} run={r} onClone={() => void clone(r.runId)} />
+            ))}
+          </ul>
+        )}
+      </Panel>
+
       <Panel title="Clone run">
         <form
           className="flex gap-2"
@@ -733,43 +883,6 @@ function DungeonsTab() {
         {cloneResult && <p className="mt-2 text-xs text-slate-300">{cloneResult}</p>}
       </Panel>
 
-      <Panel title={`Runs · last ${data.days}d`}>
-        {data.rows.length === 0 ? (
-          <p className="text-sm text-slate-400">No ranked runs</p>
-        ) : (
-          <table className="w-full text-left text-xs tabular-nums text-slate-200">
-            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="py-1">Dungeon</th>
-                <th>Runs</th>
-                <th>Clear</th>
-                <th>Avg room</th>
-                <th>Wipes / room</th>
-                <th>Avg / kind</th>
-                <th>Wipes / kind</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((r) => (
-                <tr key={`${r.dungeonId}:${r.difficulty}`} className="border-t border-white/5">
-                  <td className="py-1.5 font-bold text-white">
-                    {r.dungeonId} · {r.difficulty}
-                  </td>
-                  <td>
-                    {r.runs} ({r.abandons} left)
-                  </td>
-                  <td>{Math.round((r.victories / Math.max(1, r.runs)) * 100)}%</td>
-                  <td>{r.avgRoomMs.map(secs).join(' · ') || '—'}</td>
-                  <td>{r.wipesByRoom.join(' · ') || '—'}</td>
-                  <td>{Object.entries(r.avgMsByKind).map(([k, ms]) => `${k} ${secs(ms)}`).join(' · ') || '—'}</td>
-                  <td>{Object.entries(r.wipesByKind).map(([k, n]) => `${k} ${n}`).join(' · ') || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Panel>
-
       <Panel title={`Anomalies · ${data.anomalies.length}`}>
         {data.anomalies.length === 0 ? (
           <p className="text-sm text-slate-400">None</p>
@@ -779,7 +892,7 @@ function DungeonsTab() {
               <li key={a.runId} className="flex items-center gap-2">
                 <span className="font-bold text-amber-300">{a.flags.join(', ')}</span>
                 <span className="text-slate-400">
-                  {a.dungeonId} · {a.difficulty} · {ago(a.createdAt)}
+                  <DungeonName id={a.dungeonId} difficulty={a.difficulty} /> {ago(a.createdAt)}
                 </span>
                 <button type="button" onClick={() => void clone(a.runId)} className="ml-auto text-sky-300 hover:underline">
                   Clone
