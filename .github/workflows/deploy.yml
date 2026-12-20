@@ -5,6 +5,21 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump for new release tag (ignored if custom tag is set)'
+        type: choice
+        default: minor
+        options:
+          - minor
+          - patch
+          - major
+          - none
+      tag:
+        description: 'Optional custom tag override (e.g. v0.21.0-rc.1)'
+        type: string
+        required: false
+        default: ''
 
 concurrency:
   group: fly-deploy
@@ -36,6 +51,60 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve release version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          CREATE_TAG="false"
+          SHOULD_RELEASE="false"
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$GITHUB_REF_NAME"
+            SHOULD_RELEASE="true"
+          elif [ -n "$INPUT_TAG" ]; then
+            if ! [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid tag '$INPUT_TAG'. Expected semver like v0.21.0 or v0.21.0-rc.1."
+              exit 1
+            fi
+            TAG="$INPUT_TAG"
+            CREATE_TAG="true"
+            SHOULD_RELEASE="true"
+          elif [ "$INPUT_BUMP" = "none" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            LATEST=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+            LATEST="${LATEST:-v0.0.0}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
+            case "$INPUT_BUMP" in
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              patch) PATCH=$((PATCH + 1)) ;;
+              *) echo "::error::Unknown bump '$INPUT_BUMP'"; exit 1 ;;
+            esac
+            TAG="v${MAJOR}.${MINOR}.${PATCH}"
+            CREATE_TAG="true"
+            SHOULD_RELEASE="true"
+          fi
+
+          if [ "$CREATE_TAG" = "true" ] && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag '$TAG' already exists."
+            exit 1
+          fi
+
+          echo "Resolved APP_VERSION=$TAG (create_tag=$CREATE_TAG, release=$SHOULD_RELEASE)"
+          {
+            echo "tag=$TAG"
+            echo "create_tag=$CREATE_TAG"
+            echo "should_release=$SHOULD_RELEASE"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check FLY_API_TOKEN secret
         env:
@@ -51,14 +120,25 @@ jobs:
       - name: Deploy single Fly Machine
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl deploy --remote-only --ha=false --env APP_VERSION=${{ github.ref_name }}
+          APP_VERSION: ${{ steps.version.outputs.tag }}
+        run: flyctl deploy --remote-only --ha=false --env APP_VERSION="$APP_VERSION"
+
+      - name: Push release tag
+        if: steps.version.outputs.create_tag == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "PixelPlaza $TAG"
+          git push origin "$TAG"
 
       - name: Publish GitHub Release with Changelog
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.version.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists."
           else
