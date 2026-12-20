@@ -149,6 +149,33 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
     expect(wiped.length).toBe(1);
   });
 
+  it('party all down with a life left: the first to fall gets a Second Wind instead of a wipe (#200)', () => {
+    const { engine, player, down, run, wiped } = setup(2);
+    jumpToKind(run!, 'combat', 0);
+    const start = run!.livesRemaining;
+    expect(start).toBeGreaterThan(0);
+    down('c1', 100);
+    down('c2', 200);
+    engine.tick(16, 216);
+    expect(run!.lifecycle).toBe('ACTIVE');
+    expect(run!.livesRemaining).toBe(start - 1);
+    expect(player('c1').fainted).toBe(false);
+    expect(player('c1').invulnUntil).toBe(216 + T.soloSecondWindInvulnMs);
+    expect(player('c2').fainted).toBe(true);
+    expect(wiped).toHaveLength(0);
+  });
+
+  it('party all down with 0 lives still wipes (#200)', () => {
+    const { engine, down, run, wiped } = setup(2);
+    jumpToKind(run!, 'combat', 0);
+    run!.livesRemaining = 0;
+    down('c1', 100);
+    down('c2', 200);
+    engine.tick(16, 216);
+    expect(run!.outcome).toBe('DEFEAT');
+    expect(wiped).toHaveLength(1);
+  });
+
   it('overworld faint is unchanged: timed recovery and cheer revive still work', () => {
     const { engine, player, down } = setup(2, { dungeon: false });
     down('c2', 100);
