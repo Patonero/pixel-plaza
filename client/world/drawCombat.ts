@@ -69,6 +69,8 @@ const EXPOSED_COLOR = '#86efac';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+// Overcharged shield share of the HP bar (#222)
+const OVERCHARGE_COLOR = '#38bdf8';
 // Affix badge size (#222)
 const AFFIX_BADGE_FONT = '11px system-ui, sans-serif';
 // Surge charge bar height (#220)
@@ -1480,6 +1482,12 @@ function drawEnemy(
           : '#fb7185';
     roundRectPath(ctx, -barW / 2, barY, Math.max(3, barW * hpPct), barH, 3);
     ctx.fill();
+    // Overcharged (#222): the HP above the shield share is blue; it refills when left alone
+    const oc = COMBAT_TUNING.dungeonRun.affixes.overchargeHpPct;
+    if (enemy.affixes?.includes('overcharged') && hpPct > oc) {
+      ctx.fillStyle = OVERCHARGE_COLOR;
+      ctx.fillRect(-barW / 2 + barW * oc, barY, barW * (hpPct - oc), barH);
+    }
   }
 
   // Border (golden for miniboss/boss)

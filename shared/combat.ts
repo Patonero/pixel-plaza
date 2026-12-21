@@ -3,7 +3,7 @@ import { PLAYER_SPEED, type DungeonArenaId, type RoomId } from './world.js';
 import type { AffixId } from './affixes.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
-export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window';
+export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window' | 'root';
 
 export interface EffectDef {
   kind: EffectKind;
@@ -1154,6 +1154,18 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     effects: [{ kind: 'damage', amount: 12, target: 'enemy' }],
     visual: 'enemy-circle',
   },
+  'affix-jailer': {
+    id: 'affix-jailer',
+    name: 'Jailer',
+    emoji: '⛓️',
+    shape: 'circle',
+    range: 0,
+    radius: 48,
+    telegraphMs: 1200,
+    cooldownMs: 0,
+    effects: [{ kind: 'root', amount: 1, durationMs: 1000, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   'affix-volatile': {
     id: 'affix-volatile',
     name: 'Volatile',
@@ -2084,7 +2096,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     masteryXp: 45,
     respawnMs: 0,
     color: '#2dd4bf',
-    affixes: ['molten', 'mortar', 'berserk', 'volatile', 'splitter'],
+    affixes: ['molten', 'mortar', 'berserk', 'volatile', 'splitter', 'jailer', 'overcharged'],
     phases: [
       { hpPercentThreshold: 1, pattern: ['knight-combo', 'brute-cleave', 'crypt-beam'], aggroSpeedMult: 1.0 },
       { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'knight-combo', 'brute-cleave'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
@@ -2140,7 +2152,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     masteryXp: 48,
     respawnMs: 0,
     color: '#c084fc',
-    affixes: ['hasted', 'berserk', 'molten', 'mortar', 'volatile', 'splitter'],
+    affixes: ['hasted', 'berserk', 'molten', 'mortar', 'volatile', 'splitter', 'jailer', 'overcharged'],
     phases: [
       { hpPercentThreshold: 1, pattern: ['brute-cleave', 'eclipse-cross-beam'], aggroSpeedMult: 1.0 },
       { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'sentinel-exaflare', 'eclipse-cross-beam'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
@@ -2317,6 +2329,8 @@ export interface CombatPlayerState {
   parryUntil: number;
   hasteUntil: number;
   snareUntil: number;
+  /** Jailer root (#222): no movement until this time */
+  rootUntil?: number;
   dodgeIframeUntil: number;
   dodgeReadyAt: number;
   /** Q/E cooldown end times for the ACTIVE weapon's slots (each weapon keeps its own) */
