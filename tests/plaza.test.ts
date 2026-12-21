@@ -6295,6 +6295,8 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     inboxA.length = 0;
     inboxB.length = 0;
 
+    // A standing attacker cannot dodge Surge (#220, covered in surge.test); keep its hits to 1 HP here
+    applyTuningOverrides({ 'tuning.dungeonRun.surge.hitMaxHpPct': 0 });
     for (let i = 0; i < 600; i += 1) {
       const warden = latestCombatState(inboxA)?.enemies.find((e) => e.enemyId === 'crypt-warden');
       if (warden) {
@@ -6302,6 +6304,8 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
         if (!warden.alive) break;
         // Phase adds shield the boss (#160, covered in dungeonBossPhases.test); clear them here
         if (warden.shielded) clearPhaseAdds(crypt.combat!, 'crypt-warden');
+        // Surge (#220) runs on combat ticks, which this test does not drive otherwise
+        if (warden.surge) crypt.tickCombat(350, Date.now());
       }
       const aimX = warden?.x ?? wardenSpawned!.x;
       const aimY = warden?.y ?? wardenSpawned!.y;
@@ -6311,6 +6315,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       );
       vi.advanceTimersByTime(350);
     }
+    resetTuning();
 
     expect(observedPhases.has(0)).toBe(true);
     expect(observedPhases.has(1)).toBe(true);
@@ -6490,10 +6495,13 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     walkPlayerTo(srv, conn, archon.x, archon.y - 45);
     inbox.length = 0;
 
+    // A standing attacker cannot dodge Surge (#220, covered in surge.test); keep its hits to 1 HP here
+    applyTuningOverrides({ 'tuning.dungeonRun.surge.hitMaxHpPct': 0 });
     for (let i = 0; i < 800; i += 1) {
       const boss = latestCombatState(inbox)?.enemies.find((e) => e.enemyId === 'eclipse-archon');
       if (boss && !boss.alive) break;
       if (boss?.shielded) clearPhaseAdds(sanctumRoom.combat!, 'eclipse-archon');
+      if (boss?.surge) sanctumRoom.tickCombat(350, Date.now());
       const aimX = boss?.x ?? archon.x;
       const aimY = boss?.y ?? archon.y;
       srv.roomManager.handleClientRawMessage(
@@ -6502,6 +6510,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       );
       vi.advanceTimersByTime(350);
     }
+    resetTuning();
 
     sanctumRoom.tickCombat(50, Date.now());
     expect(latestDungeonState(inbox)!.lifecycle).toBe('SUMMARY');

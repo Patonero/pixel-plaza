@@ -68,6 +68,8 @@ const EXPOSED_COLOR = '#86efac';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+// Surge charge bar height (#220)
+const SURGE_BAR_H = 4;
 // Sequence previews (#218)
 const PREVIEW_DASH = [7, 6];
 const PREVIEW_ALPHA = 0.5;
@@ -1430,6 +1432,20 @@ function drawEnemy(
   ctx.lineWidth = isBoss ? 1.6 : 1;
   roundRectPath(ctx, -barW / 2 - 1, barY - 1, barW + 2, barH + 2, 4);
   ctx.stroke();
+
+  // Surge (#220): charge bar drains under the HP bar; orange ring marks the immune boss
+  if (enemy.surge && enemy.surge.endsAt > wallNow) {
+    const left = clamp01((enemy.surge.endsAt - wallNow) / Math.max(1, enemy.surge.endsAt - enemy.surge.startedAt));
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-barW / 2, barY + barH + 3, barW, SURGE_BAR_H);
+    ctx.fillStyle = TG_DANGER;
+    ctx.fillRect(-barW / 2, barY + barH + 3, barW * left, SURGE_BAR_H);
+    ctx.strokeStyle = TG_DANGER;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, enemy.radius + 6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // War Cry taunt mark right of the HP bar
   if (enemy.tauntUntil > wallNow) {

@@ -99,11 +99,12 @@ describe('telegraph sequences (#218)', () => {
         expect(a!.sequence, 'steps do not nest').toBeUndefined();
         return { shape: a!.shape, start: s.delayMs, end: s.delayMs + windup(a!) };
       });
+      // A group is the steps that start together (§9: ≤ 4 groups, ≤ 12 primitives per beat)
       expect(steps.length, ability.id).toBeLessThanOrEqual(12);
       expect(new Set(steps.map((s) => (s.shape === 'arc' ? 'cone' : s.shape))).size, ability.id).toBeLessThanOrEqual(2);
       for (const s of steps) {
-        const live = steps.filter((o) => o.start <= s.start && o.end > s.start).length;
-        expect(live, ability.id).toBeLessThanOrEqual(4);
+        const liveGroups = new Set(steps.filter((o) => o.start <= s.start && o.end > s.start).map((o) => o.start)).size;
+        expect(liveGroups, ability.id).toBeLessThanOrEqual(4);
       }
     }
   });

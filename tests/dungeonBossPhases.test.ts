@@ -72,9 +72,14 @@ describe('boss and elite phases (#160)', () => {
     expect(boss.hp).toBe(shieldedHp - 50);
     expect(engine.getSnapshot().enemies.find((e) => e.id === boss.id)?.shielded).toBeUndefined();
 
-    // Phase 3: adds again, then a room hazard every interval
+    // Phase 3: Surge first (#220), then a room hazard every interval
     hit(boss, boss.hp - Math.floor(boss.maxHp * p3.hpPercentThreshold) + 1, (now += 100));
     expect(boss.phaseIndex).toBe(2);
+    const surging = boss as unknown as { surge: unknown };
+    expect(surging.surge).not.toBeNull();
+    for (let t = now; surging.surge && t < now + 30_000; t += 200) engine.tick(200, t);
+    expect(surging.surge).toBeNull();
+    now += 30_000;
     for (const e of internals.enemies.values()) if (e !== boss) e.alive = false;
     internals.telegraphs.length = 0;
     engine.tick(33, (now += COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs + 10));

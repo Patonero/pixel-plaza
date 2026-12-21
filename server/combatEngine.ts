@@ -28,6 +28,8 @@ import {
   getShieldMaxHp,
   getWeaponArchetype,
   isPointInAbilityShape,
+  SURGE_BEATS,
+  SURGE_EXTRA_BEAT,
   minWindupMs,
   type AbilityDef,
   type ActiveTelegraphState,
@@ -173,6 +175,20 @@ const DAMAGE_AGGRO_DURATION_MS = 7000;
 const PICKUP_SPAWN_GRACE_MS = 350;
 const PICKUP_MAGNET_SPEED = 240;
 
+interface SurgeRuntime {
+  x: number;
+  y: number;
+  startedAt: number;
+  endsAt: number;
+  aimRad: number;
+  beats: string[];
+  nextBeat: number;
+  /** Connections present at the start: only they can earn the reward */
+  eligible: Set<string>;
+  /** Connections hit by any beat: no reward */
+  hit: Set<string>;
+}
+
 interface CombatPlayerRuntime {
   connectionId: string;
   userId: string;
@@ -267,6 +283,8 @@ interface CombatEnemyRuntime {
   nextHazardAt: number;
   /** Shielded phase: boss-rally fires at this time if adds still live (0 = off) */
   addTimerAt: number;
+  /** Surge (#220): timed dodge phase in progress */
+  surge: SurgeRuntime | null;
   /** Last SHIELDED pop (#160) */
   shieldVfxAt: number;
   stunUntil: number;
@@ -541,6 +559,7 @@ export class CombatEngine {
       shieldAddIds: [],
       nextHazardAt: 0,
       addTimerAt: 0,
+      surge: null,
       shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
@@ -2918,6 +2937,11 @@ export class CombatEngine {
         if (tg.casterIsEnemy && !tg.casterId.startsWith(ENV_CASTER_PREFIX)) {
           const casterEnemy = this.enemies.get(tg.casterId);
           if (!casterEnemy || !casterEnemy.alive) continue;
+          if (tg.surgeOf) {
+            this.resolveSurgeHit(casterEnemy, ability, tg, now, humans);
+            stateChanged = true;
+            continue;
+          }
         }
         this.applyAbilityEffects(
           ability,
@@ -2999,6 +3023,11 @@ export class CombatEngine {
         }
       }
 
+      if (enemy.surge) {
+        if (this.stepSurge(enemy, now)) stateChanged = true;
+        continue;
+      }
+
       if (enemy.stunUntil > now) {
         continue;
       }
@@ -3069,15 +3098,7 @@ export class CombatEngine {
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
               const speedScale = difficultyMod?.telegraphSpeedScale ?? 1;
               if (ability.sequence) {
-                // Every step spawns now; one not yet started is drawn as a preview (#218)
-                ability.sequence.forEach((step, i) => {
-                  const stepAbility = COMBAT_ABILITIES[step.abilityId];
-                  if (!stepAbility) return;
-                  const a = aimAngleRad + (step.angleDeg ?? 0) * (Math.PI / 180);
-                  const off = step.offsetPx ?? 0;
-                  const startAt = now + step.delayMs;
-                  this.pushEnemyTelegraph(stepAbility, enemy.id, enemy.x + Math.cos(a) * off, enemy.y + Math.sin(a) * off, a, startAt, this.enemyWindupMs(stepAbility, speedScale), i + 1);
-                });
+                this.castSequence(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, speedScale);
               } else if (ability.telegraphMs > 0) {
                 this.pushEnemyTelegraph(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, this.enemyWindupMs(ability, speedScale));
               } else {
@@ -3382,6 +3403,7 @@ export class CombatEngine {
         snareUntil: e.snareUntil,
         markedUntil: e.markedUntil,
         ...(e.exposedUntil.size > 0 ? { exposed: this.liveExposed(e, now) } : {}),
+        ...(e.surge ? { surge: { startedAt: e.surge.startedAt, endsAt: e.surge.endsAt } } : {}),
         chill: Math.round(this.currentChill(e, now)) / 100,
         frozenUntil: e.frozenUntil,
         freezeImmuneUntil: e.freezeImmuneUntil,
@@ -3566,7 +3588,7 @@ export class CombatEngine {
     // Single choke point for every player-to-enemy hit
     const attacker = this.players.get(attackerConnId);
     if (attacker) attacker.lastCombatAt = now;
-    if (this.isShielded(enemy)) {
+    if (this.isShielded(enemy) || enemy.surge) {
       if (now - enemy.shieldVfxAt >= SHIELD_VFX_GAP_MS) {
         enemy.shieldVfxAt = now;
         this.pushVfx({ kind: 'shield_block', x: enemy.x, y: enemy.y, value: 0, label: 'SHIELDED', color: '#a5b4fc' }, now);
@@ -4678,6 +4700,105 @@ export class CombatEngine {
     );
   }
 
+  /** Every step spawns now; one not yet started is drawn as a preview (#218) */
+  private castSequence(
+    ability: AbilityDef,
+    casterId: string,
+    x: number,
+    y: number,
+    aimAngleRad: number,
+    now: number,
+    speedScale: number,
+    surgeOf?: string
+  ): void {
+    const seq = ability.sequence ?? [];
+    // Order dots count groups (steps that start together), not single steps
+    const delays = [...new Set(seq.map((st) => st.delayMs))].sort((a, b) => a - b);
+    for (const step of seq) {
+      const stepAbility = COMBAT_ABILITIES[step.abilityId];
+      if (!stepAbility) continue;
+      const a = aimAngleRad + (step.angleDeg ?? 0) * (Math.PI / 180);
+      const off = step.offsetPx ?? 0;
+      const startAt = now + step.delayMs;
+      const group = delays.indexOf(step.delayMs) + 1;
+      this.pushEnemyTelegraph(stepAbility, casterId, x + Math.cos(a) * off, y + Math.sin(a) * off, a, startAt, this.enemyWindupMs(stepAbility, speedScale), group, surgeOf);
+    }
+  }
+
+  /** Surge (#220): boss returns to its spawn point, goes immune and casts the beats in order. */
+  private startSurge(enemy: CombatEnemyRuntime, now: number): void {
+    const t = COMBAT_TUNING.dungeonRun.surge;
+    const eligible = new Set<string>();
+    for (const [conn, p] of this.players) if (!p.fainted) eligible.add(conn);
+    const beats: string[] = [...SURGE_BEATS];
+    if (eligible.size >= t.extraBeatAtPlayers) beats.push(SURGE_EXTRA_BEAT);
+    this.telegraphs = this.telegraphs.filter((tg) => !(tg.casterIsEnemy && tg.casterId === enemy.id));
+    enemy.x = enemy.homeX;
+    enemy.y = enemy.homeY;
+    enemy.vx = 0;
+    enemy.vy = 0;
+    enemy.surge = {
+      x: enemy.homeX,
+      y: enemy.homeY,
+      startedAt: now,
+      endsAt: now + t.leadInMs + beats.length * t.beatMs,
+      aimRad: Math.random() * Math.PI * 2,
+      beats,
+      nextBeat: 0,
+      eligible,
+      hit: new Set(),
+    };
+    this.pushVfx({ kind: 'stagger', x: enemy.x, y: enemy.y - enemy.def.radius, label: 'SURGE', color: '#E69F00', targetId: enemy.id }, now);
+  }
+
+  /** Casts due beats; when the last beat is gone, rewards clean dodgers. Returns true if state changed. */
+  private stepSurge(enemy: CombatEnemyRuntime, now: number): boolean {
+    const s = enemy.surge!;
+    const t = COMBAT_TUNING.dungeonRun.surge;
+    let changed = false;
+    while (s.nextBeat < s.beats.length && now >= s.startedAt + t.leadInMs + s.nextBeat * t.beatMs) {
+      const beat = COMBAT_ABILITIES[s.beats[s.nextBeat]!];
+      const aim = s.aimRad + s.nextBeat * t.beatRotateDeg * (Math.PI / 180);
+      // Never faster with difficulty: Surge wind-ups use the base tell and the walk-out floor
+      if (beat) this.castSequence(beat, enemy.id, s.x, s.y, aim, now, 1, enemy.id);
+      s.nextBeat++;
+      changed = true;
+    }
+    if (now < s.endsAt || this.telegraphs.some((tg) => tg.surgeOf === enemy.id)) return changed;
+    enemy.surge = null;
+    enemy.nextCastAt = now + COMBAT_TUNING.enemy.bossInterruptDelayMs;
+    enemy.nextHazardAt = now + COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs;
+    let firstClean: string | null = null;
+    for (const conn of s.eligible) {
+      const p = this.players.get(conn);
+      if (!p || p.fainted || s.hit.has(conn)) continue;
+      firstClean ??= conn;
+      this.exposeEnemy(enemy, conn, t.rewardMs, now);
+    }
+    // Free poise break for the clean dodgers (stun + interrupt); its own Exposed window is shorter, so the reward stands
+    if (firstClean) this.breakEnemyPoise(enemy, now, firstClean);
+    return true;
+  }
+
+  /** A Surge beat lands: share-of-max-HP damage, no snare; any hit voids that player's reward. */
+  private resolveSurgeHit(
+    boss: CombatEnemyRuntime,
+    ability: AbilityDef,
+    tg: ActiveTelegraphState,
+    now: number,
+    humans: HumanCombatPosition[]
+  ): void {
+    this.pushVfx({ kind: 'cast', x: tg.originX, y: tg.originY, visual: ability.visual, aimAngleRad: tg.aimAngleRad, radius: ability.radius, label: ability.name, color: boss.def.color, casterId: boss.id }, now);
+    const pct = COMBAT_TUNING.dungeonRun.surge.hitMaxHpPct;
+    for (const pos of humans) {
+      const p = this.players.get(pos.connectionId);
+      if (!p || p.fainted) continue;
+      if (!isPointInAbilityShape(ability, tg.originX, tg.originY, tg.aimAngleRad, pos.x, pos.y, PLAYER_RADIUS)) continue;
+      const evaded = this.applyDamageToPlayer(p, pos, Math.max(1, Math.round(p.maxHp * pct)), boss, now);
+      if (!evaded) boss.surge?.hit.add(pos.connectionId);
+    }
+  }
+
   private pushEnemyTelegraph(
     ability: AbilityDef,
     casterId: string,
@@ -4686,7 +4807,8 @@ export class CombatEngine {
     aimAngleRad: number,
     startAt: number,
     windupMs: number,
-    step?: number
+    step?: number,
+    surgeOf?: string
   ): void {
     this.telegraphs.push({
       id: `tg-${++this.telegraphSeq}`,
@@ -4705,6 +4827,7 @@ export class CombatEngine {
       resolvesAt: startAt + windupMs,
       visual: ability.visual,
       ...(step !== undefined ? { step } : {}),
+      ...(surgeOf ? { surgeOf } : {}),
     });
   }
 
@@ -4775,6 +4898,7 @@ export class CombatEngine {
         const addTimerMs = COMBAT_TUNING.dungeonRun.roomEvents.bossAddTimerMs;
         enemy.addTimerAt = phase.shieldUntilAddsDead && adds.length > 0 && addTimerMs > 0 ? now + addTimerMs : 0;
         enemy.nextHazardAt = now + COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs;
+        if (phase.surge) this.startSurge(enemy, now);
       }
       return true;
     }
