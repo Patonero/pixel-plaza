@@ -34,7 +34,7 @@ export interface AbilityDef {
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
-  /** Player casters only: knockback px, poise damage and Chill (0..100) per enemy hit (default 0) */
+  /** Player casters: knockback px on enemies. Enemy casters (#223): push px on players hit, away from the origin (lines: off the axis); negative pulls */
   knockback?: number;
   stagger?: number;
   chill?: number;
@@ -930,6 +930,7 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     width: 60,
     telegraphMs: 950,
     cooldownMs: 3800,
+    knockback: 160,
     effects: [{ kind: 'damage', amount: 32, target: 'enemy' }],
     visual: 'enemy-cone',
   },

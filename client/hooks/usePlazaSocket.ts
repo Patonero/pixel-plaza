@@ -83,6 +83,8 @@ export interface LiveEntityCoord {
   facing: Direction;
   seated: boolean;
   reconcileNonce?: number;
+  /** Enemy push (#223) on the local player: slide to (x, y) over durMs */
+  push?: { x: number; y: number; durMs: number; seq: number };
 }
 
 const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => ({
@@ -344,6 +346,8 @@ export function usePlazaSocket(
   const lastVfxSyncAtRef = useRef(0);
   const vfxSyncTimerRef = useRef<number | null>(null);
   const reconcileCounterRef = useRef(0);
+  // Enemy push (#223): moves wait until the slide ends, then carry the push seq as an ack
+  const pushRef = useRef({ seq: 0, until: 0 });
   const reconnectTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -563,6 +567,13 @@ export function usePlazaSocket(
               applyMoveDelta(delta);
             }
             break;
+          case 'player_pushed': {
+            pushRef.current = { seq: msg.seq, until: performance.now() + msg.durMs };
+            const id = selfIdRef.current;
+            const live = id ? liveCoordsRef.current.get(id) : undefined;
+            if (live) live.push = { x: msg.x, y: msg.y, durMs: msg.durMs, seq: msg.seq };
+            break;
+          }
           case 'player_avatar':
             patchPlayer(msg.id, { avatarId: msg.avatarId, avatarCustom: null });
             if (msg.id === selfIdRef.current) {
@@ -995,8 +1006,11 @@ export function usePlazaSocket(
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
     };
     return {
-      sendMove: (x: number, y: number, facing: Direction, seated = false) =>
-        send({ type: 'move', x, y, facing, seated }),
+      sendMove: (x: number, y: number, facing: Direction, seated = false) => {
+        const push = pushRef.current;
+        if (performance.now() < push.until) return;
+        send({ type: 'move', x, y, facing, seated, ...(push.seq > 0 ? { pushAck: push.seq } : {}) });
+      },
       sendChat: (text: string, scope: ChatScope = 'room') => {
         const trimmed = text.trim();
         if (trimmed) send({ type: 'chat', text: trimmed.slice(0, 160), scope });
