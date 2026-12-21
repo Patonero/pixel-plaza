@@ -45,6 +45,16 @@ export interface PlayerRunStats {
   revives: number;
   poiseBreaks: number;
   damageTaken: number;
+  /** Lowest HP share reached this run, 0..1 (#225) */
+  lowestHpPct: number;
+}
+
+/** What a walked node held (#225): encounter, room event, twist mutator, elite affixes rolled */
+export interface RunNodeContents {
+  encounterId: string | null;
+  eventId: string | null;
+  mutatorId: string | null;
+  affixes: string[];
 }
 
 export interface PlayerRunSnapshot {
@@ -183,6 +193,8 @@ export class DungeonRun {
   activeElapsedMs = 0;
   readonly roomClearTimesMs: number[] = [];
   readonly nodeTimesMs: RunNodeTimes[] = [];
+  /** Parallel to nodeTimesMs (#225) */
+  readonly nodeContents: RunNodeContents[] = [];
   partySizePeak = 0;
   readonly players = new Map<string, PlayerRunSnapshot>();
   clearedAt: number | null = null;
@@ -270,7 +282,7 @@ export class DungeonRun {
         accountId,
         displayName,
         joinedAtStep: this.currentRoomIndex,
-        stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0 },
+        stats: { damageDealt: 0, kills: 0, deaths: 0, revives: 0, poiseBreaks: 0, damageTaken: 0, lowestHpPct: 1 },
         carry: null,
         buffs: {},
         weapons: null,
@@ -550,6 +562,7 @@ export class DungeonRun {
     while (this.nodeTimesMs.length < this.pathNodeIds.length) {
       this.closeNodeTime();
       this.nodeTimesMs.push({ enterMs: Math.round(this.activeElapsedMs), clearMs: null, exitMs: null });
+      this.nodeContents.push({ encounterId: node.encounterId, eventId: node.roomEventId, mutatorId: node.mutatorId, affixes: [] });
     }
     // The entry node is the arena the instance opened in
     if (swap) this.host.swapArena(node.templateId);
@@ -644,6 +657,7 @@ export class DungeonRun {
     const affixes = rollAffixes(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, this.room.id, this.eliteSlot++, def.affixes, count);
     if (affixes.length === 0) return;
     this.affixCount += affixes.length;
+    this.nodeContents[this.nodeContents.length - 1]?.affixes.push(...affixes);
     this.host.applyAffixes(id, affixes, now);
   }
 

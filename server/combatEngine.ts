@@ -4115,6 +4115,7 @@ export class CombatEngine {
     const victimStats = this.runStats(target.userId);
     if (victimStats) victimStats.damageTaken += Math.min(target.hp, remaining);
     target.hp = Math.max(0, target.hp - remaining);
+    if (victimStats) victimStats.lowestHpPct = Math.min(victimStats.lowestHpPct, target.hp / Math.max(1, target.maxHp));
     this.pushVfx(
       {
         kind: 'damage',
@@ -4330,6 +4331,7 @@ export class CombatEngine {
         path: run.pathNodeIds.map((id, i) => ({ id, kind: kinds[i]! })),
         roomClearTimesMs: [...run.roomClearTimesMs],
         nodeTimesMs: run.nodeTimesMs,
+        nodeContents: run.nodeContents,
         isUnranked: Boolean(cfg.unranked) || run.godModeUsed,
         godModeUsed: run.godModeUsed,
         anomalyFlags: anomalyFlags(run.roomClearTimesMs, kinds, run.activeElapsedMs, snaps),
@@ -4345,6 +4347,8 @@ export class CombatEngine {
         deaths: s.stats.deaths,
         revives: s.stats.revives,
         poiseBreaks: s.stats.poiseBreaks,
+        damageTaken: s.stats.damageTaken,
+        lowestHpPct: s.stats.lowestHpPct,
         awardCardId: run.awards.get(s.accountId) ?? null,
       })),
       presentAccountIds: [...presentByAccount.keys()],

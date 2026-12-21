@@ -1,5 +1,6 @@
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { rankPayoutMult } from './dungeonScoring.js';
+import type { RunNodeContents } from './dungeonRun.js';
 import { GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -132,6 +133,8 @@ export interface DungeonRunRecord extends DungeonRunSpec {
   roomClearTimesMs: number[];
   /** Enter, clear and exit active-time ms per path node (#204). */
   nodeTimesMs?: Array<{ enterMs: number; clearMs: number | null; exitMs: number | null }>;
+  /** Encounter, event, mutator and affixes per path node (#225). */
+  nodeContents?: RunNodeContents[];
   isUnranked: boolean;
   godModeUsed: boolean;
   anomalyFlags: string[] | null;
@@ -147,6 +150,9 @@ export interface DungeonRunPlayerRecord {
   deaths: number;
   revives: number;
   poiseBreaks: number;
+  /** #225; optional so older callers still compile */
+  damageTaken?: number;
+  lowestHpPct?: number;
   awardCardId: string | null;
   /** Path step, node kind and killing-hit source per death (#204). */
   deathLog?: Array<{ room: number; kind: string; source: string }>;
@@ -180,8 +186,9 @@ export interface DungeonRecentRun {
   /** Made by an older generator, so not in the health totals. */
   isOldVersion: boolean;
   createdAt: number;
-  rooms: Array<{ kind: string | null; ms: number; wiped: boolean }>;
-  players: Array<{ username: string; damageDealt: number; kills: number; deaths: number }>;
+  rooms: Array<{ kind: string | null; ms: number; wiped: boolean; contents: RunNodeContents | null }>;
+  /** damageTaken and lowestHpPct are null on runs from before #225 */
+  players: Array<{ username: string; damageDealt: number; kills: number; deaths: number; damageTaken: number | null; lowestHpPct: number | null }>;
 }
 
 export interface DungeonAnomaly {
@@ -650,7 +657,9 @@ export class ProfileStore {
     `);
     // Nullable adds: rows from before each column stay readable
     for (const col of ['dungeon_runs ADD COLUMN path_json TEXT', 'dungeon_runs ADD COLUMN wipe_node_kind TEXT',
-      'dungeon_runs ADD COLUMN node_times_json TEXT', 'dungeon_run_players ADD COLUMN deaths_json TEXT']) {
+      'dungeon_runs ADD COLUMN node_times_json TEXT', 'dungeon_run_players ADD COLUMN deaths_json TEXT',
+      'dungeon_runs ADD COLUMN node_contents_json TEXT', 'dungeon_run_players ADD COLUMN damage_taken INTEGER',
+      'dungeon_run_players ADD COLUMN lowest_hp_pct REAL']) {
       try {
         this.db.exec(`ALTER TABLE ${col};`);
       } catch {
@@ -1107,8 +1116,9 @@ export class ProfileStore {
         .prepare(
           `INSERT INTO dungeon_runs (run_id, dungeon_id, difficulty, seed, generator_version, outcome, rank, score,
              active_elapsed_ms, party_size_peak, rooms_cleared, wipe_room_index, room_clear_times_json,
-             is_unranked, god_mode_used, anomaly_flags_json, created_at, path_json, wipe_node_kind, node_times_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             is_unranked, god_mode_used, anomaly_flags_json, created_at, path_json, wipe_node_kind, node_times_json,
+             node_contents_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           run.runId,
@@ -1130,12 +1140,13 @@ export class ProfileStore {
           run.createdAt,
           run.path ? JSON.stringify(run.path) : null,
           run.wipeNodeKind ?? null,
-          run.nodeTimesMs ? JSON.stringify(run.nodeTimesMs) : null
+          run.nodeTimesMs ? JSON.stringify(run.nodeTimesMs) : null,
+          run.nodeContents ? JSON.stringify(run.nodeContents) : null
         );
       const insertPlayer = this.db.prepare(
         `INSERT INTO dungeon_run_players (run_id, account_id, weapons_json, buffs_json, damage_dealt, kills,
-           deaths, revives, poise_breaks, award_card_id, deaths_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           deaths, revives, poise_breaks, award_card_id, deaths_json, damage_taken, lowest_hp_pct)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const p of players) {
         insertPlayer.run(
@@ -1149,7 +1160,9 @@ export class ProfileStore {
           p.revives,
           p.poiseBreaks,
           p.awardCardId,
-          p.deathLog ? JSON.stringify(p.deathLog) : null
+          p.deathLog ? JSON.stringify(p.deathLog) : null,
+          p.damageTaken === undefined ? null : Math.round(p.damageTaken),
+          p.lowestHpPct === undefined ? null : Math.round(p.lowestHpPct * 1000) / 1000
         );
       }
       return {};
@@ -1262,14 +1275,14 @@ export class ProfileStore {
       createdAt: a.created_at,
     }));
     const playersStmt = this.db.prepare(
-      `SELECT COALESCE(u.username, '?') AS username, p.damage_dealt, p.kills, p.deaths FROM dungeon_run_players p
+      `SELECT COALESCE(u.username, '?') AS username, p.damage_dealt, p.kills, p.deaths, p.damage_taken, p.lowest_hp_pct FROM dungeon_run_players p
        LEFT JOIN user_profiles u ON u.user_id = p.account_id WHERE p.run_id = ? ORDER BY p.damage_dealt DESC`
     );
     const recent = (
       this.db
         .prepare(
           `SELECT run_id, seed, dungeon_id, difficulty, outcome, rank, active_elapsed_ms, is_unranked, generator_version, created_at,
-             wipe_room_index, room_clear_times_json, path_json FROM dungeon_runs
+             wipe_room_index, room_clear_times_json, path_json, node_contents_json FROM dungeon_runs
            WHERE created_at >= ? ORDER BY created_at DESC LIMIT 20`
         )
         .all(sinceMs) as Array<{
@@ -1286,9 +1299,11 @@ export class ProfileStore {
         wipe_room_index: number | null;
         room_clear_times_json: string;
         path_json: string | null;
+        node_contents_json: string | null;
       }>
     ).map((r) => {
       const times = JSON.parse(r.room_clear_times_json) as number[];
+      const contents = r.node_contents_json ? (JSON.parse(r.node_contents_json) as RunNodeContents[]) : [];
       const path = r.path_json ? (JSON.parse(r.path_json) as Array<{ kind: string }>) : [];
       const roomCount = Math.max(times.length, path.length, r.wipe_room_index === null ? 0 : r.wipe_room_index + 1);
       return {
@@ -1306,10 +1321,25 @@ export class ProfileStore {
           kind: path[i]?.kind ?? null,
           ms: times[i] ?? 0,
           wiped: i === r.wipe_room_index,
+          contents: contents[i] ?? null,
         })),
         players: (
-          playersStmt.all(r.run_id) as Array<{ username: string; damage_dealt: number; kills: number; deaths: number }>
-        ).map((p) => ({ username: p.username, damageDealt: p.damage_dealt, kills: p.kills, deaths: p.deaths })),
+          playersStmt.all(r.run_id) as Array<{
+            username: string;
+            damage_dealt: number;
+            kills: number;
+            deaths: number;
+            damage_taken: number | null;
+            lowest_hp_pct: number | null;
+          }>
+        ).map((p) => ({
+          username: p.username,
+          damageDealt: p.damage_dealt,
+          kills: p.kills,
+          deaths: p.deaths,
+          damageTaken: p.damage_taken,
+          lowestHpPct: p.lowest_hp_pct,
+        })),
       };
     });
     return { rows, recent, anomalies };

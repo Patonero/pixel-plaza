@@ -368,7 +368,7 @@ export const COMBAT_TUNING = {
       twist: 80_000,
       rest: 0,
       elite: 95_000,
-      boss: 70_000,
+      boss: 85_000,
       treasure: 10_000,
       event: 10_000,
       shop: 25_000,
