@@ -1166,6 +1166,65 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     effects: [{ kind: 'damage', amount: 22, target: 'enemy' }],
     visual: 'enemy-circle',
   },
+  // Boss kits (#224): a fanned lance sequence, an in-then-out sequence and a shove into the phase hazards
+  'warden-toll': {
+    id: 'warden-toll',
+    name: 'Lantern Toll',
+    emoji: '🔔',
+    shape: 'self',
+    range: 0,
+    radius: 280,
+    telegraphMs: 0,
+    cooldownMs: 4600,
+    effects: [],
+    visual: 'enemy-line',
+    sequence: [
+      { abilityId: 'crypt-beam', delayMs: 0, angleDeg: -50 },
+      { abilityId: 'crypt-beam', delayMs: 450, angleDeg: 0 },
+      { abilityId: 'crypt-beam', delayMs: 900, angleDeg: 50 },
+    ],
+  },
+  'archon-core': {
+    id: 'archon-core',
+    name: 'Umbral Core',
+    emoji: '⚫',
+    shape: 'circle',
+    range: 0,
+    radius: 78,
+    telegraphMs: 800,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 30, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
+  'archon-umbra': {
+    id: 'archon-umbra',
+    name: 'Umbra',
+    emoji: '🌘',
+    shape: 'self',
+    range: 0,
+    radius: 215,
+    telegraphMs: 0,
+    cooldownMs: 4600,
+    effects: [],
+    visual: 'enemy-ring',
+    sequence: [
+      { abilityId: 'eclipse-nova-ring', delayMs: 0 },
+      { abilityId: 'archon-core', delayMs: 1000 },
+    ],
+  },
+  'boss-shove': {
+    id: 'boss-shove',
+    name: 'Shove',
+    emoji: '💨',
+    shape: 'circle',
+    range: 0,
+    radius: 120,
+    telegraphMs: 900,
+    cooldownMs: 3400,
+    knockback: 200,
+    effects: [{ kind: 'damage', amount: 12, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
   'boss-rally': {
     id: 'boss-rally',
@@ -2103,7 +2162,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     respawnMs: 0,
     color: '#38bdf8',
     phases: [
-      { hpPercentThreshold: 1, pattern: ['crypt-sweep', 'crypt-beam', 'boss-crush'], aggroSpeedMult: 1.0 },
+      { hpPercentThreshold: 1, pattern: ['boss-crush', 'crypt-sweep', 'warden-toll', 'crypt-beam'], aggroSpeedMult: 1.0 },
       {
         hpPercentThreshold: 0.65,
         pattern: ['stag-lantern-ring', 'crypt-sweep'],
@@ -2113,7 +2172,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
       },
       {
         hpPercentThreshold: 0.3,
-        pattern: ['crypt-beam', 'stag-lantern-ring', 'boss-crush', 'crypt-sweep'],
+        pattern: ['boss-crush', 'boss-shove', 'stag-lantern-ring', 'warden-toll', 'crypt-sweep'],
         aggroSpeedMult: 1.25,
         surge: true,
         hazardAbilityId: 'rune-pulse',
@@ -2138,7 +2197,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     phases: [
       {
         hpPercentThreshold: 1,
-        pattern: ['eclipse-cross-beam', 'crypt-sweep', 'boss-crush'],
+        pattern: ['boss-crush', 'eclipse-cross-beam', 'archon-umbra', 'crypt-sweep'],
         aggroSpeedMult: 1.05,
       },
       {
@@ -2150,7 +2209,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
       },
       {
         hpPercentThreshold: 0.3,
-        pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'boss-crush', 'bramble-slam'],
+        pattern: ['boss-crush', 'boss-shove', 'archon-umbra', 'eclipse-cross-beam'],
         aggroSpeedMult: 1.32,
         surge: true,
         hazardAbilityId: 'rune-pulse',

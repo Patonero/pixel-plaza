@@ -6457,15 +6457,14 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     expect(archon.maxHp).toBe(expectedArchonHp);
     expect(archon.hp).toBe(expectedArchonHp);
 
-    // Past the first cast delay, tick combat so eclipse-archon telegraphs eclipse-cross-beam with faster Starlit Hard timing (0.8x)
+    // Past the first cast delay, tick combat so eclipse-archon telegraphs its phase opener with faster Starlit Hard timing (0.8x)
+    const openerId = ENEMY_DEFS['eclipse-archon']!.phases[0]!.pattern[0]!;
     inbox.length = 0;
     vi.advanceTimersByTime(900);
     sanctumRoom.tickCombat(100, Date.now());
-    const telegraph = latestCombatState(inbox)!.telegraphs.find(
-      (t) => t.abilityId === 'eclipse-cross-beam'
-    );
+    const telegraph = latestCombatState(inbox)!.telegraphs.find((t) => t.abilityId === openerId);
     expect(telegraph).toBeDefined();
-    const beam = COMBAT_ABILITIES['eclipse-cross-beam']!;
+    const beam = COMBAT_ABILITIES[openerId]!;
     const expectedTelegraphMs = Math.max(
       minWindupMs(beam, COMBAT_TUNING.enemy.minTelegraphMs),
       Math.round(beam.telegraphMs * COMBAT_TUNING.global.telegraphTimeMult * hardMod.telegraphSpeedScale)
