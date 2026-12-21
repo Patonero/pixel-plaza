@@ -548,6 +548,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let pendingStallMatId: string | null = null;
     let lastCursor = '';
     let lastReconcileNonce = 0;
+    // Enemy push slide (#223): eased from where the push found us to the server's landing point
+    let lastPushSeq = 0;
+    const pushSlide = { fromX: 0, fromY: 0, toX: 0, toY: 0, startedAt: 0, durMs: 0 };
     let hasMovedOnce = false;
     let animId = 0;
     let lastFrameTime = performance.now();
@@ -2499,6 +2502,29 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         } else {
           localCombat.impulseVx = 0;
           localCombat.impulseVy = 0;
+        }
+
+        const livePush = liveCoords && cur.selfId ? liveCoords.get(cur.selfId)?.push : undefined;
+        if (livePush && livePush.seq !== lastPushSeq) {
+          lastPushSeq = livePush.seq;
+          pushSlide.fromX = selfEntity.x;
+          pushSlide.fromY = selfEntity.y;
+          pushSlide.toX = livePush.x;
+          pushSlide.toY = livePush.y;
+          pushSlide.startedAt = now;
+          pushSlide.durMs = Math.max(1, livePush.durMs);
+          localCombat.impulseVx = 0;
+          localCombat.impulseVy = 0;
+          waypoints = [];
+        }
+        if (pushSlide.durMs > 0) {
+          // Overrides input for the slide; ease-out cubic
+          const t = Math.min(1, (now - pushSlide.startedAt) / pushSlide.durMs);
+          const e = 1 - (1 - t) ** 3;
+          selfEntity.x = pushSlide.fromX + (pushSlide.toX - pushSlide.fromX) * e;
+          selfEntity.y = pushSlide.fromY + (pushSlide.toY - pushSlide.fromY) * e;
+          isMoving = true;
+          if (t >= 1) pushSlide.durMs = 0;
         }
 
         // Write latest selfEntity coords back into liveCoordsRef every frame so CombatBar always has fresh coords

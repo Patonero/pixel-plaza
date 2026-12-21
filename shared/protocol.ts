@@ -404,6 +404,8 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     y: z.number().finite(),
     facing: z.enum(['up', 'down', 'left', 'right']),
     seated: z.boolean().optional(),
+    /** Last enemy push (#223) the client has played out */
+    pushAck: z.number().int().nonnegative().optional(),
   }),
   z.object({
     type: z.literal('chat'),
@@ -844,6 +846,8 @@ export type ServerMessage =
     type: 'player_moves';
     moves: PlayerMoveDelta[];
   }
+  /** To the pushed player only (#223): slide to (x, y) over durMs, then echo seq as pushAck */
+  | { type: 'player_pushed'; x: number; y: number; durMs: number; seq: number }
   | {
     type: 'player_avatar';
     id: string;

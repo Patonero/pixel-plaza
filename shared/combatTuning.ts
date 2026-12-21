@@ -175,6 +175,8 @@ export const COMBAT_TUNING = {
     // Lowering the shield locks attacks/charge this long (blocks shield-toggle attack loops)
     lowerLagMs: 250,
   },
+  /** Enemy pushes on players (#223): slide length, re-push immunity, distance kept through a raised shield */
+  push: { durMs: 250, immuneMs: 1000, shieldMult: 0.5 },
   dodge: {
     cooldownMs: 1800,
     iframeMs: 300,
@@ -1041,6 +1043,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['perfectGuardRearmMs', 'Guard rearm', 'ms'],
     ['lowerLagMs', 'Lower lag', 'ms'],
   ]),
+  ...knobs('push', 'tuning.push', [
+    ['durMs', 'Push slide', 'ms'],
+    ['immuneMs', 'Push immunity', 'ms'],
+    ['shieldMult', 'Push thru shield', 'x', 1],
+  ]),
   ...knobs('dodge', 'tuning.dodge', [
     ['cooldownMs', 'Cooldown', 'ms'],
     ['iframeMs', 'I-frames', 'ms'],
@@ -1107,6 +1114,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ability.effects.forEach((e, i) => {
       if (e.kind === 'damage') rows.push([`effects.${i}.amount`, `${ability.name} dmg`, 'hp']);
     });
+    if (ability.knockback) rows.push(['knockback', `${ability.name} push`, 'px', 400]);
     return knobs('abilities', `ability.${id}`, rows);
   }),
   ...knobs('weapon abilities', 'tuning.abilities', [['lockFloorMs', 'Lock floor', 'ms']]),

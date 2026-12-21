@@ -159,6 +159,9 @@ interface ConnectedClient {
   lastMoveAt: number;
   /** Pixels the player may still move; refills with time (#81) */
   moveBudget: number;
+  /** Enemy push (#223): moves are dropped until the client acks pushSeq, or the deadline passes */
+  pushSeq: number;
+  pushAckDeadline: number;
   movedInRoom: boolean;
   /** Server-side start of the current arcade round; a score needs one (#82) */
   arcadeRun: { gameId: ArcadeGameId; startedAt: number } | null;
@@ -850,6 +853,22 @@ export class PlazaRoom {
             this.flushDirtyMoves();
             this.onPlayerMove?.(connId, x, y);
           },
+          pushHuman: (connId, x, y, durMs) => {
+            const c = this.clients.get(connId);
+            if (!c) return;
+            const now = Date.now();
+            c.player.x = x;
+            c.player.y = y;
+            c.player.seated = false;
+            c.lastMoveAt = now;
+            c.pushSeq++;
+            // Fallback for a client that never acks: moves resume after the slide plus one second
+            c.pushAckDeadline = now + durMs + 1000;
+            c.send({ type: 'player_pushed', x, y, durMs, seq: c.pushSeq });
+            // Others see the slide through normal interpolation
+            this.dirtyMoves.set(connId, { delta: { id: connId, x, y, facing: c.player.facing, seated: false }, forceSelf: false });
+            this.onPlayerMove?.(connId, x, y);
+          },
           broadcast: (payload) => this.broadcast(payload),
           onEnemyDefeatedReward: (userId, sunbeams, enemyName, masteryXp, stance) => {
             options?.onCombatReward?.(userId, sunbeams, enemyName, masteryXp, stance);
@@ -1112,6 +1131,8 @@ export class PlazaRoom {
       combatTimestamps: options?.rates?.combatTimestamps ?? [],
       lastMoveAt: Date.now(),
       moveBudget: this.combat ? COMBAT_TUNING.world.combatMoveBurstPx : COMBAT_TUNING.world.moveBurstPx,
+      pushSeq: 0,
+      pushAckDeadline: 0,
       movedInRoom: false,
       arcadeRun: null,
     };
@@ -1385,6 +1406,8 @@ export class PlazaRoom {
         // Downed in a run: immobile until revived (#129)
         if (this.combat?.isDowned(connectionId)) break;
         const now = Date.now();
+        // Sent before the client saw its push: it would drag the player back (#223)
+        if ((msg.pushAck ?? 0) < client.pushSeq && now < client.pushAckDeadline) break;
         if (!client.movedInRoom) {
           client.movedInRoom = true;
           this.onPlayerAction?.(client.user.id, { kind: 'move' });

@@ -136,6 +136,8 @@ export interface CombatEngineOptions {
   getPartyMemberIds?: () => ReadonlySet<string> | null;
   getHumanPositions: () => HumanCombatPosition[];
   moveHuman: (connectionId: string, x: number, y: number, facing: Direction) => void;
+  /** Enemy push (#223): the owner slides to (x, y) over durMs. Falls back to moveHuman */
+  pushHuman?: (connectionId: string, x: number, y: number, durMs: number) => void;
   broadcast: (payload: ServerMessage) => void;
   onEnemyDefeatedReward: (
     userId: string,
@@ -171,6 +173,8 @@ const CAMPFIRE_PROXIMITY_RADIUS = 125;
 const CAMPFIRE_COOLDOWN_MS = 2500;
 const SNAPSHOT_INTERVAL_MS = 50; // 20Hz authoritative combat sync
 const KNOCKBACK_DECAY_RATE = 8; // exp(-8 * dt) -> integral v0 / 8 = target px
+/** Enemy push wall sweep step (#223): below the thinnest wall so a push never tunnels */
+const PUSH_SWEEP_STEP_PX = 8;
 const MAX_KNOCKBACK_SPEED = 960;
 const DAMAGE_AGGRO_DURATION_MS = 7000;
 const PICKUP_SPAWN_GRACE_MS = 350;
@@ -228,6 +232,8 @@ interface CombatPlayerRuntime {
   hasteUntil: number;
   snareUntil: number;
   dodgeIframeUntil: number;
+  /** No re-push before this (#223) */
+  pushImmuneUntil: number;
   dodgeReadyAt: number;
   /** Q/E cooldown ends per weapon, so swapping never resets them */
   abilityCooldownEndsAt: Record<StanceId, [number, number]>;
@@ -447,6 +453,7 @@ export class CombatEngine {
   private getPartyMemberIds?: CombatEngineOptions['getPartyMemberIds'];
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
+  private pushHuman: CombatEngineOptions['pushHuman'];
   private broadcast: CombatEngineOptions['broadcast'];
   private onEnemyDefeatedReward: CombatEngineOptions['onEnemyDefeatedReward'];
   private getInitialCombatLoadout?: CombatEngineOptions['getInitialCombatLoadout'];
@@ -478,6 +485,7 @@ export class CombatEngine {
     this.getPartyMemberIds = options.getPartyMemberIds;
     this.getHumanPositions = options.getHumanPositions;
     this.moveHuman = options.moveHuman;
+    this.pushHuman = options.pushHuman;
     this.broadcast = options.broadcast;
     this.onEnemyDefeatedReward = options.onEnemyDefeatedReward;
     this.getInitialCombatLoadout = options.getInitialCombatLoadout;
@@ -993,6 +1001,7 @@ export class CombatEngine {
       hasteUntil: 0,
       snareUntil: 0,
       dodgeIframeUntil: 0,
+      pushImmuneUntil: 0,
       dodgeReadyAt: 0,
       abilityCooldownEndsAt: {
         'lantern-blade': [0, 0],
@@ -4587,9 +4596,15 @@ export class CombatEngine {
                 : 1;
             const dmg = Math.max(1, Math.round(effect.amount * diffScale * partyDmgScale * damageMult));
             for (const { player: target, pos } of getTargetedPlayers(effect.target, false)) {
+              // Dodge, parry and invuln negate the push with the hit; a raised shield only shortens it (#223)
+              const avoidsPush = target.invulnUntil > now || target.dodgeIframeUntil > now || target.parryUntil > now;
+              const shielded = target.shieldActive && target.shieldHp > 0 && now >= target.shieldBrokenUntil;
               const evaded = this.applyDamageToPlayer(target, pos, dmg, casterEnemy, now);
               if (evaded) {
                 evadedConns.add(target.connectionId);
+              }
+              if (ability.knockback && !avoidsPush) {
+                this.pushPlayer(target, pos, ability, originX, originY, aimAngleRad, shielded ? COMBAT_TUNING.push.shieldMult : 1, now);
               }
             }
           }
@@ -4880,6 +4895,70 @@ export class CombatEngine {
     };
     this.telegraphs.push(tg);
     return tg;
+  }
+
+  /**
+   * Enemy push on a player (#223): away from the origin, or off the axis for lines; negative pulls.
+   * Sweeps in short steps and stops at the first wall. Never pushes the downed or the push-immune.
+   */
+  private pushPlayer(
+    target: CombatPlayerRuntime,
+    pos: HumanCombatPosition,
+    ability: AbilityDef,
+    originX: number,
+    originY: number,
+    aimAngleRad: number,
+    mult: number,
+    now: number
+  ): void {
+    if (target.fainted || target.hp <= 0 || now < target.pushImmuneUntil) return;
+    let dx: number;
+    let dy: number;
+    if (ability.shape === 'line') {
+      const nx = -Math.sin(aimAngleRad);
+      const ny = Math.cos(aimAngleRad);
+      const side = (pos.x - originX) * nx + (pos.y - originY) * ny >= 0 ? 1 : -1;
+      dx = nx * side;
+      dy = ny * side;
+    } else {
+      dx = pos.x - originX;
+      dy = pos.y - originY;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) {
+        dx = Math.cos(aimAngleRad);
+        dy = Math.sin(aimAngleRad);
+      } else {
+        dx /= len;
+        dy /= len;
+      }
+    }
+    const dist = (ability.knockback ?? 0) * mult;
+    if (dist === 0) return;
+    const sign = dist < 0 ? -1 : 1;
+    // A pull never overshoots the origin
+    const total = sign < 0 && ability.shape !== 'line' ? Math.min(-dist, Math.max(0, Math.hypot(pos.x - originX, pos.y - originY) - PLAYER_RADIUS)) : Math.abs(dist);
+    let x = pos.x;
+    let y = pos.y;
+    for (let moved = 0; moved < total; ) {
+      const step = Math.min(PUSH_SWEEP_STEP_PX, total - moved);
+      const tx = x + dx * sign * step;
+      const ty = y + dy * sign * step;
+      const r = resolveCollisions(tx, ty, PLAYER_RADIUS, this.roomId);
+      if (Math.hypot(r.x - tx, r.y - ty) > 0.5) break;
+      x = r.x;
+      y = r.y;
+      moved += step;
+    }
+    if (Math.hypot(x - pos.x, y - pos.y) < 1) return;
+    target.pushImmuneUntil = now + COMBAT_TUNING.push.immuneMs;
+    target.pendingStrike = null;
+    target.chargingSince = null;
+    target.chargeReadyAt = null;
+    const durMs = COMBAT_TUNING.push.durMs;
+    if (this.pushHuman) this.pushHuman(target.connectionId, x, y, durMs);
+    else this.moveHuman(target.connectionId, x, y, pos.facing);
+    pos.x = x;
+    pos.y = y;
   }
 
   /** Hasted always, Berserk below its HP share: shorter tells (the walk-out floor still holds) */

@@ -76,6 +76,11 @@ const SURGE_BAR_H = 4;
 // Sequence previews (#218)
 const PREVIEW_DASH = [7, 6];
 const PREVIEW_ALPHA = 0.5;
+// Enemy push chevrons (#223): arm length, spacing between the pair, share of the radius they sit at
+const PUSH_CHEVRON_PX = 9;
+const PUSH_CHEVRON_GAP_PX = 7;
+const PUSH_CHEVRON_AT = 0.62;
+const PUSH_CHEVRON_RING_COUNT = 6;
 const PREVIEW_MAX_DOTS = 4;
 // Start radius of the collapsing ring on room-wide telegraphs
 const ROOM_WIDE_RING_PX = 640;
@@ -544,6 +549,7 @@ export function drawCombatGround(
   const telegraphs = combat.telegraphs;
   for (let i = 0; i < telegraphs.length; i++) {
     drawTelegraph(ctx, telegraphs[i]!, time, wallNow);
+    drawPushChevrons(ctx, telegraphs[i]!, wallNow);
   }
 
   // 2b. Physical bomb ground blast-radius telegraphs & vortex rings
@@ -804,6 +810,52 @@ function drawTelegraphPreview(ctx: CanvasRenderingContext2D, tg: ActiveTelegraph
     }
   }
   ctx.restore();
+}
+
+/** Paired chevrons along the push direction (#223): out from the origin, inward for a pull, off the axis for lines */
+function drawPushChevrons(ctx: CanvasRenderingContext2D, tg: ActiveTelegraphState, wallNow: number): void {
+  if (!tg.casterIsEnemy || wallNow < tg.startedAt) return;
+  const push = COMBAT_ABILITIES[tg.abilityId]?.knockback;
+  if (!push) return;
+  const dir = push > 0 ? 1 : -1;
+  ctx.save();
+  ctx.strokeStyle = TG_SAFE;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha *= 0.85;
+  ctx.beginPath();
+  if (tg.shape === 'line') {
+    const mx = tg.originX + Math.cos(tg.aimAngleRad) * tg.radius * 0.5;
+    const my = tg.originY + Math.sin(tg.aimAngleRad) * tg.radius * 0.5;
+    const off = (tg.width ?? 24) * 0.5;
+    chevronPair(ctx, mx, my, tg.aimAngleRad + Math.PI / 2, off, dir);
+    chevronPair(ctx, mx, my, tg.aimAngleRad - Math.PI / 2, off, dir);
+  } else if (tg.shape === 'cone' || tg.shape === 'arc') {
+    const half = (tg.width ?? 50) * DEG_TO_RAD * 0.5;
+    for (let k = -1; k <= 1; k++) chevronPair(ctx, tg.originX, tg.originY, tg.aimAngleRad + k * half, tg.radius * PUSH_CHEVRON_AT, dir);
+  } else {
+    for (let k = 0; k < PUSH_CHEVRON_RING_COUNT; k++) {
+      chevronPair(ctx, tg.originX, tg.originY, (k / PUSH_CHEVRON_RING_COUNT) * Math.PI * 2, tg.radius * PUSH_CHEVRON_AT, dir);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Two ">" marks at distance d from (ox, oy) along angle a, pointing out (dir 1) or in (dir -1). Adds to the current path. */
+function chevronPair(ctx: CanvasRenderingContext2D, ox: number, oy: number, a: number, d: number, dir: number): void {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  for (let j = 0; j < 2; j++) {
+    const r = d + (j - 0.5) * PUSH_CHEVRON_GAP_PX;
+    const tipX = ox + c * (r + dir * PUSH_CHEVRON_PX * 0.5);
+    const tipY = oy + s * (r + dir * PUSH_CHEVRON_PX * 0.5);
+    const bx = ox + c * (r - dir * PUSH_CHEVRON_PX * 0.5);
+    const by = oy + s * (r - dir * PUSH_CHEVRON_PX * 0.5);
+    ctx.moveTo(bx - s * PUSH_CHEVRON_PX * 0.6, by + c * PUSH_CHEVRON_PX * 0.6);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(bx + s * PUSH_CHEVRON_PX * 0.6, by - c * PUSH_CHEVRON_PX * 0.6);
+  }
 }
 
 function drawTelegraph(
