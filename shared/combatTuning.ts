@@ -470,6 +470,12 @@ export const COMBAT_TUNING = {
       /** Player-targeted cadence x this for 1, 2, 3, 4 players */
       partyCadence: [1, 0.85, 0.75, 0.7],
       splitCount: 2,
+      jailerEveryMs: 7_000,
+      /** Overcharged: HP above this share is shield; it refills after overchargeRegenMs without a hit */
+      overchargeHpPct: 0.5,
+      overchargeRegenMs: 4_000,
+      /** Overcharged regen delay x this for 1, 2, 3, 4 players */
+      partyRegenDelay: [1, 1.25, 1.4, 1.5],
     },
     /** Stagger check (#221): poise needed to break a breakable cast = poiseBase x (1 + poisePerExtra per extra player) */
     castCheck: { poiseBase: 140, poisePerExtra: 0.6, stunMs: 1500 },
@@ -612,7 +618,7 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
-for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile']) enemyAbilityIds.add(id);
+for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile', 'affix-jailer']) enemyAbilityIds.add(id);
 for (const id of [...enemyAbilityIds]) {
   for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
 }
@@ -789,6 +795,13 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['partyCadence.2', 'Cadence 3p', 'x', 1],
     ['partyCadence.3', 'Cadence 4p', 'x', 1],
     ['splitCount', 'Split count', undefined, 4],
+    ['jailerEveryMs', 'Jailer every', 'ms'],
+    ['overchargeHpPct', 'Overcharge HP', 'x', 1],
+    ['overchargeRegenMs', 'Overcharge regen', 'ms'],
+    ['partyRegenDelay.0', 'Regen delay 1p', 'x', 3],
+    ['partyRegenDelay.1', 'Regen delay 2p', 'x', 3],
+    ['partyRegenDelay.2', 'Regen delay 3p', 'x', 3],
+    ['partyRegenDelay.3', 'Regen delay 4p', 'x', 3],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.castCheck', [
     ['poiseBase', 'Check poise', undefined, 2000],

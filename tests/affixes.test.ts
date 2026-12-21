@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
-import { AFFIX_BANNED_GROUPS, AFFIX_CAP, affixesClash, rollAffixes, type AffixId } from '../shared/affixes.js';
+import { AFFIX_BANNED_GROUPS, AFFIX_CAP, AFFIX_IDS, affixesClash, rollAffixes, type AffixId } from '../shared/affixes.js';
 import { ENEMY_DEFS, type DifficultyId } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { DUNGEON_ZONES } from '../shared/dungeons.js';
@@ -13,7 +13,7 @@ const A = COMBAT_TUNING.dungeonRun.affixes;
 
 type Enemy = {
   id: string; alive: boolean; enemyId: string; hp: number; maxHp: number; x: number; y: number;
-  affixes: AffixId[]; speedMult: number; moltenAt: number; mortarAt: number;
+  affixes: AffixId[]; speedMult: number; moltenAt: number; mortarAt: number; jailerAt: number; lastHitAt: number; aggroUntil: number;
 };
 
 function eliteRoom(difficulty: DifficultyId = 'normal', seed = 'CRYPT-7K4M9P') {
@@ -29,7 +29,8 @@ function eliteRoom(difficulty: DifficultyId = 'normal', seed = 'CRYPT-7K4M9P') {
   engine.addPlayer('c1', 'u1');
   const internals = engine as unknown as {
     enemies: Map<string, Enemy>;
-    telegraphs: Array<{ abilityId: string; originX: number; originY: number }>;
+    telegraphs: Array<{ abilityId: string; originX: number; originY: number; resolvesAt: number }>;
+    players: Map<string, { rootUntil: number; shieldActive: boolean; hp: number }>;
     zones: unknown[];
     affixTellMult(e: Enemy): number;
     applyEnemyHit(e: Enemy, uid: string, cid: string, stance: string, dmg: number, ox: number, oy: number, a: number, kb: number, st: number, crit: boolean, now: number): void;
@@ -47,13 +48,14 @@ function eliteRoom(difficulty: DifficultyId = 'normal', seed = 'CRYPT-7K4M9P') {
     elite.affixes = affixes;
     elite.moltenAt = 0;
     elite.mortarAt = 0;
+    elite.jailerAt = 0;
   };
   const kill = (now: number) => internals.applyEnemyHit(elite, 'u1', 'c1', 'lantern-blade', elite.hp, elite.x, elite.y, 0, 0, 0, false, now);
   return { engine, internals, elite, only, kill, now: t };
 }
 
 describe('affix rolls (#222)', () => {
-  const pool = ['hasted', 'berserk', 'molten', 'mortar', 'volatile', 'splitter'] as const;
+  const pool = AFFIX_IDS;
 
   it('is seeded, capped and never pairs two of one banned group', () => {
     expect(rollAffixes('S1', 'r', 0, pool, 2)).toEqual(rollAffixes('S1', 'r', 0, pool, 2));
@@ -121,5 +123,46 @@ describe('affix effects (#222)', () => {
     expect(alive()).toBe(before - 1 + A.splitCount);
     for (const e of internals.enemies.values()) if (e.alive) expect(DUNGEON_ZONES['sunken-crypt'].roster.bruiser).toContain(e.enemyId);
     expect(engine.dungeonRun!.objectivePoints).toBe(points + 2 * A.scorePoints);
+  });
+
+  it('Jailer roots the player it lands on, deals no damage, and a raised shield avoids it', () => {
+    const { engine, internals, elite, only, now } = eliteRoom();
+    only(['jailer']);
+    const player = internals.players.get('c1')!;
+    const hp = player.hp;
+    const cast = (t: number) => {
+      elite.jailerAt = t;
+      internals.telegraphs.length = 0;
+      engine.tick(33, t);
+      const tg = internals.telegraphs.find((x) => x.abilityId === 'affix-jailer')!;
+      expect(tg).toBeDefined();
+      engine.tick(33, tg.resolvesAt);
+      return tg.resolvesAt;
+    };
+    const t = cast(now + 10);
+    expect(player.rootUntil).toBe(t + 1000);
+    expect(player.hp).toBe(hp);
+    player.rootUntil = 0;
+    player.shieldActive = true;
+    cast(t + 100);
+    expect(player.rootUntil).toBe(0);
+  });
+
+  it('Overcharged refills HP above its share after a quiet spell, never below it', () => {
+    const { engine, elite, only, now } = eliteRoom();
+    only(['overcharged']);
+    // In combat: out-of-combat regen would refill it anyway
+    elite.aggroUntil = Number.MAX_SAFE_INTEGER;
+    elite.hp = Math.round(elite.maxHp * (A.overchargeHpPct + 0.2));
+    elite.lastHitAt = now;
+    engine.tick(33, now + A.overchargeRegenMs - 100);
+    expect(elite.hp).toBeLessThan(elite.maxHp);
+    engine.tick(33, now + A.overchargeRegenMs + 50);
+    expect(elite.hp).toBe(elite.maxHp);
+    elite.hp = Math.floor(elite.maxHp * A.overchargeHpPct) - 1;
+    const low = elite.hp;
+    elite.lastHitAt = now + A.overchargeRegenMs + 50;
+    engine.tick(33, now + 2 * A.overchargeRegenMs + 100);
+    expect(elite.hp).toBe(low);
   });
 });

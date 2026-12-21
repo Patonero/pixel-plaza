@@ -175,6 +175,8 @@ const SNAPSHOT_INTERVAL_MS = 50; // 20Hz authoritative combat sync
 const KNOCKBACK_DECAY_RATE = 8; // exp(-8 * dt) -> integral v0 / 8 = target px
 /** Enemy push wall sweep step (#223): below the thinnest wall so a push never tunnels */
 const PUSH_SWEEP_STEP_PX = 8;
+/** Overcharged affix (#222) shield colour, shared with the client bar */
+const OVERCHARGE_COLOR = '#38bdf8';
 const MAX_KNOCKBACK_SPEED = 960;
 const DAMAGE_AGGRO_DURATION_MS = 7000;
 const PICKUP_SPAWN_GRACE_MS = 350;
@@ -231,6 +233,7 @@ interface CombatPlayerRuntime {
   parryUntil: number;
   hasteUntil: number;
   snareUntil: number;
+  rootUntil: number;
   dodgeIframeUntil: number;
   /** No re-push before this (#223) */
   pushImmuneUntil: number;
@@ -298,6 +301,7 @@ interface CombatEnemyRuntime {
   affixes: AffixId[];
   moltenAt: number;
   mortarAt: number;
+  jailerAt: number;
   /** Last SHIELDED pop (#160) */
   shieldVfxAt: number;
   stunUntil: number;
@@ -579,6 +583,7 @@ export class CombatEngine {
       affixes: [],
       moltenAt: 0,
       mortarAt: 0,
+      jailerAt: 0,
       shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
@@ -835,6 +840,7 @@ export class CombatEngine {
         if (affixes.includes('hasted')) enemy.speedMult *= a.hastedMoveMult;
         enemy.moltenAt = affixes.includes('molten') ? now + a.moltenEveryMs : 0;
         enemy.mortarAt = affixes.includes('mortar') ? now + this.affixCadenceMs(a.mortarEveryMs) : 0;
+        enemy.jailerAt = affixes.includes('jailer') ? now + this.affixCadenceMs(a.jailerEveryMs) : 0;
       },
       aliveEnemyCount: () => {
         let n = 0;
@@ -1000,6 +1006,7 @@ export class CombatEngine {
       parryUntil: 0,
       hasteUntil: 0,
       snareUntil: 0,
+      rootUntil: 0,
       dodgeIframeUntil: 0,
       pushImmuneUntil: 0,
       dodgeReadyAt: 0,
@@ -3413,6 +3420,7 @@ export class CombatEngine {
         parryUntil: p.parryUntil,
         hasteUntil: p.hasteUntil,
         snareUntil: p.snareUntil,
+        ...(p.rootUntil > 0 ? { rootUntil: p.rootUntil } : {}),
         dodgeIframeUntil: p.dodgeIframeUntil,
         dodgeReadyAt: p.dodgeReadyAt,
         abilityCooldownEndsAt: [...p.abilityCooldownEndsAt[getLoadoutStance(p.loadout)]],
@@ -4722,6 +4730,15 @@ export class CombatEngine {
           }
           break;
         }
+        case 'root': {
+          // Jailer (#222): no damage; dodge, parry, invuln or a raised shield avoid it
+          if (!casterIsEnemy) break;
+          for (const { player: target } of getTargetedPlayers(effect.target, false)) {
+            if (target.invulnUntil > now || target.dodgeIframeUntil > now || target.parryUntil > now || target.shieldActive) continue;
+            target.rootUntil = Math.max(target.rootUntil, now + (effect.durationMs ?? 1000));
+          }
+          break;
+        }
         case 'parry_window': {
           const duration = effect.durationMs ?? 900;
           for (const { player: target } of getTargetedPlayers(effect.target ?? 'self', false)) {
@@ -4990,6 +5007,28 @@ export class CombatEngine {
       enemy.moltenAt = now + a.moltenEveryMs;
       this.spawnHazardZone(enemy.x, enemy.y, a.moltenPoolRadiusPx, a.moltenPoolMs, now);
       changed = true;
+    }
+    if (enemy.jailerAt > 0 && now >= enemy.jailerAt) {
+      enemy.jailerAt = now + this.affixCadenceMs(a.jailerEveryMs);
+      // One root target per cast, never someone already rooted
+      const free = humans.filter((h) => {
+        const p = this.players.get(h.connectionId);
+        return p && !p.fainted && p.rootUntil <= now;
+      });
+      const target = free[Math.floor(Math.random() * free.length)];
+      if (target) {
+        this.spawnEnvTelegraph('affix-jailer', target.x, target.y, 0, now);
+        changed = true;
+      }
+    }
+    if (enemy.affixes.includes('overcharged') && enemy.hp < enemy.maxHp && enemy.hp > enemy.maxHp * a.overchargeHpPct) {
+      const d = a.partyRegenDelay;
+      const n = Math.max(1, this.getAliveDungeonPartyCount());
+      if (now - enemy.lastHitAt >= a.overchargeRegenMs * (d[Math.min(n, d.length) - 1] ?? 1)) {
+        enemy.hp = enemy.maxHp;
+        this.pushVfx({ kind: 'shield_block', x: enemy.x, y: enemy.y, value: 0, label: 'RECHARGED', color: OVERCHARGE_COLOR }, now);
+        changed = true;
+      }
     }
     if (enemy.mortarAt > 0 && now >= enemy.mortarAt) {
       enemy.mortarAt = now + this.affixCadenceMs(a.mortarEveryMs);

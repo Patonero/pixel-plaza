@@ -2368,7 +2368,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         // Compute combat movement speed multiplier
         let speedMult = 1;
         if (inCombat) {
-          if (selfCombat?.fainted || now < localCombat.rootUntil) {
+          if (selfCombat?.fainted || now < localCombat.rootUntil || (selfCombat?.rootUntil ?? 0) > wallNow) {
             speedMult = 0;
           } else {
             if (localCombat.charging) {
