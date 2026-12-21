@@ -159,6 +159,8 @@ export interface CombatEngineOptions {
 
 /** Shielded enemies show the SHIELDED pop at most this often (#160) */
 const SHIELD_VFX_GAP_MS = 400;
+/** Light green: an opening for you, distinct from orange danger (#219) */
+const EXPOSED_COLOR = '#86efac';
 const STARTER_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
   (g) => g.id
 );
@@ -292,6 +294,8 @@ interface CombatEnemyRuntime {
   /** Account that landed the latest hit: kill and poise-break credit (#130) */
   lastHitBy: string | null;
   taggedUsers: Map<string, StanceId>;
+  /** Exposed (#219): attacker connection id -> bonus damage until */
+  exposedUntil: Map<string, number>;
 }
 
 interface InternalProjectile {
@@ -559,6 +563,7 @@ export class CombatEngine {
       lastRegenAt: 0,
       lastHitBy: null,
       taggedUsers: new Map(),
+      exposedUntil: new Map(),
     });
   }
 
@@ -2964,6 +2969,7 @@ export class CombatEngine {
           enemy.nextCastAt = now + 800;
           enemy.respawnAt = 0;
           enemy.taggedUsers.clear();
+          enemy.exposedUntil.clear();
           stateChanged = true;
         }
         continue;
@@ -3151,6 +3157,7 @@ export class CombatEngine {
           );
           if (enemy.hp >= enemy.maxHp) {
             enemy.taggedUsers.clear();
+            enemy.exposedUntil.clear();
           }
           stateChanged = true;
         } else if (enemy.hp >= enemy.maxHp && enemy.taggedUsers.size === 0) {
@@ -3374,6 +3381,7 @@ export class CombatEngine {
         staggerImmuneUntil: e.staggerImmuneUntil,
         snareUntil: e.snareUntil,
         markedUntil: e.markedUntil,
+        ...(e.exposedUntil.size > 0 ? { exposed: this.liveExposed(e, now) } : {}),
         chill: Math.round(this.currentChill(e, now)) / 100,
         frozenUntil: e.frozenUntil,
         freezeImmuneUntil: e.freezeImmuneUntil,
@@ -3567,6 +3575,7 @@ export class CombatEngine {
     }
     this.lockBossScaleIfNeeded(enemy);
     const markMult = enemy.markedUntil > now ? 1 + (WEAPON_ABILITIES['hunters-mark']?.markBonus ?? 0) : 1;
+    const exposedMult = (enemy.exposedUntil.get(attackerConnId) ?? 0) > now ? 1 + COMBAT_TUNING.enemy.exposedBonus : 1;
     let fortuneMult = 1;
     if (stance === 'raven-glaive' && weaponHit && attacker) {
       // One charge per swing (#202): every hit of a swing shares its timestamp.
@@ -3580,7 +3589,7 @@ export class CombatEngine {
     }
     // Run buff applies to every hit here, shield bumps and Raven ticks included (#128)
     const buffMult = this.buffMult(attackerUserId, 'damageMult');
-    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * fortuneMult * buffMult));
+    dmg = Math.max(1, Math.round(dmg * COMBAT_TUNING.global.playerDamageMult * markMult * exposedMult * fortuneMult * buffMult));
     enemy.taggedUsers.set(attackerUserId, stance);
     const stats = this.runStats(attackerUserId);
     if (stats) stats.damageDealt += Math.min(enemy.hp, dmg);
@@ -3618,7 +3627,7 @@ export class CombatEngine {
       const nextPoise = enemy.poise + stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
       if (canBreakPoise) {
         enemy.poise = nextPoise;
-        if (enemy.poise >= poiseMax) this.breakEnemyPoise(enemy, now);
+        if (enemy.poise >= poiseMax) this.breakEnemyPoise(enemy, now, attackerConnId);
       } else {
         enemy.poise = Math.min(nextPoise, Math.max(enemy.poise, poiseMax - 1));
       }
@@ -3657,7 +3666,7 @@ export class CombatEngine {
     return idleMs > 0 ? Math.max(0, enemy.poise - (idleMs / 1000) * e.poiseRegenPerSec) : enemy.poise;
   }
 
-  private breakEnemyPoise(enemy: CombatEnemyRuntime, now: number): void {
+  private breakEnemyPoise(enemy: CombatEnemyRuntime, now: number, breakerConnId: string): void {
     // Poise Breaker counts boss and elite staggers only (TDD award spec, #204)
     const breaker = enemy.lastHitBy && enemy.def.kind !== 'critter' ? this.runStats(enemy.lastHitBy) : null;
     if (breaker) breaker.poiseBreaks++;
@@ -3670,6 +3679,26 @@ export class CombatEngine {
       { kind: 'stagger', x: enemy.x, y: enemy.y, label: 'STAGGER!', color: '#f97316', targetId: enemy.id },
       now
     );
+    if (enemy.def.kind !== 'critter') this.exposeEnemy(enemy, breakerConnId, COMBAT_TUNING.enemy.exposedOnBreakMs, now);
+  }
+
+  /** Exposed (#219): `connId` deals exposedBonus extra damage to `enemy` for `ms`. Surge and punish windows call this too. */
+  exposeEnemy(enemy: CombatEnemyRuntime, connId: string, ms: number, now: number): void {
+    if (ms <= 0 || !enemy.alive) return;
+    for (const [conn, until] of enemy.exposedUntil) if (until <= now) enemy.exposedUntil.delete(conn);
+    enemy.exposedUntil.set(connId, Math.max(enemy.exposedUntil.get(connId) ?? 0, now + ms));
+    this.pushVfx(
+      { kind: 'stagger', x: enemy.x, y: enemy.y - enemy.def.radius, label: 'EXPOSED', color: EXPOSED_COLOR, targetId: enemy.id, casterId: connId },
+      now
+    );
+  }
+
+  private liveExposed(enemy: CombatEnemyRuntime, now: number): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [conn, until] of enemy.exposedUntil) {
+      if (until > now) out[conn] = until;
+    }
+    return out;
   }
 
   /** Clears the enemy's pending telegraphs (stagger break, freeze) */
@@ -4801,6 +4830,7 @@ export class CombatEngine {
 
     const taggedEntries = Array.from(enemy.taggedUsers.entries());
     enemy.taggedUsers.clear();
+    enemy.exposedUntil.clear();
 
     for (const [userId, taggedStance] of taggedEntries) {
       let currentStance: StanceId = taggedStance;

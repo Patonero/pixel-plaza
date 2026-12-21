@@ -210,6 +210,10 @@ export const COMBAT_TUNING = {
     staggerMsMiniboss: 700,
     staggerMsBoss: 500,
     staggerImmuneMs: 2500,
+    // Exposed (#219): per-player bonus damage window on one enemy
+    exposedBonus: 0.5,
+    /** The player who breaks an elite's or boss's poise is Exposed on it for this long (0 = off) */
+    exposedOnBreakMs: 3000,
     bossInterruptDelayMs: 600,
     // Wind-up floor = this (reaction + input) + time to walk out of the shape (minWindupMs)
     minTelegraphMs: 500,
@@ -999,6 +1003,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['staggerMsMiniboss', 'Stagger miniboss', 'ms'],
     ['staggerMsBoss', 'Stagger boss', 'ms'],
     ['staggerImmuneMs', 'Stagger immune', 'ms'],
+    ['exposedBonus', 'Exposed bonus', 'x', 3],
+    ['exposedOnBreakMs', 'Exposed on break', 'ms'],
     ['bossInterruptDelayMs', 'Boss recast', 'ms'],
     ['minTelegraphMs', 'Wind-up base', 'ms'],
     ['chillDecayPerSec', 'Chill decay', '/s'],

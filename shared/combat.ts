@@ -2134,6 +2134,8 @@ export interface CombatEnemyState {
   snareUntil: number;
   /** Hunter's Mark: takes extra damage from everyone until this time */
   markedUntil: number;
+  /** Exposed (#219): connection id -> time; that player deals bonus damage until then */
+  exposed?: Record<string, number>;
   /** Frost Staff Chill as a 0..1 fill fraction (decayed) */
   chill: number;
   /** Frozen (stunned) until this time; bosses are slowed via snareUntil instead */
