@@ -1,5 +1,5 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
-import type { DungeonArenaId, RoomId } from './world.js';
+import { PLAYER_SPEED, type DungeonArenaId, type RoomId } from './world.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
 export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window';
@@ -31,6 +31,32 @@ export interface AbilityDef {
   knockback?: number;
   stagger?: number;
   chill?: number;
+}
+
+/** Worst-case distance (px) a player inside the shape must walk to leave it. */
+export function telegraphEscapePx(ability: AbilityDef): number {
+  switch (ability.shape) {
+    case 'line':
+      return ability.width ?? 24;
+    case 'ring': {
+      const inner = ability.innerRadius ?? ability.radius * 0.45;
+      return (ability.radius - inner) / 2;
+    }
+    case 'arc':
+    case 'cone': {
+      // On the axis at distance d: escape = min(R - d, d * sin(half)); worst d gives R s / (1 + s)
+      const half = (ability.width ?? 50) * (Math.PI / 180);
+      const s = half >= Math.PI / 2 ? 1 : Math.sin(half);
+      return (ability.radius * s) / (1 + s);
+    }
+    default:
+      return ability.radius;
+  }
+}
+
+/** Shortest fair wind-up: reaction + input (baseMs) + time to walk out of the shape (#216). */
+export function minWindupMs(ability: AbilityDef, baseMs: number): number {
+  return Math.round(baseMs + (1000 * telegraphEscapePx(ability)) / PLAYER_SPEED);
 }
 
 export type StanceId =

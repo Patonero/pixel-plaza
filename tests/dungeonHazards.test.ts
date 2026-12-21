@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
-import { COMBAT_ABILITIES } from '../shared/combat.js';
+import { COMBAT_ABILITIES, minWindupMs } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { clearDungeonArena } from '../shared/world.js';
 
 const KEY = 'dungeon:sunken-crypt:hazard-test';
 afterEach(() => clearDungeonArena(KEY));
+
+const moteWindup = () => {
+  const ability = COMBAT_ABILITIES['mote-flare']!;
+  return Math.max(minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs), ability.telegraphMs);
+};
 
 type Runtime = { hp: number; snareUntil: number; dodgeIframeUntil: number };
 
@@ -32,10 +37,11 @@ function setup() {
 describe('environment hazards (#157)', () => {
   it('a room telegraph resolves without a caster: hits players inside its shape, misses those outside', () => {
     const { engine, inside, outside } = setup();
-    const ability = COMBAT_ABILITIES['mote-flare']!;
     const [hpIn, hpOut] = [inside.hp, outside.hp];
     expect(engine.spawnEnvTelegraph('mote-flare', 600, 400, 0, 1_000)).toBe(true);
-    engine.tick(33, 1_000 + ability.telegraphMs + 1);
+    engine.tick(33, 1_000 + moteWindup() - 1);
+    expect(inside.hp).toBe(hpIn);
+    engine.tick(33, 1_000 + moteWindup() + 1);
     expect(inside.hp).toBeLessThan(hpIn);
     expect(outside.hp).toBe(hpOut);
     expect(engine.spawnEnvTelegraph('no-such-ability', 0, 0, 0, 1_000)).toBe(false);
@@ -43,9 +49,8 @@ describe('environment hazards (#157)', () => {
 
   it('a room telegraph respects dodge i-frames', () => {
     const { engine, inside } = setup();
-    const ability = COMBAT_ABILITIES['mote-flare']!;
     const hp = inside.hp;
-    const resolveAt = 1_000 + ability.telegraphMs + 1;
+    const resolveAt = 1_000 + moteWindup() + 1;
     engine.spawnEnvTelegraph('mote-flare', 600, 400, 0, 1_000);
     inside.dodgeIframeUntil = resolveAt + 100;
     engine.tick(33, resolveAt);
