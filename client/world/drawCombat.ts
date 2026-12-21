@@ -12,6 +12,7 @@ import type {
 } from '@shared/combat';
 import { COMBAT_ABILITIES, GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
+import { AFFIX_ICONS } from '@shared/affixes';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
 
@@ -68,6 +69,8 @@ const EXPOSED_COLOR = '#86efac';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+// Affix badge size (#222)
+const AFFIX_BADGE_FONT = '11px system-ui, sans-serif';
 // Surge charge bar height (#220)
 const SURGE_BAR_H = 4;
 // Sequence previews (#218)
@@ -1453,6 +1456,24 @@ function drawEnemy(
     ctx.fillRect(-barW / 2, barY + barH + 3, barW, SURGE_BAR_H);
     ctx.fillStyle = EXPOSED_COLOR;
     ctx.fillRect(-barW / 2, barY + barH + 3, barW * clamp01(enemy.castCheck.progress), SURGE_BAR_H);
+  }
+
+  // Elite affixes (#222): icon badges left of the HP bar; Berserk adds a vermillion ring once active
+  const affixes = enemy.affixes;
+  if (affixes && affixes.length > 0) {
+    ctx.font = AFFIX_BADGE_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < affixes.length; i++) {
+      ctx.fillText(AFFIX_ICONS[affixes[i]!], -barW / 2 - 9 - i * 14, barY + barH / 2);
+    }
+    if (affixes.includes('berserk') && hpPct < COMBAT_TUNING.dungeonRun.affixes.berserkHpPct) {
+      ctx.strokeStyle = TG_POOL;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.radius + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   // War Cry taunt mark right of the HP bar

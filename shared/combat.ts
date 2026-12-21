@@ -1,5 +1,6 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
 import { PLAYER_SPEED, type DungeonArenaId, type RoomId } from './world.js';
+import type { AffixId } from './affixes.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
 export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window';
@@ -1139,6 +1140,31 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     effects: [{ kind: 'damage', amount: 45, target: 'enemy' }],
     visual: 'enemy-circle',
   },
+  // Elite affixes (#222): room telegraphs, damage tunable like any enemy ability
+  'affix-mortar': {
+    id: 'affix-mortar',
+    name: 'Mortar',
+    emoji: '🎯',
+    shape: 'circle',
+    range: 0,
+    radius: 50,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 12, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
+  'affix-volatile': {
+    id: 'affix-volatile',
+    name: 'Volatile',
+    emoji: '💥',
+    shape: 'circle',
+    range: 0,
+    radius: 90,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 22, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
   'boss-rally': {
     id: 'boss-rally',
@@ -1852,6 +1878,8 @@ export interface EnemyDef {
   respawnMs: number;
   color: string;
   phases: readonly BossPhaseDef[];
+  /** Elite rooms (#222): affixes this enemy may roll, hand-picked per archetype */
+  affixes?: readonly AffixId[];
 }
 
 export const ENEMY_DEFS: Record<string, EnemyDef> = {
@@ -1996,6 +2024,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     masteryXp: 45,
     respawnMs: 0,
     color: '#2dd4bf',
+    affixes: ['molten', 'mortar', 'berserk', 'volatile', 'splitter'],
     phases: [
       { hpPercentThreshold: 1, pattern: ['knight-combo', 'brute-cleave', 'crypt-beam'], aggroSpeedMult: 1.0 },
       { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'knight-combo', 'brute-cleave'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
@@ -2051,6 +2080,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     masteryXp: 48,
     respawnMs: 0,
     color: '#c084fc',
+    affixes: ['hasted', 'berserk', 'molten', 'mortar', 'volatile', 'splitter'],
     phases: [
       { hpPercentThreshold: 1, pattern: ['brute-cleave', 'eclipse-cross-beam'], aggroSpeedMult: 1.0 },
       { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'sentinel-exaflare', 'eclipse-cross-beam'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
@@ -2272,6 +2302,8 @@ export interface CombatEnemyState {
   exposed?: Record<string, number>;
   /** Surge (#220): immune, centred, casting beats; the client drains a charge bar over this window */
   surge?: { startedAt: number; endsAt: number };
+  /** Elite affixes (#222) */
+  affixes?: AffixId[];
   /** Stagger check (#221): cast window and the party's poise toward breaking it (0..1) */
   castCheck?: { startedAt: number; endsAt: number; progress: number };
   /** Frost Staff Chill as a 0..1 fill fraction (decayed) */

@@ -448,6 +448,27 @@ export const COMBAT_TUNING = {
       bossAddTimerMs: 18_000,
     },
     /** Surge (#220): timed dodge phase. Clean dodgers get Exposed for rewardMs and a free poise break */
+    /** Elite affixes (#222). Count per elite by difficulty; score and par per affix; party scales cadence, never damage */
+    affixes: {
+      countNormal: 1,
+      countHard: 2,
+      scorePoints: 40,
+      parMs: 8_000,
+      hastedTellMult: 0.8,
+      hastedCooldownMult: 0.8,
+      hastedMoveMult: 1.15,
+      berserkHpPct: 0.4,
+      berserkTellMult: 0.75,
+      moltenEveryMs: 3_000,
+      moltenPoolRadiusPx: 42,
+      moltenPoolMs: 4_500,
+      mortarEveryMs: 4_000,
+      mortarShells: 3,
+      mortarSpreadPx: 70,
+      /** Player-targeted cadence x this for 1, 2, 3, 4 players */
+      partyCadence: [1, 0.85, 0.75, 0.7],
+      splitCount: 2,
+    },
     /** Stagger check (#221): poise needed to break a breakable cast = poiseBase x (1 + poisePerExtra per extra player) */
     castCheck: { poiseBase: 220, poisePerExtra: 0.6, stunMs: 1500 },
     surge: {
@@ -589,7 +610,7 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
-for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT]) enemyAbilityIds.add(id);
+for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile']) enemyAbilityIds.add(id);
 for (const id of [...enemyAbilityIds]) {
   for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
 }
@@ -744,6 +765,28 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['brazierFlashStepMs', 'Brazier flash step', 'ms'],
     ['bossHazardIntervalMs', 'Boss hazard every', 'ms'],
     ['bossAddTimerMs', 'Boss add timer', 'ms'],
+  ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun.affixes', [
+    ['countNormal', 'Affixes normal', undefined, 2],
+    ['countHard', 'Affixes hard', undefined, 2],
+    ['scorePoints', 'Affix score', undefined, 500],
+    ['parMs', 'Affix par', 'ms'],
+    ['hastedTellMult', 'Hasted tell', 'x', 1],
+    ['hastedCooldownMult', 'Hasted cd', 'x', 1],
+    ['hastedMoveMult', 'Hasted move', 'x', 2],
+    ['berserkHpPct', 'Berserk at HP', 'x', 1],
+    ['berserkTellMult', 'Berserk tell', 'x', 1],
+    ['moltenEveryMs', 'Molten every', 'ms'],
+    ['moltenPoolRadiusPx', 'Molten radius', 'px'],
+    ['moltenPoolMs', 'Molten pool', 'ms'],
+    ['mortarEveryMs', 'Mortar every', 'ms'],
+    ['mortarShells', 'Mortar shells', undefined, 6],
+    ['mortarSpreadPx', 'Mortar spread', 'px'],
+    ['partyCadence.0', 'Cadence 1p', 'x', 1],
+    ['partyCadence.1', 'Cadence 2p', 'x', 1],
+    ['partyCadence.2', 'Cadence 3p', 'x', 1],
+    ['partyCadence.3', 'Cadence 4p', 'x', 1],
+    ['splitCount', 'Split count', undefined, 4],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.castCheck', [
     ['poiseBase', 'Check poise', undefined, 2000],
