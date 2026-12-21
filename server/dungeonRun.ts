@@ -2,9 +2,11 @@
  * 6-room dungeon run state machine (#124, TDD 3.2).
  * The run decides progression; the CombatEngine (host) spawns, swaps arenas and broadcasts.
  */
+import { rollAffixes, type AffixId } from '../shared/affixes.js';
 import {
   DIFFICULTY_MODIFIERS,
   DUNGEON_DEFS,
+  ENEMY_DEFS,
   type DifficultyId,
   type DungeonId,
   type DungeonLifecycle,
@@ -104,6 +106,8 @@ export interface DungeonRunHost {
   /** Removes every enemy without rewards (an event ended the room). */
   despawnEnemies(): void;
   spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): void;
+  /** Elite affixes (#222) on a spawned enemy */
+  applyAffixes(enemyId: string, affixes: readonly AffixId[], now: number): void;
   swapArena(arenaId: DungeonArenaId): void;
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
@@ -190,6 +194,9 @@ export class DungeonRun {
   summary: DungeonRunSummary | null = null;
   /** Score from cleared node kinds and secrets found (#165). */
   objectivePoints = 0;
+  /** Affixes rolled this run: each adds par time (#222) */
+  affixCount = 0;
+  private eliteSlot = 0;
   /** Party Ember Shard pool (#128); never persisted. */
   emberShards = 0;
   /** Any admin god-mode command used (#132): the run is recorded unranked and pays nothing. */
@@ -390,7 +397,7 @@ export class DungeonRun {
     this.closeNodeTime();
     const snaps = Array.from(this.players.values());
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
-    const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()), this.activeElapsedMs, deaths, this.objectivePoints) : 0;
+    const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()) + this.affixCount * COMBAT_TUNING.dungeonRun.affixes.parMs, this.activeElapsedMs, deaths, this.objectivePoints) : 0;
     const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
     this.summary = {
       rank: outcome === 'VICTORY' ? rankForScore(score) : null,
@@ -621,7 +628,38 @@ export class DungeonRun {
 
   private spawnWave(wave: readonly PlannedSpawn[] | undefined, now: number): void {
     const speedMult = this.speedMult();
-    for (const spawn of wave ?? []) this.host.spawnEnemy(spawn, speedMult, now);
+    for (const spawn of wave ?? []) {
+      const id = this.host.spawnEnemy(spawn, speedMult, now);
+      if (id && this.room.kind === 'elite') this.rollEliteAffixes(id, spawn.enemyId, now);
+    }
+  }
+
+  /** Elite rooms (#222): each elite rolls from its whitelist, seeded by run, room and slot. */
+  private rollEliteAffixes(id: string, enemyId: string, now: number): void {
+    const def = ENEMY_DEFS[enemyId];
+    if (!def?.affixes || def.kind !== 'miniboss') return;
+    const spec = this.generated.spec;
+    const a = COMBAT_TUNING.dungeonRun.affixes;
+    const count = spec.difficulty === 'starlit-hard' ? a.countHard : a.countNormal;
+    const affixes = rollAffixes(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, this.room.id, this.eliteSlot++, def.affixes, count);
+    if (affixes.length === 0) return;
+    this.affixCount += affixes.length;
+    this.host.applyAffixes(id, affixes, now);
+  }
+
+  /** Splitter (#222): non-elite bruisers from the zone roster where the elite fell. */
+  spawnSplit(at: WorldPoint, count: number, now: number): void {
+    if (this.lifecycle !== 'ACTIVE') return;
+    const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.bruiser;
+    for (let i = 0; i < count && pool.length > 0; i++) {
+      const a = (i / Math.max(1, count)) * Math.PI * 2;
+      this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: Math.round(at.x + Math.cos(a) * 30), y: Math.round(at.y + Math.sin(a) * 30) }, 1, now);
+    }
+  }
+
+  /** An affixed elite died: score per affix (#222) */
+  noteAffixedKill(affixCount: number): void {
+    this.objectivePoints += affixCount * COMBAT_TUNING.dungeonRun.affixes.scorePoints;
   }
 
   private spawnNextWave(now: number): void {

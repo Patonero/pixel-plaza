@@ -1,3 +1,4 @@
+import type { AffixId } from '../shared/affixes.js';
 import {
   AXE_COMBO_STEPS,
   BLASTER_CONFIG,
@@ -287,6 +288,10 @@ interface CombatEnemyRuntime {
   surge: SurgeRuntime | null;
   /** Stagger check in progress (#221) */
   castCheck: { tgId: string; startedAt: number; endsAt: number; poise: number; target: number } | null;
+  /** Elite affixes (#222) and their timers */
+  affixes: AffixId[];
+  moltenAt: number;
+  mortarAt: number;
   /** Last SHIELDED pop (#160) */
   shieldVfxAt: number;
   stunUntil: number;
@@ -563,6 +568,9 @@ export class CombatEngine {
       addTimerAt: 0,
       surge: null,
       castCheck: null,
+      affixes: [],
+      moltenAt: 0,
+      mortarAt: 0,
       shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
@@ -810,6 +818,15 @@ export class CombatEngine {
       },
       spawnEnvTelegraph: (abilityId, x, y, aim, now) => {
         this.spawnEnvTelegraph(abilityId, x, y, aim, now);
+      },
+      applyAffixes: (enemyId, affixes, now) => {
+        const enemy = this.enemies.get(enemyId);
+        if (!enemy) return;
+        const a = COMBAT_TUNING.dungeonRun.affixes;
+        enemy.affixes = [...affixes];
+        if (affixes.includes('hasted')) enemy.speedMult *= a.hastedMoveMult;
+        enemy.moltenAt = affixes.includes('molten') ? now + a.moltenEveryMs : 0;
+        enemy.mortarAt = affixes.includes('mortar') ? now + this.affixCadenceMs(a.mortarEveryMs) : 0;
       },
       aliveEnemyCount: () => {
         let n = 0;
@@ -3052,6 +3069,7 @@ export class CombatEngine {
         const target = humans[Math.floor(Math.random() * humans.length)]!;
         this.spawnEnvTelegraph(activePhase.hazardAbilityId, target.x, target.y, 0, now);
       }
+      if (enemy.affixes.length > 0 && this.run?.lifecycle === 'ACTIVE' && this.tickAffixes(enemy, now, humans)) stateChanged = true;
       if (enemy.addTimerAt > 0 && now >= enemy.addTimerAt) {
         const adds = this.isShielded(enemy) ? this.countAliveShieldAdds(enemy) : 0;
         enemy.addTimerAt = adds > 0 ? now + COMBAT_TUNING.dungeonRun.roomEvents.bossAddTimerMs : 0;
@@ -3104,7 +3122,7 @@ export class CombatEngine {
             if (target.dist <= castReach) {
               this.lockBossScaleIfNeeded(enemy);
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
-              const speedScale = difficultyMod?.telegraphSpeedScale ?? 1;
+              const speedScale = (difficultyMod?.telegraphSpeedScale ?? 1) * this.affixTellMult(enemy);
               if (ability.sequence) {
                 this.castSequence(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, speedScale);
               } else if (ability.telegraphMs > 0) {
@@ -3128,7 +3146,12 @@ export class CombatEngine {
               }
               enemy.patternIndex = (enemy.patternIndex + 1) % effectivePattern.length;
               enemy.nextCastAt =
-                now + Math.round(ability.cooldownMs * COMBAT_TUNING.global.enemyCooldownMult);
+                now +
+                Math.round(
+                  ability.cooldownMs *
+                    COMBAT_TUNING.global.enemyCooldownMult *
+                    (enemy.affixes.includes('hasted') ? COMBAT_TUNING.dungeonRun.affixes.hastedCooldownMult : 1)
+                );
               stateChanged = true;
             }
           }
@@ -3417,6 +3440,7 @@ export class CombatEngine {
         markedUntil: e.markedUntil,
         ...(e.exposedUntil.size > 0 ? { exposed: this.liveExposed(e, now) } : {}),
         ...(e.surge ? { surge: { startedAt: e.surge.startedAt, endsAt: e.surge.endsAt } } : {}),
+        ...(e.affixes.length > 0 ? { affixes: e.affixes } : {}),
         ...(e.castCheck
           ? { castCheck: { startedAt: e.castCheck.startedAt, endsAt: e.castCheck.endsAt, progress: Math.min(1, Math.round((e.castCheck.poise / e.castCheck.target) * 100) / 100) } }
           : {}),
@@ -4858,6 +4882,49 @@ export class CombatEngine {
     return tg;
   }
 
+  /** Hasted always, Berserk below its HP share: shorter tells (the walk-out floor still holds) */
+  private affixTellMult(enemy: CombatEnemyRuntime): number {
+    if (enemy.affixes.length === 0) return 1;
+    const a = COMBAT_TUNING.dungeonRun.affixes;
+    let m = 1;
+    if (enemy.affixes.includes('hasted')) m *= a.hastedTellMult;
+    if (enemy.affixes.includes('berserk') && enemy.hp < enemy.maxHp * a.berserkHpPct) m *= a.berserkTellMult;
+    return m;
+  }
+
+  /** Player-targeted affix cadence: faster with more players, never more damage */
+  private affixCadenceMs(baseMs: number): number {
+    const c = COMBAT_TUNING.dungeonRun.affixes.partyCadence;
+    const n = Math.max(1, this.getAliveDungeonPartyCount());
+    return Math.round(baseMs * (c[Math.min(n, c.length) - 1] ?? 1));
+  }
+
+  /** Molten pools and Mortar shells (#222). Returns true if state changed. */
+  private tickAffixes(enemy: CombatEnemyRuntime, now: number, humans: HumanCombatPosition[]): boolean {
+    const a = COMBAT_TUNING.dungeonRun.affixes;
+    let changed = false;
+    if (enemy.moltenAt > 0 && now >= enemy.moltenAt) {
+      enemy.moltenAt = now + a.moltenEveryMs;
+      this.spawnHazardZone(enemy.x, enemy.y, a.moltenPoolRadiusPx, a.moltenPoolMs, now);
+      changed = true;
+    }
+    if (enemy.mortarAt > 0 && now >= enemy.mortarAt) {
+      enemy.mortarAt = now + this.affixCadenceMs(a.mortarEveryMs);
+      const living = humans.filter((h) => !this.players.get(h.connectionId)?.fainted);
+      const target = living[Math.floor(Math.random() * living.length)];
+      if (target) {
+        // First shell on the player, the rest around them
+        for (let i = 0; i < a.mortarShells; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = i === 0 ? 0 : a.mortarSpreadPx;
+          this.spawnEnvTelegraph('affix-mortar', target.x + Math.cos(ang) * r, target.y + Math.sin(ang) * r, 0, now);
+        }
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   private countAliveShieldAdds(enemy: CombatEnemyRuntime): number {
     let n = 0;
     for (const id of enemy.shieldAddIds) if (this.enemies.get(id)?.alive) n++;
@@ -4940,6 +5007,13 @@ export class CombatEngine {
     if (this.run?.lifecycle === 'ACTIVE' && this.run.room.mutatorId === 'volatile') {
       const m = COMBAT_TUNING.dungeonRun.mutators;
       this.spawnHazardZone(enemy.x, enemy.y, m.volatilePoolRadiusPx, m.volatilePoolMs, now);
+    }
+    if (enemy.affixes.length > 0 && this.run?.lifecycle === 'ACTIVE') {
+      // Death effects (#222): Volatile blast, Splitter adds; score per affix
+      if (enemy.affixes.includes('volatile')) this.spawnEnvTelegraph('affix-volatile', enemy.x, enemy.y, 0, now);
+      if (enemy.affixes.includes('splitter')) this.run.spawnSplit({ x: enemy.x, y: enemy.y }, COMBAT_TUNING.dungeonRun.affixes.splitCount, now);
+      this.run.noteAffixedKill(enemy.affixes.length);
+      enemy.affixes = [];
     }
     enemy.lastHitBy = null;
     enemy.alive = false;
