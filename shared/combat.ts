@@ -26,6 +26,8 @@ export interface AbilityDef {
   telegraphMs: number; // 0 for instant player hits; 600..1100ms painted canvas telegraphs for enemies
   /** Covers the whole room: walking out is impossible, the counter is a dodge (wind-up floor uses 0 px) */
   roomWide?: boolean;
+  /** Telegraph sequence (#218): one cast spawns every step; a step shows as a preview until its delay passes */
+  sequence?: readonly SequenceStep[];
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
@@ -60,6 +62,14 @@ export function telegraphEscapePx(ability: AbilityDef): number {
 /** Shortest fair wind-up: reaction + input (baseMs) + time to walk out of the shape (#216). */
 export function minWindupMs(ability: AbilityDef, baseMs: number): number {
   return Math.round(baseMs + (1000 * telegraphEscapePx(ability)) / PLAYER_SPEED);
+}
+
+/** One telegraph of a sequence: an existing ability, started delayMs after the cast, rotated and pushed out along the aim */
+export interface SequenceStep {
+  abilityId: string;
+  delayMs: number;
+  angleDeg?: number;
+  offsetPx?: number;
 }
 
 export type StanceId =
@@ -934,6 +944,67 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
   },
   // --- Sanctum run roster (#133) ---
   // Room event (#158): the floor runes flare under the party; fired by the room, not an enemy
+  // Telegraph sequences (#218): step abilities + the casts that chain them
+  'knight-swing': {
+    id: 'knight-swing',
+    name: 'Knight Swing',
+    emoji: '🗡️',
+    shape: 'cone',
+    range: 0,
+    radius: 120,
+    width: 35,
+    telegraphMs: 700,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 18, target: 'enemy' }],
+    visual: 'enemy-cone',
+  },
+  'knight-combo': {
+    id: 'knight-combo',
+    name: 'Drowned Combo',
+    emoji: '⚔️',
+    shape: 'self',
+    range: 0,
+    radius: 220,
+    telegraphMs: 0,
+    cooldownMs: 4200,
+    effects: [],
+    visual: 'enemy-cone',
+    sequence: [
+      { abilityId: 'knight-swing', delayMs: 0, angleDeg: -35 },
+      { abilityId: 'knight-swing', delayMs: 350, angleDeg: 35 },
+      { abilityId: 'crypt-beam', delayMs: 700 },
+    ],
+  },
+  'exa-burst': {
+    id: 'exa-burst',
+    name: 'Eclipse Burst',
+    emoji: '💥',
+    shape: 'circle',
+    range: 0,
+    radius: 44,
+    telegraphMs: 700,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 16, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
+  'sentinel-exaflare': {
+    id: 'sentinel-exaflare',
+    name: 'Eclipse March',
+    emoji: '🌘',
+    shape: 'self',
+    range: 0,
+    radius: 330,
+    telegraphMs: 0,
+    cooldownMs: 5000,
+    effects: [],
+    visual: 'enemy-circle',
+    sequence: [
+      { abilityId: 'exa-burst', delayMs: 0, offsetPx: 70 },
+      { abilityId: 'exa-burst', delayMs: 280, offsetPx: 150 },
+      { abilityId: 'exa-burst', delayMs: 560, offsetPx: 230 },
+      { abilityId: 'exa-burst', delayMs: 840, offsetPx: 310 },
+    ],
+  },
   // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
   'boss-rally': {
     id: 'boss-rally',
@@ -1790,8 +1861,8 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     respawnMs: 0,
     color: '#2dd4bf',
     phases: [
-      { hpPercentThreshold: 1, pattern: ['brute-cleave', 'crypt-beam'], aggroSpeedMult: 1.0 },
-      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'brute-cleave'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
+      { hpPercentThreshold: 1, pattern: ['knight-combo', 'brute-cleave', 'crypt-beam'], aggroSpeedMult: 1.0 },
+      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'knight-combo', 'brute-cleave'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
     ],
   },
   // Priority-target room event (#158): fast, summons adds while alive; killing it clears the room
@@ -1846,7 +1917,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     color: '#c084fc',
     phases: [
       { hpPercentThreshold: 1, pattern: ['brute-cleave', 'eclipse-cross-beam'], aggroSpeedMult: 1.0 },
-      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'eclipse-cross-beam'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
+      { hpPercentThreshold: 0.5, pattern: ['hexer-ring', 'sentinel-exaflare', 'eclipse-cross-beam'], aggroSpeedMult: 1.15, addWave: 'elite-adds' },
     ],
   },
   'crypt-warden': {
@@ -2157,6 +2228,8 @@ export interface ActiveTelegraphState {
   visual: string;
   /** Enemy damage multiplier on resolve (boss-rally: surviving adds) */
   damageMult?: number;
+  /** 1-based order inside a telegraph sequence (#218) */
+  step?: number;
 }
 
 export interface CombatVfxEvent {
