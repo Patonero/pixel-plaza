@@ -26,6 +26,8 @@ export interface AbilityDef {
   telegraphMs: number; // 0 for instant player hits; 600..1100ms painted canvas telegraphs for enemies
   /** Covers the whole room: walking out is impossible, the counter is a dodge (wind-up floor uses 0 px) */
   roomWide?: boolean;
+  /** Stagger check (#221): the party must deal dungeonRun.castCheck poise before it resolves, or eat the hit */
+  breakable?: boolean;
   /** Telegraph sequence (#218): one cast spawns every step; a step shows as a preview until its delay passes */
   sequence?: readonly SequenceStep[];
   cooldownMs: number;
@@ -1122,6 +1124,21 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
       { abilityId: 'surge-fan', delayMs: 600, angleDeg: 180 },
     ],
   },
+  // Stagger check (#221): long room-wide cast; enough poise cancels it and stuns the boss
+  'boss-crush': {
+    id: 'boss-crush',
+    name: 'Crushing Toll',
+    emoji: '🔔',
+    shape: 'circle',
+    range: 0,
+    radius: 4000,
+    roomWide: true,
+    breakable: true,
+    telegraphMs: 2600,
+    cooldownMs: 3200,
+    effects: [{ kind: 'damage', amount: 45, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
   'boss-rally': {
     id: 'boss-rally',
@@ -2055,7 +2072,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     respawnMs: 0,
     color: '#38bdf8',
     phases: [
-      { hpPercentThreshold: 1, pattern: ['crypt-sweep', 'crypt-beam'], aggroSpeedMult: 1.0 },
+      { hpPercentThreshold: 1, pattern: ['crypt-sweep', 'crypt-beam', 'boss-crush'], aggroSpeedMult: 1.0 },
       {
         hpPercentThreshold: 0.65,
         pattern: ['stag-lantern-ring', 'crypt-sweep'],
@@ -2065,7 +2082,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
       },
       {
         hpPercentThreshold: 0.3,
-        pattern: ['crypt-beam', 'stag-lantern-ring', 'crypt-sweep'],
+        pattern: ['crypt-beam', 'stag-lantern-ring', 'boss-crush', 'crypt-sweep'],
         aggroSpeedMult: 1.25,
         surge: true,
         hazardAbilityId: 'rune-pulse',
@@ -2090,7 +2107,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
     phases: [
       {
         hpPercentThreshold: 1,
-        pattern: ['eclipse-cross-beam', 'crypt-sweep'],
+        pattern: ['eclipse-cross-beam', 'crypt-sweep', 'boss-crush'],
         aggroSpeedMult: 1.05,
       },
       {
@@ -2102,7 +2119,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
       },
       {
         hpPercentThreshold: 0.3,
-        pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'bramble-slam'],
+        pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'boss-crush', 'bramble-slam'],
         aggroSpeedMult: 1.32,
         surge: true,
         hazardAbilityId: 'rune-pulse',
@@ -2255,6 +2272,8 @@ export interface CombatEnemyState {
   exposed?: Record<string, number>;
   /** Surge (#220): immune, centred, casting beats; the client drains a charge bar over this window */
   surge?: { startedAt: number; endsAt: number };
+  /** Stagger check (#221): cast window and the party's poise toward breaking it (0..1) */
+  castCheck?: { startedAt: number; endsAt: number; progress: number };
   /** Frost Staff Chill as a 0..1 fill fraction (decayed) */
   chill: number;
   /** Frozen (stunned) until this time; bosses are slowed via snareUntil instead */

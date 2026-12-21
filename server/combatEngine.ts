@@ -285,6 +285,8 @@ interface CombatEnemyRuntime {
   addTimerAt: number;
   /** Surge (#220): timed dodge phase in progress */
   surge: SurgeRuntime | null;
+  /** Stagger check in progress (#221) */
+  castCheck: { tgId: string; startedAt: number; endsAt: number; poise: number; target: number } | null;
   /** Last SHIELDED pop (#160) */
   shieldVfxAt: number;
   stunUntil: number;
@@ -560,6 +562,7 @@ export class CombatEngine {
       nextHazardAt: 0,
       addTimerAt: 0,
       surge: null,
+      castCheck: null,
       shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
@@ -3027,6 +3030,11 @@ export class CombatEngine {
         if (this.stepSurge(enemy, now)) stateChanged = true;
         continue;
       }
+      // Check ends when its telegraph resolves or is cleared (freeze, death of the cast)
+      if (enemy.castCheck && !this.telegraphs.some((t) => t.id === enemy.castCheck!.tgId)) {
+        enemy.castCheck = null;
+        stateChanged = true;
+      }
 
       if (enemy.stunUntil > now) {
         continue;
@@ -3100,7 +3108,12 @@ export class CombatEngine {
               if (ability.sequence) {
                 this.castSequence(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, speedScale);
               } else if (ability.telegraphMs > 0) {
-                this.pushEnemyTelegraph(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, this.enemyWindupMs(ability, speedScale));
+                const tg = this.pushEnemyTelegraph(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, this.enemyWindupMs(ability, speedScale));
+                if (ability.breakable && this.run) {
+                  const c = COMBAT_TUNING.dungeonRun.castCheck;
+                  const n = Math.max(1, this.getAliveDungeonPartyCount());
+                  enemy.castCheck = { tgId: tg.id, startedAt: now, endsAt: tg.resolvesAt, poise: 0, target: Math.round(c.poiseBase * (1 + c.poisePerExtra * (n - 1))) };
+                }
               } else {
                 this.applyAbilityEffects(
                   ability,
@@ -3404,6 +3417,9 @@ export class CombatEngine {
         markedUntil: e.markedUntil,
         ...(e.exposedUntil.size > 0 ? { exposed: this.liveExposed(e, now) } : {}),
         ...(e.surge ? { surge: { startedAt: e.surge.startedAt, endsAt: e.surge.endsAt } } : {}),
+        ...(e.castCheck
+          ? { castCheck: { startedAt: e.castCheck.startedAt, endsAt: e.castCheck.endsAt, progress: Math.min(1, Math.round((e.castCheck.poise / e.castCheck.target) * 100) / 100) } }
+          : {}),
         chill: Math.round(this.currentChill(e, now)) / 100,
         frozenUntil: e.frozenUntil,
         freezeImmuneUntil: e.freezeImmuneUntil,
@@ -3644,7 +3660,16 @@ export class CombatEngine {
       }
     }
 
-    if (stagger > 0 && enemy.hp > 0 && now >= enemy.staggerImmuneUntil) {
+    if (enemy.castCheck && stagger > 0 && enemy.hp > 0) {
+      // Stagger check (#221): poise goes to the check, stagger immunity does not apply
+      enemy.castCheck.poise += stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
+      if (enemy.castCheck.poise >= enemy.castCheck.target) {
+        enemy.castCheck = null;
+        this.breakEnemyPoise(enemy, now, attackerConnId);
+        enemy.stunUntil = Math.max(enemy.stunUntil, now + COMBAT_TUNING.dungeonRun.castCheck.stunMs);
+        enemy.staggerImmuneUntil = Math.max(enemy.staggerImmuneUntil, enemy.stunUntil + COMBAT_TUNING.enemy.staggerImmuneMs);
+      }
+    } else if (stagger > 0 && enemy.hp > 0 && now >= enemy.staggerImmuneUntil) {
       const poiseMax = getPoiseMax(enemy.def.kind);
       const nextPoise = enemy.poise + stagger * this.buffMult(attackerUserId, 'poiseDamageMult');
       if (canBreakPoise) {
@@ -4809,8 +4834,8 @@ export class CombatEngine {
     windupMs: number,
     step?: number,
     surgeOf?: string
-  ): void {
-    this.telegraphs.push({
+  ): ActiveTelegraphState {
+    const tg: ActiveTelegraphState = {
       id: `tg-${++this.telegraphSeq}`,
       abilityId: ability.id,
       casterId,
@@ -4828,7 +4853,9 @@ export class CombatEngine {
       visual: ability.visual,
       ...(step !== undefined ? { step } : {}),
       ...(surgeOf ? { surgeOf } : {}),
-    });
+    };
+    this.telegraphs.push(tg);
+    return tg;
   }
 
   private countAliveShieldAdds(enemy: CombatEnemyRuntime): number {

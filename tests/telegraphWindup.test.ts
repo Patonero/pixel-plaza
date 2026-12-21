@@ -25,9 +25,12 @@ describe('telegraph wind-up floor (#216)', () => {
     for (const def of Object.values(ENEMY_DEFS)) {
       for (const phase of def.phases) {
         for (const id of [...phase.pattern, ...(phase.hazardAbilityId ? [phase.hazardAbilityId] : [])]) {
-          const floor = minWindupMs(COMBAT_ABILITIES[id]!, 500);
+          const ability = COMBAT_ABILITIES[id]!;
+          const floor = minWindupMs(ability, 500);
           expect(Number.isFinite(floor), id).toBe(true);
-          expect(floor, id).toBeGreaterThan(500);
+          // Room-wide hits cannot be walked out of: the counter is a dodge, so the floor is the base
+          if (ability.roomWide) expect(floor, id).toBe(500);
+          else expect(floor, id).toBeGreaterThan(500);
         }
       }
     }

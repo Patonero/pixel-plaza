@@ -1447,6 +1447,14 @@ function drawEnemy(
     ctx.stroke();
   }
 
+  // Stagger check (#221): break meter fills with the party's poise; full = cast cancelled
+  if (enemy.castCheck && enemy.castCheck.endsAt > wallNow) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-barW / 2, barY + barH + 3, barW, SURGE_BAR_H);
+    ctx.fillStyle = EXPOSED_COLOR;
+    ctx.fillRect(-barW / 2, barY + barH + 3, barW * clamp01(enemy.castCheck.progress), SURGE_BAR_H);
+  }
+
   // War Cry taunt mark right of the HP bar
   if (enemy.tauntUntil > wallNow) {
     const mx = barW / 2 + 8;

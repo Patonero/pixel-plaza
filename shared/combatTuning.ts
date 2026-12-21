@@ -448,6 +448,8 @@ export const COMBAT_TUNING = {
       bossAddTimerMs: 18_000,
     },
     /** Surge (#220): timed dodge phase. Clean dodgers get Exposed for rewardMs and a free poise break */
+    /** Stagger check (#221): poise needed to break a breakable cast = poiseBase x (1 + poisePerExtra per extra player) */
+    castCheck: { poiseBase: 220, poisePerExtra: 0.6, stunMs: 1500 },
     surge: {
       leadInMs: 900,
       beatMs: 2000,
@@ -742,6 +744,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['brazierFlashStepMs', 'Brazier flash step', 'ms'],
     ['bossHazardIntervalMs', 'Boss hazard every', 'ms'],
     ['bossAddTimerMs', 'Boss add timer', 'ms'],
+  ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun.castCheck', [
+    ['poiseBase', 'Check poise', undefined, 2000],
+    ['poisePerExtra', 'Check poise / extra', 'x', 2],
+    ['stunMs', 'Check stun', 'ms'],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.surge', [
     ['leadInMs', 'Surge lead-in', 'ms'],
