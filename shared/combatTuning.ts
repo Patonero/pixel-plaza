@@ -368,7 +368,7 @@ export const COMBAT_TUNING = {
       twist: 80_000,
       rest: 0,
       elite: 95_000,
-      boss: 130_000,
+      boss: 70_000,
       treasure: 10_000,
       event: 10_000,
       shop: 25_000,
@@ -472,7 +472,7 @@ export const COMBAT_TUNING = {
       splitCount: 2,
     },
     /** Stagger check (#221): poise needed to break a breakable cast = poiseBase x (1 + poisePerExtra per extra player) */
-    castCheck: { poiseBase: 220, poisePerExtra: 0.6, stunMs: 1500 },
+    castCheck: { poiseBase: 140, poisePerExtra: 0.6, stunMs: 1500 },
     surge: {
       leadInMs: 900,
       beatMs: 2000,
