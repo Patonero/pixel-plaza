@@ -2988,7 +2988,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {
-        drawCombatGround(ctx, now, combatState, wallNow, juice);
+        drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
       }
 
       // Lantern Market pop-up stall counters (ground layer, beneath avatars)

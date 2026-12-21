@@ -63,6 +63,8 @@ const TG_DANGER = '#E69F00';
 const TG_POOL = '#D55E00';
 const TG_LATE = '#fde047';
 const TG_SAFE = '#ffffff';
+// Exposed brackets: light green with a dark backing, an opening, not a threat
+const EXPOSED_COLOR = '#86efac';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
@@ -518,7 +520,8 @@ export function drawCombatGround(
   time: number,
   combat: CombatSnapshotState,
   wallNow: number,
-  juice?: CombatJuiceController
+  juice?: CombatJuiceController,
+  selfId?: string | null
 ): void {
   // 1. Ground zones (pools, Healing Mist, Gravity Well): under live telegraphs (#216 layering)
   const zones = combat.zones;
@@ -556,7 +559,7 @@ export function drawCombatGround(
   for (let i = 0; i < enemies.length; i++) {
     const enemy = enemies[i]!;
     if (enemy.alive) {
-      drawEnemy(ctx, enemy, time, wallNow, juice);
+      drawEnemy(ctx, enemy, time, wallNow, juice, selfId);
     } else if (enemy.respawnAt > 0) {
       drawRespawnRing(ctx, enemy, time, wallNow);
     }
@@ -1045,7 +1048,8 @@ function drawEnemy(
   enemy: CombatEnemyState,
   time: number,
   wallNow: number,
-  juice?: CombatJuiceController
+  juice?: CombatJuiceController,
+  selfId?: string | null
 ): void {
   const isBoss = enemy.kind === 'miniboss' || enemy.kind === 'boss';
   const isStunned = enemy.stunUntil > wallNow;
@@ -1288,6 +1292,28 @@ function drawEnemy(
   const markLeft = enemy.markedUntil - wallNow;
   if (markLeft > 0 && (markLeft > 1000 || Math.sin(time * 0.03) > -0.4)) {
     drawMarkReticle(ctx, 0, 0, enemy.radius + 8, time * 0.0025, 0.9);
+  }
+
+  // Exposed (#219): four brackets, only for the player who earned the window
+  const exposedLeft = selfId ? (enemy.exposed?.[selfId] ?? 0) - wallNow : 0;
+  if (exposedLeft > 0 && (exposedLeft > 600 || reducedMotion || Math.sin(time * URGENT_PULSE_RAD_PER_MS) > -0.4)) {
+    const r = enemy.radius + 12;
+    const spin = reducedMotion ? 0 : time * 0.002;
+    ctx.save();
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = spin + (k * Math.PI) / 2;
+      ctx.moveTo(Math.cos(a - 0.35) * r, Math.sin(a - 0.35) * r);
+      ctx.arc(0, 0, r, a - 0.35, a + 0.35);
+    }
+    // Dark backing keeps the green readable on dark floors
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 5.5;
+    ctx.stroke();
+    ctx.strokeStyle = EXPOSED_COLOR;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Crisp HP bar above head
