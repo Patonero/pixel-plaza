@@ -10,7 +10,7 @@ import type {
   CombatZoneState,
   StanceId,
 } from '@shared/combat';
-import { GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
+import { COMBAT_ABILITIES, GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
@@ -66,6 +66,8 @@ const TG_SAFE = '#ffffff';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+// Start radius of the collapsing ring on room-wide telegraphs
+const ROOM_WIDE_RING_PX = 640;
 const URGENT_PULSE_RAD_PER_MS = (2 * Math.PI * 2.5) / 1000;
 let reducedMotion = false;
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -750,6 +752,23 @@ function drawTelegraph(
   const sweepStroke = enemy ? TG_LATE : TG_FRIEND_SWEEP;
 
   ctx.save();
+
+  if (COMBAT_ABILITIES[tg.abilityId]?.roomWide) {
+    // Room-wide (#217): faint wash everywhere + one ring collapsing onto the caster; dodge is the counter
+    ctx.fillStyle = tint;
+    ctx.globalAlpha = a0 * (0.06 + 0.06 * fillProgress + urgent * 0.5);
+    ctx.beginPath();
+    ctx.arc(tg.originX, tg.originY, tg.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = borderStroke;
+    ctx.globalAlpha = a0;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(tg.originX, tg.originY, Math.max(8, ROOM_WIDE_RING_PX * (1 - fillProgress)), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
 
   switch (tg.shape) {
     case 'circle': {
