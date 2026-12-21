@@ -23,6 +23,7 @@ const stats = (s: Partial<PlayerRunStats>): PlayerRunStats => ({
   revives: 0,
   poiseBreaks: 0,
   damageTaken: 0,
+  lowestHpPct: 1,
   ...s,
 });
 
@@ -189,6 +190,14 @@ describe('dungeon run results & payouts (#130)', () => {
     const times = result!.record.nodeTimesMs!;
     expect(times).toHaveLength(result!.record.path.length);
     expect(times.at(-1)).toMatchObject({ clearMs: null, exitMs: expect.any(Number) });
+    // #225: damage taken, lowest HP and what each node held
+    expect(p!.damageTaken).toBeGreaterThan(0);
+    expect(p!.lowestHpPct).toBe(0);
+    const contents = result!.record.nodeContents!;
+    expect(contents).toHaveLength(result!.record.path.length);
+    const g = generateDungeon({ seed: 'CRYPT-SCORE1', generatorVersion: GENERATOR_VERSION, dungeonId: 'sunken-crypt', difficulty: 'normal' });
+    const node = g.nodes.find((n) => n.id === result!.record.path.at(-1)!.id)!;
+    expect(contents.at(-1)).toEqual({ encounterId: node.encounterId, eventId: node.roomEventId, mutatorId: node.mutatorId, affixes: [] });
 
     const srv = boot();
     srv.profiles.recordDungeonRun(result!.record, result!.players);

@@ -106,8 +106,8 @@ describe('dungeon run records (#121)', () => {
         rooms: [{ kind: 'intro', ms: 10_000 }, { kind: 'event', ms: 0 }, { kind: 'combat', ms: 70_000 }],
         players: [{ username: 'Alice', damageDealt: 10, kills: 1, deaths: 0 }],
       });
-      expect(recent.find((r) => r.runId === 'r-wipe')!.rooms[2]).toEqual({ kind: 'combat', ms: 0, wiped: true });
-      expect(recent.find((r) => r.runId === 'r-old')!.rooms[0]).toEqual({ kind: null, ms: 20_000, wiped: false });
+      expect(recent.find((r) => r.runId === 'r-wipe')!.rooms[2]).toEqual({ kind: 'combat', ms: 0, wiped: true, contents: null });
+      expect(recent.find((r) => r.runId === 'r-old')!.rooms[0]).toEqual({ kind: null, ms: 20_000, wiped: false, contents: null });
     } finally {
       store.close();
     }
@@ -133,8 +133,17 @@ describe('dungeon run records (#121)', () => {
     try {
       const nodeTimesMs = [{ enterMs: 0, clearMs: 900, exitMs: 1000 }];
       const deathLog = [{ room: 0, kind: 'intro', source: 'hazard' }];
-      store.recordDungeonRun(run({ runId: 'r-new', createdAt: 2, nodeTimesMs }), [{ ...player('discord-a'), deathLog }]);
-      expect(store.getDungeonMetrics(0).recent.map((r) => r.runId)).toEqual(['r-new', 'r-old']);
+      const nodeContents = [{ encounterId: 'crypt-elite', eventId: null, mutatorId: null, affixes: ['molten'] }];
+      store.recordDungeonRun(run({ runId: 'r-new', createdAt: 2, nodeTimesMs, nodeContents }), [
+        { ...player('discord-a'), deathLog, damageTaken: 312.4, lowestHpPct: 0.2345 },
+      ]);
+      const recent = store.getDungeonMetrics(0).recent;
+      expect(recent.map((r) => r.runId)).toEqual(['r-new', 'r-old']);
+      // #225: new runs carry contents and HP; old rows read null
+      expect(recent[0]!.rooms[0]!.contents).toEqual(nodeContents[0]);
+      expect(recent[0]!.players[0]).toMatchObject({ damageTaken: 312, lowestHpPct: 0.235 });
+      expect(recent[1]!.rooms[0]!.contents).toBeNull();
+      expect(recent[1]!.players[0]).toMatchObject({ damageTaken: null, lowestHpPct: null });
       const db = (store as unknown as { db: DatabaseSync }).db;
       expect(db.prepare('SELECT run_id, node_times_json FROM dungeon_runs ORDER BY run_id').all()).toEqual([
         { run_id: 'r-new', node_times_json: JSON.stringify(nodeTimesMs) },

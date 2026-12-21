@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { AFFIX_ICONS, type AffixId } from '@shared/affixes';
 import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
 import type { DailyStats } from '@shared/analytics';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS, type DifficultyId, type DungeonId } from '@shared/combat';
@@ -82,8 +83,13 @@ interface DungeonMetrics {
     isUnranked: boolean;
     isOldVersion: boolean;
     createdAt: number;
-    rooms: Array<{ kind: RoomKind | null; ms: number; wiped: boolean }>;
-    players: Array<{ username: string; damageDealt: number; kills: number; deaths: number }>;
+    rooms: Array<{
+      kind: RoomKind | null;
+      ms: number;
+      wiped: boolean;
+      contents: { encounterId: string | null; eventId: string | null; mutatorId: string | null; affixes: AffixId[] } | null;
+    }>;
+    players: Array<{ username: string; damageDealt: number; kills: number; deaths: number; damageTaken: number | null; lowestHpPct: number | null }>;
   }>;
   anomalies: Array<{ runId: string; dungeonId: DungeonId; difficulty: DifficultyId; flags: string[]; createdAt: number }>;
 }
@@ -789,7 +795,9 @@ function RecentRun({ run, onClone }: { run: DungeonMetrics['recent'][number]; on
         {run.rooms.map((room, i) => (
           <li
             key={i}
-            title={room.kind ? NODE_KIND_LABELS[room.kind] : `${i + 1}`}
+            title={[room.kind ? NODE_KIND_LABELS[room.kind] : `${i + 1}`, room.contents?.encounterId, room.contents?.eventId, room.contents?.mutatorId, ...(room.contents?.affixes ?? [])]
+              .filter(Boolean)
+              .join(' · ')}
             className={`flex min-w-12 flex-col items-center rounded-lg px-2 py-1 text-xs ${
               room.wiped ? 'bg-rose-500/20 ring-1 ring-rose-400/60' : 'bg-white/5'
             }`}
@@ -798,6 +806,7 @@ function RecentRun({ run, onClone }: { run: DungeonMetrics['recent'][number]; on
             <span className={`tabular-nums ${room.wiped ? 'font-bold text-rose-300' : 'text-slate-300'}`}>
               {room.wiped ? 'Wipe' : room.ms > 0 ? clock(room.ms) : '—'}
             </span>
+            {room.contents && room.contents.affixes.length > 0 && <span>{room.contents.affixes.map((a) => AFFIX_ICONS[a]).join('')}</span>}
           </li>
         ))}
       </ol>
@@ -806,6 +815,8 @@ function RecentRun({ run, onClone }: { run: DungeonMetrics['recent'][number]; on
           <li key={i} className="tabular-nums">
             <span className="font-bold text-slate-200">{p.username}</span> {p.damageDealt.toLocaleString()} dmg · {p.kills} kills ·{' '}
             {p.deaths} {p.deaths === 1 ? 'death' : 'deaths'}
+            {p.damageTaken !== null && <> · {p.damageTaken.toLocaleString()} taken</>}
+            {p.lowestHpPct !== null && <> · low {Math.round(p.lowestHpPct * 100)}%</>}
           </li>
         ))}
       </ul>
