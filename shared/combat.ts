@@ -24,6 +24,8 @@ export interface AbilityDef {
   innerRadius?: number; // safe-center radius for 'ring'
   width?: number; // line half-width (px) OR arc/cone half-angle (degrees)
   telegraphMs: number; // 0 for instant player hits; 600..1100ms painted canvas telegraphs for enemies
+  /** Covers the whole room: walking out is impossible, the counter is a dodge (wind-up floor uses 0 px) */
+  roomWide?: boolean;
   cooldownMs: number;
   effects: readonly EffectDef[];
   visual: string;
@@ -35,6 +37,7 @@ export interface AbilityDef {
 
 /** Worst-case distance (px) a player inside the shape must walk to leave it. */
 export function telegraphEscapePx(ability: AbilityDef): number {
+  if (ability.roomWide) return 0;
   switch (ability.shape) {
     case 'line':
       return ability.width ?? 24;
@@ -931,6 +934,20 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
   },
   // --- Sanctum run roster (#133) ---
   // Room event (#158): the floor runes flare under the party; fired by the room, not an enemy
+  // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
+  'boss-rally': {
+    id: 'boss-rally',
+    name: 'Rally',
+    emoji: '📯',
+    shape: 'circle',
+    range: 0,
+    radius: 4000,
+    roomWide: true,
+    telegraphMs: 1600,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 10, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   'rune-pulse': {
     id: 'rune-pulse',
     name: 'Rune Pulse',
@@ -1602,7 +1619,7 @@ export interface BossPhaseDef {
   aggroSpeedMult?: number;
   /** Dungeon runs (#160): ENCOUNTERS id spawned (from the zone roster) when this phase starts */
   addWave?: string;
-  /** Dungeon runs: no damage until this phase's adds are dead */
+  /** Dungeon runs: no damage until this phase's adds are dead; while shielded, boss-rally fires every bossAddTimerMs */
   shieldUntilAddsDead?: boolean;
   /** Dungeon runs: room telegraph dropped under a random player every bossHazardIntervalMs in this phase */
   hazardAbilityId?: string;
@@ -2138,6 +2155,8 @@ export interface ActiveTelegraphState {
   startedAt: number;
   resolvesAt: number;
   visual: string;
+  /** Enemy damage multiplier on resolve (boss-rally: surviving adds) */
+  damageMult?: number;
 }
 
 export interface CombatVfxEvent {

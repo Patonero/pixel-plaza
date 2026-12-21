@@ -263,6 +263,8 @@ interface CombatEnemyRuntime {
   shieldAddIds: string[];
   /** Next last-phase room hazard (#160) */
   nextHazardAt: number;
+  /** Shielded phase: boss-rally fires at this time if adds still live (0 = off) */
+  addTimerAt: number;
   /** Last SHIELDED pop (#160) */
   shieldVfxAt: number;
   stunUntil: number;
@@ -534,6 +536,7 @@ export class CombatEngine {
       nextCastAt: now > 0 ? now + 800 : 0,
       shieldAddIds: [],
       nextHazardAt: 0,
+      addTimerAt: 0,
       shieldVfxAt: 0,
       stunUntil: 0,
       poise: 0,
@@ -2919,7 +2922,9 @@ export class CombatEngine {
           tg.originY,
           tg.aimAngleRad,
           now,
-          humans
+          humans,
+          undefined,
+          tg.damageMult ?? 1
         );
         stateChanged = true;
       }
@@ -3003,6 +3008,14 @@ export class CombatEngine {
         enemy.nextHazardAt = now + Math.max(500, COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs);
         const target = humans[Math.floor(Math.random() * humans.length)]!;
         this.spawnEnvTelegraph(activePhase.hazardAbilityId, target.x, target.y, 0, now);
+      }
+      if (enemy.addTimerAt > 0 && now >= enemy.addTimerAt) {
+        const adds = this.isShielded(enemy) ? this.countAliveShieldAdds(enemy) : 0;
+        enemy.addTimerAt = adds > 0 ? now + COMBAT_TUNING.dungeonRun.roomEvents.bossAddTimerMs : 0;
+        if (adds > 0) {
+          this.castRally(enemy, adds, now);
+          stateChanged = true;
+        }
       }
       const effectivePattern = this.getEffectiveEnemyPattern(enemy);
 
@@ -4490,7 +4503,7 @@ export class CombatEngine {
               this.dungeonConfig && casterEnemy
                 ? 1 + COMBAT_TUNING.party.dmgPerExtra * Math.max(0, casterEnemy.scaledCount - 1)
                 : 1;
-            const dmg = Math.max(1, Math.round(effect.amount * diffScale * partyDmgScale));
+            const dmg = Math.max(1, Math.round(effect.amount * diffScale * partyDmgScale * damageMult));
             for (const { player: target, pos } of getTargetedPlayers(effect.target, false)) {
               const evaded = this.applyDamageToPlayer(target, pos, dmg, casterEnemy, now);
               if (evaded) {
@@ -4646,6 +4659,35 @@ export class CombatEngine {
   }
 
   /** Phase adds still alive (#160); the list empties once they are all dead. */
+  private countAliveShieldAdds(enemy: CombatEnemyRuntime): number {
+    let n = 0;
+    for (const id of enemy.shieldAddIds) if (this.enemies.get(id)?.alive) n++;
+    return n;
+  }
+
+  /** Room-wide hit from a shielded boss: damage x surviving adds (#217) */
+  private castRally(enemy: CombatEnemyRuntime, adds: number, now: number): void {
+    const ability = COMBAT_ABILITIES['boss-rally'];
+    if (!ability) return;
+    const ms = Math.max(minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs), ability.telegraphMs);
+    this.telegraphs.push({
+      id: `tg-${++this.telegraphSeq}`,
+      abilityId: ability.id,
+      casterId: enemy.id,
+      casterIsEnemy: true,
+      shape: ability.shape,
+      originX: enemy.x,
+      originY: enemy.y,
+      aimAngleRad: 0,
+      range: 0,
+      radius: ability.radius,
+      startedAt: now,
+      resolvesAt: now + ms,
+      visual: ability.visual,
+      damageMult: adds,
+    });
+  }
+
   private isShielded(enemy: CombatEnemyRuntime): boolean {
     if (enemy.shieldAddIds.length === 0) return false;
     for (const id of enemy.shieldAddIds) if (this.enemies.get(id)?.alive) return true;
@@ -4681,6 +4723,8 @@ export class CombatEngine {
       if (increased && now !== undefined && this.run && phase) {
         const adds = phase.addWave ? this.run.spawnPhaseAdds(phase.addWave, now) : [];
         if (phase.shieldUntilAddsDead) enemy.shieldAddIds = adds;
+        const addTimerMs = COMBAT_TUNING.dungeonRun.roomEvents.bossAddTimerMs;
+        enemy.addTimerAt = phase.shieldUntilAddsDead && adds.length > 0 && addTimerMs > 0 ? now + addTimerMs : 0;
         enemy.nextHazardAt = now + COMBAT_TUNING.dungeonRun.roomEvents.bossHazardIntervalMs;
       }
       return true;
