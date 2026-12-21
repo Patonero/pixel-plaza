@@ -62,11 +62,10 @@ The designer's idea, and the top pick in all three research passes.
 | Duration | 8 s solo, 4 beats. 10 s at 3–4 players, 5 beats |
 | Wind-up | 1000 ms → 800 → 800 → 700. Floor 600 |
 | Overlap | 1 shape, then 2 same family, then 2 mixed, then signature |
-| Damage | 25–30% max HP per hit. No snare |
+| Damage | Significant: 25–30% max HP per hit. No snare. No score or life cost beyond the damage itself |
 | Safe gap | ≥ 2× player radius + dodge distance, every beat. Unit-tested on the pattern data |
 | Coverage | ≤ 55% of the floor at any instant |
-| Clean reward | Per player: no hit → boss **Exposed** 4 s, +50% damage from that player, free poise break |
-| Partial reward | Hit but alive → Exposed 2 s, +25% |
+| Reward | Per player, 100% dodge only: no hit → boss **Exposed** 4 s, +50% damage from that player, free poise break. Any hit → no reward |
 | Scaling | More shapes and +1 beat at 3+ players. Never faster wind-ups |
 
 ### Beat menu (existing shapes)
@@ -207,9 +206,9 @@ Opt-in tier: a run "Vow" toggle (Hades Heat) adds affixes and boss remixes for b
 | Wall-charge stun | W | M | Positioning creates the damage window |
 | Fixate chase | W | M | Stops boss-camping |
 
-## 7. Open questions
+## 7. Decisions (2026-12-20)
 
-- Does a Surge hit cost HP only, or also score / a shared life?
-- Do elites get affixes now, or only bosses get new mechanics first?
-- Is the Exposed reward per player or party-wide in co-op?
-- Do we want player knockback (B8) at all? It affects every weapon's feel.
+- A Surge hit deals significant damage and removes that player's payoff. Only a 100% dodge earns Exposed. No partial reward.
+- Elites get affixes.
+- Co-op rewards are per player (Surge payoff, Exposed bonus).
+- Player knockback (B8): yes, for specific enemy mechanics only. Not on every enemy hit.
