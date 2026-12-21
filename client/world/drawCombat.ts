@@ -66,6 +66,10 @@ const TG_SAFE = '#ffffff';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+// Sequence previews (#218)
+const PREVIEW_DASH = [7, 6];
+const PREVIEW_ALPHA = 0.5;
+const PREVIEW_MAX_DOTS = 4;
 // Start radius of the collapsing ring on room-wide telegraphs
 const ROOM_WIDE_RING_PX = 640;
 const URGENT_PULSE_RAD_PER_MS = (2 * Math.PI * 2.5) / 1000;
@@ -730,6 +734,70 @@ export function drawCombatForeground(
 
 // === TELEGRAPHS ===
 
+/** Sequence step not yet live (#218): faint dashed outline + order dots, no fill */
+function drawTelegraphPreview(ctx: CanvasRenderingContext2D, tg: ActiveTelegraphState, cx: number, cy: number): void {
+  const cos = Math.cos(tg.aimAngleRad);
+  const sin = Math.sin(tg.aimAngleRad);
+  let lx = cx;
+  let ly = cy;
+  ctx.save();
+  ctx.strokeStyle = TG_DANGER;
+  ctx.globalAlpha *= PREVIEW_ALPHA;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash(PREVIEW_DASH);
+  ctx.beginPath();
+  switch (tg.shape) {
+    case 'ring': {
+      const inner = tg.innerRadius ?? tg.radius * 0.45;
+      ctx.arc(cx, cy, tg.radius, 0, Math.PI * 2);
+      ctx.moveTo(cx + inner, cy);
+      ctx.arc(cx, cy, inner, 0, Math.PI * 2);
+      lx = cx + cos * (tg.radius + inner) * 0.5;
+      ly = cy + sin * (tg.radius + inner) * 0.5;
+      break;
+    }
+    case 'arc':
+    case 'cone': {
+      const half = (tg.width ?? 50) * DEG_TO_RAD;
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, tg.radius, tg.aimAngleRad - half, tg.aimAngleRad + half);
+      ctx.closePath();
+      lx = cx + cos * tg.radius * 0.55;
+      ly = cy + sin * tg.radius * 0.55;
+      break;
+    }
+    case 'line': {
+      const hw = tg.width ?? 24;
+      const len = tg.radius;
+      ctx.moveTo(cx - sin * hw, cy + cos * hw);
+      ctx.lineTo(cx + cos * len - sin * hw, cy + sin * len + cos * hw);
+      ctx.lineTo(cx + cos * len + sin * hw, cy + sin * len - cos * hw);
+      ctx.lineTo(cx + sin * hw, cy - cos * hw);
+      ctx.closePath();
+      lx = cx + cos * len * 0.5;
+      ly = cy + sin * len * 0.5;
+      break;
+    }
+    default:
+      ctx.arc(cx, cy, tg.radius, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const dots = Math.min(tg.step ?? 0, PREVIEW_MAX_DOTS);
+  if (dots > 0) {
+    ctx.fillStyle = TG_DANGER;
+    ctx.globalAlpha = Math.min(1, ctx.globalAlpha * 1.8);
+    // Dots run across the aim so they read as a count, not a direction
+    for (let i = 0; i < dots; i++) {
+      const o = (i - (dots - 1) / 2) * 8;
+      ctx.beginPath();
+      ctx.arc(lx - sin * o, ly + cos * o, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 function drawTelegraph(
   ctx: CanvasRenderingContext2D,
   tg: ActiveTelegraphState,
@@ -740,6 +808,11 @@ function drawTelegraph(
   const fillProgress = clamp01((wallNow - tg.startedAt) / duration);
   const cx = tg.range > 0 ? tg.originX + Math.cos(tg.aimAngleRad) * tg.range : tg.originX;
   const cy = tg.range > 0 ? tg.originY + Math.sin(tg.aimAngleRad) * tg.range : tg.originY;
+
+  if (wallNow < tg.startedAt) {
+    drawTelegraphPreview(ctx, tg, cx, cy);
+    return;
+  }
 
   // Constant colours + globalAlpha: no per-frame rgba() strings (#216)
   const a0 = ctx.globalAlpha;

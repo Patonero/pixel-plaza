@@ -570,6 +570,9 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
+for (const id of [...enemyAbilityIds]) {
+  for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
+}
 for (const mod of Object.values(DIFFICULTY_MODIFIERS)) {
   for (const id of mod.bonusPatterns) enemyAbilityIds.add(id);
 }
@@ -1014,10 +1017,15 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...[...enemyAbilityIds].flatMap((id) => {
     const ability = COMBAT_ABILITIES[id];
     if (!ability) return [];
-    const rows: KnobRow[] = [
-      ['telegraphMs', `${ability.name} tell`, 'ms'],
-      ['cooldownMs', `${ability.name} cd`, 'ms'],
-    ];
+    const rows: KnobRow[] = ability.sequence
+      ? [['cooldownMs', `${ability.name} cd`, 'ms']]
+      : [
+        ['telegraphMs', `${ability.name} tell`, 'ms'],
+        ['cooldownMs', `${ability.name} cd`, 'ms'],
+      ];
+    ability.sequence?.forEach((_, i) => {
+      if (i > 0) rows.push([`sequence.${i}.delayMs`, `${ability.name} step ${i + 1} delay`, 'ms']);
+    });
     ability.effects.forEach((e, i) => {
       if (e.kind === 'damage') rows.push([`effects.${i}.amount`, `${ability.name} dmg`, 'hp']);
     });

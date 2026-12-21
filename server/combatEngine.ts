@@ -3061,37 +3061,19 @@ export class CombatEngine {
             if (target.dist <= castReach) {
               this.lockBossScaleIfNeeded(enemy);
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
-              const telegraphMs =
-                ability.telegraphMs > 0
-                  ? Math.max(
-                    minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs),
-                    Math.round(
-                      ability.telegraphMs *
-                      COMBAT_TUNING.global.telegraphTimeMult *
-                      (difficultyMod?.telegraphSpeedScale ?? 1)
-                    )
-                  )
-                  : 0;
-              if (telegraphMs > 0) {
-                this.telegraphs.push({
-                  id: `tg-${++this.telegraphSeq}`,
-                  abilityId: ability.id,
-                  casterId: enemy.id,
-                  casterIsEnemy: true,
-                  shape: ability.shape,
-                  originX: enemy.x,
-                  originY: enemy.y,
-                  aimAngleRad,
-                  range: ability.range,
-                  radius: ability.radius,
-                  ...(ability.innerRadius !== undefined
-                    ? { innerRadius: ability.innerRadius }
-                    : {}),
-                  ...(ability.width !== undefined ? { width: ability.width } : {}),
-                  startedAt: now,
-                  resolvesAt: now + telegraphMs,
-                  visual: ability.visual,
+              const speedScale = difficultyMod?.telegraphSpeedScale ?? 1;
+              if (ability.sequence) {
+                // Every step spawns now; one not yet started is drawn as a preview (#218)
+                ability.sequence.forEach((step, i) => {
+                  const stepAbility = COMBAT_ABILITIES[step.abilityId];
+                  if (!stepAbility) return;
+                  const a = aimAngleRad + (step.angleDeg ?? 0) * (Math.PI / 180);
+                  const off = step.offsetPx ?? 0;
+                  const startAt = now + step.delayMs;
+                  this.pushEnemyTelegraph(stepAbility, enemy.id, enemy.x + Math.cos(a) * off, enemy.y + Math.sin(a) * off, a, startAt, this.enemyWindupMs(stepAbility, speedScale), i + 1);
                 });
+              } else if (ability.telegraphMs > 0) {
+                this.pushEnemyTelegraph(ability, enemy.id, enemy.x, enemy.y, aimAngleRad, now, this.enemyWindupMs(ability, speedScale));
               } else {
                 this.applyAbilityEffects(
                   ability,
@@ -4659,6 +4641,44 @@ export class CombatEngine {
   }
 
   /** Phase adds still alive (#160); the list empties once they are all dead. */
+  /** Enemy wind-up: scaled tell, never under the shape's walk-out floor (#216) */
+  private enemyWindupMs(ability: AbilityDef, speedScale: number): number {
+    return Math.max(
+      minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs),
+      Math.round(ability.telegraphMs * COMBAT_TUNING.global.telegraphTimeMult * speedScale)
+    );
+  }
+
+  private pushEnemyTelegraph(
+    ability: AbilityDef,
+    casterId: string,
+    originX: number,
+    originY: number,
+    aimAngleRad: number,
+    startAt: number,
+    windupMs: number,
+    step?: number
+  ): void {
+    this.telegraphs.push({
+      id: `tg-${++this.telegraphSeq}`,
+      abilityId: ability.id,
+      casterId,
+      casterIsEnemy: true,
+      shape: ability.shape,
+      originX,
+      originY,
+      aimAngleRad,
+      range: ability.range,
+      radius: ability.radius,
+      ...(ability.innerRadius !== undefined ? { innerRadius: ability.innerRadius } : {}),
+      ...(ability.width !== undefined ? { width: ability.width } : {}),
+      startedAt: startAt,
+      resolvesAt: startAt + windupMs,
+      visual: ability.visual,
+      ...(step !== undefined ? { step } : {}),
+    });
+  }
+
   private countAliveShieldAdds(enemy: CombatEnemyRuntime): number {
     let n = 0;
     for (const id of enemy.shieldAddIds) if (this.enemies.get(id)?.alive) n++;
