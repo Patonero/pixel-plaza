@@ -72,6 +72,10 @@ export interface SequenceStep {
   offsetPx?: number;
 }
 
+/** Surge beats in order (#220); SURGE_EXTRA_BEAT is appended at dungeonRun.surge.extraBeatAtPlayers or more */
+export const SURGE_BEATS = ['surge-beat-cross', 'surge-beat-star', 'surge-beat-mixed', 'surge-beat-signature'] as const;
+export const SURGE_EXTRA_BEAT = 'surge-beat-star';
+
 export type StanceId =
   | 'lantern-blade'
   | 'starbow'
@@ -1005,6 +1009,119 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
       { abilityId: 'exa-burst', delayMs: 840, offsetPx: 310 },
     ],
   },
+  // Surge (#220): beat primitives. Damage is a share of max HP (dungeonRun.surge.hitMaxHpPct), so effects stay empty
+  'surge-spoke': {
+    id: 'surge-spoke',
+    name: 'Surge Spoke',
+    emoji: '⚡',
+    shape: 'line',
+    range: 0,
+    radius: 900,
+    width: 26,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-line',
+  },
+  'surge-core': {
+    id: 'surge-core',
+    name: 'Surge Core',
+    emoji: '💥',
+    shape: 'circle',
+    range: 0,
+    radius: 170,
+    telegraphMs: 1000,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-circle',
+  },
+  'surge-fan': {
+    id: 'surge-fan',
+    name: 'Surge Fan',
+    emoji: '🌘',
+    shape: 'cone',
+    range: 0,
+    radius: 380,
+    width: 45,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-cone',
+  },
+  'surge-beat-cross': {
+    id: 'surge-beat-cross',
+    name: 'Surge Cross',
+    emoji: '🌀',
+    shape: 'self',
+    range: 0,
+    radius: 0,
+    telegraphMs: 0,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-line',
+    sequence: [
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 0 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 90 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 180 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 270 },
+    ],
+  },
+  'surge-beat-star': {
+    id: 'surge-beat-star',
+    name: 'Surge Star',
+    emoji: '🌀',
+    shape: 'self',
+    range: 0,
+    radius: 0,
+    telegraphMs: 0,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-line',
+    sequence: [
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 30 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 150 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 270 },
+      { abilityId: 'surge-spoke', delayMs: 450, angleDeg: 90 },
+      { abilityId: 'surge-spoke', delayMs: 450, angleDeg: 210 },
+      { abilityId: 'surge-spoke', delayMs: 450, angleDeg: 330 },
+    ],
+  },
+  'surge-beat-mixed': {
+    id: 'surge-beat-mixed',
+    name: 'Surge Burst',
+    emoji: '🌀',
+    shape: 'self',
+    range: 0,
+    radius: 0,
+    telegraphMs: 0,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-line',
+    sequence: [
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 45 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 135 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 225 },
+      { abilityId: 'surge-spoke', delayMs: 0, angleDeg: 315 },
+      { abilityId: 'surge-core', delayMs: 300, angleDeg: 0 },
+    ],
+  },
+  'surge-beat-signature': {
+    id: 'surge-beat-signature',
+    name: 'Surge Fan',
+    emoji: '🌀',
+    shape: 'self',
+    range: 0,
+    radius: 0,
+    telegraphMs: 0,
+    cooldownMs: 0,
+    effects: [],
+    visual: 'enemy-line',
+    sequence: [
+      { abilityId: 'surge-fan', delayMs: 0, angleDeg: 0 },
+      { abilityId: 'surge-fan', delayMs: 300, angleDeg: 90 },
+      { abilityId: 'surge-fan', delayMs: 600, angleDeg: 180 },
+    ],
+  },
   // Boss add timer (#217): fires if shield adds still live; damage x surviving adds
   'boss-rally': {
     id: 'boss-rally',
@@ -1694,6 +1811,8 @@ export interface BossPhaseDef {
   shieldUntilAddsDead?: boolean;
   /** Dungeon runs: room telegraph dropped under a random player every bossHazardIntervalMs in this phase */
   hazardAbilityId?: string;
+  /** Dungeon runs (#220): on entering this phase the boss runs one Surge (timed dodge phase) */
+  surge?: boolean;
 }
 
 /** Combat role the dungeon encounter director mixes waves from (#124). */
@@ -1948,8 +2067,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
         hpPercentThreshold: 0.3,
         pattern: ['crypt-beam', 'stag-lantern-ring', 'crypt-sweep'],
         aggroSpeedMult: 1.25,
-        addWave: 'boss-adds-2',
-        shieldUntilAddsDead: true,
+        surge: true,
         hazardAbilityId: 'rune-pulse',
       },
     ],
@@ -1986,8 +2104,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
         hpPercentThreshold: 0.3,
         pattern: ['eclipse-nova-ring', 'eclipse-cross-beam', 'bramble-slam'],
         aggroSpeedMult: 1.32,
-        addWave: 'boss-adds-2',
-        shieldUntilAddsDead: true,
+        surge: true,
         hazardAbilityId: 'rune-pulse',
       },
     ],
@@ -2136,6 +2253,8 @@ export interface CombatEnemyState {
   markedUntil: number;
   /** Exposed (#219): connection id -> time; that player deals bonus damage until then */
   exposed?: Record<string, number>;
+  /** Surge (#220): immune, centred, casting beats; the client drains a charge bar over this window */
+  surge?: { startedAt: number; endsAt: number };
   /** Frost Staff Chill as a 0..1 fill fraction (decayed) */
   chill: number;
   /** Frozen (stunned) until this time; bosses are slowed via snareUntil instead */
@@ -2230,8 +2349,10 @@ export interface ActiveTelegraphState {
   visual: string;
   /** Enemy damage multiplier on resolve (boss-rally: surviving adds) */
   damageMult?: number;
-  /** 1-based order inside a telegraph sequence (#218) */
+  /** 1-based group order inside a telegraph sequence (#218): steps that start together share it */
   step?: number;
+  /** Surge beat (#220): boss id; hits deal a share of max HP and void that player's reward */
+  surgeOf?: string;
 }
 
 export interface CombatVfxEvent {

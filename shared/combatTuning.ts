@@ -8,6 +8,8 @@ import {
   ENEMY_DEFS,
   GLAIVE_COMBO_STEPS,
   HAMMER_COMBO_STEPS,
+  SURGE_BEATS,
+  SURGE_EXTRA_BEAT,
   computeCombatStats,
   isPointInAbilityShape,
   type AbilityDef,
@@ -445,6 +447,17 @@ export const COMBAT_TUNING = {
       /** Shielded boss phases (#217): Rally fires this often while adds live; 0 turns it off */
       bossAddTimerMs: 18_000,
     },
+    /** Surge (#220): timed dodge phase. Clean dodgers get Exposed for rewardMs and a free poise break */
+    surge: {
+      leadInMs: 900,
+      beatMs: 2000,
+      extraBeatAtPlayers: 3,
+      /** Each beat turns this much from the last, so no spot stays safe all phase */
+      beatRotateDeg: 30,
+      /** A hit deals this share of the player's max HP and voids their reward */
+      hitMaxHpPct: 0.28,
+      rewardMs: 4000,
+    },
     /** Environment hazards (#157): telegraphs fired by the room, and ground pools that hurt players */
     hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
     /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
@@ -574,6 +587,7 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
+for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT]) enemyAbilityIds.add(id);
 for (const id of [...enemyAbilityIds]) {
   for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
 }
@@ -728,6 +742,14 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['brazierFlashStepMs', 'Brazier flash step', 'ms'],
     ['bossHazardIntervalMs', 'Boss hazard every', 'ms'],
     ['bossAddTimerMs', 'Boss add timer', 'ms'],
+  ]),
+  ...knobs('dungeon run', 'tuning.dungeonRun.surge', [
+    ['leadInMs', 'Surge lead-in', 'ms'],
+    ['beatMs', 'Surge beat', 'ms'],
+    ['extraBeatAtPlayers', 'Surge +beat at', undefined, 4],
+    ['beatRotateDeg', 'Surge turn', undefined, 180],
+    ['hitMaxHpPct', 'Surge hit', 'x', 1],
+    ['rewardMs', 'Surge reward', 'ms'],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.hazards', [
     ['poolDamagePerTick', 'Hazard pool dmg', 'hp'],
