@@ -1490,9 +1490,17 @@ async function main() {
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-p32-eclipse.png');
 
-    // Exit Eclipse Sanctum cleanly back to Lantern Grove
-    await dungeonExitBtn.click();
-    await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    // Exit Eclipse Sanctum cleanly back to Lantern Grove.
+    // Run Again, Exit and Enter can spend the room-switch burst: retry while the server says "Slow down"
+    for (let attempt = 0; ; attempt++) {
+      await dungeonExitBtn.click();
+      try {
+        await dungeonExitBtn.waitFor({ state: 'hidden', timeout: 2000 });
+        break;
+      } catch (err) {
+        if (attempt >= 2) throw err;
+      }
+    }
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
     console.log(
       '[e2e] 13. P3.2 Adventure Gate, Crypt run (intro, room 1 clear, room 2) & Tier 3 Eclipse Sanctum (★ Hard) OK'
