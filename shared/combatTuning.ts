@@ -211,6 +211,7 @@ export const COMBAT_TUNING = {
     staggerMsBoss: 500,
     staggerImmuneMs: 2500,
     bossInterruptDelayMs: 600,
+    // Wind-up floor = this (reaction + input) + time to walk out of the shape (minWindupMs)
     minTelegraphMs: 500,
     // Chill (0..100): at 100 critters/minibosses freeze (stun), bosses are slowed; then freeze-immune
     chillDecayPerSec: 20,
@@ -993,7 +994,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['staggerMsBoss', 'Stagger boss', 'ms'],
     ['staggerImmuneMs', 'Stagger immune', 'ms'],
     ['bossInterruptDelayMs', 'Boss recast', 'ms'],
-    ['minTelegraphMs', 'Min telegraph', 'ms'],
+    ['minTelegraphMs', 'Wind-up base', 'ms'],
     ['chillDecayPerSec', 'Chill decay', '/s'],
     ['chillDecayDelayMs', 'Chill decay delay', 'ms'],
     ['chillMaxSlow', 'Chill max slow', 'x', 0.9],

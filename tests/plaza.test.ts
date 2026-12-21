@@ -153,6 +153,7 @@ import {
   type CombatSnapshotState,
   type CombatVfxEvent,
   type DungeonRunState,
+  minWindupMs,
 } from '../shared/combat.js';
 import {
   COMBAT_TUNING,
@@ -6459,8 +6460,10 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
       (t) => t.abilityId === 'eclipse-cross-beam'
     );
     expect(telegraph).toBeDefined();
-    const expectedTelegraphMs = Math.round(
-      COMBAT_ABILITIES['eclipse-cross-beam']!.telegraphMs * hardMod.telegraphSpeedScale
+    const beam = COMBAT_ABILITIES['eclipse-cross-beam']!;
+    const expectedTelegraphMs = Math.max(
+      minWindupMs(beam, COMBAT_TUNING.enemy.minTelegraphMs),
+      Math.round(beam.telegraphMs * COMBAT_TUNING.global.telegraphTimeMult * hardMod.telegraphSpeedScale)
     );
     expect(telegraph!.resolvesAt - telegraph!.startedAt).toBe(expectedTelegraphMs);
 

@@ -28,6 +28,7 @@ import {
   getShieldMaxHp,
   getWeaponArchetype,
   isPointInAbilityShape,
+  minWindupMs,
   type AbilityDef,
   type ActiveTelegraphState,
   type CombatBombState,
@@ -710,7 +711,7 @@ export class CombatEngine {
       ...(ability.innerRadius !== undefined ? { innerRadius: ability.innerRadius } : {}),
       ...(ability.width !== undefined ? { width: ability.width } : {}),
       startedAt: now,
-      resolvesAt: now + ability.telegraphMs,
+      resolvesAt: now + Math.max(minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs), ability.telegraphMs),
       visual: ability.visual,
     });
     return true;
@@ -3050,7 +3051,7 @@ export class CombatEngine {
               const telegraphMs =
                 ability.telegraphMs > 0
                   ? Math.max(
-                    COMBAT_TUNING.enemy.minTelegraphMs,
+                    minWindupMs(ability, COMBAT_TUNING.enemy.minTelegraphMs),
                     Math.round(
                       ability.telegraphMs *
                       COMBAT_TUNING.global.telegraphTimeMult *

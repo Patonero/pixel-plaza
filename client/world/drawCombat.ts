@@ -58,6 +58,21 @@ const VFX_DURATION_MS = 900;
 const DEG_TO_RAD = Math.PI / 180;
 const RESPAWN_RING_DASH = [4, 4];
 const SAFE_RING_DASH = [5, 4];
+// Telegraph palette (#216, Okabe-Ito): orange danger, vermillion pools, yellow last 15%, white safe cue
+const TG_DANGER = '#E69F00';
+const TG_POOL = '#D55E00';
+const TG_LATE = '#fde047';
+const TG_SAFE = '#ffffff';
+const TG_FRIEND = '#38bdf8';
+const TG_FRIEND_SWEEP = '#bae6fd';
+// Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
+const URGENT_PULSE_RAD_PER_MS = (2 * Math.PI * 2.5) / 1000;
+let reducedMotion = false;
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reducedMotion = mq.matches;
+  mq.addEventListener?.('change', (e) => (reducedMotion = e.matches));
+}
 const NO_DASH: number[] = [];
 const BOSS_AURA_DASH = [7, 5];
 const BOMB_VORTEX_DASH = [8, 6];
@@ -148,25 +163,25 @@ function drawMarkReticle(
 }
 
 const HAZARD_DASH = [6, 6];
-/** Room hazard pool (#157): a red pool with a crawling dashed rim; it hurts players, so it reads like a telegraph. */
+/** Room hazard pool (#157): vermillion with a dashed rim and no sweep, so it never reads as a live telegraph (#216). */
 function drawHazardPool(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, time: number, fade: number): void {
-  const pulse = 0.75 + 0.25 * Math.sin(time * 0.008);
+  const pulse = reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(time * 0.008);
   ctx.save();
-  ctx.globalAlpha = fade * 0.26 * pulse;
-  ctx.fillStyle = '#ef4444';
+  ctx.globalAlpha = fade * 0.34 * pulse;
+  ctx.fillStyle = TG_POOL;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = fade * 0.18;
-  ctx.fillStyle = '#7f1d1d';
+  ctx.fillStyle = '#5c1f00';
   ctx.beginPath();
   ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
   ctx.fill();
-  ctx.globalAlpha = fade * 0.85;
-  ctx.strokeStyle = '#fca5a5';
-  ctx.lineWidth = 2;
+  ctx.globalAlpha = fade;
+  ctx.strokeStyle = TG_POOL;
+  ctx.lineWidth = 2.6;
   ctx.setLineDash(HAZARD_DASH);
-  ctx.lineDashOffset = -time * 0.02;
+  ctx.lineDashOffset = reducedMotion ? 0 : -time * 0.02;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
@@ -503,18 +518,18 @@ export function drawCombatGround(
   wallNow: number,
   juice?: CombatJuiceController
 ): void {
-  // 1. Ground telegraphs (painted beneath entities so silhouettes stay sharp)
-  const telegraphs = combat.telegraphs;
-  for (let i = 0; i < telegraphs.length; i++) {
-    drawTelegraph(ctx, telegraphs[i]!, time, wallNow);
-  }
-
-  // 2. Weapon ability ground zones (Healing Mist, Gravity Well)
+  // 1. Ground zones (pools, Healing Mist, Gravity Well): under live telegraphs (#216 layering)
   const zones = combat.zones;
   if (zones && zones.length > 0) {
     for (let i = 0; i < zones.length; i++) {
       drawZone(ctx, zones[i]!, time, wallNow);
     }
+  }
+
+  // 2. Ground telegraphs (painted beneath entities so silhouettes stay sharp)
+  const telegraphs = combat.telegraphs;
+  for (let i = 0; i < telegraphs.length; i++) {
+    drawTelegraph(ctx, telegraphs[i]!, time, wallNow);
   }
 
   // 2b. Physical bomb ground blast-radius telegraphs & vortex rings
@@ -724,26 +739,23 @@ function drawTelegraph(
   const cx = tg.range > 0 ? tg.originX + Math.cos(tg.aimAngleRad) * tg.range : tg.originX;
   const cy = tg.range > 0 ? tg.originY + Math.sin(tg.aimAngleRad) * tg.range : tg.originY;
 
-  const urgent = fillProgress > 0.82 ? 0.14 * Math.sin(time * 0.03) : 0;
-  const baseFill = tg.casterIsEnemy
-    ? `rgba(244, 63, 94, ${0.15 + urgent})`
-    : 'rgba(56, 189, 248, 0.14)';
-  const sweepFill = tg.casterIsEnemy
-    ? `rgba(251, 146, 60, ${0.26 + fillProgress * 0.18})`
-    : `rgba(56, 189, 248, ${0.22 + fillProgress * 0.16})`;
-  const borderStroke = tg.casterIsEnemy
-    ? fillProgress > 0.85
-      ? '#fde047'
-      : '#fb7185'
-    : '#38bdf8';
-  const sweepStroke = tg.casterIsEnemy ? 'rgba(253, 224, 71, 0.88)' : 'rgba(186, 230, 253, 0.88)';
+  // Constant colours + globalAlpha: no per-frame rgba() strings (#216)
+  const a0 = ctx.globalAlpha;
+  const urgent = fillProgress > 0.82 && !reducedMotion ? 0.14 * Math.sin(time * URGENT_PULSE_RAD_PER_MS) : 0;
+  const enemy = tg.casterIsEnemy;
+  const tint = enemy ? TG_DANGER : TG_FRIEND;
+  const baseAlpha = a0 * (enemy ? 0.15 + urgent : 0.14);
+  const sweepAlpha = a0 * (enemy ? 0.26 + fillProgress * 0.18 : 0.22 + fillProgress * 0.16);
+  const borderStroke = enemy ? (fillProgress > 0.85 ? TG_LATE : TG_DANGER) : TG_FRIEND;
+  const sweepStroke = enemy ? TG_LATE : TG_FRIEND_SWEEP;
 
   ctx.save();
 
   switch (tg.shape) {
     case 'circle': {
       // Base danger zone
-      ctx.fillStyle = baseFill;
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = baseAlpha;
       ctx.beginPath();
       ctx.arc(cx, cy, tg.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -751,18 +763,21 @@ function drawTelegraph(
       // Expanding inner progress sweep
       const innerR = tg.radius * fillProgress;
       if (innerR > 1) {
-        ctx.fillStyle = sweepFill;
+        ctx.fillStyle = tint;
+        ctx.globalAlpha = sweepAlpha;
         ctx.beginPath();
         ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.strokeStyle = sweepStroke;
+        ctx.globalAlpha = a0 * 0.88;
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
 
       // Sharp outer border
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(cx, cy, tg.radius, 0, Math.PI * 2);
@@ -775,7 +790,8 @@ function drawTelegraph(
       const outer = tg.radius;
 
       // Donut base fill (even-odd leaves safe center completely unshaded)
-      ctx.fillStyle = baseFill;
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = baseAlpha;
       ctx.beginPath();
       ctx.arc(cx, cy, outer, 0, Math.PI * 2, false);
       ctx.arc(cx, cy, inner, 0, Math.PI * 2, true);
@@ -784,13 +800,15 @@ function drawTelegraph(
       // Expanding sweep from inner edge toward outer rim
       const sweepR = inner + (outer - inner) * fillProgress;
       if (sweepR > inner + 0.5) {
-        ctx.fillStyle = sweepFill;
+        ctx.fillStyle = tint;
+        ctx.globalAlpha = sweepAlpha;
         ctx.beginPath();
         ctx.arc(cx, cy, sweepR, 0, Math.PI * 2, false);
         ctx.arc(cx, cy, inner, 0, Math.PI * 2, true);
         ctx.fill('evenodd');
 
         ctx.strokeStyle = sweepStroke;
+        ctx.globalAlpha = a0 * 0.88;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(cx, cy, sweepR, 0, Math.PI * 2);
@@ -799,6 +817,7 @@ function drawTelegraph(
 
       // Sharp outer danger rim
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 2.3;
       ctx.beginPath();
       ctx.arc(cx, cy, outer, 0, Math.PI * 2);
@@ -806,12 +825,15 @@ function drawTelegraph(
 
       // Crisp inner boundary + subtle safe-center dashed cue
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(cx, cy, inner, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(110, 231, 183, 0.52)';
+      // White safe cue: green-on-orange is a weak red/green pair
+      ctx.strokeStyle = TG_SAFE;
+      ctx.globalAlpha = a0 * 0.6;
       ctx.lineWidth = 1.2;
       ctx.setLineDash(SAFE_RING_DASH);
       ctx.beginPath();
@@ -828,7 +850,8 @@ function drawTelegraph(
       const endA = tg.aimAngleRad + halfRad;
 
       // Base aimed wedge
-      ctx.fillStyle = baseFill;
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = baseAlpha;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, tg.radius, startA, endA);
@@ -838,7 +861,8 @@ function drawTelegraph(
       // Radial fill sweep
       const sweepR = tg.radius * fillProgress;
       if (sweepR > 1) {
-        ctx.fillStyle = sweepFill;
+        ctx.fillStyle = tint;
+        ctx.globalAlpha = sweepAlpha;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.arc(cx, cy, sweepR, startA, endA);
@@ -846,6 +870,7 @@ function drawTelegraph(
         ctx.fill();
 
         ctx.strokeStyle = sweepStroke;
+        ctx.globalAlpha = a0 * 0.88;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(cx, cy, sweepR, startA, endA);
@@ -854,6 +879,7 @@ function drawTelegraph(
 
       // Sharp wedge perimeter
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -870,18 +896,21 @@ function drawTelegraph(
       ctx.rotate(tg.aimAngleRad);
 
       // Base beam corridor
-      ctx.fillStyle = baseFill;
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = baseAlpha;
       roundRectPath(ctx, 0, -halfW, len, halfW * 2, 6);
       ctx.fill();
 
       // Sweeping beam progress fill
       const sweepLen = len * fillProgress;
       if (sweepLen > 1) {
-        ctx.fillStyle = sweepFill;
+        ctx.fillStyle = tint;
+        ctx.globalAlpha = sweepAlpha;
         roundRectPath(ctx, 0, -halfW, sweepLen, halfW * 2, 5);
         ctx.fill();
 
         ctx.strokeStyle = sweepStroke;
+        ctx.globalAlpha = a0 * 0.88;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(sweepLen, -halfW + 2);
@@ -891,6 +920,7 @@ function drawTelegraph(
 
       // Sharp corridor border
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 2.1;
       roundRectPath(ctx, 0, -halfW, len, halfW * 2, 6);
       ctx.stroke();
@@ -898,13 +928,15 @@ function drawTelegraph(
     }
 
     case 'self': {
-      const pulse = 0.78 + 0.22 * Math.sin(time * 0.01);
-      ctx.fillStyle = baseFill;
+      const pulse = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(time * 0.01);
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = baseAlpha;
       ctx.beginPath();
       ctx.arc(cx, cy, tg.radius * pulse, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = a0;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(cx, cy, tg.radius * (0.55 + 0.45 * fillProgress), 0, Math.PI * 2);
