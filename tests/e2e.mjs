@@ -1336,7 +1336,10 @@ async function main() {
     await saveShot(page, 'e2e-sk-bomb-blaster.png');
     await saveShot(page, 'e2e-p31-lantern-grove.png');
 
-    // Trigger Dodge Roll (Space), switch back to Sword (1 key) & verify 3-slot Combat Gear popover
+    // Trigger Dodge Roll (Space), switch back to Sword (1 key) & verify 3-slot Combat Gear popover.
+    // The Armory sits under the Whispering Meadow portal: aim south first so the dash never carries the player out of the grove.
+    const dashAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
+    await page.mouse.move(dashAim.x, dashAim.y);
     await page.keyboard.press('Space');
     await page.waitForTimeout(220);
     await page.keyboard.press('1');
