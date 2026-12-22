@@ -9,7 +9,7 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import type { ClubDecorItemId, ClubLoungeState } from '@shared/clubs';
+import type { ClubGridItem, ClubLoungeState } from '@shared/clubs';
 import {
   compileLoftRoom,
   type LoftDoor,
@@ -110,6 +110,15 @@ const createEmptyArcadeScores = (): Record<ArcadeGameId, ArcadeScoreEntry[]> => 
 });
 
 const COMBAT_HUD_SYNC_INTERVAL_MS = 100;
+
+export interface SketchGuessEvent {
+  id: number;
+  playerId: string;
+  username: string;
+  text: string;
+}
+const SKETCH_GUESS_FEED_MAX = 5;
+let sketchGuessSeq = 0;
 /** Changes on every run lifecycle, room or room-state step. */
 const dungeonStageKey = (d: DungeonRunState): string => `${d.lifecycle}:${d.roomIndex}:${d.roomState}`;
 
@@ -163,6 +172,7 @@ export interface PlazaSocketState {
   tabletops: TabletopSessionState[];
   sketch: SketchSessionState | null;
   sketchSecret: string | null;
+  sketchGuesses: SketchGuessEvent[];
   tileFlip: TileFlipState | null;
   combatState: CombatSnapshotState | null;
   combatStateRef: RefObject<CombatSnapshotState | null>;
@@ -237,6 +247,7 @@ export interface PlazaSocketState {
   sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   friendsVersion: number;
   clearSketch: (propId: string) => void;
+  sendSketchGuess: (propId: string, text: string) => void;
   startTileFlip: (propId: string) => void;
   attackPrimary: (aimX: number, aimY: number, castNonce?: string) => void;
   startCharge: (aimX: number, aimY: number) => void;
@@ -264,7 +275,8 @@ export interface PlazaSocketState {
   selectCombatTitle: (title: string | null) => void;
   enterClubLounge: (clubId: string) => void;
   leaveClubLounge: () => void;
-  setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
+  /** Optimistic; the next club_lounge_state (or an error) restores server truth */
+  setClubLayout: (layout: ClubGridItem[]) => void;
   enterLoft: (ownerId: string) => void;
   /** Optimistic; the next loft_state (or an error) restores server truth */
   setLoftLayout: (layout: LoftLayoutItem[]) => void;
@@ -309,13 +321,19 @@ export function usePlazaSocket(
   const [tabletops, setTabletops] = useState<TabletopSessionState[]>([]);
   const [sketch, setSketch] = useState<SketchSessionState | null>(null);
   const [sketchSecret, setSketchSecret] = useState<string | null>(null);
+  const [sketchGuesses, setSketchGuesses] = useState<SketchGuessEvent[]>([]);
   const [tileFlip, setTileFlip] = useState<TileFlipState | null>(null);
   const [combatState, setCombatState] = useState<CombatSnapshotState | null>(null);
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
   const [combatTuningRev, setCombatTuningRev] = useState(0);
-  const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
+  const [clubLounge, setClubLoungeState] = useState<ClubLoungeState | null>(null);
+  const serverClubRef = useRef<ClubLoungeState | null>(null);
+  const setClubLounge = useCallback((next: ClubLoungeState | null) => {
+    serverClubRef.current = next;
+    setClubLoungeState(next);
+  }, []);
   const [loft, setLoftState] = useState<LoftState | null>(null);
   const [openLofts, setOpenLofts] = useState<OpenLoftEntry[]>([]);
   const serverLoftRef = useRef<LoftState | null>(null);
@@ -402,6 +420,7 @@ export function usePlazaSocket(
       setTabletops([]);
       setSketch(null);
       setSketchSecret(null);
+      setSketchGuesses([]);
       setTileFlip(null);
       if (combatSyncTimerRef.current !== null) {
         window.clearTimeout(combatSyncTimerRef.current);
@@ -505,6 +524,7 @@ export function usePlazaSocket(
             setTabletops(msg.tabletops ?? []);
             setSketch(msg.sketch ?? null);
             setSketchSecret(null);
+            setSketchGuesses([]);
             setTileFlip(msg.tileFlip ?? null);
             if (combatSyncTimerRef.current !== null) {
               window.clearTimeout(combatSyncTimerRef.current);
@@ -692,7 +712,17 @@ export function usePlazaSocket(
             break;
           case 'sketch_state':
             setSketch(msg.sketch);
-            if (msg.sketch.status !== 'drawing') setSketchSecret(null);
+            if (msg.sketch.status !== 'drawing') {
+              setSketchSecret(null);
+              setSketchGuesses([]);
+            }
+            break;
+          case 'sketch_guess':
+            sketchGuessSeq += 1;
+            setSketchGuesses((prev) => [
+              ...prev.slice(-(SKETCH_GUESS_FEED_MAX - 1)),
+              { id: sketchGuessSeq, playerId: msg.playerId, username: msg.username, text: msg.text },
+            ]);
             break;
           case 'sketch_stroke':
             setSketch((prev) =>
@@ -974,10 +1004,11 @@ export function usePlazaSocket(
             showToast(msg.text.length > 80 ? `${msg.text.slice(0, 80)}…` : msg.text);
             break;
           case 'error':
-            // Roll back an optimistic loft edit the server refused
+            // Roll back an optimistic loft / lounge edit the server refused
             if (serverLoftRef.current && loftRoomRef.current) {
               applyLoft(loftRoomRef.current, serverLoftRef.current);
             }
+            setClubLoungeState(serverClubRef.current);
             showToast(msg.message);
             break;
         }
@@ -1018,7 +1049,7 @@ export function usePlazaSocket(
       wsRef.current = null;
       soundEngine.setJukeboxTrack('off');
     };
-  }, [user?.id, showToast, applyLoft]);
+  }, [user?.id, showToast, applyLoft, setClubLounge]);
 
   const actions = useMemo(() => {
     const send = (payload: ClientMessage) => {
@@ -1104,6 +1135,7 @@ export function usePlazaSocket(
       sendSketchStroke: (propId: string, stroke: SketchStrokeSegment) =>
         send({ type: 'sketch_stroke', propId, ...stroke }),
       clearSketch: (propId: string) => send({ type: 'sketch_clear', propId }),
+      sendSketchGuess: (propId: string, text: string) => send({ type: 'sketch_guess', propId, text }),
       startTileFlip: (propId: string) => send({ type: 'tile_flip_start', propId }),
       attackPrimary: (aimX: number, aimY: number, castNonce?: string) =>
         send({ type: 'combat_attack', aimX, aimY, ...(castNonce ? { castNonce } : {}) }),
@@ -1152,8 +1184,11 @@ export function usePlazaSocket(
       enterClubLounge: (clubId: string) =>
         send({ type: 'club_enter_lounge', clubId }),
       leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
-      setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
-        send({ type: 'club_set_decor', slotId, itemId }),
+      setClubLayout: (layout: ClubGridItem[]) => {
+        const current = serverClubRef.current;
+        if (current) setClubLoungeState({ ...current, layout });
+        send({ type: 'club_set_layout', layout });
+      },
       enterLoft: (ownerId: string) => send({ type: 'loft_enter', ownerId }),
       setLoftLayout: (layout: LoftLayoutItem[]) => {
         const room = loftRoomRef.current;
@@ -1187,6 +1222,7 @@ export function usePlazaSocket(
     tabletops,
     sketch,
     sketchSecret,
+    sketchGuesses,
     tileFlip,
     combatState,
     combatStateRef,

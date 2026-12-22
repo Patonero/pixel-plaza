@@ -58,12 +58,15 @@ import {
   Map as MapIcon,
   MessageCircle,
   MessageSquarePlus,
+  Settings,
   Music,
   Palette,
+  Pencil,
   Radio,
   ScrollText,
   Send,
   Shield,
+  Smile,
   Sparkles,
   Sprout,
   Store,
@@ -118,6 +121,7 @@ interface ChatHudProps {
   onOpenQuestJournal?: () => void;
   onOpenCodex?: () => void;
   onOpenFeedback?: () => void;
+  onOpenSettings?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onAnswerFriend: (friend: FriendEntry, accept: boolean) => void;
   onRefreshFriends: () => void;
@@ -156,6 +160,8 @@ interface ChatHudProps {
   clubLounge?: ClubLoungeState | null;
   onOpenClubModal?: () => void;
   onLeaveClubLounge?: () => void;
+  loungeEditing?: boolean;
+  onToggleLoungeEdit?: () => void;
   roomPlayers?: readonly PlayerState[];
   party?: PartyState | null;
   pendingPartyInvite?: PartyInviteState | null;
@@ -201,6 +207,7 @@ export function ChatHud({
   onOpenQuestJournal,
   onOpenCodex,
   onOpenFeedback,
+  onOpenSettings,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -234,6 +241,8 @@ export function ChatHud({
   clubLounge,
   onOpenClubModal,
   onLeaveClubLounge,
+  loungeEditing = false,
+  onToggleLoungeEdit,
   roomPlayers,
   party,
   pendingPartyInvite,
@@ -257,6 +266,7 @@ export function ChatHud({
   const [roomsOpen, setRoomsOpen] = useState(false);
   const [navTab, setNavTab] = useState<'rooms' | 'friends'>('rooms');
   const [chatOpen, setChatOpen] = useState(true);
+  const [emoteOpen, setEmoteOpen] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [celebrationVisible, setCelebrationVisible] = useState(() =>
     Boolean(celebration && celebration.endsAt > Date.now())
@@ -322,10 +332,7 @@ export function ChatHud({
     ? [...tileFlip.scores].sort((a, b) => b.score - a.score).slice(0, 3)
     : [];
 
-  const visibleNearbyProp =
-    nearbyProp && (nearbyProp.kind !== 'club_decor_slot' || Boolean(clubLounge?.canDecorate))
-      ? nearbyProp
-      : null;
+  const visibleNearbyProp = nearbyProp?.kind === 'club_decor_slot' ? null : nearbyProp;
 
   const selfPublicId = selfId?.split('#')[0] ?? user.id;
   const canInviteToParty = Boolean(
@@ -354,11 +361,21 @@ export function ChatHud({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const roomMenuRef = useRef<HTMLDivElement | null>(null);
+  const emoteMenuRef = useRef<HTMLDivElement | null>(null);
 
   useDismissible(roomMenuRef, roomsOpen, () => setRoomsOpen(false));
+  useDismissible(emoteMenuRef, emoteOpen, () => setEmoteOpen(false));
+
+  // Auto-collapse chat log on narrow viewports in combat so it clears the centered Combat Dock
+  useEffect(() => {
+    if (isCombatRoom && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setChatOpen(false);
+    }
+  }, [isCombatRoom]);
 
   useEffect(() => {
     if (!chatPrefill) return;
+    setChatOpen(true);
     setDraft(chatPrefill.text);
     inputRef.current?.focus();
   }, [chatPrefill]);
@@ -379,6 +396,7 @@ export function ChatHud({
 
       if (e.key === 'Enter' && !isTyping) {
         e.preventDefault();
+        setChatOpen(true);
         inputRef.current?.focus();
         return;
       }
@@ -842,6 +860,15 @@ export function ChatHud({
             )}
             <button
               type="button"
+              onClick={() => onOpenSettings?.()}
+              aria-label="Settings"
+              title="Settings"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={onToggleMute}
               title={muted ? 'Unmute' : 'Mute'}
               aria-label={muted ? 'Unmute' : 'Mute'}
@@ -1024,6 +1051,22 @@ export function ChatHud({
             <span className="shrink-0 text-[11px] font-bold tabular-nums text-amber-200">
               🔥 {clubLounge.vibeTier.label} · {clubLounge.vibePoints}
             </span>
+            {clubLounge.canDecorate && onToggleLoungeEdit && (
+              <button
+                type="button"
+                aria-label="Edit lounge"
+                aria-pressed={loungeEditing}
+                onClick={onToggleLoungeEdit}
+                className={`ml-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                  loungeEditing
+                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                {loungeEditing ? <Check className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                {loungeEditing ? 'Done' : 'Edit'}
+              </button>
+            )}
             {onLeaveClubLounge && (
               <button
                 type="button"
@@ -1037,10 +1080,10 @@ export function ChatHud({
         </div>
       )}
 
-      {/* Bottom-Center Contextual Stack (docked cleanly above chat bar, never occluding center canvas) */}
+      {/* Bottom-Center Contextual Stack (reclaims bottom-center canvas in peaceful zones) */}
       <div
         className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
-          isCombatRoom ? 'bottom-44' : 'bottom-20'
+          isCombatRoom ? 'bottom-44' : 'bottom-5'
         }`}
       >
         {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
@@ -1339,12 +1382,6 @@ export function ChatHud({
                 <span>Merchant</span>
               </>
             )}
-            {visibleNearbyProp.kind === 'club_decor_slot' && (
-              <>
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Swap {visibleNearbyProp.label}</span>
-              </>
-            )}
             {visibleNearbyProp.kind === 'club_hearth' && (
               <>
                 <Flame className="h-3.5 w-3.5 text-amber-300" />
@@ -1370,47 +1407,58 @@ export function ChatHud({
       ) : null}
       </div>
 
-      {/* BOTTOM DOCK */}
-      <div className="flex flex-col items-start gap-2.5">
-        {/* Collapsible Chat Log (Bottom-Left) */}
-        <div className="pointer-events-auto w-full max-w-xs">
-          {chatOpen ? (
-            <div className="overflow-hidden rounded-2xl border border-white/12 bg-slate-900/72 shadow-xl backdrop-blur-md">
-              <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                  <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
-                  Chat
+      {/* BOTTOM-LEFT SINGLETON CHAT DOCK (global across all zones) */}
+      <div className="flex flex-col items-start">
+        <div
+          id="chat-dock"
+          className={`pointer-events-auto relative w-[260px] rounded-xl border border-slate-700/60 bg-[#131722]/90 shadow-xl backdrop-blur-md transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 sm:w-[290px] ${
+            emoteOpen ? 'opacity-100' : 'opacity-55'
+          }`}
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
+              Chat
+              {!chatOpen && chatMessages.length > 0 && (
+                <span className="font-mono text-[10px] font-semibold text-slate-400">
+                  ({chatMessages.length})
                 </span>
-                <div className="flex items-center gap-1.5">
-                  {moderatedCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={onResetModeration}
-                      title="Clear filters"
-                      className="cursor-pointer rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/25"
-                    >
-                      {moderatedCount} filtered · Reset
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setChatOpen(false)}
-                    className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-white"
-                  >
-                    Hide
-                  </button>
-                </div>
-              </div>
-              <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2 text-xs">
-                {chatMessages.map((msg) =>
-                  msg.scope === 'whisper' ? (
-                    <div key={msg.id} className="leading-snug text-fuchsia-200">
-                      <span className="mr-1.5 font-bold text-fuchsia-300">
-                        {msg.playerId === selfId ? `To ${msg.toName ?? '?'}` : `From ${msg.username}`}:
-                      </span>
-                      <span className="break-words">{msg.text}</span>
-                    </div>
-                  ) : (
+              )}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {moderatedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onResetModeration}
+                  title="Clear filters"
+                  className="cursor-pointer rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/25"
+                >
+                  {moderatedCount} filtered · Reset
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setChatOpen((v) => !v)}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-white"
+              >
+                {chatOpen ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Message Log */}
+          {chatOpen && (
+            <div className="h-24 space-y-1.5 overflow-y-auto px-2.5 py-2 text-xs">
+              {chatMessages.map((msg) =>
+                msg.scope === 'whisper' ? (
+                  <div key={msg.id} className="leading-snug text-fuchsia-200">
+                    <span className="mr-1.5 font-bold text-fuchsia-300">
+                      {msg.playerId === selfId ? `To ${msg.toName ?? '?'}` : `From ${msg.username}`}:
+                    </span>
+                    <span className="break-words">{msg.text}</span>
+                  </div>
+                ) : (
                   <div key={msg.id} className="leading-snug text-slate-100">
                     {msg.scope === 'nearby' && (
                       <span className="mr-1 rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-indigo-200">
@@ -1418,48 +1466,38 @@ export function ChatHud({
                       </span>
                     )}
                     <span
-                      className={`mr-1.5 font-bold ${msg.provider === 'discord'
-                        ? 'text-indigo-300'
-                        : msg.provider === 'npc'
-                          ? 'text-amber-300'
-                          : 'text-emerald-300'
-                        }`}
+                      className={`mr-1.5 font-bold ${
+                        msg.provider === 'discord'
+                          ? 'text-indigo-300'
+                          : msg.provider === 'npc'
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                      }`}
                     >
                       {msg.username}:
                     </span>
                     <span className="break-words text-slate-200">{msg.text}</span>
                   </div>
-                  )
-                )}
-                <div ref={logEndRef} />
-              </div>
+                )
+              )}
+              <div ref={logEndRef} />
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setChatOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:bg-slate-800"
-            >
-              <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
-              Chat ({chatMessages.length})
-            </button>
           )}
-        </div>
 
-        {/* Bottom-Center: Single-line Chat Bar + Quick Emotes */}
-        <div className="pointer-events-auto mx-auto flex w-full max-w-xl flex-wrap items-center justify-center gap-2 sm:flex-nowrap">
+          {/* Docked Input Bar + Emote Popover */}
           <form
             onSubmit={handleSubmit}
-            className="flex flex-1 items-center gap-2 rounded-full border border-white/15 bg-slate-900/85 p-1.5 pl-2 shadow-xl backdrop-blur-md focus-within:border-emerald-400/70"
+            className={`flex items-center gap-1.5 px-2 py-1.5 ${chatOpen ? 'border-t border-white/10' : ''}`}
           >
             <button
               type="button"
               onClick={onToggleChatScope}
               title={chatScope === 'nearby' ? 'Nearby chat' : 'Room chat'}
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${chatScope === 'nearby'
-                ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
-                : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
-                }`}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                chatScope === 'nearby'
+                  ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/50 hover:bg-indigo-500/40'
+                  : 'bg-white/10 text-slate-300 hover:bg-white/15 hover:text-white'
+              }`}
             >
               {chatScope === 'nearby' ? (
                 <>
@@ -1478,35 +1516,60 @@ export function ChatHud({
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  inputRef.current?.blur();
+                }
+              }}
               maxLength={160}
-              placeholder={
-                chatScope === 'nearby' ? 'Message nearby…' : 'Message room…'
-              }
-              className="w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
+              placeholder={chatScope === 'nearby' ? 'Message nearby…' : 'Message room…'}
+              className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 focus:outline-none"
             />
+            <div ref={emoteMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-label="Emotes"
+                aria-expanded={emoteOpen}
+                onClick={() => setEmoteOpen((v) => !v)}
+                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition ${
+                  emoteOpen
+                    ? 'bg-white/15 text-amber-300'
+                    : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Smile className="h-3.5 w-3.5" />
+              </button>
+              {emoteOpen && (
+                <div
+                  id="emote-popover"
+                  className="absolute bottom-full right-0 z-50 mb-2 flex items-center gap-1 rounded-xl border border-slate-700/70 bg-[#131722]/95 p-1 shadow-xl backdrop-blur-md"
+                >
+                  {EMOTES.map((em) => (
+                    <button
+                      key={em.id}
+                      type="button"
+                      onClick={() => {
+                        onSendEmote(em.id);
+                        setEmoteOpen(false);
+                      }}
+                      title={isCombatRoom ? em.label : `${em.label} (${em.shortcut})`}
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-sm transition hover:scale-110 hover:bg-white/15 active:scale-95"
+                    >
+                      {em.emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="submit"
               aria-label="Send chat message"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-emerald-500 text-slate-950 transition hover:bg-emerald-400"
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-emerald-500 text-slate-950 transition hover:bg-emerald-400"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3 w-3" />
             </button>
           </form>
-
-          {/* Quick Emotes (1–5) */}
-          <div className="flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/85 p-1 shadow-xl backdrop-blur-md">
-            {EMOTES.map((em) => (
-              <button
-                key={em.id}
-                type="button"
-                onClick={() => onSendEmote(em.id)}
-                title={isCombatRoom ? em.label : `${em.label} (${em.shortcut})`}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base transition hover:scale-110 hover:bg-white/15 active:scale-95"
-              >
-                {em.emoji}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
     </div>

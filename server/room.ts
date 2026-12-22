@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
 import type { PartyOnlinePlayer } from './party.js';
-import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
+import { MAX_HUMANS_PER_ROOM, normalizeChatText, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import { logEvent, recordTick } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
@@ -35,7 +35,7 @@ import {
 } from '../shared/combat.js';
 import { sanitizeAvatarCustom } from '../shared/avatars.js';
 import { COMBAT_TUNING, applyTuningOverrides, getTuningOverrides, resetTuning } from '../shared/combatTuning.js';
-import type { ClubBadge, ClubDecorItemId, ClubLoungeState } from '../shared/clubs.js';
+import type { ClubBadge, ClubGridItem, ClubLoungeState } from '../shared/clubs.js';
 import { ARCADE_GAMES, type ArcadeGameId } from '../shared/minigames.js';
 import {
   BREW_DURATION_MS,
@@ -1485,7 +1485,7 @@ export class PlazaRoom {
         if (!this.allowChat(client, now)) return;
 
         const scope: ChatScope = msg.scope ?? 'room';
-        const cleanText = sanitizeChatText(msg.text);
+        const cleanText = normalizeChatText(msg.text);
         if (!cleanText) return;
         const chatMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -1917,6 +1917,19 @@ export class PlazaRoom {
         this.minigames.clearSketch(connectionId, msg.propId);
         break;
       }
+      case 'sketch_guess': {
+        if (!this.allowChat(client, Date.now())) return;
+        const cleanText = sanitizeChatText(msg.text);
+        if (!cleanText) return;
+        this.minigames.handleSketchGuess(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          msg.propId,
+          cleanText
+        );
+        break;
+      }
       case 'tile_flip_start': {
         this.minigames.startTileFlip(msg.propId);
         break;
@@ -2017,7 +2030,7 @@ export class PlazaRoom {
       case 'dungeon_admin_cmd':
       case 'club_enter_lounge':
       case 'club_leave_lounge':
-      case 'club_set_decor':
+      case 'club_set_layout':
       case 'switch_room':
       case 'stall_open':
       case 'stall_close':
@@ -2253,7 +2266,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   jukebox: 'jukeboxCooldownMs',
   profile: 'profileCooldownMs',
   avatar: 'profileCooldownMs',
-  club_set_decor: 'clubDecorCooldownMs',
+  club_set_layout: 'clubDecorCooldownMs',
   trade_request: 'tradeRequestCooldownMs',
   party_invite: 'partyInviteCooldownMs',
   sketch_clear: 'sketchClearCooldownMs',
@@ -2302,12 +2315,11 @@ export interface RoomManagerOptions {
     clubId: string,
     viewerUserId: string
   ) => { allowed: boolean; error?: string; lounge?: ClubLoungeState };
-  onClubSetDecor?: (
+  onClubSetLayout?: (
     userId: string,
     clubId: string,
-    slotId: string,
-    itemId: ClubDecorItemId
-  ) => { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number } | { ok: false; error: string };
+    layout: ClubGridItem[]
+  ) => { ok: true; layout: ClubGridItem[]; vibePoints: number } | { ok: false; error: string };
   onClubVibePulse?: (clubId: string, delta: number) => { ok: boolean; vibePoints: number };
   lofts?: LoftStore;
   isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
@@ -3354,7 +3366,7 @@ export class RoomManager {
     if (msg.type === 'whisper') {
       const now = Date.now();
       if (!room.allowChat(client, now)) return;
-      const text = sanitizeChatText(msg.text);
+      const text = normalizeChatText(msg.text);
       if (!text) return;
       const target = this.findOnlinePlayerByIdOrName(undefined, msg.targetName);
       if (!target) {
@@ -3405,17 +3417,17 @@ export class RoomManager {
       return;
     }
 
-    if (msg.type === 'club_set_decor') {
+    if (msg.type === 'club_set_layout') {
       if (!roomKey.startsWith('club:')) {
         client.send({ type: 'error', message: 'You must be inside a Club Lounge to decorate' });
         return;
       }
       const clubId = roomKey.slice('club:'.length);
-      if (!this.options.onClubSetDecor) {
+      if (!this.options.onClubSetLayout) {
         client.send({ type: 'error', message: 'Club decorating is unavailable' });
         return;
       }
-      const res = this.options.onClubSetDecor(client.user.id, clubId, msg.slotId, msg.itemId);
+      const res = this.options.onClubSetLayout(client.user.id, clubId, msg.layout);
       if (!res.ok) {
         client.send({ type: 'error', message: res.error });
         return;

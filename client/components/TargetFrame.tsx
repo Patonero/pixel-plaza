@@ -4,8 +4,6 @@ import type { PlayerState } from '@shared/protocol';
 import {
   ArrowLeftRight,
   Crown,
-  Eye,
-  EyeOff,
   Footprints,
   Flag,
   Hand,
@@ -30,7 +28,6 @@ export interface TargetActionProps {
   isFriend: boolean;
   isFollowing: boolean;
   isMuted: boolean;
-  isHidden: boolean;
   onTalkNpc?: () => void;
   onWave: () => void;
   onWhisper?: () => void;
@@ -44,7 +41,6 @@ export interface TargetActionProps {
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
-  onToggleHide: () => void;
 }
 
 export interface TargetFrameProps extends TargetActionProps {
@@ -60,17 +56,15 @@ export type TargetMenuAction =
   | 'trade'
   | 'clubInvite'
   | 'follow'
-  | 'mute'
-  | 'hide';
+  | 'mute';
 
-// Wave, Gift, Trade and Follow act inside your room. Whisper, Club Invite and Mute/Hide need a live connection.
+// Wave, Gift, Trade and Follow act inside your room. Whisper, Club Invite and Mute need a live connection.
 const OTHER_ROOM_DISABLED: ReadonlySet<TargetMenuAction> = new Set(['wave', 'gift', 'trade', 'follow']);
 const OFFLINE_DISABLED: ReadonlySet<TargetMenuAction> = new Set([
   ...OTHER_ROOM_DISABLED,
   'whisper',
   'clubInvite',
   'mute',
-  'hide',
 ]);
 
 /** Menu actions to disable for a party member who is not in your room. */
@@ -95,7 +89,6 @@ export function TargetContextMenu({
   isFriend,
   isFollowing,
   isMuted,
-  isHidden,
   onTalkNpc,
   onWave,
   onWhisper,
@@ -109,7 +102,6 @@ export function TargetContextMenu({
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
-  onToggleHide,
   disabledActions,
   onClose,
 }: TargetContextMenuProps) {
@@ -400,24 +392,6 @@ export function TargetContextMenu({
               <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             )}
             <span>{isMuted ? 'Unmute' : 'Mute'}</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            disabled={off('hide')}
-            onClick={() => {
-              onToggleHide();
-              onClose();
-            }}
-            className={itemBtnClass}
-          >
-            {isHidden ? (
-              <EyeOff className="h-3.5 w-3.5 shrink-0 text-rose-300" />
-            ) : (
-              <Eye className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            )}
-            <span>{isHidden ? 'Show' : 'Hide'}</span>
           </button>
         </>
       )}

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import {
   SKETCH_MAX_PLAYERS,
   type SketchSessionState,
   type SketchStrokeSegment,
 } from '@shared/minigames';
 import type { InteractiveProp } from '@shared/world';
-import { Play, Trash2, Users, X } from 'lucide-react';
+import { Play, Send, Trash2, Users, X } from 'lucide-react';
+import type { SketchGuessEvent } from '../hooks/usePlazaSocket';
 
 export interface SketchModalProps {
   prop: InteractiveProp;
@@ -15,6 +16,8 @@ export interface SketchModalProps {
   onStartRound: (propId: string) => void;
   onStroke: (propId: string, stroke: SketchStrokeSegment) => void;
   onClear: (propId: string) => void;
+  guesses: SketchGuessEvent[];
+  onGuess: (propId: string, text: string) => void;
   onClose: () => void;
 }
 
@@ -58,9 +61,12 @@ export function SketchModal({
   onStartRound,
   onStroke,
   onClear,
+  guesses,
+  onGuess,
   onClose,
 }: SketchModalProps) {
   const [color, setColor] = useState<string>(SWATCHES[0].color);
+  const [guess, setGuess] = useState('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const movedRef = useRef(false);
@@ -122,6 +128,14 @@ export function SketchModal({
     selfConnectionId && session?.drawerConnectionId === selfConnectionId
   );
   const canDraw = status === 'lobby' || (status === 'drawing' && isDrawer);
+
+  const submitGuess = (e: FormEvent) => {
+    e.preventDefault();
+    const text = guess.trim();
+    if (!text) return;
+    onGuess(prop.id, text);
+    setGuess('');
+  };
 
   const getNormPoint = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -243,8 +257,8 @@ export function SketchModal({
             <span className="font-mono text-sm font-black tracking-widest text-cyan-200">
               {session?.wordHint ?? '_ _ _'}
             </span>
-            <span className="rounded-full border border-cyan-300/40 bg-cyan-400/20 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-100">
-              Guess in Chat
+            <span className="max-w-[140px] truncate text-[11px] font-bold text-cyan-100/80">
+              ✏️ {session?.drawerName}
             </span>
           </div>
         )}
@@ -306,7 +320,38 @@ export function SketchModal({
         />
       </div>
 
-      {/* Swatch Bar + Clear */}
+      {/* Guess Feed */}
+      {isDrawingRound && guesses.length > 0 && (
+        <ul aria-label="Guesses" className="mt-2 space-y-0.5 px-1 text-[11px] leading-tight">
+          {guesses.map((g) => (
+            <li key={g.id} className="truncate text-slate-300">
+              <span className="font-bold text-cyan-200">{g.username}</span> {g.text}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {isDrawingRound && !isDrawer ? (
+        <form onSubmit={submitGuess} className="mt-2.5 flex items-center gap-1.5">
+          <input
+            autoFocus
+            value={guess}
+            onChange={(e) => setGuess(e.target.value)}
+            maxLength={40}
+            placeholder="Guess"
+            aria-label="Guess"
+            className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-300/60 focus:outline-none"
+          />
+          <button
+            type="submit"
+            aria-label="Send guess"
+            disabled={!guess.trim()}
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-cyan-400 text-slate-950 transition hover:bg-cyan-300 disabled:cursor-default disabled:opacity-45"
+          >
+            <Send className="h-3.5 w-3.5" />
+          </button>
+        </form>
+      ) : (
       <div className="mt-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           {SWATCHES.map((swatch) => {
@@ -341,6 +386,7 @@ export function SketchModal({
           <span>Clear</span>
         </button>
       </div>
+      )}
     </div>
   );
 }

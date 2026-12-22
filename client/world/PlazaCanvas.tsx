@@ -5,8 +5,8 @@ import type {
   BrewStationState,
   JamNoteEvent,
 } from '@shared/activities';
-import type { ClubLoungeState } from '@shared/clubs';
-import { LOFT_TILE, validateLoftLayout, type LoftLayoutItem, type LoftState } from '@shared/lofts';
+import { getClubGrid, type ClubLoungeState } from '@shared/clubs';
+import { LOFT_GRID, LOFT_TILE, validateGridLayout, type GridLayoutItem, type LoftState } from '@shared/lofts';
 import { FISHING_LUCK_RADIUS } from '@shared/codex';
 import {
   AXE_COMBO_STEPS,
@@ -83,6 +83,7 @@ import {
   type WorldPoint,
 } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
+import { maskChatCached } from '../socialSettings';
 import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { createCombatJuice, type CombatJuiceController } from './combatJuice';
 import { drawAvatarSprite, type AvatarCombatAnim } from './drawAvatar';
@@ -144,7 +145,7 @@ interface PlazaCanvasProps {
   selectedTargetId?: string | null;
   activeNpcDialogueId?: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
-  hiddenPlayerIds?: ReadonlySet<string>;
+  languageFilter?: boolean;
   followTargetId?: string | null;
   celebrationEndsAt?: number | null;
   treatEvents?: readonly TreatGiftEvent[];
@@ -398,6 +399,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     const getPlayerPos = (playerId: string) => entities.get(playerId);
     const drawOptions: DrawPlazaOptions = { getPlayerPos };
     const loftView: LoftDrawView = {
+      grid: LOFT_GRID,
       layout: [],
       editing: false,
       hoveredIndex: -1,
@@ -411,7 +413,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     // Ghost validity re-runs only when the pointer, held item or layout changes
     let ghostKeyHover: WorldPoint | null = null;
     let ghostKeyPlacing: LoftPlacing | null = null;
-    let ghostKeyLayout: readonly LoftLayoutItem[] | null = null;
+    let ghostKeyLayout: readonly GridLayoutItem[] | null = null;
     const pressedKeys = new Set<string>();
     const ripples: ClickRipple[] = [];
     const camera = { x: 600, y: 400 };
@@ -663,11 +665,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const findAvatarAt = (worldPt: WorldPoint, humansOnly = false): PlayerState | null => {
-      const { players, selfId, hiddenPlayerIds } = propsRef.current;
+      const { players, selfId } = propsRef.current;
       let closest: PlayerState | null = null;
       let bestDistSq = 24 * 24;
       for (const p of players) {
-        if (p.id === selfId || hiddenPlayerIds?.has(p.id)) continue;
+        if (p.id === selfId) continue;
         if (humansOnly && p.provider === 'npc') continue;
         const ent = entities.get(p.id);
         const px = ent?.x ?? p.x;
@@ -1601,11 +1603,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     const findPropAt = (worldPt: WorldPoint, roomId: string): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
-      const canDecorate = Boolean(clubLoungeRef.current?.canDecorate);
       let closest: InteractiveProp | null = null;
       let bestDistSq = 32 * 32;
       for (const prop of roomProps) {
-        if (prop.kind === 'club_decor_slot' && !canDecorate) continue;
+        // Legacy slot props (live map overrides): the decor grid replaced them (#191)
+        if (prop.kind === 'club_decor_slot') continue;
         const dx = worldPt.x - prop.x;
         const dy = worldPt.y - prop.y;
         const distSq = dx * dx + dy * dy;
@@ -1623,12 +1625,12 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       y: number
     ): InteractiveProp | null => {
       const roomProps = getRoomDefinition(roomId).props;
-      const canDecorate = Boolean(clubLoungeRef.current?.canDecorate);
       let nearest: InteractiveProp | null = null;
       let bestDistSq = Infinity;
       for (let i = 0; i < roomProps.length; i++) {
         const prop = roomProps[i]!;
-        if (prop.kind === 'club_decor_slot' && !canDecorate) continue;
+        // Legacy slot props (live map overrides): the decor grid replaced them (#191)
+        if (prop.kind === 'club_decor_slot') continue;
         const dx = x - prop.x;
         const dy = y - prop.y;
         const distSq = dx * dx + dy * dy;
@@ -2665,7 +2667,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           );
           if (
             !targetProp ||
-            (targetProp.kind === 'club_decor_slot' && !clubLoungeRef.current?.canDecorate)
+            targetProp.kind === 'club_decor_slot'
           ) {
             pendingPropInteractId = null;
           } else if (
@@ -2909,7 +2911,9 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
       }
-      const loftLayout = cur.loft?.layout ?? null;
+      // Personal Loft furniture or Club Lounge decor share one grid editor (#191)
+      const loftLayout: readonly GridLayoutItem[] | null = cur.loft?.layout ?? cur.clubLounge?.layout ?? null;
+      const grid = cur.loft ? LOFT_GRID : getClubGrid();
       const loftEditing = Boolean(cur.loftEditing && loftLayout && !previewMode);
       const loftPlacing = loftEditing ? cur.loftPlacing ?? null : null;
       let loftHoverIndex = -1;
@@ -2918,9 +2922,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           loftHoverIndex = findLoftItemAt(
             loftLayout,
             Math.floor(hoverWorld.x / LOFT_TILE),
-            Math.floor(hoverWorld.y / LOFT_TILE)
+            Math.floor(hoverWorld.y / LOFT_TILE),
+            grid
           );
         }
+        loftView.grid = grid;
         loftView.layout = loftLayout;
         loftView.editing = loftEditing;
         loftView.hoveredIndex = loftHoverIndex;
@@ -2934,12 +2940,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             ghostKeyHover = hoverWorld;
             ghostKeyPlacing = loftPlacing;
             ghostKeyLayout = loftLayout;
-            const cell = snapLoftCell(hoverWorld.x, hoverWorld.y, loftPlacing.itemId, loftPlacing.rot);
+            const cell = snapLoftCell(hoverWorld.x, hoverWorld.y, loftPlacing.itemId, loftPlacing.rot, grid);
             loftView.ghostGx = cell.gx;
             loftView.ghostGy = cell.gy;
             loftView.ghostRot = loftPlacing.rot;
-            loftView.ghostValid = validateLoftLayout(
-              buildLoftCandidate(loftLayout, loftPlacing, cell.gx, cell.gy)
+            loftView.ghostValid = validateGridLayout(
+              buildLoftCandidate(loftLayout, loftPlacing, cell.gx, cell.gy),
+              grid,
+              loftLayout
             ).ok;
           }
           loftView.ghostItemId = loftPlacing.itemId;
@@ -3150,7 +3158,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       for (let i = 0; i < sortedPlayers.length; i++) {
         const p = sortedPlayers[i]!;
-        if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
 
@@ -3158,7 +3165,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const speech =
           !isMuted && p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
             ? {
-              text: p.lastMessage.text,
+              text: cur.languageFilter ? maskChatCached(p.lastMessage.text) : p.lastMessage.text,
               ageMs: wallNow - p.lastMessage.timestamp,
               scope: p.lastMessage.scope,
             }
@@ -3292,7 +3299,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       for (let i = 0; i < sortedPlayers.length; i++) {
         const p = sortedPlayers[i]!;
         if (!p.fishing) continue;
-        if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
 
@@ -3302,7 +3308,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const other = sortedPlayers[j]!;
           if (other.id === p.id || other.provider === 'npc') continue;
           if ((other.id.split('#')[0] ?? other.id) === pBaseId) continue;
-          if (other.id !== cur.selfId && cur.hiddenPlayerIds?.has(other.id)) continue;
           const otherEnt = entities.get(other.id);
           if (!otherEnt) continue;
           const dx = otherEnt.x - ent.x;

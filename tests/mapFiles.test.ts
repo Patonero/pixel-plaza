@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CLUB_DECOR_SLOTS } from '../shared/clubs.js';
 import { MapFile, loadMap, stringifyMap } from '../shared/mapSchema.js';
 import { ROOM_MAPS } from '../shared/maps/index.js';
 import { CLUB_LOUNGE_ROOM_DEFINITION, DUNGEON_ARENA_IDS, ROOM_DEFINITIONS, ROOM_IDS } from '../shared/world.js';
@@ -34,11 +33,7 @@ describe('room map files (#245)', () => {
     expect(() => loadMap({ ...base, objects: base.objects.filter((o: { kind: string }) => o.kind !== 'spawn') })).toThrow(/spawn/);
   });
 
-  // shortcut: slot positions live in clubs.ts and in the lounge map; merge when decor becomes data (#254)
-  it('club decor slots match the lounge map props', () => {
-    for (const slot of CLUB_DECOR_SLOTS) {
-      const prop = CLUB_LOUNGE_ROOM_DEFINITION.props.find((p) => p.id === slot.id);
-      expect(prop, slot.id).toMatchObject({ kind: 'club_decor_slot', label: slot.label, x: slot.x, y: slot.y });
-    }
+  it('club lounge keeps no legacy decor slot props (#191)', () => {
+    expect(CLUB_LOUNGE_ROOM_DEFINITION.props.some((p) => p.kind === 'club_decor_slot')).toBe(false);
   });
 });
