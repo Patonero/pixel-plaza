@@ -28,6 +28,12 @@ import { djConsole } from './djConsole';
 import { skylineSofa } from './skylineSofa';
 import { neonBar } from './neonBar';
 import { telescope } from './telescope';
+import { readingRug } from './readingRug';
+import { fireplace } from './fireplace';
+import { bookshelf } from './bookshelf';
+import { studyDesk } from './studyDesk';
+import { teaCounter } from './teaCounter';
+import { museumCase } from './museumCase';
 import type { DecorDraw } from './types';
 
 /** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
@@ -61,6 +67,12 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'skyline-sofa': skylineSofa,
   'neon-bar': neonBar,
   telescope,
+  'reading-rug': readingRug,
+  fireplace,
+  bookshelf,
+  'study-desk': studyDesk,
+  'tea-counter': teaCounter,
+  'museum-case': museumCase,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;

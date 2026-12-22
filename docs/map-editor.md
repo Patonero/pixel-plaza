@@ -71,6 +71,7 @@ Converted in #254 (one PR per room; screenshot diff of the ground layer before a
 - Lantern Grove: `glade`, `stone-ring`, `stepping-stone`, `grove-pillar` (collider, animated glow). The eight pillar obstacles became pillar decor with the same ids. Moss, ferns and fireflies stay in the room routine as background; waystones stay drawn from their landmark props.
 - Sunbeam Plaza: `path-segment`, `cobble-circle`, `wood-deck`, `awning-counter` (collider, fairy lights), `bistro-table` (collider), `tint-rect`, `garden-bench`, `petal-cluster`, `cedar-planter`, `campfire` (collider, glow), `log-seat`, `arcade-carpet`, `arcade-cabinet` (screen glow), `fountain` (collider, ripples, wish glint), `sakura-tree` (trunk collider, swaying canopy). Obstacles owned by decor keep their ids. Grass, dots and border stay in the room routine. The arcade row collider stays an `obstacle-rect`.
 - Rooftop Lounge: `reflection-pool`, `dj-console` (equaliser), `skyline-sofa`, `neon-bar`, `telescope`, all with colliders; zone tints and walkways are `tint-rect`. Sky, deck, grid and stars stay in the room routine.
+- Cozy Library: `reading-rug`, `fireplace` (hearth glow), `bookshelf`, `study-desk`, `tea-counter`, `museum-case`; all but the rug have colliders. Floor, planks and walls stay in the room routine.
 - A kind's `draw`/`animate` must leave `globalAlpha` at 1: the decor test checks every kind.
 
 ### Save and publish (admins, live)
