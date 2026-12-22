@@ -4,7 +4,6 @@ import type { DecorDraw } from './types';
 export const fence: DecorDraw<'fence'> = {
   kind: 'fence',
   label: 'Fence',
-  animated: false,
   bounds: (p) => (p.vertical ? { x: -6, y: -14, width: 12, height: p.length + 14 } : { x: 0, y: -18, width: p.length, height: 24 }),
   draw(ctx, x, y, p) {
     ctx.fillStyle = p.color;

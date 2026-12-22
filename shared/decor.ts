@@ -44,6 +44,24 @@ export const DECOR_KINDS = {
     defaults: { length: 120, vertical: false, color: '#a16207' },
     collider: (p) => (p.vertical ? { kind: 'rect', dx: -5, dy: 0, width: 10, height: p.length } : { kind: 'rect', dx: 0, dy: -5, width: p.length, height: 10 }),
   }),
+  // Lantern Grove (#254)
+  glade: spec({
+    schema: z.object({ rx: n.min(10).max(800), ry: n.min(10).max(800), color: colour, alpha: n.min(0).max(1) }).strict(),
+    defaults: { rx: 138, ry: 92, color: '#4ade80', alpha: 0.08 },
+  }),
+  'stone-ring': spec({
+    schema: z.object({ radius: n.min(40).max(400) }).strict(),
+    defaults: { radius: 165 },
+  }),
+  'stepping-stone': spec({
+    schema: z.object({ rx: n.min(4).max(60), ry: n.min(3).max(40), rotation: n.min(-3.2).max(3.2), light: z.boolean() }).strict(),
+    defaults: { rx: 17, ry: 11, rotation: 0, light: false },
+  }),
+  'grove-pillar': spec({
+    schema: z.object({ radius: n.min(10).max(80) }).strict(),
+    defaults: { radius: 28 },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;

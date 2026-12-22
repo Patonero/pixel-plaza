@@ -2,7 +2,11 @@ import type { DecorKind } from '@shared/decor';
 import { bench } from './bench';
 import { fence } from './fence';
 import { flowerBed } from './flowerBed';
+import { glade } from './glade';
+import { grovePillar } from './grovePillar';
 import { lantern } from './lantern';
+import { steppingStone } from './steppingStone';
+import { stoneRing } from './stoneRing';
 import { tree } from './tree';
 import type { DecorDraw } from './types';
 
@@ -13,17 +17,22 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   bench,
   'flower-bed': flowerBed,
   fence,
+  glade,
+  'stone-ring': stoneRing,
+  'stepping-stone': steppingStone,
+  'grove-pillar': grovePillar,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;
 
-/** Draws a room's static or animated decor; no allocation (runs every frame for animated kinds). */
+/** Static pass (cached layer) or the per-frame pass; no allocation. */
 export function drawDecor(ctx: CanvasRenderingContext2D, decor: readonly { kind: DecorKind; x: number; y: number; params: unknown }[] | undefined, animated: boolean, time: number): void {
   if (!decor) return;
   for (let i = 0; i < decor.length; i++) {
     const d = decor[i]!;
     const k = drawOf(d.kind);
-    if (k.animated === animated) k.draw(ctx, d.x, d.y, d.params as never, time);
+    if (!animated) k.draw(ctx, d.x, d.y, d.params as never);
+    else k.animate?.(ctx, d.x, d.y, d.params as never, time);
   }
 }
 

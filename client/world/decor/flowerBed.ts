@@ -4,7 +4,6 @@ import type { DecorDraw } from './types';
 export const flowerBed: DecorDraw<'flower-bed'> = {
   kind: 'flower-bed',
   label: 'Flower bed',
-  animated: false,
   bounds: (p) => ({ x: -p.width / 2, y: -p.height / 2, width: p.width, height: p.height }),
   draw(ctx, x, y, p) {
     const left = x - p.width / 2;
