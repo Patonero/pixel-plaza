@@ -57,6 +57,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   MessageSquarePlus,
+  Settings,
   Music,
   Palette,
   Pencil,
@@ -119,6 +120,7 @@ interface ChatHudProps {
   onOpenQuestJournal?: () => void;
   onOpenCodex?: () => void;
   onOpenFeedback?: () => void;
+  onOpenSettings?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onAnswerFriend: (friend: FriendEntry, accept: boolean) => void;
   onRefreshFriends: () => void;
@@ -203,6 +205,7 @@ export function ChatHud({
   onOpenQuestJournal,
   onOpenCodex,
   onOpenFeedback,
+  onOpenSettings,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -851,6 +854,15 @@ export function ChatHud({
                 {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onOpenSettings?.()}
+              aria-label="Settings"
+              title="Settings"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={onToggleMute}

@@ -83,6 +83,7 @@ import {
   type WorldPoint,
 } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
+import { maskChatCached } from '../socialSettings';
 import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { createCombatJuice, type CombatJuiceController } from './combatJuice';
 import { drawAvatarSprite, type AvatarCombatAnim } from './drawAvatar';
@@ -144,7 +145,7 @@ interface PlazaCanvasProps {
   selectedTargetId?: string | null;
   activeNpcDialogueId?: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
-  hiddenPlayerIds?: ReadonlySet<string>;
+  languageFilter?: boolean;
   followTargetId?: string | null;
   celebrationEndsAt?: number | null;
   treatEvents?: readonly TreatGiftEvent[];
@@ -664,11 +665,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const findAvatarAt = (worldPt: WorldPoint, humansOnly = false): PlayerState | null => {
-      const { players, selfId, hiddenPlayerIds } = propsRef.current;
+      const { players, selfId } = propsRef.current;
       let closest: PlayerState | null = null;
       let bestDistSq = 24 * 24;
       for (const p of players) {
-        if (p.id === selfId || hiddenPlayerIds?.has(p.id)) continue;
+        if (p.id === selfId) continue;
         if (humansOnly && p.provider === 'npc') continue;
         const ent = entities.get(p.id);
         const px = ent?.x ?? p.x;
@@ -3157,7 +3158,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
       for (let i = 0; i < sortedPlayers.length; i++) {
         const p = sortedPlayers[i]!;
-        if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
 
@@ -3165,7 +3165,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const speech =
           !isMuted && p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
             ? {
-              text: p.lastMessage.text,
+              text: cur.languageFilter ? maskChatCached(p.lastMessage.text) : p.lastMessage.text,
               ageMs: wallNow - p.lastMessage.timestamp,
               scope: p.lastMessage.scope,
             }
@@ -3299,7 +3299,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       for (let i = 0; i < sortedPlayers.length; i++) {
         const p = sortedPlayers[i]!;
         if (!p.fishing) continue;
-        if (p.id !== cur.selfId && cur.hiddenPlayerIds?.has(p.id)) continue;
         const ent = entities.get(p.id);
         if (!ent) continue;
 
@@ -3309,7 +3308,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           const other = sortedPlayers[j]!;
           if (other.id === p.id || other.provider === 'npc') continue;
           if ((other.id.split('#')[0] ?? other.id) === pBaseId) continue;
-          if (other.id !== cur.selfId && cur.hiddenPlayerIds?.has(other.id)) continue;
           const otherEnt = entities.get(other.id);
           if (!otherEnt) continue;
           const dx = otherEnt.x - ent.x;

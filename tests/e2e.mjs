@@ -413,9 +413,9 @@ async function main() {
       (await playerMenuTrade.isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Follow$/i }).isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Mute$/i }).isVisible()) &&
-        (await page.getByRole('menuitem', { name: /^Hide$/i }).isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Hide$/i }).count()) === 0 &&
         (await page.getByRole('menuitem', { name: /^Talk$/i }).count()) === 0,
-      'Player right-click context menu must show Wave/Trade/Follow/Mute/Hide and NOT NPC Talk'
+      'Player right-click context menu must show Wave/Trade/Follow/Mute and NOT Hide or NPC Talk'
     );
     await saveShot(page, 'e2e-p2-player-target.png');
     await playerMenuTrade.click();
@@ -1859,6 +1859,10 @@ async function main() {
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
+  } catch (err) {
+    // One screenshot of the moment it broke, next to the step screenshots
+    await saveShot(page, 'e2e-failure.png').catch(() => {});
+    throw err;
   } finally {
     await peerContext.close();
     await context.close();

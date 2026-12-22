@@ -10,6 +10,22 @@ export const BLOCKED_TERMS = [
   'whore',
 ] as const;
 
+/** Leading word boundary only, so inflections ("fucking") match but "Scunthorpe" does not.
+ *  Letters may be split by spaces or punctuation ("f u c k", "s.h.i.t"). */
+export function termsRegex(terms: readonly string[]): RegExp {
+  return new RegExp(`\\b(${terms.map((t) => t.split('').join('[\\s._*-]*')).join('|')})[a-z]*`, 'gi');
+}
+
+export function maskTerms(text: string, regex: RegExp): string {
+  return text.replace(regex, (match) => '*'.repeat(match.length));
+}
+
+const BLOCKED_REGEX = termsRegex(BLOCKED_TERMS);
+/** Masks every blocked term; chat runs through this client-side while Language Filter is on (#194). */
+export function maskProfanity(text: string): string {
+  return maskTerms(text, BLOCKED_REGEX);
+}
+
 const RESERVED_NAMES = [
   'lyra',
   'orion',

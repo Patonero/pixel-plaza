@@ -56,6 +56,12 @@ import { DungeonMerchantModal } from './components/DungeonMerchantModal';
 import { DungeonSummaryModal } from './components/DungeonSummaryModal';
 import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
+import { SettingsModal } from './components/SettingsModal';
+import {
+  readLanguageFilter,
+  writeLanguageFilter,
+} from './socialSettings';
+import { maskProfanity } from '@shared/names';
 import {
   FishingOverlay,
   type FishingAttemptInfo,
@@ -139,6 +145,8 @@ export function App() {
   const [activeSketchProp, setActiveSketchProp] = useState<InteractiveProp | null>(null);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [languageFilter, setLanguageFilter] = useState(readLanguageFilter);
   const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
     null
   );
@@ -180,7 +188,6 @@ export function App() {
   const [loftPlacing, setLoftPlacing] = useState<LoftPlacing | null>(null);
 
   const mutedPlayers = useStoredIdSet('pp_muted_players');
-  const hiddenPlayers = useStoredIdSet('pp_hidden_players');
   const aimWorldRef = useRef({ x: 600, y: 400 });
   const userRef = useRef(user);
   userRef.current = user;
@@ -1029,8 +1036,7 @@ export function App() {
 
   const handleResetModeration = useCallback(() => {
     mutedPlayers.clear();
-    hiddenPlayers.clear();
-  }, [mutedPlayers, hiddenPlayers]);
+  }, [mutedPlayers]);
 
   const handleSelectTarget = useCallback((player: PlayerState | null) => {
     setSelectedTargetId(player?.id ?? null);
@@ -1081,7 +1087,7 @@ export function App() {
       }
       if (cmd.kind === 'reply') {
         const from = socket.lastWhisper;
-        if (!from || mutedPlayers.ids.has(from.playerId) || hiddenPlayers.ids.has(from.playerId)) {
+        if (!from || mutedPlayers.ids.has(from.playerId)) {
           socket.showToast('No one to reply to');
         } else {
           socket.sendWhisper(from.username, cmd.text);
@@ -1090,7 +1096,7 @@ export function App() {
       }
       socket.showToast(cmd.message);
     },
-    [socket, chatScope, mutedPlayers.ids, hiddenPlayers.ids]
+    [socket, chatScope, mutedPlayers.ids]
   );
 
   // One grid editor for Personal Lofts and Club Lounges (#191)
@@ -1161,9 +1167,10 @@ export function App() {
     setUser(null);
   }, [activeTabletopProp, activeSketchProp, leaveTabletop, leaveSketch]);
 
-  const visibleChatMessages = socket.chatMessages.filter(
-    (m) => !mutedPlayers.ids.has(m.playerId) && !hiddenPlayers.ids.has(m.playerId)
-  );
+  const unmutedChatMessages = socket.chatMessages.filter((m) => !mutedPlayers.ids.has(m.playerId));
+  const visibleChatMessages = languageFilter
+    ? unmutedChatMessages.map((m) => ({ ...m, text: maskProfanity(m.text) }))
+    : unmutedChatMessages;
   const selectedTarget = selectedTargetId
     ? (socket.players.find((p) => p.id === selectedTargetId) ?? null)
     : null;
@@ -1201,7 +1208,7 @@ export function App() {
   const followingName = followTargetId
     ? (socket.players.find((p) => p.id === followTargetId)?.username ?? null)
     : null;
-  const moderatedCount = new Set([...mutedPlayers.ids, ...hiddenPlayers.ids]).size;
+  const moderatedCount = mutedPlayers.ids.size;
 
   const activeErrandNpcId = useMemo(() => {
     const id = economy?.activeErrand?.errandId;
@@ -1383,7 +1390,7 @@ export function App() {
         liveCoordsRef={socket.liveCoordsRef}
         selfId={socket.selfId}
         mutedPlayerIds={mutedPlayers.ids}
-        hiddenPlayerIds={hiddenPlayers.ids}
+        languageFilter={languageFilter}
         followTargetId={followTargetId}
         selectedTargetId={selectedTargetId}
         activeNpcDialogueId={activeNpcDialogueId}
@@ -1531,6 +1538,7 @@ export function App() {
           onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
           onOpenQuestJournal={() => setQuestJournalOpen((prev) => !prev)}
           onOpenFeedback={() => setFeedbackOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onJoinFriend={handleJoinFriend}
           onAnswerFriend={handleAnswerFriend}
           onRefreshFriends={refreshFriends}
@@ -1607,7 +1615,6 @@ export function App() {
           )}
           isFollowing={followTargetId === selectedTarget.id}
           isMuted={mutedPlayers.ids.has(selectedTarget.id)}
-          isHidden={hiddenPlayers.ids.has(selectedTarget.id)}
           contextMenuPos={canvasContextMenu}
           onCloseContextMenu={() => setCanvasContextMenu(null)}
           onTalkNpc={
@@ -1660,7 +1667,6 @@ export function App() {
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
           }
           onToggleMute={() => mutedPlayers.toggle(selectedTarget.id)}
-          onToggleHide={() => hiddenPlayers.toggle(selectedTarget.id)}
           onClose={() => {
             setSelectedTargetId(null);
             setActiveNpcDialogueId(null);
@@ -1726,9 +1732,7 @@ export function App() {
           onStartRound={socket.startSketchRound}
           onStroke={socket.sendSketchStroke}
           onClear={socket.clearSketch}
-          guesses={socket.sketchGuesses.filter(
-            (g) => !mutedPlayers.ids.has(g.playerId) && !hiddenPlayers.ids.has(g.playerId)
-          )}
+          guesses={socket.sketchGuesses.filter((g) => !mutedPlayers.ids.has(g.playerId))}
           onGuess={socket.sendSketchGuess}
           onClose={() => {
             socket.leaveSketch(activeSketchProp.id);
@@ -1898,6 +1902,21 @@ export function App() {
           roomId={overworldRoomId}
           roomName={socket.roomName}
           onClose={() => setGuestbookOpen(false)}
+        />
+      )}
+
+      {user && settingsOpen && (
+        <SettingsModal
+          muted={muted}
+          languageFilter={languageFilter}
+          onToggleMute={handleToggleMute}
+          onToggleLanguageFilter={() =>
+            setLanguageFilter((prev) => {
+              writeLanguageFilter(!prev);
+              return !prev;
+            })
+          }
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

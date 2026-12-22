@@ -4,8 +4,6 @@ import type { PlayerState } from '@shared/protocol';
 import {
   ArrowLeftRight,
   Crown,
-  Eye,
-  EyeOff,
   Footprints,
   Flag,
   Hand,
@@ -30,7 +28,6 @@ export interface TargetActionProps {
   isFriend: boolean;
   isFollowing: boolean;
   isMuted: boolean;
-  isHidden: boolean;
   onTalkNpc?: () => void;
   onWave: () => void;
   onWhisper?: () => void;
@@ -44,7 +41,6 @@ export interface TargetActionProps {
   onToggleFriend: () => void;
   onToggleFollow: () => void;
   onToggleMute: () => void;
-  onToggleHide: () => void;
 }
 
 export interface TargetFrameProps extends TargetActionProps {
@@ -68,7 +64,6 @@ export function TargetContextMenu({
   isFriend,
   isFollowing,
   isMuted,
-  isHidden,
   onTalkNpc,
   onWave,
   onWhisper,
@@ -82,7 +77,6 @@ export function TargetContextMenu({
   onToggleFriend,
   onToggleFollow,
   onToggleMute,
-  onToggleHide,
   onClose,
 }: TargetContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -364,23 +358,6 @@ export function TargetContextMenu({
               <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             )}
             <span>{isMuted ? 'Unmute' : 'Mute'}</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onToggleHide();
-              onClose();
-            }}
-            className={itemBtnClass}
-          >
-            {isHidden ? (
-              <EyeOff className="h-3.5 w-3.5 shrink-0 text-rose-300" />
-            ) : (
-              <Eye className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            )}
-            <span>{isHidden ? 'Show' : 'Hide'}</span>
           </button>
         </>
       )}
