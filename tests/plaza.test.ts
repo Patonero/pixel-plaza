@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { nodeOfKind } from './runHelpers.js';
+import { farFrom, mapCircle, mapPortal, mapProp, mapRect } from './mapRefs.js';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
   DUNGEON_EXIT_SPAWN,
@@ -15,6 +16,7 @@ import {
   getActiveSeason,
   getRoomDefinition,
   hasLineOfSight,
+  PLAYER_RADIUS,
   PLAYER_SPEED,
   resolveCollisions,
   WORLD_HEIGHT,
@@ -221,7 +223,8 @@ function playArcadeRound(
   gameId: ArcadeGameId = 'star-catch'
 ): void {
   if (!vi.isFakeTimers()) vi.useFakeTimers();
-  Object.assign(player, { x: 955, y: 680 });
+  const cabinet = getRoomDefinition('sunbeam-plaza').props.find((p) => p.kind === 'arcade' && p.arcadeGameId === gameId)!;
+  Object.assign(player, { x: cabinet.x, y: cabinet.y + 90 });
   handle(JSON.stringify({ type: 'arcade_start', gameId }));
   vi.advanceTimersByTime(ARCADE_GAMES.find((g) => g.id === gameId)!.durationSec * 1000);
 }
@@ -262,20 +265,22 @@ describe('shared world & avatars', () => {
   });
 
   it('pushes avatars out of the central fountain obstacle', () => {
-    const pos = resolveCollisions(605, 400);
-    const dist = Math.hypot(pos.x - 600, pos.y - 400);
-    expect(dist).toBeGreaterThanOrEqual(73);
+    const f = mapCircle('sunbeam-plaza', 'fountain-basin');
+    const pos = resolveCollisions(f.x + 5, f.y);
+    const dist = Math.hypot(pos.x - f.x, pos.y - f.y);
+    expect(dist).toBeGreaterThanOrEqual(f.radius + PLAYER_RADIUS - 1);
   });
 
   it('uses direct fast-path when clear and A* around obstacles when blocked', () => {
     // Open line-of-sight returns single exact destination
-    const direct = findPath('sunbeam-plaza', { x: 420, y: 400 }, { x: 460, y: 460 });
+    const f = mapCircle('sunbeam-plaza', 'fountain-basin');
+    const direct = findPath('sunbeam-plaza', { x: f.x - 180, y: f.y }, { x: f.x - 140, y: f.y + 60 });
     expect(direct).toHaveLength(1);
-    expect(direct[0]).toEqual({ x: 460, y: 460 });
+    expect(direct[0]).toEqual({ x: f.x - 140, y: f.y + 60 });
 
-    // Straight across central fountain (600, 400) must route around it
-    const start = { x: 460, y: 400 };
-    const goal = { x: 740, y: 400 };
+    // Straight across the central fountain must route around it
+    const start = { x: f.x - 140, y: f.y };
+    const goal = { x: f.x + 140, y: f.y };
     const around = findPath('sunbeam-plaza', start, goal);
     expect(around.length).toBeGreaterThan(1);
     expect(around[around.length - 1]).toEqual(goal);
@@ -288,9 +293,12 @@ describe('shared world & avatars', () => {
     }
 
     // Navigating around bookshelves in Cozy Library
-    const libPath = findPath('cozy-library', { x: 740, y: 120 }, { x: 1120, y: 120 });
+    const s1 = mapRect('cozy-library', 'bookshelf-1');
+    const s2 = mapRect('cozy-library', 'bookshelf-2');
+    const libGoal = { x: s2.x + s2.width + 30, y: s1.y + s1.height / 2 };
+    const libPath = findPath('cozy-library', { x: s1.x - 45, y: libGoal.y }, libGoal);
     expect(libPath.length).toBeGreaterThan(1);
-    expect(libPath[libPath.length - 1]).toEqual({ x: 1120, y: 120 });
+    expect(libPath[libPath.length - 1]).toEqual(libGoal);
   });
 
   it('places the Armory prop on open, reachable ground in Sunbeam Plaza', () => {
@@ -517,24 +525,26 @@ describe('PlazaRoom realtime logic', () => {
   });
 
   it('detects walkable portals and switches rooms cleanly via RoomManager', () => {
-    expect(findTriggeredPortal('sunbeam-plaza', 600, 66)).toBeFalsy();
-    expect(findTriggeredPortal('cozy-library', 600, 66)?.targetRoomId).toBe('rooftop-lounge');
-    expect(findTriggeredPortal('rooftop-lounge', 600, 716)?.targetRoomId).toBe('cozy-library');
-
-    const eastPortal = findTriggeredPortal('sunbeam-plaza', 1148, 400);
-    expect(eastPortal?.targetRoomId).toBe('cozy-library');
-
-    const westPortal = findTriggeredPortal('sunbeam-plaza', 52, 400);
-    expect(westPortal?.targetRoomId).toBe('harbor-boardwalk');
-
-    const southPortal = findTriggeredPortal('sunbeam-plaza', 600, 716);
-    expect(southPortal?.targetRoomId).toBe('lantern-market');
+    // Each portal triggers at its own spot; the plaza fountain is not a portal
+    const fountain = mapCircle('sunbeam-plaza', 'fountain-basin');
+    expect(findTriggeredPortal('sunbeam-plaza', fountain.x, fountain.y)).toBeFalsy();
+    for (const [roomId, portalId] of [
+      ['cozy-library', 'library-to-rooftop'],
+      ['rooftop-lounge', 'rooftop-to-library'],
+      ['sunbeam-plaza', 'plaza-to-library'],
+      ['sunbeam-plaza', 'plaza-to-harbor'],
+      ['sunbeam-plaza', 'plaza-to-market'],
+    ] as const) {
+      const portal = mapPortal(roomId, portalId);
+      expect(findTriggeredPortal(roomId, portal.x, portal.y)?.id, portalId).toBe(portalId);
+    }
 
     expect(ROOM_IDS).toHaveLength(7);
     expect(ROOM_IDS).toContain('lantern-grove');
     expect(getActiveSeason(new Date('2026-12-10'))).toBe('winter');
     expect(getActiveSeason(new Date('2026-04-15'))).toBe('spring');
-    expect(findNearestProp('harbor-boardwalk', 425, 555)?.kind).toBe('landmark');
+    const bell = mapProp('harbor-boardwalk', 'harbor-tide-bell');
+    expect(findNearestProp('harbor-boardwalk', bell.x, bell.y)?.id).toBe(bell.id);
 
     const manager = new RoomManager({ enableNpcLoop: false });
     const inboxA: ServerMessage[] = [];
@@ -613,9 +623,10 @@ describe('PlazaRoom realtime logic', () => {
   });
 
   it('supports interactive props: jukebox sync, seated state, and arcade high scores', () => {
-    expect(findNearestProp('sunbeam-plaza', 950, 174)?.id).toBe('sakura-bench');
-    expect(findNearestProp('sunbeam-plaza', 205, 160)?.kind).toBe('jukebox');
-    expect(findNearestProp('sunbeam-plaza', 955, 595)?.kind).toBe('arcade');
+    for (const propId of ['sakura-bench', 'cafe-jukebox', 'arcade-meteor']) {
+      const p = mapProp('sunbeam-plaza', propId);
+      expect(findNearestProp('sunbeam-plaza', p.x, p.y)?.id).toBe(propId);
+    }
 
     const room = new PlazaRoom({ enableNpcLoop: false });
     const inboxA: ServerMessage[] = [];
@@ -636,11 +647,13 @@ describe('PlazaRoom realtime logic', () => {
     ).toBe(true);
 
     // Seats only accept a sit from nearby (#81)
-    room.getClient(idA)!.player.x = 950;
-    room.getClient(idA)!.player.y = 230;
+    const bench = mapProp('sunbeam-plaza', 'sakura-bench');
+    const [seat] = getPropSeats(bench);
+    room.getClient(idA)!.player.x = bench.seatX!;
+    room.getClient(idA)!.player.y = bench.seatY! + 62;
     room.handleClientRawMessage(
       idA,
-      JSON.stringify({ type: 'move', x: 932, y: 168, facing: 'down', seated: true })
+      JSON.stringify({ type: 'move', x: seat!.x, y: seat!.y, facing: 'down', seated: true })
     );
     room.flushMovementTick();
     expect(
@@ -1773,7 +1786,8 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     );
 
     const vendorState = srv.roomManager.getRoom('lantern-market').getClient(connV)?.player;
-    expect(vendorState).toMatchObject({ x: 858, y: 257, facing: 'down', seated: true });
+    const mat = mapProp('lantern-market', 'market-mat-1');
+    expect(vendorState).toMatchObject({ x: mat.seatX, y: mat.seatY, facing: 'down', seated: true });
 
     const openBroadcastB = inboxB.find((m) => m.type === 'room_stalls');
     expect(openBroadcastB).toBeDefined();
@@ -1852,13 +1866,13 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     );
     expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 1)).toBe(true);
 
-    // Step 1: 36px from mat center (858, 261) -> stays open. Time passes between steps for the move budget.
+    // Step 1: 36px below the mat center -> stays open. Time passes between steps for the move budget.
     vi.useFakeTimers();
     inboxV.length = 0;
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
       connV,
-      JSON.stringify({ type: 'move', x: 858, y: 297, facing: 'down' })
+      JSON.stringify({ type: 'move', x: mat.x, y: mat.y + 36, facing: 'down' })
     );
     expect(inboxB.some((m) => m.type === 'room_stalls')).toBe(false);
     vi.advanceTimersByTime(500);
@@ -1866,12 +1880,12 @@ describe('Realtime TradingManager + RoomManager flows', () => {
     // Step 2: 76px from mat center (boundary) -> stays open; Step 3: 94px (> 76px) -> auto-closes stall
     srv.roomManager.handleClientRawMessage(
       connV,
-      JSON.stringify({ type: 'move', x: 858, y: 337, facing: 'down' })
+      JSON.stringify({ type: 'move', x: mat.x, y: mat.y + 76, facing: 'down' })
     );
     vi.advanceTimersByTime(500);
     srv.roomManager.handleClientRawMessage(
       connV,
-      JSON.stringify({ type: 'move', x: 858, y: 355, facing: 'down' })
+      JSON.stringify({ type: 'move', x: mat.x, y: mat.y + 94, facing: 'down' })
     );
     expect(inboxV.some((m) => m.type === 'room_stalls' && m.stalls.length === 0)).toBe(true);
     expect(inboxB.some((m) => m.type === 'room_stalls' && m.stalls.length === 0)).toBe(true);
@@ -2426,9 +2440,10 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     const inboxB: ServerMessage[] = [];
 
     const connA = srv.roomManager.addPlayer(fisherA, (m) => inboxA.push(m));
+    const pier = mapProp('harbor-boardwalk', 'harbor-pier-fish-west');
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 245, spawnY: 620 })
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: pier.x, spawnY: pier.y - 30 })
     );
     const cookieA = cookieFor(fisherA);
 
@@ -2468,7 +2483,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     const connB = srv.roomManager.addPlayer(fisherB, (m) => inboxB.push(m));
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 310, spawnY: 620 })
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: pier.x + 65, spawnY: pier.y - 30 })
     );
 
     // Casting again right away is too fast
@@ -2603,10 +2618,11 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     expect((await forageReq(foragerA)).status).toBe(400);
     const connA = srv.roomManager.addPlayer(foragerA, () => {});
     const connB = srv.roomManager.addPlayer(foragerB, () => {});
-    Object.assign(plaza.getClient(connA)!.player, { x: 600, y: 520 });
+    const petals = mapProp('sunbeam-plaza', 'sakura-forage');
+    Object.assign(plaza.getClient(connA)!.player, farFrom('sunbeam-plaza', petals));
     expect((await forageReq(foragerA)).status).toBe(400);
-    Object.assign(plaza.getClient(connA)!.player, { x: 918, y: 200 });
-    Object.assign(plaza.getClient(connB)!.player, { x: 960, y: 200 });
+    Object.assign(plaza.getClient(connA)!.player, { x: petals.x, y: petals.y + 78 });
+    Object.assign(plaza.getClient(connB)!.player, { x: petals.x + 42, y: petals.y + 78 });
 
     // Player A forages sakura-forage -> 200
     const resA1 = await srv.app.request('/api/codex/forage', {
@@ -2728,13 +2744,14 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
 
     const connA = srv.roomManager.addPlayer(fisherA, (m) => inboxA.push(m));
     const connB = srv.roomManager.addPlayer(peerB, (m) => inboxB.push(m));
+    const pier = mapProp('harbor-boardwalk', 'harbor-pier-fish-west');
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 245, spawnY: 620 })
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: pier.x, spawnY: pier.y - 30 })
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: 310, spawnY: 620 })
+      JSON.stringify({ type: 'switch_room', roomId: 'harbor-boardwalk', spawnX: pier.x + 65, spawnY: pier.y - 30 })
     );
 
     // Cast line -> broadcasts player_fishing with bobber coordinates to room peers
@@ -2765,7 +2782,7 @@ describe('HTTP /api/codex & WS fishing_state integration', () => {
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'move', x: 265, y: 620, facing: 'right' })
+      JSON.stringify({ type: 'move', x: pier.x + 20, y: pier.y - 30, facing: 'right' })
     );
     expect(inboxB).toContainEqual({
       type: 'player_fishing',
@@ -2858,8 +2875,9 @@ describe('P2.4 Co-op Café Buff Brewing & Pentatonic Jam Circles', () => {
       const connA = srv.roomManager.addPlayer(hostUser, (m) => inboxA.push(m));
       const connB = srv.roomManager.addPlayer(helperUser, (m) => inboxB.push(m));
       // Both stand at the Café Brew Bar
-      Object.assign(srv.room.getClient(connA)!.player, { x: 158, y: 260 });
-      Object.assign(srv.room.getClient(connB)!.player, { x: 200, y: 260 });
+      const bar = mapProp('sunbeam-plaza', 'cafe-brew-station');
+      Object.assign(srv.room.getClient(connA)!.player, { x: bar.x, y: bar.y + 92 });
+      Object.assign(srv.room.getClient(connB)!.player, { x: bar.x + 42, y: bar.y + 92 });
 
       // Invalid prop for brew_start is ignored cleanly
       inboxA.length = 0;
@@ -4885,7 +4903,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(lastProgress()).toBeUndefined();
 
     // Inside a combat room the build is fixed
-    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 600, spawnY: 155 });
+    const armory = mapProp('lantern-grove', 'grove-armory');
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: armory.x - 120, spawnY: armory.y + 5 });
     inbox.length = 0;
     send({ type: 'combat_set_build', ...createDefaultCombatBuild() });
     expect(lastError()).toBe('Build is locked in combat');
@@ -4893,7 +4912,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
 
     // ...except at the grove Armory: the live combat player gets the new build too
     vi.advanceTimersByTime(1000);
-    send({ type: 'move', x: 700, y: 155, facing: 'right' });
+    send({ type: 'move', x: armory.x - 20, y: armory.y + 5, facing: 'right' });
     inbox.length = 0;
     send({ type: 'combat_set_build', ...createDefaultCombatBuild() });
     expect(lastError()).toBeUndefined();
@@ -7963,31 +7982,34 @@ describe('Security quick wins (#80, #81, #83, #86)', () => {
     expect(Math.hypot(pos().x - start.x, pos().y - start.y)).toBeLessThan(200);
 
     // Walk next to the Sakura Bench, then sit
-    room.getClient(id)!.player.x = 950;
-    room.getClient(id)!.player.y = 230;
-    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 932, y: 168, facing: 'down', seated: true }));
-    expect(pos()).toEqual({ x: 932, y: 168 });
+    const bench = mapProp('sunbeam-plaza', 'sakura-bench');
+    const [L, R] = getPropSeats(bench) as [{ x: number; y: number }, { x: number; y: number }];
+    const near = { x: bench.seatX!, y: bench.seatY! + 62 };
+    room.getClient(id)!.player.x = near.x;
+    room.getClient(id)!.player.y = near.y;
+    room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: L.x, y: L.y, facing: 'down', seated: true }));
+    expect(pos()).toEqual({ x: L.x, y: L.y });
   });
 
   it('benches seat players side by side and reject a held seat (#190)', () => {
-    const bench = getRoomDefinition('sunbeam-plaza').props.find((p) => p.id === 'sakura-bench')!;
-    expect(getPropSeats(bench)).toEqual([
-      { x: 932, y: 168 },
-      { x: 968, y: 168 },
-    ]);
+    const bench = mapProp('sunbeam-plaza', 'sakura-bench');
+    const [L, R] = getPropSeats(bench) as [{ x: number; y: number }, { x: number; y: number }];
+    const near = { x: bench.seatX!, y: bench.seatY! + 62 };
+    expect([L, R]).toEqual(bench.seatOffsets!.map((o) => ({ x: bench.seatX! + o, y: bench.seatY! })));
+    const right = { x: near.x + 40, y: near.y };
     // Nearest free seat, then the other one, then none
-    expect(findFreeSeat(bench, 990, 230, [])).toEqual({ x: 968, y: 168 });
-    expect(findFreeSeat(bench, 990, 230, [{ x: 968, y: 168, seated: true }])).toEqual({ x: 932, y: 168 });
-    expect(findFreeSeat(bench, 990, 230, [{ x: 968, y: 168, seated: false }])).toEqual({ x: 968, y: 168 });
+    expect(findFreeSeat(bench, right.x, right.y, [])).toEqual(R);
+    expect(findFreeSeat(bench, right.x, right.y, [{ ...R, seated: true }])).toEqual(L);
+    expect(findFreeSeat(bench, right.x, right.y, [{ ...R, seated: false }])).toEqual(R);
     expect(
-      findFreeSeat(bench, 990, 230, [
-        { x: 932, y: 168, seated: true },
-        { x: 968, y: 168, seated: true },
+      findFreeSeat(bench, right.x, right.y, [
+        { ...L, seated: true },
+        { ...R, seated: true },
       ])
     ).toBeNull();
     // Single-seat props keep one spot; rotated loft benches spread along y
-    const chair = getRoomDefinition('sunbeam-plaza').props.find((p) => p.id === 'campfire-log-left')!;
-    expect(getPropSeats(chair)).toEqual([{ x: 191, y: 608 }]);
+    const chair = mapProp('sunbeam-plaza', 'campfire-log-left');
+    expect(getPropSeats(chair)).toEqual([{ x: chair.seatX, y: chair.seatY }]);
     const loft = compileLoftRoom([{ itemId: 'bench', gx: 4, gy: 4, rot: 1 }]);
     expect(getPropSeats(loft.props[0]!)).toHaveLength(2);
     expect(new Set(getPropSeats(loft.props[0]!).map((s) => s.x)).size).toBe(1);
@@ -7998,35 +8020,35 @@ describe('Security quick wins (#80, #81, #83, #86)', () => {
     const a = room.getClient(idA)!.player;
     const b = room.getClient(idB)!.player;
     const sit = (id: string, x: number) =>
-      room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x, y: 168, facing: 'down', seated: true }));
-    a.x = b.x = 950;
-    a.y = b.y = 230;
-    sit(idA, 932);
-    expect(a).toMatchObject({ x: 932, y: 168, seated: true });
+      room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x, y: L.y, facing: 'down', seated: true }));
+    a.x = b.x = near.x;
+    a.y = b.y = near.y;
+    sit(idA, L.x);
+    expect(a).toMatchObject({ ...L, seated: true });
     // Held seat: no stacking
-    sit(idB, 932);
+    sit(idB, L.x);
     expect(b.seated).toBe(false);
-    expect(b.x === 932 && b.y === 168).toBe(false);
-    b.x = 950;
-    b.y = 230;
-    sit(idB, 968);
-    expect(b).toMatchObject({ x: 968, y: 168, seated: true });
+    expect(b.x === L.x && b.y === L.y).toBe(false);
+    b.x = near.x;
+    b.y = near.y;
+    sit(idB, R.x);
+    expect(b).toMatchObject({ ...R, seated: true });
     // Re-sending your own seat is fine; standing frees it
-    sit(idA, 932);
+    sit(idA, L.x);
     expect(a.seated).toBe(true);
-    room.handleClientRawMessage(idA, JSON.stringify({ type: 'move', x: 932, y: 200, facing: 'down' }));
+    room.handleClientRawMessage(idA, JSON.stringify({ type: 'move', x: L.x, y: L.y + 32, facing: 'down' }));
     expect(a.seated).toBe(false);
-    b.x = 950;
-    b.y = 230;
+    b.x = near.x;
+    b.y = near.y;
     room.removePlayer(idB);
     const idC = room.addPlayer({ ...TEST_USER, id: 'guest-bench-2', username: 'Sitter', provider: 'guest' }, () => {});
     const c = room.getClient(idC)!.player;
-    c.x = 950;
-    c.y = 230;
-    sit(idC, 968);
+    c.x = near.x;
+    c.y = near.y;
+    sit(idC, R.x);
     expect(c.seated).toBe(true);
-    sit(idC, 932);
-    expect(c).toMatchObject({ x: 932, y: 168, seated: true });
+    sit(idC, L.x);
+    expect(c).toMatchObject({ ...L, seated: true });
   });
 
   it('guest ids are full UUIDs', async () => {
@@ -8181,13 +8203,14 @@ describe('Server-side checks on Sunbeam sources (#82)', () => {
     const boards = () => inbox.filter((m) => m.type === 'arcade_leaderboard');
 
     send({ type: 'arcade_score', score: 10 });
-    Object.assign(room.getClient(id)!.player, { x: 300, y: 300 });
+    const cabinet = mapProp('sunbeam-plaza', 'arcade-cabinet');
+    Object.assign(room.getClient(id)!.player, farFrom('sunbeam-plaza', cabinet));
     send({ type: 'arcade_start', gameId: 'star-catch' });
     vi.advanceTimersByTime(15_000);
     send({ type: 'arcade_score', score: 10 });
     expect(boards()).toHaveLength(0);
 
-    Object.assign(room.getClient(id)!.player, { x: 955, y: 680 });
+    Object.assign(room.getClient(id)!.player, { x: cabinet.x, y: cabinet.y + 90 });
     send({ type: 'arcade_start', gameId: 'star-catch' });
     vi.advanceTimersByTime(1_000);
     send({ type: 'arcade_score', score: 999 });
@@ -8211,18 +8234,20 @@ describe('Server-side checks on Sunbeam sources (#82)', () => {
         JSON.stringify({ type: 'brew_start', propId: 'cafe-brew-station', recipeId: 'sunbeam-latte' })
       );
 
-    Object.assign(plaza.getClient(id)!.player, { x: 600, y: 520 });
+    const bar = mapProp('sunbeam-plaza', 'cafe-brew-station');
+    Object.assign(plaza.getClient(id)!.player, farFrom('sunbeam-plaza', bar));
     start();
     expect(plaza.getActiveBrews()).toHaveLength(0);
 
-    Object.assign(plaza.getClient(id)!.player, { x: 158, y: 260 });
+    Object.assign(plaza.getClient(id)!.player, { x: bar.x, y: bar.y + 92 });
     start();
     expect(plaza.getActiveBrews()).toHaveLength(1);
     vi.advanceTimersByTime(BREW_DURATION_MS);
     expect(plaza.getActiveBrews()).toHaveLength(0);
 
     // Rooftop bar right after: still on cooldown
-    manager.switchRoom(id, 'rooftop-lounge', { x: 212, y: 700 });
+    const rooftopBar = mapProp('rooftop-lounge', 'rooftop-brew-bar');
+    manager.switchRoom(id, 'rooftop-lounge', { x: rooftopBar.x, y: rooftopBar.y + 88 });
     manager.handleClientRawMessage(
       id,
       JSON.stringify({ type: 'brew_start', propId: 'rooftop-brew-bar', recipeId: 'sunbeam-latte' })

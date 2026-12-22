@@ -1,0 +1,141 @@
+import { COMBAT_TUNING } from './combatTuning.js';
+import { PLAYER_RADIUS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
+
+/**
+ * Map lint (#246): layout rules every room must meet, so a designer can move anything to any legal spot.
+ * Works on a RoomDefinition, not a room id, so the editor can lint unsaved edits.
+ */
+export interface MapIssue {
+  roomId: string;
+  objectId: string;
+  message: string;
+}
+
+// Same grid and clearance as the server's walk grid (shared/world.ts getWalkGrid)
+const CELL = 20;
+const CLEARANCE = PLAYER_RADIUS + 2;
+
+interface Grid {
+  cols: number;
+  rows: number;
+  blocked: Uint8Array;
+}
+
+function sizeOf(def: RoomDefinition) {
+  return { width: def.width ?? WORLD_WIDTH, height: def.height ?? WORLD_HEIGHT };
+}
+
+function pointBlocked(def: RoomDefinition, extra: readonly Obstacle[], x: number, y: number): boolean {
+  const { width, height } = sizeOf(def);
+  if (x < WORLD_PADDING || x > width - WORLD_PADDING || y < WORLD_PADDING || y > height - WORLD_PADDING) return true;
+  for (const o of def.obstacles) if (obstacleBlocks(o, x, y, CLEARANCE)) return true;
+  for (const o of extra) if (obstacleBlocks(o, x, y, CLEARANCE)) return true;
+  return false;
+}
+
+function grid(def: RoomDefinition, extra: readonly Obstacle[]): Grid {
+  const { width, height } = sizeOf(def);
+  const cols = Math.floor(width / CELL);
+  const rows = Math.floor(height / CELL);
+  const blocked = new Uint8Array(cols * rows);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) blocked[r * cols + c] = pointBlocked(def, extra, c * CELL + CELL / 2, r * CELL + CELL / 2) ? 1 : 0;
+  return { cols, rows, blocked };
+}
+
+/** Cells reachable from `from` (4-way flood fill); empty when `from` is blocked. */
+function reach(g: Grid, from: WorldPoint): Uint8Array {
+  const seen = new Uint8Array(g.cols * g.rows);
+  const c0 = Math.floor(from.x / CELL);
+  const r0 = Math.floor(from.y / CELL);
+  if (c0 < 0 || r0 < 0 || c0 >= g.cols || r0 >= g.rows || g.blocked[r0 * g.cols + c0]) return seen;
+  const queue = [r0 * g.cols + c0];
+  seen[queue[0]!] = 1;
+  for (let i = 0; i < queue.length; i++) {
+    const idx = queue[i]!;
+    const c = idx % g.cols;
+    const r = (idx - c) / g.cols;
+    const next = [c > 0 ? idx - 1 : -1, c < g.cols - 1 ? idx + 1 : -1, r > 0 ? idx - g.cols : -1, r < g.rows - 1 ? idx + g.cols : -1];
+    for (const n of next) {
+      if (n >= 0 && !seen[n] && !g.blocked[n]) {
+        seen[n] = 1;
+        queue.push(n);
+      }
+    }
+  }
+  return seen;
+}
+
+/** Some reached cell centre lies within `pad` of the rect. */
+function reachesRect(g: Grid, seen: Uint8Array, r: ArenaRect, pad: number): boolean {
+  for (let i = 0; i < seen.length; i++) {
+    if (!seen[i]) continue;
+    const x = (i % g.cols) * CELL + CELL / 2;
+    const y = Math.floor(i / g.cols) * CELL + CELL / 2;
+    if (x >= r.x - pad && x <= r.x + r.width + pad && y >= r.y - pad && y <= r.y + r.height + pad) return true;
+  }
+  return false;
+}
+
+function reachesPoint(g: Grid, seen: Uint8Array, p: WorldPoint, dist: number): boolean {
+  return reachesRect(g, seen, { x: p.x, y: p.y, width: 0, height: 0 }, dist);
+}
+
+function inBounds(def: RoomDefinition, r: ArenaRect): boolean {
+  const { width, height } = sizeOf(def);
+  return r.x >= 0 && r.y >= 0 && r.x + r.width <= width && r.y + r.height <= height;
+}
+
+export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefinition | undefined): MapIssue[] {
+  const issues: MapIssue[] = [];
+  const add = (objectId: string, message: string) => issues.push({ roomId: def.id, objectId, message });
+  const arena = def.arena;
+  const pt = (p: WorldPoint): ArenaRect => ({ x: p.x, y: p.y, width: 0, height: 0 });
+
+  // Bounds
+  for (const z of def.zones) if (!inBounds(def, z)) add(z.id, 'zone outside the room');
+  for (const o of def.obstacles) {
+    const r = o.kind === 'circle' ? { x: o.x - o.radius, y: o.y - o.radius, width: o.radius * 2, height: o.radius * 2 } : o;
+    if (!inBounds(def, r)) add(o.id, 'obstacle outside the room');
+  }
+  for (const p of def.portals) if (!inBounds(def, p)) add(p.id, 'portal outside the room');
+  for (const p of def.props) if (!inBounds(def, pt(p))) add(p.id, 'prop outside the room');
+
+  // Standing spots: never inside a collider or the edge padding
+  const open = grid(def, []);
+  const standing: [string, WorldPoint][] = [['spawn', def.defaultSpawn]];
+  arena?.playerSpawns.forEach((p, i) => standing.push([`player-spawn-${i}`, p]));
+  if (arena?.merchantSpot) standing.push(['merchant', arena.merchantSpot]);
+  if (arena?.crackedWall) standing.push([arena.crackedWall.wall.id, arena.crackedWall.loot]);
+  for (const [oid, p] of standing) if (pointBlocked(def, [], p.x, p.y)) add(oid, 'spot is inside a collider or the edge');
+
+  // Portals: target exists, landing spot is open there, portal reachable here
+  const seen = reach(open, def.defaultSpawn);
+  for (const p of def.portals) {
+    const target = getRoom(p.targetRoomId);
+    if (!target) add(p.id, `target room ${p.targetRoomId} missing`);
+    else if (pointBlocked(target, [], p.spawnX, p.spawnY)) add(p.id, `landing spot blocked in ${p.targetRoomId}`);
+    if (!reachesRect(open, seen, p, CLEARANCE)) add(p.id, 'portal unreachable from spawn');
+  }
+
+  // Props: some reachable spot within interact reach
+  const reachPx = COMBAT_TUNING.world.propReachPx;
+  for (const p of def.props) if (!reachesPoint(open, seen, p, p.radius + reachPx)) add(p.id, 'prop unreachable from spawn');
+
+  if (!arena) return issues;
+
+  // Arena: from every player spawn, with the cracked wall closed, every exit gate and pack trigger is reachable
+  const closed = grid(def, arena.crackedWall ? [arena.crackedWall.wall] : []);
+  arena.playerSpawns.forEach((sp, i) => {
+    const s = reach(closed, sp);
+    for (const g of arena.exitGates) if (!reachesRect(closed, s, g, CLEARANCE)) add(g.id, `exit unreachable from player-spawn-${i}`);
+    arena.packs?.forEach((p, k) => {
+      if (!reachesRect(closed, s, p.trigger, 0)) add(`pack-${k}`, `trigger unreachable from player-spawn-${i}`);
+    });
+  });
+  // Enemy zones need open floor to spawn on
+  arena.enemyZones.forEach((z, i) => {
+    if (!inBounds(def, z)) add(`enemy-zone-${i}`, 'enemy zone outside the room');
+    if (!reachesRect(open, reach(open, arena.playerSpawns[0] ?? def.defaultSpawn), z, 0)) add(`enemy-zone-${i}`, 'enemy zone has no reachable floor');
+  });
+  return issues;
+}
