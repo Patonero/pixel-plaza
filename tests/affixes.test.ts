@@ -61,12 +61,20 @@ describe('affix rolls (#222)', () => {
     expect(rollAffixes('S1', 'r', 0, pool, 2)).toEqual(rollAffixes('S1', 'r', 0, pool, 2));
     for (let i = 0; i < 300; i++) {
       const got = rollAffixes(`S${i}`, 'r', i % 3, pool, 5);
-      expect(got.length).toBeGreaterThan(0);
-      expect(got.length).toBeLessThanOrEqual(AFFIX_CAP);
-      if (got.length === 2) expect(affixesClash(got[0]!, got[1]!)).toBe(false);
+      // The full pool always has a compatible second affix, so the cap is always met
+      expect(got).toHaveLength(AFFIX_CAP);
+      expect(affixesClash(got[0]!, got[1]!)).toBe(false);
       for (const a of got) expect(pool).toContain(a);
     }
     for (const g of AFFIX_BANNED_GROUPS) expect(rollAffixes('S', 'r', 0, g, 2)).toHaveLength(1);
+  });
+
+  it('a clash-heavy first pick still gets its second affix (SANCT-9QH2PY elite 2 rolled one)', () => {
+    const wl = ENEMY_DEFS['eclipse-sentinel']!.affixes!;
+    const got = rollAffixes('SANCT-9QH2PY|v2|eclipse-sanctum|starlit-hard', '8.0', 1, wl, 2);
+    expect(got[0]).toBe('jailer');
+    expect(got).toHaveLength(2);
+    expect(affixesClash(got[0]!, got[1]!)).toBe(false);
   });
 
   it('elite rooms roll the difficulty count on the elite only', () => {

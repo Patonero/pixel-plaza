@@ -27,7 +27,6 @@ export const AFFIX_BANNED_GROUPS: readonly (readonly AffixId[])[] = [
 ];
 
 export const AFFIX_CAP = 2;
-const REDRAW_TRIES = 5;
 
 export function affixesClash(a: AffixId, b: AffixId): boolean {
   return a === b || AFFIX_BANNED_GROUPS.some((g) => g.includes(a) && g.includes(b));
@@ -35,7 +34,8 @@ export function affixesClash(a: AffixId, b: AffixId): boolean {
 
 /**
  * Seeded per run, room and elite slot: the same seed gives the same affixes.
- * A clashing second pick is redrawn up to REDRAW_TRIES times, then dropped.
+ * Each pick draws only from affixes that clash with none already rolled, so the count is
+ * met whenever the whitelist allows it.
  */
 export function rollAffixes(
   seed: string,
@@ -45,20 +45,12 @@ export function rollAffixes(
   count: number
 ): AffixId[] {
   const out: AffixId[] = [];
-  if (whitelist.length === 0) return out;
   const rng = createStream(seed, `affix|${roomKey}|${slot}`);
   const want = Math.min(AFFIX_CAP, Math.max(0, Math.floor(count)));
-  if (want > 0) out.push(pickOne(rng, whitelist));
   while (out.length < want) {
-    let added = false;
-    for (let t = 0; t < REDRAW_TRIES && !added; t++) {
-      const c = pickOne(rng, whitelist);
-      if (!out.some((o) => affixesClash(o, c))) {
-        out.push(c);
-        added = true;
-      }
-    }
-    if (!added) break;
+    const open = whitelist.filter((c) => !out.some((o) => affixesClash(o, c)));
+    if (open.length === 0) break;
+    out.push(pickOne(rng, open));
   }
   return out;
 }
