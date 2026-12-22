@@ -476,6 +476,8 @@ export const COMBAT_TUNING = {
       overchargeRegenMs: 4_000,
       /** Overcharged regen delay x this for 1, 2, 3, 4 players */
       partyRegenDelay: [1, 1.25, 1.4, 1.5],
+      /** Roll weight per affix (#241); 0 disables it */
+      weights: { hasted: 1, berserk: 1, molten: 1, mortar: 1, volatile: 1, splitter: 1, jailer: 1, overcharged: 1 },
     },
     /** Stagger check (#221): poise needed to break a breakable cast = poiseBase x (1 + poisePerExtra per extra player) */
     castCheck: { poiseBase: 140, poisePerExtra: 0.6, stunMs: 1500 },
@@ -802,6 +804,14 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['partyRegenDelay.1', 'Regen delay 2p', 'x', 3],
     ['partyRegenDelay.2', 'Regen delay 3p', 'x', 3],
     ['partyRegenDelay.3', 'Regen delay 4p', 'x', 3],
+    ['weights.hasted', 'Weight hasted', undefined, 10],
+    ['weights.berserk', 'Weight berserk', undefined, 10],
+    ['weights.molten', 'Weight molten', undefined, 10],
+    ['weights.mortar', 'Weight mortar', undefined, 10],
+    ['weights.volatile', 'Weight volatile', undefined, 10],
+    ['weights.splitter', 'Weight splitter', undefined, 10],
+    ['weights.jailer', 'Weight jailer', undefined, 10],
+    ['weights.overcharged', 'Weight overcharged', undefined, 10],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.castCheck', [
     ['poiseBase', 'Check poise', undefined, 2000],
