@@ -53,9 +53,36 @@ export interface TargetFrameProps extends TargetActionProps {
   onClose: () => void;
 }
 
-export interface TargetContextMenuProps extends TargetActionProps {
+export type TargetMenuAction =
+  | 'wave'
+  | 'whisper'
+  | 'gift'
+  | 'trade'
+  | 'clubInvite'
+  | 'follow'
+  | 'mute'
+  | 'hide';
+
+// Wave, Gift, Trade and Follow act inside your room. Whisper, Club Invite and Mute/Hide need a live connection.
+const OTHER_ROOM_DISABLED: ReadonlySet<TargetMenuAction> = new Set(['wave', 'gift', 'trade', 'follow']);
+const OFFLINE_DISABLED: ReadonlySet<TargetMenuAction> = new Set([
+  ...OTHER_ROOM_DISABLED,
+  'whisper',
+  'clubInvite',
+  'mute',
+  'hide',
+]);
+
+/** Menu actions to disable for a party member who is not in your room. */
+export function remoteMemberDisabledActions(online: boolean): ReadonlySet<TargetMenuAction> {
+  return online ? OTHER_ROOM_DISABLED : OFFLINE_DISABLED;
+}
+
+export interface TargetContextMenuProps extends Omit<TargetActionProps, 'target'> {
+  target: Pick<PlayerState, 'username' | 'provider'>;
   x: number;
   y: number;
+  disabledActions?: ReadonlySet<TargetMenuAction>;
   onClose: () => void;
 }
 
@@ -83,13 +110,16 @@ export function TargetContextMenu({
   onToggleFollow,
   onToggleMute,
   onToggleHide,
+  disabledActions,
   onClose,
 }: TargetContextMenuProps) {
+  const off = (action: TargetMenuAction) => disabledActions?.has(action) ?? false;
   const menuRef = useRef<HTMLDivElement>(null);
   useDismissible(menuRef, true, onClose);
 
   const isNpc = target.provider === 'npc';
   const canAffordTreat = (sunbeams ?? 0) >= TREAT_GIFT_COST;
+  const canGift = canAffordTreat && !off('gift');
 
   const [pos, setPos] = useState<{ left: number; top: number }>(() => {
     const pad = 8;
@@ -128,7 +158,7 @@ export function TargetContextMenu({
   ]);
 
   const itemBtnClass =
-    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white';
+    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-200';
 
   return (
     <div
@@ -181,6 +211,7 @@ export function TargetContextMenu({
           <button
             type="button"
             role="menuitem"
+            disabled={off('wave')}
             onClick={() => {
               onWave();
               onClose();
@@ -195,6 +226,7 @@ export function TargetContextMenu({
             <button
               type="button"
               role="menuitem"
+              disabled={off('whisper')}
               onClick={() => {
                 onWhisper();
                 onClose();
@@ -255,13 +287,13 @@ export function TargetContextMenu({
             <button
               type="button"
               role="menuitem"
-              disabled={!canAffordTreat}
+              disabled={!canGift}
               onClick={() => {
                 onGiftTreat('cocoa');
                 onClose();
               }}
               className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold tabular-nums transition ${
-                canAffordTreat
+                canGift
                   ? 'cursor-pointer text-amber-200 hover:bg-amber-400/15 hover:text-amber-100'
                   : 'cursor-not-allowed text-slate-500'
               }`}
@@ -274,6 +306,7 @@ export function TargetContextMenu({
             <button
               type="button"
               role="menuitem"
+              disabled={off('trade')}
               onClick={() => {
                 onTrade();
                 onClose();
@@ -304,6 +337,7 @@ export function TargetContextMenu({
             <button
               type="button"
               role="menuitem"
+              disabled={off('clubInvite')}
               onClick={() => {
                 onClubInvite();
                 onClose();
@@ -337,6 +371,7 @@ export function TargetContextMenu({
           <button
             type="button"
             role="menuitem"
+            disabled={off('follow')}
             onClick={() => {
               onToggleFollow();
               onClose();
@@ -352,6 +387,7 @@ export function TargetContextMenu({
           <button
             type="button"
             role="menuitem"
+            disabled={off('mute')}
             onClick={() => {
               onToggleMute();
               onClose();
@@ -369,6 +405,7 @@ export function TargetContextMenu({
           <button
             type="button"
             role="menuitem"
+            disabled={off('hide')}
             onClick={() => {
               onToggleHide();
               onClose();
