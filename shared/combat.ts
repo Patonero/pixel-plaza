@@ -2355,6 +2355,8 @@ export interface CombatPlayerState {
 
 export interface CombatEnemyState {
   id: string;
+  /** Fog of war (#317): shown through fog until this server time (wind-up reveal) */
+  revealUntil?: number;
   enemyId: string;
   name: string;
   emoji: string;

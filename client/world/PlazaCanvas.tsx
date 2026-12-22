@@ -104,6 +104,7 @@ import {
 } from './drawPlaza';
 import type { LoftDrawView } from './drawLoft';
 import { drawDungeonLighting } from './drawLighting';
+import { drawEnemyGhosts, hiddenEnemies, updateHiddenEntities } from './enemyVisibility';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -722,7 +723,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       let bestDistSq = Infinity;
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i]!;
-        if (!enemy.alive) continue;
+        if (!enemy.alive || hiddenEnemies.has(enemy.id)) continue;
         const renderPos = juice.getEnemyRenderPos(enemy);
         const hitR = enemy.radius + 10;
         const dx = worldPt.x - renderPos.x;
@@ -743,7 +744,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       let bestDistSq = maxDist * maxDist;
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i]!;
-        if (!enemy.alive) continue;
+        if (!enemy.alive || hiddenEnemies.has(enemy.id)) continue;
         const renderPos = juice.getEnemyRenderPos(enemy);
         const dx = renderPos.x - x;
         const dy = renderPos.y - y;
@@ -3055,9 +3056,12 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         lightBuf
       );
 
+      // Fog of war (#316): decide once per frame what the party cannot see
+      updateHiddenEntities(cur.roomId, combatState, lightBuf, wallNow, juice);
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {
         drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
+        drawEnemyGhosts(ctx, wallNow);
       }
 
       // Lantern Market pop-up stall counters (ground layer, beneath avatars)

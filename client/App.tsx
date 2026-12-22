@@ -40,6 +40,7 @@ import {
 import { findFreeSeat, getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
+import { hiddenEnemies } from './world/enemyVisibility';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './world/loftEdit';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { useStoredIdSet } from './hooks/useUiHelpers';
@@ -1334,7 +1335,7 @@ export function App() {
     if (selfCoord && combatSnap) {
       let bestDistSq = 340 * 340;
       for (const enemy of combatSnap.enemies) {
-        if (!enemy.alive) continue;
+        if (!enemy.alive || hiddenEnemies.has(enemy.id)) continue;
         const dx = enemy.x - selfCoord.x;
         const dy = enemy.y - selfCoord.y;
         const distSq = dx * dx + dy * dy;
