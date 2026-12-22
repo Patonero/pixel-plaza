@@ -23,8 +23,17 @@ export function worldToScreenAxis(world: number, offset: number, zoom: number): 
   return offset + world * zoom;
 }
 
-/** Keeps the camera inside the room; centers the room when the view is larger than it */
-export function clampCameraAxis(cam: number, view: number, roomSize: number, zoom: number): number {
+/** Keeps the camera inside the room (plus optional screen-px HUD overscroll padding); centers small rooms inside the safe area */
+export function clampCameraAxis(
+  cam: number,
+  view: number,
+  roomSize: number,
+  zoom: number,
+  padMinPx = 0,
+  padMaxPx = 0
+): number {
   const half = view / zoom / 2;
-  return half * 2 < roomSize ? Math.max(half, Math.min(roomSize - half, cam)) : roomSize / 2;
+  const min = half - padMinPx / zoom;
+  const max = roomSize - half + padMaxPx / zoom;
+  return min < max ? Math.max(min, Math.min(max, cam)) : (min + max) / 2;
 }

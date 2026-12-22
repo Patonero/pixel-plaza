@@ -45,4 +45,17 @@ describe('camera math', () => {
     expect(clampCameraAxis(100, 1280, 1200, 1)).toBe(600);
     expect(clampCameraAxis(100, 800, 800, 0.75)).toBe(400);
   });
+
+  it('supports asymmetric HUD overscroll padding on large and small rooms', () => {
+    // Large room: allows camera to scroll past top (56px) and bottom (165px) edges
+    expect(clampCameraAxis(0, 720, 1600, 1, 56, 165)).toBe(360 - 56);
+    expect(clampCameraAxis(1600, 720, 1600, 1, 56, 165)).toBe(1600 - 360 + 165);
+    // Zoom-scaled padding at 1.5x
+    expect(clampCameraAxis(1600, 720, 1600, 1.5, 56, 165)).toBeCloseTo(
+      1600 - 720 / 1.5 / 2 + 165 / 1.5,
+      9
+    );
+    // Small room fitting inside the safe area (500 + 56 + 165 = 721 < 800): centers in safe area
+    expect(clampCameraAxis(400, 800, 500, 1, 56, 165)).toBeCloseTo(250 + (165 - 56) / 2, 9);
+  });
 });
