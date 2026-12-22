@@ -1,14 +1,19 @@
 import { z } from 'zod';
 import {
+  CLUB_DECOR_ITEMS,
   LOFT_GRID_COLS,
   LOFT_GRID_ROWS,
   LOFT_TILE,
+  LoftLayoutItemSchema,
+  getDecorItemDef,
   snapGridCell,
+  type ClubDecorItemId,
+  type DecorSlotCategory,
+  type LoftLayoutItem,
   validateGridLayout,
   type DecorGrid,
-  type GridItemDef,
 } from './lofts.js';
-import { getRoomDefinition, type RoomDefinition } from './world.js';
+import { WORLD_PADDING, getRoomDefinition, getRoomSize, type RoomDefinition } from './world.js';
 
 export const CLUB_EMBLEMS = [
   { id: 'sun', label: 'Sunburst', primary: '#fbbf24', secondary: '#fef08a', bg: '#78350f' },
@@ -53,8 +58,6 @@ export function normalizeClubTag(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 }
 
-export type DecorSlotCategory = 'wall' | 'corner' | 'center' | 'table';
-
 export interface ClubDecorSlotDef {
   id: string;
   label: string;
@@ -77,39 +80,15 @@ export const CLUB_DECOR_SLOTS: readonly ClubDecorSlotDef[] = [
   { id: 'hearth-mantel', label: 'Hearth Mantel', x: 600, y: 112, category: 'wall' },
 ] as const;
 
-/**
- * Club grid catalog. Club items never collide (no lounge collision griefing);
- * `blocks` only marks upright pieces that may not overlap or crowd interactables.
- */
-export const CLUB_DECOR_ITEMS = [
-  { id: 'banner-crest', label: 'Club Banner', category: 'wall', w: 1, h: 1, blocks: false },
-  { id: 'hearth-wreath', label: 'Hearth Wreath', category: 'wall', w: 1, h: 1, blocks: false },
-  { id: 'neon-vibe', label: 'Cozy Neon', category: 'wall', w: 1, h: 1, blocks: false },
-  { id: 'star-garland', label: 'Star Garland', category: 'wall', w: 1, h: 1, blocks: false },
-  { id: 'potted-sakura', label: 'Potted Sakura', category: 'corner', w: 1, h: 1, blocks: true },
-  { id: 'lantern-tree', label: 'Lantern Tree', category: 'corner', w: 1, h: 1, blocks: true },
-  { id: 'cat-tower', label: 'Cat Tower', category: 'corner', w: 1, h: 1, blocks: true },
-  { id: 'vinyl-rack', label: 'Vinyl Shelf', category: 'corner', w: 1, h: 1, blocks: true },
-  { id: 'tea-service', label: 'Tea Service', category: 'table', w: 1, h: 1, blocks: false },
-  { id: 'mini-bonsai', label: 'Bonsai', category: 'table', w: 1, h: 1, blocks: false },
-  { id: 'trophy-pedestal', label: 'Trophy Stand', category: 'table', w: 1, h: 1, blocks: false },
-  { id: 'snack-platter', label: 'Pastry Tray', category: 'table', w: 1, h: 1, blocks: false },
-  { id: 'rug-sunbeam', label: 'Sunbeam Rug', category: 'center', w: 7, h: 4, blocks: false },
-  { id: 'rug-starlit', label: 'Starlit Rug', category: 'center', w: 7, h: 4, blocks: false },
-  { id: 'rug-meadow', label: 'Meadow Rug', category: 'center', w: 7, h: 4, blocks: false },
-] as const satisfies readonly (GridItemDef & { id: string; label: string; category: DecorSlotCategory })[];
+export { CLUB_DECOR_ITEMS, type ClubDecorItemId, type DecorSlotCategory } from './lofts.js';
 
-export type ClubDecorItemId = (typeof CLUB_DECOR_ITEMS)[number]['id'];
-
-export const CLUB_DECOR_ITEM_IDS = CLUB_DECOR_ITEMS.map((i) => i.id) as [
-  ClubDecorItemId,
-  ...ClubDecorItemId[],
-];
+export const CLUB_DECOR_ITEM_IDS = CLUB_DECOR_ITEMS.map((i) => i.id) as [ClubDecorItemId, ...ClubDecorItemId[]];
 
 const CLUB_ITEMS_BY_ID = new Map<string, (typeof CLUB_DECOR_ITEMS)[number]>(
   CLUB_DECOR_ITEMS.map((i) => [i.id, i])
 );
 
+/** Club art items only; the shared catalog is getDecorItemDef */
 export function getClubDecorItemDef(id: string): (typeof CLUB_DECOR_ITEMS)[number] | undefined {
   return CLUB_ITEMS_BY_ID.get(id);
 }
@@ -134,22 +113,16 @@ export function isValidDecorForSlot(slotId: string, itemId: string): boolean {
 
 export const CLUB_GRID_MAX_ITEMS = 40;
 
-export const ClubGridItemSchema = z
-  .object({
-    itemId: z.enum(CLUB_DECOR_ITEM_IDS),
-    gx: z.number().int().min(0).max(LOFT_GRID_COLS - 1),
-    gy: z.number().int().min(0).max(LOFT_GRID_ROWS - 1),
-    rot: z.number().int().min(0).max(3),
-  })
-  .strict();
-export const ClubGridLayoutSchema = z.array(ClubGridItemSchema).max(CLUB_GRID_MAX_ITEMS);
-export type ClubGridItem = z.infer<typeof ClubGridItemSchema>;
+// Same item shape and catalog as lofts (#191)
+export const ClubGridLayoutSchema = z.array(LoftLayoutItemSchema).max(CLUB_GRID_MAX_ITEMS);
+export type ClubGridItem = LoftLayoutItem;
 
 let clubGridCache: { def: RoomDefinition; grid: DecorGrid } | null = null;
 
 /**
  * Lounge grid rules, derived from the live lounge map: portals and interactable
- * centers take no items; fixed obstacles, interactable reach and the spawn take no solid items.
+ * centers take no items; fixed obstacles, interactable reach and the spawn take no
+ * solid items; solid items may not cut the spawn off from any interactable or portal.
  */
 export function getClubGrid(): DecorGrid {
   const def = getRoomDefinition('club-lounge');
@@ -158,6 +131,8 @@ export function getClubGrid(): DecorGrid {
   const rows = LOFT_GRID_ROWS;
   const blocked = new Uint8Array(cols * rows);
   const keepClear = new Uint8Array(cols * rows);
+  const open = new Uint8Array(cols * rows);
+  const { width, height } = getRoomSize('club-lounge');
   const T = LOFT_TILE;
   for (let gy = 0; gy < rows; gy++) {
     for (let gx = 0; gx < cols; gx++) {
@@ -171,7 +146,9 @@ export function getClubGrid(): DecorGrid {
         const py = p.y - p.height / 2;
         if (x0 < px + p.width && x0 + T > px && y0 < py + p.height && y0 + T > py) blocked[idx] = 1;
       }
+      open[idx] = cx > WORLD_PADDING && cy > WORLD_PADDING && cx < width - WORLD_PADDING && cy < height - WORLD_PADDING ? 1 : 0;
       for (const o of def.obstacles) {
+        if (o.kind === 'rect' ? cx >= o.x && cx <= o.x + o.width && cy >= o.y && cy <= o.y + o.height : Math.hypot(cx - o.x, cy - o.y) < o.radius) open[idx] = 0;
         const hit =
           o.kind === 'rect'
             ? x0 < o.x + o.width && x0 + T > o.x && y0 < o.y + o.height && y0 + T > o.y
@@ -184,20 +161,27 @@ export function getClubGrid(): DecorGrid {
       }
     }
   }
-  // No item, flat or not, may hide an interactable
+  const cellOf = (x: number, y: number) => Math.floor(y / T) * cols + Math.floor(x / T);
+  // No item, flat or not, may hide an interactable; solid items may not wall one (or the exit) off
+  const targets: number[] = [];
   for (const p of def.props) {
-    if (p.kind !== 'club_decor_slot') blocked[Math.floor(p.y / T) * cols + Math.floor(p.x / T)] = 1;
+    if (p.kind === 'club_decor_slot') continue;
+    blocked[cellOf(p.x, p.y)] = 1;
+    targets.push(cellOf(p.x, p.y));
   }
-  const spawn = def.defaultSpawn;
-  keepClear[Math.floor(spawn.y / T) * cols + Math.floor(spawn.x / T)] = 1;
+  for (const p of def.portals) targets.push(cellOf(p.x, p.y));
+  const from = cellOf(def.defaultSpawn.x, def.defaultSpawn.y);
+  keepClear[from] = 1;
+  for (const t of [from, ...targets]) open[t] = 1;
   const grid: DecorGrid = {
     cols,
     rows,
     maxItems: CLUB_GRID_MAX_ITEMS,
-    getDef: getClubDecorItemDef,
+    getDef: getDecorItemDef,
     blocked,
     keepClear,
     keepClearError: 'Spot blocked',
+    reach: { open, from, targets },
   };
   clubGridCache = { def, grid };
   return grid;

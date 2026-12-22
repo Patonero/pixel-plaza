@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CLUB_DECOR_ITEMS, CLUB_GRID_MAX_ITEMS } from '@shared/clubs';
 import {
-  LOFT_ITEMS,
-  LOFT_MAX_ITEMS,
+  DECOR_ITEMS,
   decodeLoftShareCode,
   encodeLoftShareCode,
+  type DecorGrid,
   type GridLayoutItem,
   type LoftDoor,
   type LoftLayoutItem,
@@ -22,46 +21,25 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { drawLoftItemPreview } from '../world/drawLoft';
-import { drawClubDecorPreview } from '../world/drawPlaza';
+import { drawDecorPreview } from '../world/drawPlaza';
 import type { LoftPlacing } from '../world/loftEdit';
 
-/** What one grid editor offers: Personal Loft furniture or Club Lounge decor */
-export interface GridCatalog {
-  tabs: readonly { id: string; label: string }[];
-  items: readonly { id: string; name: string; tab: string }[];
-  maxItems: number;
-  drawPreview: (ctx: CanvasRenderingContext2D, itemId: string, size: number) => void;
-}
-
-export const LOFT_CATALOG: GridCatalog = {
-  tabs: [
-    { id: 'seating', label: 'Seating' },
-    { id: 'decor', label: 'Decor' },
-    { id: 'vibes', label: 'Vibes' },
-  ],
-  items: LOFT_ITEMS,
-  maxItems: LOFT_MAX_ITEMS,
-  drawPreview: drawLoftItemPreview,
-};
-
-export const CLUB_CATALOG: GridCatalog = {
-  tabs: [
-    { id: 'wall', label: 'Wall' },
-    { id: 'corner', label: 'Corner' },
-    { id: 'table', label: 'Table' },
-    { id: 'center', label: 'Rugs' },
-  ],
-  items: CLUB_DECOR_ITEMS.map((i) => ({ id: i.id, name: i.label, tab: i.category })),
-  maxItems: CLUB_GRID_MAX_ITEMS,
-  drawPreview: drawClubDecorPreview,
-};
+// One catalog for lofts and lounges (#191)
+const TABS: readonly { id: string; label: string }[] = [
+  { id: 'seating', label: 'Seating' },
+  { id: 'decor', label: 'Decor' },
+  { id: 'vibes', label: 'Vibes' },
+  { id: 'wall', label: 'Wall' },
+  { id: 'corner', label: 'Corner' },
+  { id: 'table', label: 'Table' },
+  { id: 'center', label: 'Rugs' },
+];
 
 interface LoftHudProps {
-  /** Door, share and import controls: Personal Lofts only */
+  /** Edit toggle and door: Personal Lofts only (lounges toggle edit in the lounge pill) */
   loft?: LoftState;
   layout: readonly GridLayoutItem[];
-  catalog: GridCatalog;
+  grid: DecorGrid;
   editing: boolean;
   placing: LoftPlacing | null;
   onSetEditing: (editing: boolean) => void;
@@ -81,15 +59,7 @@ const DOORS: { id: LoftDoor; label: string; Icon: typeof Lock }[] = [
 const pillBtn =
   'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition';
 
-function LoftItemIcon({
-  itemId,
-  drawPreview,
-  size = 36,
-}: {
-  itemId: string;
-  drawPreview: GridCatalog['drawPreview'];
-  size?: number;
-}) {
+function LoftItemIcon({ itemId, size = 36 }: { itemId: string; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -99,8 +69,8 @@ function LoftItemIcon({
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawPreview(ctx, itemId, size);
-  }, [itemId, drawPreview, size]);
+    drawDecorPreview(ctx, itemId, size);
+  }, [itemId, size]);
   return <canvas ref={ref} style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
@@ -112,7 +82,7 @@ function isTyping(target: EventTarget | null): boolean {
 export function LoftHud({
   loft,
   layout,
-  catalog,
+  grid,
   editing,
   placing,
   onSetEditing,
@@ -121,7 +91,7 @@ export function LoftHud({
   onSetDoor,
   showToast,
 }: LoftHudProps) {
-  const [tab, setTab] = useState(catalog.tabs[0]!.id);
+  const [tab, setTab] = useState(TABS[0]!.id);
   const [importOpen, setImportOpen] = useState(false);
   const [importCode, setImportCode] = useState('');
   const [importError, setImportError] = useState(false);
@@ -154,8 +124,7 @@ export function LoftHud({
   }, [editing, placing, layout, onSetPlacing, onSetLayout]);
 
   const handleShare = () => {
-    if (!loft) return;
-    const code = encodeLoftShareCode(loft.layout);
+    const code = encodeLoftShareCode(layout);
     if (!navigator.clipboard) {
       showToast('Copy failed');
       return;
@@ -168,9 +137,9 @@ export function LoftHud({
 
   const handleImportSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const layout = decodeLoftShareCode(importCode);
-    setImportError(!layout);
-    setPendingImport(layout);
+    const decoded = decodeLoftShareCode(importCode, grid);
+    setImportError(!decoded);
+    setPendingImport(decoded);
   };
 
   const closeImport = () => {
@@ -182,9 +151,15 @@ export function LoftHud({
 
   return (
     <>
-      {loft && (
-        <div className="pointer-events-auto fixed left-1/2 top-16 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+      {(loft || editing) && (
+        <div
+          className={`pointer-events-auto fixed left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
+            loft ? 'top-16' : 'top-28'
+          }`}
+        >
           <div className="inline-flex max-w-[calc(100vw-2rem)] items-center gap-1.5 rounded-full border border-amber-300/45 bg-slate-900/92 p-1 text-xs font-bold text-amber-100 shadow-xl shadow-black/45 backdrop-blur-md">
+            {loft && (
+            <>
             <button
               type="button"
               aria-label="Edit loft"
@@ -217,6 +192,8 @@ export function LoftHud({
                 </button>
               ))}
             </div>
+            </>
+            )}
 
             <button
               type="button"
@@ -303,7 +280,7 @@ export function LoftHud({
         <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/15 bg-slate-900/92 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
           <div className="mb-1.5 flex items-center gap-1.5">
             <div role="tablist" aria-label="Catalog" className="flex rounded-full bg-white/5 p-0.5">
-              {catalog.tabs.map((t) => (
+              {TABS.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -320,10 +297,10 @@ export function LoftHud({
             </div>
             <span
               className={`ml-auto text-[11px] font-bold tabular-nums ${
-                layout.length >= catalog.maxItems ? 'text-rose-300' : 'text-slate-300'
+                layout.length >= grid.maxItems ? 'text-rose-300' : 'text-slate-300'
               }`}
             >
-              {layout.length}/{catalog.maxItems}
+              {layout.length}/{grid.maxItems}
             </span>
             {placing && (
               <>
@@ -360,7 +337,7 @@ export function LoftHud({
             )}
           </div>
           <div className="flex gap-1.5 overflow-x-auto">
-            {catalog.items.filter((item) => item.tab === tab).map((item) => {
+            {DECOR_ITEMS.filter((item) => item.tab === tab).map((item) => {
               const held = placing?.fromIndex === null && placing.itemId === item.id;
               return (
                 <button
@@ -376,7 +353,7 @@ export function LoftHud({
                       : 'border-white/10 bg-white/5 hover:border-white/30 hover:bg-white/10'
                   }`}
                 >
-                  <LoftItemIcon itemId={item.id} drawPreview={catalog.drawPreview} />
+                  <LoftItemIcon itemId={item.id} />
                   <span className="w-full truncate text-center text-[10px] font-semibold text-slate-200">
                     {item.name}
                   </span>
