@@ -15,6 +15,7 @@ import { COMBAT_TUNING } from '@shared/combatTuning';
 import { AFFIX_ICONS } from '@shared/affixes';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
+import { hiddenEnemies, hiddenPickups } from './enemyVisibility';
 
 export interface LocalChargeOverlayState {
   progress: number;
@@ -558,6 +559,8 @@ export function drawCombatGround(
   const bombs = combat.bombs;
   if (bombs && bombs.length > 0) {
     for (let i = 0; i < bombs.length; i++) {
+      const at = bombs[i]!.attachedTo;
+      if (at && hiddenEnemies.has(at)) continue; // a sticky bomb would give away a hidden enemy (#316)
       resolveBombPos(bombs[i]!, combat.enemies, juice);
       drawBombGround(ctx, bombs[i]!, bombPos.x, bombPos.y, time, wallNow);
     }
@@ -567,6 +570,7 @@ export function drawCombatGround(
   const pickups = combat.pickups;
   if (pickups && pickups.length > 0) {
     for (let i = 0; i < pickups.length; i++) {
+      if (hiddenPickups.has(pickups[i]!.id)) continue;
       drawPickup(ctx, pickups[i]!, time, wallNow);
     }
   }
@@ -576,7 +580,7 @@ export function drawCombatGround(
   for (let i = 0; i < enemies.length; i++) {
     const enemy = enemies[i]!;
     if (enemy.alive) {
-      drawEnemy(ctx, enemy, time, wallNow, juice, selfId);
+      if (!hiddenEnemies.has(enemy.id)) drawEnemy(ctx, enemy, time, wallNow, juice, selfId);
     } else if (enemy.respawnAt > 0) {
       drawRespawnRing(ctx, enemy, time, wallNow);
     }
@@ -586,6 +590,7 @@ export function drawCombatGround(
   if (bombs && bombs.length > 0) {
     for (let i = 0; i < bombs.length; i++) {
       const bomb = bombs[i]!;
+      if (bomb.attachedTo && hiddenEnemies.has(bomb.attachedTo)) continue;
       const r = resolveBombPos(bomb, combat.enemies, juice);
       drawBombSprite(ctx, bomb, bombPos.x, bombPos.y, r, time, wallNow);
     }
@@ -742,6 +747,7 @@ export function drawCombatForeground(
   for (let i = 0; i < vfx.length; i++) {
     const ev = vfx[i]!;
     if (ev.kind === 'cast') continue;
+    if (ev.targetId && hiddenEnemies.has(ev.targetId)) continue;
     const age = wallNow - ev.timestamp;
     if (age < 0 || age >= VFX_DURATION_MS) continue;
     drawFloatingCombatText(ctx, ev, age / VFX_DURATION_MS);
