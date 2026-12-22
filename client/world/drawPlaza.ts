@@ -673,90 +673,6 @@ function drawRooftopStatic(ctx: CanvasRenderingContext2D): void {
     ctx.lineTo(WORLD_WIDTH - 30, y);
     ctx.stroke();
   }
-
-  ctx.fillStyle = 'rgba(99, 102, 241, 0.14)';
-  roundRectPath(ctx, 540, 120, 120, 600, 20);
-  ctx.fill();
-  roundRectPath(ctx, 180, 330, 840, 110, 20);
-  ctx.fill();
-
-  // Reflection Pool base
-  ctx.fillStyle = '#475569';
-  ctx.beginPath();
-  ctx.arc(600, 385, 56, 0, Math.PI * 2);
-  ctx.fill();
-  const poolGrad = ctx.createRadialGradient(592, 377, 6, 600, 385, 48);
-  poolGrad.addColorStop(0, '#818cf8');
-  poolGrad.addColorStop(0.7, '#312e81');
-  poolGrad.addColorStop(1, '#1e1b4b');
-  ctx.fillStyle = poolGrad;
-  ctx.beginPath();
-  ctx.arc(600, 385, 48, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(254, 249, 195, 0.78)';
-  ctx.beginPath();
-  ctx.arc(588, 375, 9, 0, Math.PI * 2);
-  ctx.fill();
-
-  // DJ Booth
-  ctx.fillStyle = 'rgba(168, 85, 247, 0.16)';
-  roundRectPath(ctx, 95, 90, 280, 185, 18);
-  ctx.fill();
-  ctx.fillStyle = '#1e1b4b';
-  roundRectPath(ctx, 130, 115, 175, 50, 10);
-  ctx.fill();
-  ctx.strokeStyle = '#a855f7';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  // Skyline Sofas
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
-  roundRectPath(ctx, 800, 90, 300, 185, 18);
-  ctx.fill();
-  ctx.fillStyle = '#3b82f6';
-  roundRectPath(ctx, 845, 110, 210, 46, 14);
-  ctx.fill();
-  ctx.fillStyle = '#60a5fa';
-  for (const cx of [855, 922, 989]) {
-    roundRectPath(ctx, cx, 118, cx === 989 ? 56 : 60, 28, 8);
-    ctx.fill();
-  }
-
-  // Lantern Bar
-  ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
-  roundRectPath(ctx, 100, 510, 280, 185, 18);
-  ctx.fill();
-  ctx.fillStyle = '#500724';
-  roundRectPath(ctx, 130, 545, 165, 48, 10);
-  ctx.fill();
-  ctx.strokeStyle = '#f472b6';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  for (let i = 0; i < 4; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#fb7185';
-    ctx.beginPath();
-    ctx.arc(158 + i * 36, 568, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Telescope Deck
-  ctx.fillStyle = 'rgba(250, 204, 21, 0.12)';
-  roundRectPath(ctx, 820, 510, 280, 185, 18);
-  ctx.fill();
-  ctx.fillStyle = '#475569';
-  ctx.beginPath();
-  ctx.arc(985, 590, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#facc15';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-  ctx.save();
-  ctx.translate(985, 590);
-  ctx.rotate(-0.55);
-  ctx.fillStyle = '#eab308';
-  roundRectPath(ctx, -18, -5, 38, 10, 4);
-  ctx.fill();
-  ctx.restore();
 }
 
 function drawRooftopAnimated(ctx: CanvasRenderingContext2D, time: number): void {
@@ -765,19 +681,6 @@ function drawRooftopAnimated(ctx: CanvasRenderingContext2D, time: number): void 
     ctx.beginPath();
     ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  const r1 = ((time * 0.022) % 32) + 8;
-  ctx.strokeStyle = `rgba(199, 210, 254, ${Math.max(0, 1 - r1 / 40) * 0.65})`;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(600, 385, r1, 0, Math.PI * 2);
-  ctx.stroke();
-
-  for (let i = 0; i < 8; i++) {
-    const h = 8 + Math.abs(Math.sin(time * 0.008 + i * 0.9)) * 20;
-    ctx.fillStyle = i % 2 === 0 ? '#22d3ee' : '#e879f9';
-    ctx.fillRect(148 + i * 18, 152 - h, 10, h);
   }
 }
 
