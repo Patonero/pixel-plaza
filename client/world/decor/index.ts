@@ -52,6 +52,8 @@ import { willow } from './willow';
 import { cryptPillar } from './cryptPillar';
 import { runeWell } from './runeWell';
 import { rubbleBlock } from './rubbleBlock';
+import { obelisk } from './obelisk';
+import { obsidianSlab } from './obsidianSlab';
 import type { DecorDraw } from './types';
 
 /** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
@@ -108,6 +110,8 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'crypt-pillar': cryptPillar,
   'rune-well': runeWell,
   'rubble-block': rubbleBlock,
+  obelisk,
+  'obsidian-slab': obsidianSlab,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;
