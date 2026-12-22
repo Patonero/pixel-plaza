@@ -211,6 +211,9 @@ const BUILT_ROOMS = new Map<string, RoomDefinition>(
     return [def.id, def];
   })
 );
+/** The room as the repo map file builds it, before any live publish; undefined for rooms made in the editor. */
+export const baselineRoom = (id: string): RoomDefinition | undefined => BUILT_ROOMS.get(id);
+
 function builtRoom(id: string): RoomDefinition {
   const def = BUILT_ROOMS.get(id);
   if (!def) throw new Error(`missing map shared/maps/${id}.json`);

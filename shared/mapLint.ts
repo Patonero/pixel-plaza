@@ -1,6 +1,6 @@
 import { ENEMY_DEFS } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
-import { NPC_INTERACT_RANGE, PLAYER_RADIUS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
+import { NPC_INTERACT_RANGE, PLAYER_RADIUS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
 /**
  * Map lint (#246): layout rules every room must meet, so a designer can move anything to any legal spot.
@@ -125,6 +125,8 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
   for (const p of def.props) if (spawnOk && !reachesPoint(open, seen, p, p.radius + reachPx)) add(p.id, 'prop unreachable from spawn');
 
   // NPCs (#267): post and patrol nodes on open floor; talk range reachable from spawn
+  // NPC dialogue and quests live in code (server/room.ts) and look their posts up by id: the repo map's NPCs must stay
+  for (const n of baselineRoom(def.id)?.npcs ?? []) if (!def.npcs?.some((m) => m.id === n.id)) add(n.id, 'npc is used by the game and cannot be removed');
   for (const n of def.npcs ?? []) {
     if (pointBlocked(def, [], n.x, n.y)) add(n.id, 'npc post is inside a collider or the edge');
     n.waypoints.forEach((w, i) => {
