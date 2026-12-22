@@ -1,5 +1,5 @@
 import { drawDecor } from './decor';
-import { drawCedarPlanterBox, drawFourPointStarPath } from './canvasUtils';
+import { drawFourPointStarPath } from './canvasUtils';
 import {
   JAM_STEP_MS,
   PENTATONIC_NOTES,
@@ -87,7 +87,6 @@ const BREW_BURST_SPARKLES = Array.from({ length: 8 }, (_, i) => ({
 const brewPillWidthCache = new Map<string, number>();
 
 const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
-const MEADOW_PLANTER_COLORS = ['#fef08a', '#c084fc', '#7dd3fc', '#fb7185', '#fde047'] as const;
 
 interface RodVisualStyle {
   readonly grip: string;
@@ -391,7 +390,6 @@ export function drawRoomGround(
   // Lightweight animated per-room details only
   if (tpl === 'rooftop-lounge') drawRooftopAnimated(ctx, time);
   else if (tpl === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
-  else if (tpl === 'whispering-meadow') drawMeadowAnimated(ctx, time);
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
@@ -976,146 +974,6 @@ function drawMeadowStatic(ctx: CanvasRenderingContext2D): void {
   ctx.strokeStyle = '#365314';
   ctx.lineWidth = 22;
   ctx.strokeRect(11, 11, WORLD_WIDTH - 22, WORLD_HEIGHT - 22);
-
-  // Winding dirt path
-  ctx.strokeStyle = '#d6c39c';
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 54;
-  ctx.beginPath();
-  ctx.moveTo(52, 400);
-  ctx.quadraticCurveTo(420, 370, 760, 420);
-  ctx.quadraticCurveTo(880, 450, 910, 310);
-  ctx.stroke();
-
-  // Checkered Picnic Blanket (top-left)
-  ctx.fillStyle = '#fff1f2';
-  roundRectPath(ctx, 276, 208, 128, 92, 10);
-  ctx.fill();
-  ctx.fillStyle = '#fb7185';
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 6; c++) {
-      if ((r + c) % 2 === 0) {
-        ctx.fillRect(280 + c * 20, 212 + r * 21, 20, 21);
-      }
-    }
-  }
-
-  // Meadow Pond (bottom-left)
-  const pond = ctx.createRadialGradient(330, 570, 10, 340, 580, 58);
-  pond.addColorStop(0, '#7dd3fc');
-  pond.addColorStop(1, '#0284c7');
-  ctx.fillStyle = pond;
-  ctx.beginPath();
-  ctx.arc(340, 580, 56, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Boulder
-  ctx.fillStyle = '#94a3b8';
-  ctx.beginPath();
-  ctx.arc(1010, 560, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Scattered wildflowers
-  const flowerColors = ['#fef08a', '#fbcfe8', '#e0f2fe', '#fed7aa'];
-  for (let i = 0; i < 42; i++) {
-    ctx.fillStyle = flowerColors[i % flowerColors.length]!;
-    ctx.beginPath();
-    ctx.arc(90 + ((i * 97) % 1020), 80 + ((i * 67) % 640), 3.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Meadow Planter raised cedar box with wildflowers at (245, 185)
-  drawCedarPlanterBox(ctx, 245, 185, MEADOW_PLANTER_COLORS);
-
-  // Glowing Wildflower Patch forage cluster at (720, 565)
-  ctx.fillStyle = 'rgba(190, 242, 100, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(720, 566, 28, 17, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#3f6212';
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.ellipse(
-      720 + Math.cos(a) * 12,
-      566 + Math.sin(a) * 7,
-      7.5,
-      4.2,
-      a,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
-  }
-  const patchColors = ['#fef08a', '#fbcfe8', '#7dd3fc', '#fde047', '#c084fc', '#fed7aa'];
-  for (let i = 0; i < patchColors.length; i++) {
-    const a = i * 1.05 + 0.3;
-    const r = i === 0 ? 3 : 11 + (i % 2) * 5;
-    const fx = 720 + Math.cos(a) * r;
-    const fy = 564 + Math.sin(a) * r * 0.62;
-    ctx.fillStyle = patchColors[i]!;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.arc(fx, fy, 1.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Tiny dewdrop shroom accent on edge of patch
-  ctx.fillStyle = '#fef3c7';
-  roundRectPath(ctx, 732, 568, 4, 6, 1.5);
-  ctx.fill();
-  ctx.fillStyle = '#fb7185';
-  ctx.beginPath();
-  ctx.arc(734, 568, 5, Math.PI, 0);
-  ctx.fill();
-  ctx.fillStyle = '#fff1f2';
-  ctx.beginPath();
-  ctx.arc(732.5, 566, 1.1, 0, Math.PI * 2);
-  ctx.arc(736, 566.5, 1, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
-  // Swaying Ancient Willow canopy
-  const sway = Math.sin(time * 0.0018) * 3;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
-  ctx.beginPath();
-  ctx.ellipse(910, 240, 62, 28, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#5c4033';
-  roundRectPath(ctx, 896, 202, 28, 38, 8);
-  ctx.fill();
-  ctx.fillStyle = '#84cc16';
-  ctx.beginPath();
-  ctx.arc(910 + sway, 190, 56, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#bef264';
-  ctx.beginPath();
-  ctx.arc(890 + sway, 180, 34, 0, Math.PI * 2);
-  ctx.arc(932 + sway, 194, 30, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Gentle firefly glow & sparkles over Wildflower Patch (720, 565)
-  const glowPulse = 0.55 + 0.45 * Math.sin(time * 0.004);
-  ctx.fillStyle = `rgba(254, 240, 138, ${0.14 * glowPulse})`;
-  ctx.beginPath();
-  ctx.ellipse(720, 565, 30, 19, 0, 0, Math.PI * 2);
-  ctx.fill();
-  for (let i = 0; i < 2; i++) {
-    const fx = 712 + i * 16 + Math.sin(time * 0.0028 + i * 2.4) * 6;
-    const fy = 556 + i * 8 + Math.cos(time * 0.0032 + i * 1.9) * 4;
-    const alpha = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.005 + i * 2.2));
-    ctx.fillStyle = `rgba(254, 240, 138, ${0.35 * alpha})`;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = `rgba(254, 249, 195, ${alpha})`;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
 // === LANTERN GROVE (CO-OP ADVENTURE GLADE) ===
