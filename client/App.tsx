@@ -1118,7 +1118,7 @@ export function App() {
       if (loftPlacing) {
         const { gx, gy } = snapLoftCell(x, y, loftPlacing.itemId, loftPlacing.rot, grid);
         const next = buildLoftCandidate(layout, loftPlacing, gx, gy);
-        const check = validateGridLayout(next, grid);
+        const check = validateGridLayout(next, grid, layout);
         if (!check.ok) {
           showToast(check.error);
           return true;

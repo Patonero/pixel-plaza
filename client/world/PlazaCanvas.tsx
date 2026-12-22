@@ -2945,7 +2945,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
             loftView.ghostRot = loftPlacing.rot;
             loftView.ghostValid = validateGridLayout(
               buildLoftCandidate(loftLayout, loftPlacing, cell.gx, cell.gy),
-              grid
+              grid,
+              loftLayout
             ).ok;
           }
           loftView.ghostItemId = loftPlacing.itemId;

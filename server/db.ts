@@ -2947,8 +2947,6 @@ export class ProfileStore {
 ): { ok: true; layout: ClubGridItem[]; vibePoints: number } | { ok: false; error: string } {
     const parsed = ClubGridLayoutSchema.safeParse(layout);
     if (!parsed.success) return { ok: false, error: 'Invalid layout' };
-    const check = validateGridLayout(parsed.data, getClubGrid());
-    if (!check.ok) return { ok: false, error: check.error };
 
     return this.runImmediateTransaction(() => {
       const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
@@ -2968,9 +2966,12 @@ export class ProfileStore {
         return { ok: false, error: 'Only the host can decorate this lounge' };
       }
 
+      const stored = parseClubLayout(row);
+      const check = validateGridLayout(parsed.data, getClubGrid(), stored);
+      if (!check.ok) return { ok: false, error: check.error };
+
       // Vibe only for adding an item; moves, rotations and removals pay nothing (#85)
-      const vibeGain =
-        parsed.data.length > parseClubLayout(row).length ? COMBAT_TUNING.limits.clubDecorVibe : 0;
+      const vibeGain = parsed.data.length > stored.length ? COMBAT_TUNING.limits.clubDecorVibe : 0;
 
       const currentWeekKey = getCurrentVibeWeekKey();
       const baseVibe =

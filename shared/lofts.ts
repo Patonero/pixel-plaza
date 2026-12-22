@@ -150,13 +150,28 @@ export const LOFT_GRID: DecorGrid = {
   keepClearError: 'Door blocked',
 };
 
+/**
+ * `stored`: the saved layout. An unchanged item from it skips the blocked and
+ * keep-clear checks: it was valid when placed, and a later map edit must not
+ * stop the owner from saving (removing or moving it).
+ */
 export function validateGridLayout(
   layout: readonly GridLayoutItem[],
-  grid: DecorGrid
+  grid: DecorGrid,
+  stored: readonly GridLayoutItem[] = []
 ): { ok: true } | { ok: false; error: string } {
   if (layout.length > grid.maxItems) return { ok: false, error: 'Too many items' };
   const occupied = new Uint8Array(grid.cols * grid.rows);
+  const unchanged = new Map<string, number>();
+  for (const s of stored) {
+    const key = `${s.itemId},${s.gx},${s.gy},${s.rot}`;
+    unchanged.set(key, (unchanged.get(key) ?? 0) + 1);
+  }
   for (const item of layout) {
+    const key = `${item.itemId},${item.gx},${item.gy},${item.rot}`;
+    const left = unchanged.get(key) ?? 0;
+    if (left > 0) unchanged.set(key, left - 1);
+    const exempt = left > 0;
     const def = grid.getDef(item.itemId);
     if (!def) return { ok: false, error: 'Unknown item' };
     if (!Number.isInteger(item.rot) || item.rot < 0 || item.rot > 3) {
@@ -176,9 +191,9 @@ export function validateGridLayout(
     for (let y = item.gy; y < item.gy + h; y++) {
       for (let x = item.gx; x < item.gx + w; x++) {
         const idx = y * grid.cols + x;
-        if (grid.blocked[idx]) return { ok: false, error: 'Spot blocked' };
+        if (grid.blocked[idx] && !exempt) return { ok: false, error: 'Spot blocked' };
         if (!def.blocks) continue;
-        if (grid.keepClear[idx]) return { ok: false, error: grid.keepClearError };
+        if (grid.keepClear[idx] && !exempt) return { ok: false, error: grid.keepClearError };
         if (occupied[idx]) return { ok: false, error: 'Items overlap' };
         occupied[idx] = 1;
       }

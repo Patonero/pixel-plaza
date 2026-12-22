@@ -114,4 +114,55 @@ describe('club decor DB migration (#191)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('lets a club save after a map edit strands a stored item on a blocked cell', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-clubgrid-'));
+    const file = path.join(dir, 'clubs.sqlite');
+    const store = new ProfileStore(file);
+    try {
+      const created = store.createClub('host-2', {
+        name: 'Stuck Club',
+        tag: 'STK',
+        emblemId: 'sun',
+        isPublicRoom: true,
+        membersCanDecorate: false,
+      });
+      const clubId = created.ok ? created.club.id : '';
+      const portalItem = item('tea-service', 12, 15); // blocked
+      const hearthItem = item('cat-tower', 12, 3); // keep-clear
+      const okItem = item('cat-tower', 2, 3);
+      const stuck = [portalItem, hearthItem, okItem];
+      const strand = () => {
+        const raw = new DatabaseSync(file);
+        raw.prepare('UPDATE clubs SET decor_grid_json = ? WHERE id = ?').run(JSON.stringify(stuck), clubId);
+        raw.close();
+      };
+      expect(validateGridLayout(stuck, getClubGrid()).ok).toBe(false);
+
+      strand();
+      expect(store.setClubLayout('host-2', clubId, [okItem]).ok).toBe(true);
+      expect(store.getClubById(clubId)?.layout).toEqual([okItem]);
+
+      strand();
+      const added = item('lantern-tree', 22, 3);
+      expect(store.setClubLayout('host-2', clubId, [...stuck, added]).ok).toBe(true);
+      expect(store.getClubById(clubId)?.layout).toEqual([...stuck, added]);
+
+      strand();
+      // Moves onto blocked cells still fail, for stuck and valid items alike
+      expect(store.setClubLayout('host-2', clubId, [item('tea-service', 13, 15), hearthItem, okItem])).toEqual({
+        ok: false,
+        error: 'Spot blocked',
+      });
+      expect(store.setClubLayout('host-2', clubId, [portalItem, hearthItem, item('cat-tower', 12, 12)])).toEqual({
+        ok: false,
+        error: 'Spot blocked',
+      });
+      // A stored item counts once: a duplicate of it gets full checks
+      expect(store.setClubLayout('host-2', clubId, [...stuck, portalItem]).ok).toBe(false);
+    } finally {
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
