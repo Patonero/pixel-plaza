@@ -10,8 +10,9 @@ installErrorReporting();
 // Standalone pages; kept out of the game bundle.
 const AdminPage = lazy(() => import('./components/AdminPage'));
 const PrivacyPage = lazy(() => import('./components/PrivacyPage'));
+const MapEditorPage = lazy(() => import('./components/MapEditorPage'));
 const route = window.location.pathname.replace(/\/$/, '');
-const Page = route === '/admin' ? AdminPage : route === '/privacy' ? PrivacyPage : null;
+const Page = route === '/admin' ? AdminPage : route === '/admin/maps' ? MapEditorPage : route === '/privacy' ? PrivacyPage : null;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

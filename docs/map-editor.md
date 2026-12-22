@@ -68,6 +68,14 @@ Built in #247 (`server/maps.ts`):
 - Admin-only route. Left: room list (tree is organizational only) and layers (visible/lock). Centre: canvas. Right: inspector. Top: tools, snap, undo/redo, publish. Labels 1–3 words (AGENTS.md).
 - Layers map to object arrays: zones, obstacles, portals, props, spawns, arena markers, decor.
 
+Built in #248 (`/admin/maps`, `client/components/MapEditorPage.tsx`, `client/editor/mapGeometry.ts`), read-only:
+- Room list grouped Plaza / Arenas / Other; `?room=<id>` deep link; live version badge.
+- One canvas per frame: the game's `drawRoomGround` (static layer cached), then overlays. The fetched map goes into the shared registry so the renderer draws the published version.
+- Layer toggles: Zones, Colliders, Portals (edge arrow, target label), Props, Spawns, Arena (enemy zones, exit gates, packs with dashed trigger, merchant, cracked wall), Lights. Labels from 100% zoom. Selected prop shows its interact reach.
+- Camera: drag to pan, wheel zooms on the cursor in fixed steps (25%–400%), `F` or Fit, `+`/`-`.
+- Click selects the smallest visible object under the cursor; the inspector lists its fields. `Esc` clears.
+- Layer lock waits for #249, when objects can move.
+
 ## 5. Phases
 
 1. #245 Maps to JSON with schema and stable ids; no behaviour change.

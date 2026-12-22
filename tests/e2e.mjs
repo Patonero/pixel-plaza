@@ -1794,8 +1794,11 @@ async function main() {
     const deniedText = await adminPage.locator('[data-admin-denied]').innerText();
     assert(/No access/.test(deniedText) && /guest-|discord-/.test(deniedText), `admin denied screen: ${deniedText}`);
     await saveShot(adminPage, 'e2e-admin-denied.png');
+    await adminPage.goto(`${BASE_URL}/admin/maps`, { waitUntil: 'networkidle' });
+    await adminPage.locator('[data-admin-denied]').waitFor({ timeout: 5000 });
+    assert(/No access/.test(await adminPage.locator('[data-admin-denied]').innerText()), 'map editor must deny non-admins');
     await adminPage.close();
-    console.log('[e2e] 17. /admin denies non-admins and shows their id OK');
+    console.log('[e2e] 17. /admin and /admin/maps deny non-admins OK');
 
     // 17b. One live session per account (#80): a second tab takes over, the first offers "Play here"
     const twinPage = await context.newPage();

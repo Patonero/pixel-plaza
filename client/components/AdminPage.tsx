@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AFFIX_ICONS, type AffixId } from '@shared/affixes';
-import { Activity, BarChart3, Check, Copy, ExternalLink, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
+import { Activity, BarChart3, Check, Copy, ExternalLink, Map as MapIcon, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
 import type { DailyStats } from '@shared/analytics';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS, type DifficultyId, type DungeonId } from '@shared/combat';
 import { NODE_KIND_ICONS, NODE_KIND_LABELS, ROOM_KINDS, type RoomKind } from '@shared/dungeons';
@@ -989,6 +989,9 @@ export default function AdminPage() {
             </button>
           ))}
         </nav>
+        <a href="/admin/maps" className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-300 hover:text-white">
+          <MapIcon className="h-3.5 w-3.5" /> Maps
+        </a>
         <span className="text-xs text-slate-400">{me.username}</span>
       </header>
       {tab === 'status' && <StatusTab />}
