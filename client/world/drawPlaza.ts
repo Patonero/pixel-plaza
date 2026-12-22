@@ -88,7 +88,6 @@ const brewPillWidthCache = new Map<string, number>();
 
 const STALL_GOODS_COLORS = ['#fbbf24', '#fb7185', '#38bdf8'] as const;
 const MEADOW_PLANTER_COLORS = ['#fef08a', '#c084fc', '#7dd3fc', '#fb7185', '#fde047'] as const;
-const HARBOR_FISHING_SPOTS_X = [245, 560] as const;
 
 interface RodVisualStyle {
   readonly grip: string;
@@ -793,109 +792,9 @@ function drawHarborStatic(ctx: CanvasRenderingContext2D): void {
     ctx.lineTo(WORLD_WIDTH - 34, y);
     ctx.stroke();
   }
-
-  // Beacon Lighthouse tower (top-left)
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
-  ctx.beginPath();
-  ctx.arc(195, 171, 56, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.arc(195, 165, 52, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#ef4444';
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(195, 165, 38, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillStyle = '#fef08a';
-  ctx.beginPath();
-  ctx.arc(195, 165, 18, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Cargo crates
-  ctx.fillStyle = '#92400e';
-  roundRectPath(ctx, 760, 120, 140, 48, 8);
-  ctx.fill();
-  ctx.strokeStyle = '#451a03';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Sunset Pier bench & golden Tide Bell
-  ctx.fillStyle = '#78350f';
-  roundRectPath(ctx, 207, 545, 76, 18, 5);
-  ctx.fill();
-  ctx.fillStyle = '#a16207';
-  roundRectPath(ctx, 209, 540, 72, 7, 3);
-  ctx.fill();
-
-  ctx.fillStyle = '#eab308';
-  ctx.beginPath();
-  ctx.arc(425, 555, 18, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#fef08a';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  // Two cozy wooden pier fishing cleats & mooring posts at (245, 660) and (560, 660)
-  for (let i = 0; i < HARBOR_FISHING_SPOTS_X.length; i++) {
-    const sx = HARBOR_FISHING_SPOTS_X[i]!;
-    // Reinforced dock apron plank extending slightly toward water edge
-    ctx.fillStyle = '#9a6539';
-    roundRectPath(ctx, sx - 28, 650, 56, 26, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#713f12';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Twin weathered wooden pier posts
-    for (let side = -1; side <= 1; side += 2) {
-      const px = sx + side * 20;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.arc(px, 665, 8.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#78350f';
-      ctx.beginPath();
-      ctx.arc(px, 662, 7.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#b45309';
-      ctx.beginPath();
-      ctx.arc(px, 661, 4.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Center iron/wood mooring cleat & coiled rope accent
-    ctx.fillStyle = '#334155';
-    roundRectPath(ctx, sx - 10, 657, 20, 6, 3);
-    ctx.fill();
-    ctx.fillStyle = '#64748b';
-    roundRectPath(ctx, sx - 5, 654, 10, 12, 3);
-    ctx.fill();
-    ctx.strokeStyle = '#eab308';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(sx + 10, 657, 4.5, 0, Math.PI * 2);
-    ctx.stroke();
-  }
 }
 
 function drawHarborAnimated(ctx: CanvasRenderingContext2D, time: number): void {
-  // Rotating lighthouse beacon beam
-  ctx.save();
-  ctx.translate(195, 165);
-  ctx.rotate(time * 0.0008);
-  const beam = ctx.createRadialGradient(0, 0, 16, 0, 0, 210);
-  beam.addColorStop(0, 'rgba(254, 240, 138, 0.36)');
-  beam.addColorStop(1, 'rgba(254, 240, 138, 0)');
-  ctx.fillStyle = beam;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.arc(0, 0, 210, -0.26, 0.26);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
   // Sparkling ocean wave glints along south pier edge
   ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
   ctx.lineWidth = 2;
@@ -906,27 +805,6 @@ function drawHarborAnimated(ctx: CanvasRenderingContext2D, time: number): void {
     ctx.moveTo(wx - 16, wy);
     ctx.quadraticCurveTo(wx, wy - 5, wx + 16, wy);
     ctx.stroke();
-  }
-
-  // Gentle inviting water ripple rings below the two Sunset Pier fishing spots
-  for (let i = 0; i < HARBOR_FISHING_SPOTS_X.length; i++) {
-    const rx = HARBOR_FISHING_SPOTS_X[i]!;
-    const ry = 708;
-    for (let ring = 0; ring < 2; ring++) {
-      const cycle = (time * 0.00048 + i * 0.35 + ring * 0.5) % 1;
-      const radX = 8 + cycle * 22;
-      const radY = 4 + cycle * 10;
-      ctx.strokeStyle = `rgba(224, 242, 254, ${(1 - cycle) * 0.6})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry, radX, radY, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    const glint = 0.45 + 0.55 * Math.sin(time * 0.004 + i * 1.7);
-    ctx.fillStyle = `rgba(186, 230, 253, ${0.45 * glint})`;
-    ctx.beginPath();
-    ctx.ellipse(rx, ry, 5, 2.4, 0, 0, Math.PI * 2);
-    ctx.fill();
   }
 }
 
