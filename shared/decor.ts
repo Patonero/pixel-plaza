@@ -283,6 +283,24 @@ export const DECOR_KINDS = {
     defaults: { width: 120, height: 40 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
   }),
+  // Club Lounge (#254)
+  'club-side-table': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 24 }),
+  }),
+  armchair: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  pouf: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  'club-jukebox': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;
