@@ -10,6 +10,7 @@ export function AbilityTooltip({
   id,
   footer,
   align = 'center',
+  offsetClass = 'mb-2',
   children,
 }: {
   ability: WeaponAbilityDef | undefined;
@@ -17,6 +18,8 @@ export function AbilityTooltip({
   footer?: ReactNode;
   /** Anchor edge, so cards at a container edge do not clip */
   align?: 'start' | 'center' | 'end';
+  /** Vertical gap above the trigger (e.g. mb-10 to clear the vitals bar above the action row) */
+  offsetClass?: string;
   children: ReactNode;
 }) {
   if (!ability) return <>{children}</>;
@@ -26,7 +29,7 @@ export function AbilityTooltip({
       <span
         id={id}
         role="tooltip"
-        className={`pointer-events-none invisible absolute bottom-full z-50 mb-2 w-56 ${ALIGN[align]} rounded-xl border border-violet-300/30 bg-slate-950/95 px-3 py-2 text-left opacity-0 shadow-xl shadow-black/50 transition-opacity duration-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 group-hover/tip:visible group-hover/tip:opacity-100`}
+        className={`pointer-events-none invisible absolute bottom-full z-50 ${offsetClass} w-56 ${ALIGN[align]} rounded-xl border border-violet-300/30 bg-slate-950/95 px-3 py-2 text-left opacity-0 shadow-xl shadow-black/50 transition-opacity duration-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 group-hover/tip:visible group-hover/tip:opacity-100`}
       >
         <span className="flex items-center gap-1.5 text-xs font-extrabold text-white">
           <span aria-hidden="true">{ability.emoji}</span>

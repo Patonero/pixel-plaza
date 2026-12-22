@@ -1049,7 +1049,7 @@ export function ChatHud({
       {/* Bottom-Center Contextual Stack (reclaims bottom-center canvas in peaceful zones) */}
       <div
         className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
-          isCombatRoom ? 'bottom-44' : 'bottom-5'
+          isCombatRoom ? 'bottom-36' : 'bottom-5'
         }`}
       >
         {/* Transient non-blocking toast or 1-line Landmark Lore banner */}
