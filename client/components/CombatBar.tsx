@@ -16,7 +16,6 @@ import {
 } from '@shared/combat';
 import { COMBAT_TUNING, getHasteFactor, getRunBuffAggregate, getWeaponAbilityTimings } from '@shared/combatTuning';
 import { Lock, Plus, Shield } from 'lucide-react';
-import { RUN_BUFFS, RUN_BUFF_IDS } from '@shared/dungeons';
 import { useDismissible } from '../hooks/useUiHelpers';
 
 export interface LocalCombatHudState {
@@ -353,13 +352,11 @@ export function CombatBar({
     if (!activeDurationKeys.has(key)) effectMaxMsRef.current.delete(key);
   }
 
-  const activeRunBuffs = RUN_BUFF_IDS.filter((id) => (combatPlayer.runBuffs?.[id] ?? 0) > 0);
   const hasTimedRow =
     positiveEffects.length > 0 ||
     negativeEffects.length > 0 ||
     combatPlayer.fainted ||
-    Boolean(nearbyFaintedAlly) ||
-    activeRunBuffs.length > 0;
+    Boolean(nearbyFaintedAlly);
 
   // Floating Contextual Weapon Gauge (shown only when active weapon has a resource/combo/charge)
   const stance = combatPlayer.stance;
@@ -473,19 +470,6 @@ export function CombatBar({
                   </span>
                 </button>
               )}
-              {activeRunBuffs.map((id) => {
-                const stacks = combatPlayer.runBuffs?.[id] ?? 0;
-                return (
-                  <span
-                    key={id}
-                    title={RUN_BUFFS[id].label}
-                    className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/40 bg-[#131722]/85 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 shadow"
-                  >
-                    {RUN_BUFFS[id].label.split(' ')[0]}
-                    {stacks > 1 && <span className="tabular-nums opacity-80">×{stacks}</span>}
-                  </span>
-                );
-              })}
             </div>
             <div id="debuffs-tray" className="flex flex-row-reverse items-center gap-1.5">
               {negativeEffects.map(renderEffectTile)}

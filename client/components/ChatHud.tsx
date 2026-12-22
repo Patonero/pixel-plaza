@@ -4,6 +4,8 @@ import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars
 import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
 import type { CombatSnapshotState, DungeonRunState } from '@shared/combat';
 import { MUTATOR_LABELS, NODE_KIND_LABELS, ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
+import { BossBar } from './BossBar';
+import { RunBoonsShelf } from './RunBoonsShelf';
 import { RunMap } from './RunMap';
 import type { TileFlipState } from '@shared/minigames';
 import { serverNow } from '../serverClock';
@@ -952,91 +954,142 @@ export function ChatHud({
         </div>
       )}
 
-      {/* Route map (#166): collapsed strip top-right; M expands it in the intro and rest room */}
-      {dungeon && dungeon.lifecycle !== 'SUMMARY' && dungeon.map.length > 0 && (
-        <div className={`pointer-events-none fixed right-4 z-20 ${runMapOpen && runMapAllowed ? 'top-[104px]' : 'top-[68px]'}`}>
-          <RunMap map={dungeon.map} pathNodeIds={dungeon.pathNodeIds} nodeId={dungeon.nodeId} expanded={runMapOpen && runMapAllowed} />
-        </div>
-      )}
-
-      {/* Live Dungeon Stage HUD Pill (non-blocking) */}
-      {dungeon && (
-        <div className="pointer-events-auto fixed left-1/2 top-16 z-20 -translate-x-1/2">
-          <div
-            className={`inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-slate-900/92 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
-              dungeon.outcome === 'DEFEAT'
-                ? 'border-rose-300/55 text-rose-100'
-                : dungeon.lifecycle === 'SUMMARY'
-                ? 'border-emerald-300/55 text-emerald-100'
-                : dungeon.difficulty === 'starlit-hard'
-                  ? 'border-violet-300/50 text-violet-100'
-                  : 'border-sky-300/45 text-sky-100'
-            }`}
-          >
-            <Swords className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            <span className="shrink-0 font-extrabold text-white">
-              {dungeon.dungeonName}
-            </span>
-            {dungeon.difficulty === 'starlit-hard' && (
-              <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
-                ★ Hard
-              </span>
-            )}
-            <span className="text-white/25">·</span>
-            <span
-              className={`truncate text-[11px] font-bold ${
-                dungeon.outcome === 'DEFEAT'
-                  ? 'text-rose-300'
-                  : dungeon.lifecycle === 'SUMMARY' || dungeon.roomState === 'CLEARED'
-                  ? 'text-emerald-300'
-                  : dungeon.roomKind === 'boss'
-                    ? 'text-amber-200'
-                    : 'text-slate-200'
-              }`}
-            >
-              {dungeon.stageLabel}
-            </span>
-            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
-              <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (dungeon.roomKind === 'treasure' || dungeon.roomKind === 'event' || dungeon.roomKind === 'shop') && (
-              <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 ring-1 ring-amber-300/40">
-                {NODE_KIND_LABELS[dungeon.roomKind]}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.mutator && (
-              <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-300/40">
-                <Sparkles className="h-3 w-3" />
-                {MUTATOR_LABELS[dungeon.mutator]}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (
-              <span
-                className={`shrink-0 tabular-nums text-[11px] font-extrabold ${
-                  dungeon.livesRemaining > 0 ? 'text-rose-200' : 'text-slate-500'
-                }`}
-                title="Shared lives"
-              >
-                ♥ {dungeon.livesRemaining}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (
-              <span className="shrink-0 tabular-nums text-[11px] font-extrabold text-orange-300" title="Ember Shards">
-                ◆ {dungeon.emberShards}
-              </span>
-            )}
-            {onLeaveDungeon && (
-              <button
-                type="button"
-                onClick={onLeaveDungeon}
-                className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
-              >
-                Exit
-              </button>
+      {/* Top-right Dungeon Shelf: Run Boons + Route Map (#166, #294) stacked cleanly with zero overlap */}
+      {(() => {
+        const selfCombat =
+          selfId && combatState
+            ? combatState.players.find((p) => p.connectionId === selfId) ?? null
+            : null;
+        const showMap = Boolean(dungeon && dungeon.lifecycle !== 'SUMMARY' && dungeon.map.length > 0);
+        const hasBoons = Boolean(
+          selfCombat?.runBuffs &&
+            Object.values(selfCombat.runBuffs).some((n) => typeof n === 'number' && n > 0)
+        );
+        if (!showMap && !hasBoons) return null;
+        return (
+          <div className="pointer-events-none fixed right-4 top-16 z-20 flex flex-col items-end gap-2">
+            {hasBoons && <RunBoonsShelf runBuffs={selfCombat?.runBuffs} />}
+            {showMap && dungeon && (
+              <RunMap
+                map={dungeon.map}
+                pathNodeIds={dungeon.pathNodeIds}
+                nodeId={dungeon.nodeId}
+                expanded={runMapOpen && runMapAllowed}
+              />
             )}
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Top-Center Unified Dungeon Strip & Boss Bar (#294) */}
+      {(() => {
+        const activeBoss = combatState?.enemies.find((e) => {
+          if (!e.alive) return false;
+          if (dungeon) {
+            return (
+              e.kind === 'boss' ||
+              (e.kind === 'miniboss' && (dungeon.roomKind === 'boss' || dungeon.roomKind === 'elite'))
+            );
+          }
+          // In overworld combat zones (e.g. Lantern Grove), show boss bar only once engaged
+          return (e.kind === 'boss' || e.kind === 'miniboss') && (e.hp < e.maxHp || e.lastHitAt > 0);
+        }) ?? null;
+
+        if (!dungeon && !activeBoss) return null;
+
+        const elapsedSecs = dungeon ? Math.max(0, Math.floor(dungeon.activeElapsedMs / 1000)) : 0;
+        const elapsedText = `${String(Math.floor(elapsedSecs / 60)).padStart(2, '0')}:${String(elapsedSecs % 60).padStart(2, '0')}`;
+
+        return (
+          <section
+            id="dungeon-boss-strip"
+            className="pointer-events-none fixed left-1/2 top-14 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5"
+          >
+            {dungeon && (
+              <div
+                className={`pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-[#131722]/90 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
+                  dungeon.outcome === 'DEFEAT'
+                    ? 'border-rose-300/55 text-rose-100'
+                    : dungeon.lifecycle === 'SUMMARY'
+                    ? 'border-emerald-300/55 text-emerald-100'
+                    : dungeon.difficulty === 'starlit-hard'
+                      ? 'border-violet-300/50 text-violet-100'
+                      : 'border-sky-300/45 text-sky-100'
+                }`}
+              >
+                <Swords className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                <span className="shrink-0 font-extrabold text-white">
+                  {dungeon.dungeonName}
+                </span>
+                {dungeon.difficulty === 'starlit-hard' && (
+                  <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
+                    ★ Hard
+                  </span>
+                )}
+                <span className="text-white/25">·</span>
+                <span
+                  className={`truncate text-[11px] font-bold ${
+                    dungeon.outcome === 'DEFEAT'
+                      ? 'text-rose-300'
+                      : dungeon.lifecycle === 'SUMMARY' || dungeon.roomState === 'CLEARED'
+                      ? 'text-emerald-300'
+                      : dungeon.roomKind === 'boss'
+                        ? 'text-amber-200'
+                        : 'text-slate-200'
+                  }`}
+                >
+                  {dungeon.stageLabel}
+                </span>
+                {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
+                  <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (dungeon.roomKind === 'treasure' || dungeon.roomKind === 'event' || dungeon.roomKind === 'shop') && (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 ring-1 ring-amber-300/40">
+                    {NODE_KIND_LABELS[dungeon.roomKind]}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.mutator && (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-300/40">
+                    <Sparkles className="h-3 w-3" />
+                    {MUTATOR_LABELS[dungeon.mutator]}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span
+                    className={`shrink-0 tabular-nums text-[11px] font-extrabold ${
+                      dungeon.livesRemaining > 0 ? 'text-rose-200' : 'text-slate-500'
+                    }`}
+                    title="Shared lives"
+                  >
+                    ♥ {dungeon.livesRemaining}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span className="shrink-0 tabular-nums text-[11px] font-extrabold text-orange-300" title="Ember Shards">
+                    ◆ {dungeon.emberShards}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-300" title="Elapsed">
+                    {elapsedText}
+                  </span>
+                )}
+                {onLeaveDungeon && (
+                  <button
+                    type="button"
+                    onClick={onLeaveDungeon}
+                    className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
+                  >
+                    Exit
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeBoss && <BossBar enemy={activeBoss} selfId={selfId} />}
+          </section>
+        );
+      })()}
 
       {/* Live Club Lounge HUD Pill (non-blocking) */}
       {clubLounge && (
