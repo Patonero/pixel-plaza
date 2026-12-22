@@ -21,9 +21,10 @@ function ensureLayer(width: number, height: number): CanvasRenderingContext2D | 
     falloff.addColorStop(0.55, 'rgba(0,0,0,0.75)');
     falloff.addColorStop(1, 'rgba(0,0,0,0)');
   }
-  if (layer.width !== width || layer.height !== height) {
-    layer.width = width;
-    layer.height = height;
+  // Grow only: the visible rect jitters by 1 px at zoom != 1, and each resize reallocates (#311)
+  if (layer.width < width || layer.height < height) {
+    layer.width = Math.max(layer.width, width);
+    layer.height = Math.max(layer.height, height);
   }
   return lctx;
 }
@@ -91,5 +92,5 @@ export function drawDungeonLighting(
     cutLight(c, gates[i]!.x + gates[i]!.width / 2, gates[i]!.y + gates[i]!.height / 2, tune.gateRadiusPx);
   }
 
-  ctx.drawImage(layer!, vx, vy);
+  ctx.drawImage(layer!, 0, 0, width, height, vx, vy, width, height);
 }

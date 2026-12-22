@@ -267,7 +267,7 @@ async function main() {
 
   try {
     // 1. Landing screen over live 2D plaza
-    await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE_URL}/?perf`, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'PixelPlaza' }).waitFor({ timeout: 8000 });
     const discordBtn = page.getByRole('button', { name: /Continue with Discord/i });
     assert(await discordBtn.isVisible(), 'Continue with Discord button should be visible');
@@ -1419,6 +1419,8 @@ async function main() {
     assert(live.dungeon.doors?.length === 2, 'A cleared intro should open two doors');
     await page.waitForTimeout(300);
     await saveShot(page, 'e2e-p32-crypt.png');
+    // #311 frame-time baseline in a dungeon room (headless, so compare runs, not absolute numbers)
+    console.log('perf crypt room 1:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
     // #167 dev teleport next to the north door, then a short walk east through it
     devSend({ type: 'dev_teleport', x: 1080, y: 310 });
     await page.waitForTimeout(300);
