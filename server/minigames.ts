@@ -3,7 +3,9 @@ import {
   DUEL_ELEMENTS,
   SKETCH_DRAW_REWARD,
   SKETCH_GUESS_REWARD,
+  SKETCH_HINT_AT_MS,
   SKETCH_MAX_PLAYERS,
+  SKETCH_REVEAL_MS,
   SKETCH_ROUND_MS,
   SKETCH_WORDS,
   TABLETOP_PARTICIPATION_REWARD,
@@ -57,7 +59,11 @@ interface InternalSketch {
   wordBag: string[];
   /** players[] index of the last drawer; -1 before the first round */
   drawerIdx: number;
+  /** Letter indexes shown in wordHint this round */
+  revealed: number[];
+  /** Round timeout while drawing; queued next round during round_end */
   roundTimer: ReturnType<typeof setTimeout> | null;
+  hintTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface InternalTileFlip {
@@ -179,10 +185,7 @@ export class RoomMinigameController {
     }
     this.tabletops.clear();
 
-    if (this.sketch?.roundTimer) {
-      clearTimeout(this.sketch.roundTimer);
-      this.sketch.roundTimer = null;
-    }
+    this.clearSketchTimers();
 
     if (this.tileFlip) {
       if (this.tileFlip.refreshInterval) {
@@ -591,9 +594,7 @@ export class RoomMinigameController {
     if (!prop || prop.kind !== 'sketch_easel') return;
 
     if (!this.sketch || this.sketch.state.propId !== propId) {
-      if (this.sketch?.roundTimer) {
-        clearTimeout(this.sketch.roundTimer);
-      }
+      this.clearSketchTimers();
       this.sketch = {
         state: {
           propId,
@@ -611,7 +612,9 @@ export class RoomMinigameController {
         lastWord: null,
         wordBag: [],
         drawerIdx: -1,
+        revealed: [],
         roundTimer: null,
+        hintTimer: null,
       };
     }
 
@@ -658,23 +661,13 @@ export class RoomMinigameController {
       this.sketch.state.status === 'drawing' &&
       this.sketch.state.drawerConnectionId === connId
     ) {
-      if (this.sketch.roundTimer) {
-        clearTimeout(this.sketch.roundTimer);
-        this.sketch.roundTimer = null;
-      }
-      this.sketch.state.status = 'round_end';
-      this.sketch.state.wordHint = this.sketch.secretWord;
+      this.endSketchRound(null, true);
       this.sketch.state.drawerConnectionId = null;
       this.sketch.state.drawerName = null;
-      this.sketch.state.roundEndsAt = 0;
-      this.sketch.secretWord = null;
     }
 
     if (this.sketch.state.players.length === 0) {
-      if (this.sketch.roundTimer) {
-        clearTimeout(this.sketch.roundTimer);
-        this.sketch.roundTimer = null;
-      }
+      this.clearSketchTimers();
       this.sketch.state.status = 'lobby';
       this.sketch.state.drawerConnectionId = null;
       this.sketch.state.drawerName = null;
@@ -709,40 +702,108 @@ export class RoomMinigameController {
       this.sketch.playerUserIds.set(connId, userId);
     }
 
-    if (this.sketch.roundTimer) {
-      clearTimeout(this.sketch.roundTimer);
-      this.sketch.roundTimer = null;
+    if (this.sketch.state.status === 'drawing') {
+      // Mid-round only the drawer may press: it skips the word and passes the turn (#192)
+      if (this.sketch.state.drawerConnectionId === connId) {
+        this.endSketchRound(null, true);
+        this.broadcastSketch();
+      }
+      return;
     }
+    if (this.sketch.roundTimer) return; // next round already queued
 
-    const word = drawSketchWord(this.sketch.wordBag, this.sketch.lastWord);
-    const players = this.sketch.state.players;
+    this.beginSketchRound(connId);
+  }
+
+  private beginSketchRound(starterId: string | null): void {
+    const sketch = this.sketch;
+    if (!sketch) return;
+    this.clearSketchTimers();
+
+    const word = drawSketchWord(sketch.wordBag, sketch.lastWord);
+    const players = sketch.state.players;
     // First round: the starter draws; later rounds rotate round-robin by join order (#192)
-    this.sketch.drawerIdx =
-      this.sketch.drawerIdx < 0
-        ? players.findIndex((p) => p.connectionId === connId)
-        : (this.sketch.drawerIdx + 1) % players.length;
-    const drawer = players[this.sketch.drawerIdx]!;
+    sketch.drawerIdx =
+      sketch.drawerIdx < 0
+        ? Math.max(0, players.findIndex((p) => p.connectionId === starterId))
+        : (sketch.drawerIdx + 1) % players.length;
+    const drawer = players[sketch.drawerIdx]!;
 
-    this.sketch.secretWord = word;
-    this.sketch.lastWord = word;
-    this.sketch.state.status = 'drawing';
-    this.sketch.state.drawerConnectionId = drawer.connectionId;
-    this.sketch.state.drawerName = drawer.username;
-    this.sketch.state.wordHint = maskSketchWord(word);
-    this.sketch.state.strokes = [];
-    this.sketch.state.lastWinnerName = null;
-    this.sketch.state.roundEndsAt = Date.now() + SKETCH_ROUND_MS;
+    sketch.secretWord = word;
+    sketch.lastWord = word;
+    sketch.revealed = [];
+    sketch.state.status = 'drawing';
+    sketch.state.drawerConnectionId = drawer.connectionId;
+    sketch.state.drawerName = drawer.username;
+    sketch.state.wordHint = maskSketchWord(word);
+    sketch.state.strokes = [];
+    sketch.state.lastWinnerName = null;
+    sketch.state.roundEndsAt = Date.now() + SKETCH_ROUND_MS;
 
     this.sendToClient(drawer.connectionId, {
       type: 'sketch_secret',
-      propId,
+      propId: sketch.state.propId,
       word,
     });
     this.broadcastSketch();
 
-    this.sketch.roundTimer = setTimeout(() => {
+    sketch.roundTimer = setTimeout(() => {
       this.handleSketchRoundTimeout();
     }, SKETCH_ROUND_MS);
+    this.scheduleSketchHint(0);
+  }
+
+  /** Reveals one more hidden letter at each SKETCH_HINT_AT_MS mark */
+  private scheduleSketchHint(i: number): void {
+    const sketch = this.sketch;
+    const at = SKETCH_HINT_AT_MS[i];
+    if (!sketch || at === undefined) return;
+    sketch.hintTimer = setTimeout(() => {
+      sketch.hintTimer = null;
+      const word = sketch.secretWord;
+      if (this.sketch !== sketch || sketch.state.status !== 'drawing' || !word) return;
+      const hidden: number[] = [];
+      for (let j = 0; j < word.length; j += 1) {
+        if (word[j] !== ' ' && !sketch.revealed.includes(j)) hidden.push(j);
+      }
+      if (hidden.length <= 2) return;
+      sketch.revealed.push(hidden[Math.floor(Math.random() * hidden.length)]!);
+      sketch.state.wordHint = maskSketchWord(word, sketch.revealed);
+      this.broadcastSketch();
+      this.scheduleSketchHint(i + 1);
+    }, at - (i > 0 ? SKETCH_HINT_AT_MS[i - 1]! : 0));
+  }
+
+  /** Shows the word; with `advance` and 2+ players the next drawer starts after SKETCH_REVEAL_MS. Caller broadcasts. */
+  private endSketchRound(winnerName: string | null, advance: boolean): void {
+    const sketch = this.sketch;
+    if (!sketch) return;
+    this.clearSketchTimers();
+    sketch.state.status = 'round_end';
+    sketch.state.wordHint = sketch.secretWord;
+    sketch.state.lastWinnerName = winnerName;
+    sketch.secretWord = null;
+    sketch.state.roundEndsAt = 0;
+    if (!advance || sketch.state.players.length < 2) return;
+    sketch.state.roundEndsAt = Date.now() + SKETCH_REVEAL_MS;
+    sketch.roundTimer = setTimeout(() => {
+      sketch.roundTimer = null;
+      if (this.sketch !== sketch || sketch.state.status !== 'round_end') return;
+      if (sketch.state.players.length >= 2) {
+        this.beginSketchRound(null);
+        return;
+      }
+      sketch.state.roundEndsAt = 0;
+      this.broadcastSketch();
+    }, SKETCH_REVEAL_MS);
+  }
+
+  private clearSketchTimers(): void {
+    if (!this.sketch) return;
+    if (this.sketch.roundTimer) clearTimeout(this.sketch.roundTimer);
+    if (this.sketch.hintTimer) clearTimeout(this.sketch.hintTimer);
+    this.sketch.roundTimer = null;
+    this.sketch.hintTimer = null;
   }
 
   addStroke(connId: string, propId: string, stroke: SketchStrokeSegment): void {
@@ -784,17 +845,7 @@ export class RoomMinigameController {
     const drawerConnId = this.sketch.state.drawerConnectionId;
     const drawerUserId = drawerConnId ? this.sketch.playerUserIds.get(drawerConnId) : undefined;
 
-    if (this.sketch.roundTimer) {
-      clearTimeout(this.sketch.roundTimer);
-      this.sketch.roundTimer = null;
-    }
-
-    this.sketch.secretWord = null;
-    this.sketch.state.status = 'round_end';
-    this.sketch.state.wordHint = secretWord;
-    this.sketch.state.lastWinnerName = username;
-    this.sketch.state.roundEndsAt = 0;
-
+    this.endSketchRound(username, true);
     this.broadcastSketch();
 
     this.onRewardUser(userId, SKETCH_GUESS_REWARD, `🎨 Guessed "${secretWord}"!`);
@@ -823,10 +874,8 @@ export class RoomMinigameController {
   private handleSketchRoundTimeout(): void {
     if (!this.sketch || this.sketch.state.status !== 'drawing') return;
     this.sketch.roundTimer = null;
-    this.sketch.state.status = 'round_end';
-    this.sketch.state.wordHint = this.sketch.secretWord;
-    this.sketch.state.roundEndsAt = 0;
-    this.sketch.secretWord = null;
+    // A blank canvas at timeout means an idle drawer: stop the auto-advance loop
+    this.endSketchRound(null, this.sketch.state.strokes.length > 0);
     this.broadcastSketch();
   }
 

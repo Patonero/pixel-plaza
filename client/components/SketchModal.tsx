@@ -5,7 +5,7 @@ import {
   type SketchStrokeSegment,
 } from '@shared/minigames';
 import type { InteractiveProp } from '@shared/world';
-import { Play, Send, Trash2, Users, X } from 'lucide-react';
+import { Play, Send, SkipForward, Trash2, Users, X } from 'lucide-react';
 import type { SketchGuessEvent } from '../hooks/usePlazaSocket';
 
 export interface SketchModalProps {
@@ -78,9 +78,11 @@ export function SketchModal({
   const players = session?.players ?? [];
   const isDrawingRound = status === 'drawing';
   const roundEndsAt = session?.roundEndsAt ?? 0;
+  // Drawing deadline, or the reveal countdown before the next round auto-starts
+  const timed = status !== 'lobby' && roundEndsAt > 0;
 
   const [secsLeft, setSecsLeft] = useState(() =>
-    isDrawingRound ? calcSecsLeft(roundEndsAt) : 0
+    timed ? calcSecsLeft(roundEndsAt) : 0
   );
 
   // Escape closes modal
@@ -95,9 +97,9 @@ export function SketchModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Live round countdown while drawing
+  // Live countdown while drawing or revealing
   useEffect(() => {
-    if (!isDrawingRound) {
+    if (!timed) {
       setSecsLeft(0);
       return;
     }
@@ -106,7 +108,7 @@ export function SketchModal({
       setSecsLeft(calcSecsLeft(roundEndsAt));
     }, 250);
     return () => window.clearInterval(timer);
-  }, [isDrawingRound, roundEndsAt]);
+  }, [timed, roundEndsAt]);
 
   // Redraw strokes whenever session strokes update
   const strokes = session?.strokes;
@@ -219,10 +221,12 @@ export function SketchModal({
             {players.length}/{SKETCH_MAX_PLAYERS}
           </span>
 
-          {isDrawingRound && (
+          {timed && (
             <span
               className={`rounded-full border px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
-                secsLeft <= 8
+                !isDrawingRound
+                  ? 'border-emerald-300/40 bg-emerald-400/15 text-emerald-200'
+                  : secsLeft <= 8
                   ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
                   : 'border-amber-300/40 bg-amber-400/15 text-amber-200'
               }`}
@@ -245,10 +249,19 @@ export function SketchModal({
       {/* Status Strip */}
       <div className="mb-2.5">
         {status === 'drawing' && isDrawer && (
-          <div className="flex items-center justify-center">
+          <div className="flex items-center justify-center gap-1.5">
             <span className="rounded-full border border-amber-300/45 bg-amber-400/20 px-3 py-1 text-xs font-black text-amber-100">
               Draw: {secretWord ?? '...'}
             </span>
+            <button
+              type="button"
+              onClick={() => onStartRound(prop.id)}
+              aria-label="Skip word"
+              title="Skip"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/8 text-slate-300 transition hover:bg-white/15 hover:text-white"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
@@ -270,13 +283,16 @@ export function SketchModal({
                 ? `${session.lastWinnerName} got "${session.wordHint ?? ''}"!`
                 : `Word: ${session?.wordHint ?? ''}`}
             </span>
-            <button
-              type="button"
-              onClick={() => onStartRound(prop.id)}
-              className="shrink-0 cursor-pointer rounded-xl bg-emerald-400 px-3 py-1 text-xs font-black text-slate-950 transition hover:bg-emerald-300 active:scale-[0.98]"
-            >
-              Next Round
-            </button>
+            {!timed && (
+              <button
+                type="button"
+                onClick={() => onStartRound(prop.id)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-emerald-400 px-3 py-1 text-xs font-black text-slate-950 transition hover:bg-emerald-300 active:scale-[0.98]"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                <span>Start</span>
+              </button>
+            )}
           </div>
         )}
 
