@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, Magnet, Maximize, Redo2, Shield, Undo2, Unlock } from 'lucide-react';
+import { ENEMY_DEFS } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MapFile, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_PADDING, applyRoomDefinition, getRoomSize } from '@shared/world';
@@ -139,6 +140,48 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         ctx.fill();
         ctx.stroke();
         break;
+      case 'npc': {
+        // Post as a diamond; patrol route dashed through its waypoint nodes
+        if (o.waypoints.length > 1) {
+          ctx.setLineDash([4 * px, 3 * px]);
+          ctx.lineWidth = px;
+          ctx.beginPath();
+          o.waypoints.forEach((w, i) => (i ? ctx.lineTo(w.x, w.y) : ctx.moveTo(w.x, w.y)));
+          ctx.closePath();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 2 * px;
+        }
+        ctx.beginPath();
+        ctx.moveTo(o.x, o.y - 10);
+        ctx.lineTo(o.x + 8, o.y);
+        ctx.lineTo(o.x, o.y + 10);
+        ctx.lineTo(o.x - 8, o.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        break;
+      }
+      case 'mob-spawn': {
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const def = ENEMY_DEFS[o.enemyId];
+        if (def && selection.has(o.id)) {
+          // Aggro (solid) and leash (dashed) ranges for the selected mob
+          ctx.lineWidth = px;
+          ctx.beginPath();
+          ctx.arc(o.x, o.y, def.aggroRange, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([6 * px, 4 * px]);
+          ctx.beginPath();
+          ctx.arc(o.x, o.y, def.leashRange, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        break;
+      }
       case 'pack':
         ctx.fillRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);
         ctx.strokeRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);

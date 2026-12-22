@@ -16,7 +16,6 @@ import {
   PICKUP_COLLECT_RADIUS,
   PICKUP_LIFETIME_MS,
   PICKUP_MAGNET_RADIUS,
-  ROOM_ENEMY_SPAWNS,
   SHIELD_CONFIG,
   STAFF_CONFIG,
   SWORD_COMBO_STEPS,
@@ -512,10 +511,30 @@ export class CombatEngine {
       );
       syncDungeonArena(this.run.toState(cfg.instanceId));
     } else if (isValidRoomId(this.roomId)) {
-      const spawns = ROOM_ENEMY_SPAWNS[this.roomId] ?? [];
-      for (const spawn of spawns) {
-        this.spawnEnemy(spawn);
+      for (const m of getRoomDefinition(this.roomId).mobSpawns ?? []) {
+        this.spawnEnemy({ spawnId: m.id, enemyId: m.enemyId, x: m.x, y: m.y });
       }
+    }
+  }
+
+  /** Live map publish (#267): moved posts move their mob home (and the mob itself while unhurt); new posts spawn; removed posts despawn. */
+  applyMobSpawns(): void {
+    if (this.dungeonConfig || !isValidRoomId(this.roomId)) return;
+    const posts = getRoomDefinition(this.roomId).mobSpawns ?? [];
+    const ids = new Set(posts.map((p) => p.id));
+    for (const id of [...this.enemies.keys()]) if (!ids.has(id)) this.enemies.delete(id);
+    for (const p of posts) {
+      const enemy = this.enemies.get(p.id);
+      if (!enemy || enemy.enemyId !== p.enemyId) {
+        this.spawnEnemy({ spawnId: p.id, enemyId: p.enemyId, x: p.x, y: p.y });
+        continue;
+      }
+      if (enemy.hp >= enemy.maxHp) {
+        enemy.x = p.x;
+        enemy.y = p.y;
+      }
+      enemy.homeX = p.x;
+      enemy.homeY = p.y;
     }
   }
 

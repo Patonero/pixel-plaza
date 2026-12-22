@@ -24,6 +24,7 @@
     {"id":"market-mat-3","kind":"prop","propKind":"market_mat","label":"Market Mat 3","x":858,"y":381,"radius":58,"seatX":858,"seatY":377,"seatFacing":"down"},
     {"id":"market-mat-4","kind":"prop","propKind":"market_mat","label":"Market Mat 4","x":983,"y":381,"radius":58,"seatX":983,"seatY":377,"seatFacing":"down"},
     {"id":"market-mat-5","kind":"prop","propKind":"market_mat","label":"Market Mat 5","x":858,"y":501,"radius":58,"seatX":858,"seatY":497,"seatFacing":"down"},
-    {"id":"market-mat-6","kind":"prop","propKind":"market_mat","label":"Market Mat 6","x":983,"y":501,"radius":58,"seatX":983,"seatY":497,"seatFacing":"down"}
+    {"id":"market-mat-6","kind":"prop","propKind":"market_mat","label":"Market Mat 6","x":983,"y":501,"radius":58,"seatX":983,"seatY":497,"seatFacing":"down"},
+    {"id":"npc-sora","kind":"npc","x":520,"y":330,"facing":"down","waypoints":[]}
   ]
 }

@@ -21,6 +21,7 @@
     {"id":"meadow-willow-lore","kind":"prop","propKind":"landmark","label":"Ancient Willow","x":910,"y":280,"radius":72,"loreLine":"Lantern Grove lies past the southern ridge."},
     {"id":"meadow-pond-fish","kind":"prop","propKind":"fishing_spot","label":"Meadow Pond","x":416,"y":580,"radius":70},
     {"id":"meadow-firefly-forage","kind":"prop","propKind":"forage_spot","label":"Wildflower Patch","x":720,"y":565,"radius":64},
-    {"id":"meadow-planter","kind":"prop","propKind":"planter_box","label":"Meadow Planter","x":245,"y":185,"radius":62}
+    {"id":"meadow-planter","kind":"prop","propKind":"planter_box","label":"Meadow Planter","x":245,"y":185,"radius":62},
+    {"id":"npc-fern","kind":"npc","x":430,"y":265,"facing":"left","waypoints":[{"x":430,"y":265},{"x":490,"y":295}]}
   ]
 }

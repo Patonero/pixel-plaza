@@ -51,6 +51,10 @@ describe('map edit core (#249)', () => {
     expect(resize(rect, 'nw', 90, 95)).toMatchObject({ x: 90, y: 95, width: 60, height: 45 });
     expect(resize(rect, 'w', 400, 0)).toMatchObject({ x: 146, width: 4 });
     expect(resize({ id: 'c', kind: 'obstacle-circle', x: 0, y: 0, radius: 10 }, 'r', 30, 40)).toMatchObject({ radius: 50 });
+    // NPC: moving the post carries its route; a waypoint handle moves one node
+    const npc: MapObject = { id: 'npc-x', kind: 'npc', x: 10, y: 10, facing: 'down', waypoints: [{ x: 10, y: 10 }, { x: 50, y: 10 }] };
+    expect(translate(npc, 5, 5)).toMatchObject({ x: 15, waypoints: [{ x: 15, y: 15 }, { x: 55, y: 15 }] });
+    expect(resize(npc, 'wp1', 80, 30)).toMatchObject({ x: 10, waypoints: [{ x: 10, y: 10 }, { x: 80, y: 30 }] });
   });
 
   it('smart guides beat the grid; free placement keeps the position', () => {

@@ -46,6 +46,9 @@
     {"id":"campfire-jam-circle","kind":"prop","propKind":"jam_circle","label":"Campfire Jam","x":255,"y":562,"radius":76},
     {"id":"arcade-cabinet","kind":"prop","propKind":"arcade","label":"Star Catch Arcade","x":878,"y":590,"radius":78,"arcadeGameId":"star-catch"},
     {"id":"arcade-meteor","kind":"prop","propKind":"arcade","label":"Meteor Dodge","x":955,"y":590,"radius":78,"arcadeGameId":"meteor-dodge"},
-    {"id":"arcade-synth","kind":"prop","propKind":"arcade","label":"Synth Tap","x":1032,"y":590,"radius":78,"arcadeGameId":"synth-tap"}
+    {"id":"arcade-synth","kind":"prop","propKind":"arcade","label":"Synth Tap","x":1032,"y":590,"radius":78,"arcadeGameId":"synth-tap"},
+    {"id":"npc-milo","kind":"npc","x":285,"y":185,"facing":"down","waypoints":[]},
+    {"id":"npc-pip","kind":"npc","x":890,"y":235,"facing":"left","waypoints":[{"x":890,"y":235},{"x":855,"y":265},{"x":915,"y":260}]},
+    {"id":"npc-nova","kind":"npc","x":325,"y":615,"facing":"left","waypoints":[]}
   ]
 }

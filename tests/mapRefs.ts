@@ -10,6 +10,8 @@ export const mapProp = (roomId: string, id: string): InteractiveProp => find(get
 export const mapPortal = (roomId: string, id: string): PortalDefinition => find(getRoomDefinition(roomId).portals, roomId, id);
 export const mapCircle = (roomId: string, id: string) => find(getRoomDefinition(roomId).obstacles, roomId, id) as CircleObstacle;
 export const mapRect = (roomId: string, id: string) => find(getRoomDefinition(roomId).obstacles, roomId, id) as RectObstacle;
+export const mapMob = (roomId: string, id: string) => find(getRoomDefinition(roomId).mobSpawns ?? [], roomId, id);
+export const mapNpc = (roomId: string, id: string) => find(getRoomDefinition(roomId).npcs ?? [], roomId, id);
 
 /** First grid point (row by row) with `clearance` px of open floor around it: a stand-in for "anywhere open". */
 export function openSpot(roomId: string, clearance: number): { x: number; y: number } {

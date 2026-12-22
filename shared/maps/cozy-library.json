@@ -29,6 +29,8 @@
     {"id":"library-phonograph","kind":"prop","propKind":"jukebox","label":"Tea Phonograph","x":965,"y":618,"radius":95},
     {"id":"library-chronicle","kind":"prop","propKind":"landmark","label":"Town Chronicle","x":230,"y":156,"radius":68,"loreLine":"Archive of rare town finds."},
     {"id":"library-guestbook","kind":"prop","propKind":"guestbook","label":"Library Ledger","x":420,"y":295,"radius":68},
-    {"id":"library-museum-case","kind":"prop","propKind":"museum_case","label":"Museum Display","x":600,"y":175,"radius":76}
+    {"id":"library-museum-case","kind":"prop","propKind":"museum_case","label":"Museum Display","x":600,"y":175,"radius":76},
+    {"id":"npc-bram","kind":"npc","x":235,"y":195,"facing":"down","waypoints":[]},
+    {"id":"npc-clover","kind":"npc","x":840,"y":610,"facing":"left","waypoints":[]}
   ]
 }

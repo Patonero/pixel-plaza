@@ -20,6 +20,7 @@
     {"id":"harbor-pier-bench","kind":"prop","propKind":"seat","label":"Pier Bench","x":245,"y":555,"radius":68,"seatX":245,"seatY":550,"seatFacing":"down","seatOffsets":[-18,18]},
     {"id":"harbor-tide-bell","kind":"prop","propKind":"landmark","label":"Harbor Tide Bell","x":425,"y":555,"radius":72,"loreLine":"Rung at dusk for lucky silverfish."},
     {"id":"harbor-pier-fish-west","kind":"prop","propKind":"fishing_spot","label":"Sunset Pier","x":245,"y":650,"radius":72},
-    {"id":"harbor-pier-fish-east","kind":"prop","propKind":"fishing_spot","label":"Pier Edge","x":560,"y":650,"radius":72}
+    {"id":"harbor-pier-fish-east","kind":"prop","propKind":"fishing_spot","label":"Pier Edge","x":560,"y":650,"radius":72},
+    {"id":"npc-reed","kind":"npc","x":340,"y":520,"facing":"down","waypoints":[{"x":340,"y":520},{"x":405,"y":505}]}
   ]
 }

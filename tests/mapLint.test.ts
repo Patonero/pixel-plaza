@@ -34,4 +34,16 @@ describe('map lint (#246)', () => {
     const issues = lintRoom({ ...d, arena: { ...d.arena!, crackedWall: sealing } }, get);
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
   });
+
+  it('flags NPC and mob posts in colliders and unknown enemies (#267)', () => {
+    const grove = ROOM_DEFINITIONS['lantern-grove'];
+    const pillar = grove.obstacles.find((o) => o.kind === 'circle')!;
+    const npcs = grove.npcs!.map((n, i) => (i === 0 ? { ...n, x: pillar.x, y: pillar.y, waypoints: [{ x: pillar.x, y: pillar.y }] } : n));
+    const mobSpawns = grove.mobSpawns!.map((m, i) => (i === 0 ? { ...m, enemyId: 'nobody', x: pillar.x, y: pillar.y } : m));
+    const msgs = lintRoom({ ...grove, npcs, mobSpawns }, get).map((i) => `${i.objectId}: ${i.message}`);
+    expect(msgs).toContain(`${npcs[0]!.id}: npc post is inside a collider or the edge`);
+    expect(msgs).toContain(`${npcs[0]!.id}: waypoint 0 is inside a collider or the edge`);
+    expect(msgs).toContain(`${mobSpawns[0]!.id}: unknown enemy nobody`);
+    expect(msgs).toContain(`${mobSpawns[0]!.id}: mob post is inside a collider or the edge`);
+  });
 });
