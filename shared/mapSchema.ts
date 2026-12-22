@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { ArenaLayout, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
+import { decorCollider, decorParamsIssue, isDecorKind } from './decor.js';
+import type { ArenaLayout, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
 export const MAP_FORMAT_VERSION = 1;
@@ -45,6 +46,8 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()) }).strict(),
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
+  // Decor (#253): params are checked per kind in MapFile (shared/decor.ts)
+  z.object({ id, kind: z.literal('decor'), decorKind: z.string().min(1), x: n, y: n, params: z.record(z.union([n, z.string().max(64), z.boolean()])) }).strict(),
 ]);
 export type MapObject = z.infer<typeof MapObjectSchema>;
 
@@ -70,6 +73,10 @@ export const MapFile = z.object({
     seen.add(o.id);
   }
   if (m.objects.filter((o) => o.kind === 'spawn').length !== 1) ctx.addIssue({ code: 'custom', message: 'needs exactly one spawn' });
+  m.objects.forEach((o, i) => {
+    const bad = o.kind === 'decor' ? decorParamsIssue(o.decorKind, o.params) : null;
+    if (bad) ctx.addIssue({ code: 'custom', path: ['objects', i], message: `${o.id}: ${bad}` });
+  });
 });
 export type MapFile = z.infer<typeof MapFile>;
 
@@ -100,6 +107,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
   let crackedWall: ArenaLayout['crackedWall'];
   const npcs: NpcPost[] = [];
   const mobSpawns: MobSpawnPost[] = [];
+  const decor: DecorPlacement[] = [];
   for (const o of map.objects) {
     switch (o.kind) {
       case 'spawn': spawn = pt(o); break;
@@ -125,6 +133,14 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
       case 'npc': npcs.push({ id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt) }); break;
       case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;
+      case 'decor': {
+        if (!isDecorKind(o.decorKind)) break;
+        decor.push({ id: o.id, kind: o.decorKind, x: o.x, y: o.y, params: o.params });
+        const c = decorCollider(o.decorKind, o.params);
+        if (c?.kind === 'circle') obstacles.push({ kind: 'circle', id: o.id, x: o.x + c.dx, y: o.y + c.dy, radius: c.radius });
+        else if (c) obstacles.push({ kind: 'rect', id: o.id, x: o.x + c.dx, y: o.y + c.dy, width: c.width, height: c.height });
+        break;
+      }
     }
   }
   const isArena = playerSpawns.length > 0 || enemyZones.length > 0 || exitGates.length > 0;
@@ -147,6 +163,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
     props,
     ...(npcs.length ? { npcs } : {}),
     ...(mobSpawns.length ? { mobSpawns } : {}),
+    ...(decor.length ? { decor } : {}),
     ...(isArena
       ? {
           arena: {

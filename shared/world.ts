@@ -1,5 +1,6 @@
 import { loadMap, type PROP_KINDS } from './mapSchema.js';
 import { ROOM_MAPS } from './maps/index.js';
+import type { DecorKind } from './decor.js';
 import type { DungeonRunState, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
@@ -174,6 +175,8 @@ export interface RoomDefinition {
   npcs?: readonly NpcPost[];
   /** Overworld mob posts (#267) */
   mobSpawns?: readonly MobSpawnPost[];
+  /** Placed decor (#253): drawn from client/world/decor; colliders are already in `obstacles` */
+  decor?: readonly DecorPlacement[];
   arena?: ArenaLayout;
 }
 
@@ -183,6 +186,15 @@ export interface NpcPost {
   y: number;
   facing: Direction;
   waypoints: readonly WorldPoint[];
+}
+
+export interface DecorPlacement {
+  id: string;
+  kind: DecorKind;
+  x: number;
+  y: number;
+  /** Checked against the kind's schema when the map loads */
+  params: Readonly<Record<string, unknown>>;
 }
 
 export interface MobSpawnPost {

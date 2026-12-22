@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
+import { DECOR_KIND_IDS, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import type { MapIssue } from '@shared/mapLint';
@@ -11,7 +12,9 @@ import { ArrivalPicker } from '../editor/ArrivalPicker';
 import { FieldsForm, Inspector } from '../editor/Inspector';
 import { WorldOverview } from '../editor/WorldOverview';
 import { checkMapLocally } from '../editor/mapCheck';
-import { ADDABLE_KINDS, cloneObjects, kindsInLayer, newObject } from '../editor/objectPalette';
+import { ADDABLE_KINDS, cloneObjects, kindsInLayer, newDecor, newObject } from '../editor/objectPalette';
+import { DecorThumb } from '../editor/DecorThumb';
+import { DECOR_DRAW } from '../world/decor';
 import {
   applyDiff,
   commit,
@@ -248,6 +251,23 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         wave++;
         drawBadge(ctx, zx, zy, String(wave), color, px);
         drawBadge(ctx, tx, ty, String(wave), color, px);
+        break;
+      }
+      case 'decor': {
+        // The art is in the ground layer: outline its bounds, and its collider in the collider colour
+        const b = objectBounds(o);
+        ctx.setLineDash([4 * px, 3 * px]);
+        ctx.lineWidth = px;
+        ctx.strokeRect(b.x, b.y, b.width, b.height);
+        ctx.setLineDash([]);
+        const c = isDecorKind(o.decorKind) ? decorCollider(o.decorKind, o.params) : null;
+        if (c) {
+          ctx.strokeStyle = LAYER_COLOR.obstacles;
+          ctx.beginPath();
+          if (c.kind === 'circle') ctx.arc(o.x + c.dx, o.y + c.dy, c.radius, 0, Math.PI * 2);
+          else ctx.rect(o.x + c.dx, o.y + c.dy, c.width, c.height);
+          ctx.stroke();
+        }
         break;
       }
       default:
@@ -591,11 +611,11 @@ export default function MapEditorPage() {
     applyEdit(copies.map((o) => ({ id: o.id, before: null, after: o })), copies.map((o) => o.id));
   };
 
-  const add = (kind: (typeof ADDABLE_KINDS)[number]) => {
+  const add = (kind: (typeof ADDABLE_KINDS)[number] | { decor: DecorKind }) => {
     const m = live.current.map;
     if (!m) return;
     const c = viewCentre();
-    const o = newObject(m, kind, c.x, c.y);
+    const o = typeof kind === 'object' ? newDecor(m, kind.decor, c.x, c.y) : newObject(m, kind, c.x, c.y);
     setVisible((v) => (v.has(layerOf(o)) ? v : new Set([...v, layerOf(o)])));
     applyEdit([{ id: o.id, before: null, after: o }], [o.id]);
     setAddOpen(false);
@@ -1027,11 +1047,17 @@ export default function MapEditorPage() {
                   return (
                     <div key={l.id} className="py-0.5">
                       <div className="px-2 text-[10px] font-bold uppercase tracking-wider" style={{ color: l.color }}>{l.label}</div>
-                      {kinds.map((k) => (
-                        <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
-                          {k}
-                        </button>
-                      ))}
+                      {l.id === 'decor'
+                        ? DECOR_KIND_IDS.map((d) => (
+                            <button key={d} type="button" role="menuitem" aria-label={d} onClick={() => add({ decor: d })} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
+                              <DecorThumb kind={d} /> {DECOR_DRAW[d].label}
+                            </button>
+                          ))
+                        : kinds.map((k) => (
+                            <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
+                              {k}
+                            </button>
+                          ))}
                     </div>
                   );
                 })}

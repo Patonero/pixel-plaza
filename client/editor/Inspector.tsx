@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import { Plus, X } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
+import { DECOR_KINDS, DECOR_KIND_IDS, isDecorKind } from '@shared/decor';
 import { MapObjectSchema, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
 
@@ -50,7 +51,30 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function Inspector({ object, onChange }: { object: MapObject; onChange: (next: MapObject) => void }) {
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
-  return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} />;
+  if (object.kind !== 'decor') return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} />;
+  // Decor (#253): the kind's own params form; a new kind starts from its defaults
+  const kind = isDecorKind(object.decorKind) ? object.decorKind : null;
+  const params = kind ? (DECOR_KINDS[kind].schema as unknown as z.ZodObject<z.ZodRawShape>) : null;
+  return (
+    <div className="flex flex-col gap-3">
+      <FieldsForm
+        value={object}
+        shape={shape}
+        schema={MapObjectSchema}
+        skip={['params']}
+        onChange={(next) => onChange(next.kind === 'decor' && next.decorKind !== object.decorKind && isDecorKind(next.decorKind) ? { ...next, params: { ...DECOR_KINDS[next.decorKind].defaults } } : next)}
+      />
+      {params && (
+        <FieldsForm
+          key={kind}
+          value={object.params as Record<string, unknown>}
+          shape={params.shape}
+          schema={params as z.ZodType<Record<string, unknown>, z.ZodTypeDef, unknown>}
+          onChange={(p) => onChange({ ...object, params: p as typeof object.params })}
+        />
+      )}
+    </div>
+  );
 }
 
 /** Fields for any zod object shape; also the room properties form (#251). `skip` hides keys edited elsewhere. */
@@ -93,8 +117,8 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
           <Draft label={key} type="number" value={value === undefined ? '' : String(value)} onCommit={(v) => set(key, optional ? num(v) : Number(v))} />
         </Field>
       );
-    } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId'))) {
-      const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : ENEMY_IDS;
+    } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId' || key === 'decorKind'))) {
+      const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : key === 'decorKind' ? DECOR_KIND_IDS : ENEMY_IDS;
       rows.push(
         <Field key={key} label={key}>
           <select aria-label={key} className={input} value={value === undefined ? '' : String(value)} onChange={(e) => set(key, e.target.value === '' ? undefined : e.target.value)}>
@@ -109,7 +133,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
         </Field>
       );
     } else if (t instanceof z.ZodString) {
-      const isColour = /^accent$|Color$/.test(key);
+      const isColour = /^(accent|color)$|Color$/.test(key);
       rows.push(
         <Field key={key} label={key}>
           <span className="flex items-center gap-1">

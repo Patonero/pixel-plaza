@@ -1,0 +1,34 @@
+import type { DecorKind } from '@shared/decor';
+import { bench } from './bench';
+import { fence } from './fence';
+import { flowerBed } from './flowerBed';
+import { lantern } from './lantern';
+import { tree } from './tree';
+import type { DecorDraw } from './types';
+
+/** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
+export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
+  lantern,
+  tree,
+  bench,
+  'flower-bed': flowerBed,
+  fence,
+};
+
+const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;
+
+/** Draws a room's static or animated decor; no allocation (runs every frame for animated kinds). */
+export function drawDecor(ctx: CanvasRenderingContext2D, decor: readonly { kind: DecorKind; x: number; y: number; params: unknown }[] | undefined, animated: boolean, time: number): void {
+  if (!decor) return;
+  for (let i = 0; i < decor.length; i++) {
+    const d = decor[i]!;
+    const k = drawOf(d.kind);
+    if (k.animated === animated) k.draw(ctx, d.x, d.y, d.params as never, time);
+  }
+}
+
+export function decorBounds(kind: DecorKind, params: unknown) {
+  return drawOf(kind).bounds(params as never);
+}
+
+export type { DecorBox, DecorDraw } from './types';

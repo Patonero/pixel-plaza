@@ -1,3 +1,4 @@
+import { DECOR_KINDS, type DecorKind } from '@shared/decor';
 import { MapObjectSchema, PROP_KINDS, type MapFile, type MapObject } from '@shared/mapSchema';
 import { layerOf, type LayerId } from './mapGeometry';
 import { translate } from './mapEdit';
@@ -26,6 +27,7 @@ const TEMPLATES: { [K in Exclude<Kind, 'spawn'>]: Omit<Extract<MapObject, { kind
   'cracked-wall': { kind: 'cracked-wall', x: -20, y: -80, width: 40, height: 160, lootX: -60, lootY: 0 },
   npc: { kind: 'npc', x: 0, y: 0, facing: 'down', waypoints: [] },
   'mob-spawn': { kind: 'mob-spawn', enemyId: 'grove-wisp', x: 0, y: 0 },
+  decor: { kind: 'decor', decorKind: 'tree', x: 0, y: 0, params: { ...DECOR_KINDS.tree.defaults } },
 };
 
 export const ADDABLE_KINDS = Object.keys(TEMPLATES) as Array<Exclude<Kind, 'spawn'>>;
@@ -42,6 +44,11 @@ export function freeId(map: MapFile, base: string): string {
 export function newObject(map: MapFile, kind: Exclude<Kind, 'spawn'>, x: number, y: number): MapObject {
   const obj = MapObjectSchema.parse({ ...TEMPLATES[kind], id: freeId(map, kind) });
   return translate(obj, Math.round(x), Math.round(y));
+}
+
+/** Decor of one kind with its default params (#253); the Add menu lists decor by kind. */
+export function newDecor(map: MapFile, decorKind: DecorKind, x: number, y: number): MapObject {
+  return MapObjectSchema.parse({ id: freeId(map, decorKind), kind: 'decor', decorKind, x: Math.round(x), y: Math.round(y), params: { ...DECOR_KINDS[decorKind].defaults } });
 }
 
 /** Copies with fresh ids, offset so they do not sit on the originals. */
