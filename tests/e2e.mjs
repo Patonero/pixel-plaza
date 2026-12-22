@@ -1212,11 +1212,14 @@ async function main() {
     await page.mouse.click(510, 150);
     const armoryDialog = page.getByRole('dialog', { name: 'Armory' });
     await armoryDialog.waitFor({ timeout: 8000 });
-    await armoryDialog.locator('[data-armory-slot="1"]').getByRole('button', { name: /Bomb/i }).click();
+    await armoryDialog.locator('[data-armory-slot="1"]').click();
+    await armoryDialog.locator('[data-armory-weapon="hearth-mender"]').click();
     await armoryDialog.getByRole('button', { name: 'Healing Mist Q' }).waitFor({ timeout: 2000 });
-    // Ability tooltip on hover (what it does + cooldown)
-    await armoryDialog.locator('[data-ability-id="healing-mist"]').hover();
-    await armoryDialog.locator('#armory-tip-healing-mist').waitFor({ state: 'visible', timeout: 2000 });
+    // Ability description is now rendered inline inside the ability card
+    await armoryDialog
+      .locator('[data-ability-id="healing-mist"]')
+      .getByText(/Places a zone that heals/i)
+      .waitFor({ state: 'visible', timeout: 2000 });
     await page.waitForTimeout(150);
     await saveShot(page, 'e2e-p34-armory.png');
     await armoryDialog.getByRole('button', { name: /^Save$/ }).click();

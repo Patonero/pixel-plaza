@@ -104,6 +104,8 @@ export interface StanceDef {
   shortName: string;
   emoji: string;
   accentColor: string;
+  /** Short 1-line weapon role summary shown in the Armory detail header */
+  tagline: string;
   /** Legacy pre-P3.4 kit (COMBAT_ABILITIES); empty for weapons added later */
   abilityIds: readonly string[];
 }
@@ -1343,6 +1345,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Blade',
     emoji: '⚔️',
     accentColor: '#f59e0b',
+    tagline: 'Agile generalist · Fast slashes, reliable mobility, and clean parries.',
     abilityIds: ['blade-slash', 'whirlwind-cleave', 'parry-ward', 'solar-crescent'],
   },
   starbow: {
@@ -1351,6 +1354,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Starbow',
     emoji: '🏹',
     accentColor: '#38bdf8',
+    tagline: 'Ranged sharpshooter · Quick volleys, evasive rolls, and target marks.',
     abilityIds: ['starlight-bolt', 'comet-beam', 'briar-snare', 'starfall-barrage'],
   },
   'hearth-mender': {
@@ -1359,6 +1363,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Mender',
     emoji: '🏮',
     accentColor: '#34d399',
+    tagline: 'Tactical bomber · Zone control, healing mist, and crowd pulls.',
     abilityIds: ['ember-wisps', 'warmth-pulse', 'breeze-haste', 'revival-lantern'],
   },
   'frost-staff': {
@@ -1367,6 +1372,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Staff',
     emoji: '🪄',
     accentColor: '#67e8f9',
+    tagline: 'Cryo controller · Chill bursts, slowing zones, and shatter combos.',
     abilityIds: [],
   },
   'ember-axe': {
@@ -1375,6 +1381,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Axe',
     emoji: '🪓',
     accentColor: '#f97316',
+    tagline: 'Heavy bruiser · Sweeping cleaves, war cries, and lifesteal.',
     abilityIds: [],
   },
   'raven-glaive': {
@@ -1383,6 +1390,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Glaive',
     emoji: '🌙',
     accentColor: '#cbd5e1',
+    tagline: 'Spacing polearm · Long sweeping arcs and snap thrust finisher.',
     abilityIds: [],
   },
   cindermaw: {
@@ -1391,6 +1399,7 @@ export const COMBAT_STANCES: Record<StanceId, StanceDef> = {
     shortName: 'Hammer',
     emoji: '🔨',
     accentColor: '#ef4444',
+    tagline: 'Furnace hammer · Heat-fueled slams, wall pins, and burning craters.',
     abilityIds: [],
   },
 };
@@ -2720,6 +2729,25 @@ export interface CombatProgressionState {
   clears: Record<string, number>;
 }
 
+export const MASTERY_XP_PER_RANK = 100;
+
 export function getMasteryRank(xp: number): number {
-  return Math.max(1, Math.floor(Math.max(0, xp) / 100) + 1);
+  return Math.max(1, Math.floor(Math.max(0, xp) / MASTERY_XP_PER_RANK) + 1);
+}
+
+export function getMasteryProgress(xp: number): {
+  rank: number;
+  currentXp: number;
+  nextRankXp: number;
+  pct: number;
+} {
+  const safe = Math.max(0, Math.floor(xp));
+  const rank = getMasteryRank(safe);
+  const currentXp = safe % MASTERY_XP_PER_RANK;
+  return {
+    rank,
+    currentXp,
+    nextRankXp: MASTERY_XP_PER_RANK,
+    pct: Math.round((currentXp / MASTERY_XP_PER_RANK) * 100),
+  };
 }
