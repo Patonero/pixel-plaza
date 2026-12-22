@@ -100,6 +100,12 @@ Built in #251:
 - World overview (sidebar, World): plaza rooms at `mapPos`, one arrow per portal, click to open.
 - Not built: arrival facing (portals have no facing field; players keep their direction) and a matching return portal.
 
+Built in #252:
+- Arena markers were already map kinds (#245) with lint (#246): exits and pack triggers reachable from every player spawn with the cracked wall closed, enemy zones on reachable floor, standing spots off colliders.
+- Overlays: wave number on each pack zone and its trigger, joined by a line; door number on each exit gate (door i leads to column i of the next row); enemy zone order; dashed light radius (act 1 preset); cracked wall loot point.
+- Lint names markers by kind and order (`pack-0`); the editor maps those names to object ids, so badges and the problems list work after adds and renames.
+- Play (arena maps): `POST /api/admin/maps/:roomId/play` starts an unranked admin run of one node on the live arena (`pinToTemplate` in `shared/dungeonGenerator.ts`). The admin's open game tab moves in; clearing the room ends the run. Publish first: Play is off while the map has unpublished changes.
+
 ## 5. Phases
 
 1. #245 Maps to JSON with schema and stable ids; no behaviour change.

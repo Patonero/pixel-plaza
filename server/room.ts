@@ -80,6 +80,7 @@ import {
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
   HUB_ROOM_ID,
+  type DungeonArenaId,
   clearLoftRoomDefinition,
   getRoomDefinition,
   type NpcPost,
@@ -2740,8 +2741,8 @@ export class RoomManager {
     });
   }
 
-  /** Admin clone (#132): a private, unranked instance on a pinned spec; the admin's live connection moves in. */
-  startAdminDungeon(userId: string, spec: { dungeonId: DungeonId; difficulty: DifficultyId; seed: string }): string | null {
+  /** Admin clone (#132): a private, unranked instance on a pinned spec; the admin's live connection moves in. Play room (#252) pins one arena. */
+  startAdminDungeon(userId: string, spec: { dungeonId: DungeonId; difficulty: DifficultyId; seed: string; playTemplate?: DungeonArenaId }): string | null {
     const connectionId = this.findUserRoom(userId)?.connectionIds[0];
     if (!connectionId) return null;
     const instanceId = `dungeon:${spec.dungeonId}:admin-${crypto.randomUUID().slice(0, 8)}`;

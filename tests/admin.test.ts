@@ -9,9 +9,9 @@ import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
 import { WS_CLOSE_SIGNED_OUT, parseSlashCommand, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import { CombatEngine, type DungeonRunResult } from '../server/combatEngine.js';
 import type { DungeonRunRecord } from '../server/db.js';
-import { GENERATOR_VERSION, createDungeonSeed } from '../shared/dungeonGenerator.js';
+import { GENERATOR_VERSION, arenaUse, createDungeonSeed, generateDungeon, pinToTemplate } from '../shared/dungeonGenerator.js';
 import { STARTING_SUNBEAMS } from '../shared/economy.js';
-import { clearDungeonArena } from '../shared/world.js';
+import { DUNGEON_ARENA_IDS, clearDungeonArena } from '../shared/world.js';
 
 const SECRET = 'admin-test-secret-0123456789';
 const user = (id: string, username: string): AuthUser => ({
@@ -339,6 +339,43 @@ describe('Obs-B: admin API', () => {
     expect(metrics.recent.find((r) => r.runId === 'run-god')!.isUnranked).toBe(true);
     expect(metrics.recent.find((r) => r.runId === 'run-wipe')!.rooms.findIndex((r) => r.wiped)).toBe(4);
     expect(metrics.anomalies).toEqual([expect.objectContaining({ runId: 'run-god', flags: ['fast-room'] })]);
+  });
+
+  it('play room pins a one-node run on any arena (#252)', async () => {
+    for (const arenaId of DUNGEON_ARENA_IDS) {
+      const use = arenaUse(arenaId)!;
+      const g = pinToTemplate(generateDungeon({ seed: createDungeonSeed(use.dungeonId), generatorVersion: GENERATOR_VERSION, dungeonId: use.dungeonId, difficulty: 'normal' }), arenaId);
+      expect(g.nodes).toHaveLength(1);
+      expect(g.nodes[0]).toMatchObject({ templateId: arenaId, next: [] });
+      expect(use.kinds).toContain(g.nodes[0]!.kind);
+      expect(g.entryId === g.bossId && g.entryId === g.nodes[0]!.id).toBe(true);
+    }
+
+    const srv = boot();
+    const play = (roomId: string, u = ADMIN) => srv.app.request(`/api/admin/maps/${roomId}/play`, { method: 'POST', headers: as(u) });
+    expect((await play('crypt-elite', PLAYER)).status).toBe(403);
+    expect((await play('sunbeam-plaza')).status).toBe(404);
+    expect((await play('crypt-elite')).status).toBe(409); // admin not in game
+    const conn = srv.roomManager.addPlayer(ADMIN, () => {});
+    const res = await play('crypt-rest');
+    expect(res.status).toBe(200);
+    const { instanceId } = (await res.json()) as { instanceId: string };
+    try {
+      const run = srv.roomManager.getRoom(instanceId).combat!.dungeonRun!;
+      expect(run.generated.nodes.map((n) => n.templateId)).toEqual(['crypt-rest']);
+      expect(srv.roomManager.getRoom(instanceId).getHumanCount()).toBe(1);
+      // Clearing the one room ends the run (a rest room clears on entry)
+      const engine = srv.roomManager.getRoom(instanceId).combat!;
+      let t = Date.now();
+      run.jumpToNode(run.generated.entryId, t);
+      for (let i = 0; i < 200 && run.lifecycle !== 'SUMMARY'; i++) {
+        srv.roomManager.handleClientRawMessage(conn, JSON.stringify({ type: 'dungeon_admin_cmd', cmd: 'clear_room' }));
+        engine.tick((t += 500));
+      }
+      expect(run.lifecycle).toBe('SUMMARY');
+    } finally {
+      clearDungeonArena(instanceId);
+    }
   });
 
   it('any god-mode command makes the run unranked and stops its payout', () => {
