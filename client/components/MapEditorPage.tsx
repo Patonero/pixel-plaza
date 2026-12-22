@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
+import { AlertTriangle, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
@@ -84,6 +84,23 @@ interface OverlayState {
 /** Paste offset so copies do not cover the originals. */
 const PASTE_OFFSET = 20;
 
+/** Arena order badge (#252): door i, wave i, enemy zone i */
+function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, color: string, px: number): void {
+  const r = 8 * px;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#020617';
+  ctx.font = `bold ${10 * px}px ui-sans-serif, system-ui`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 0.5 * px);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'top';
+  ctx.font = `${11 * px}px ui-sans-serif, system-ui`;
+}
+
 function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlayState, zoom: number): void {
   const { visible, selection } = st;
   const { width, height } = getRoomSize(map.id);
@@ -112,6 +129,11 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
   ctx.font = `${11 * px}px ui-sans-serif, system-ui`;
   ctx.textBaseline = 'top';
   const reach = COMBAT_TUNING.world.propReachPx;
+  // Fixed arena lights cut this radius from the dark (act 1 preset; drawLighting.ts)
+  const lightRadius = COMBAT_TUNING.dungeonRun.lighting.act1.propRadiusPx;
+  let door = 0;
+  let wave = 0;
+  let enemyZone = 0;
 
   for (const o of map.objects) {
     const layer = layerOf(o);
@@ -158,6 +180,12 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         ctx.arc(o.x, o.y, 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.setLineDash([3 * px, 5 * px]);
+        ctx.lineWidth = px;
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, lightRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
         break;
       case 'npc': {
         // Post as a diamond; patrol route dashed through its waypoint nodes
@@ -201,16 +229,50 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         }
         break;
       }
-      case 'pack':
+      case 'pack': {
         ctx.fillRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);
         ctx.strokeRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);
         ctx.setLineDash([4 * px, 4 * px]);
         ctx.strokeRect(o.trigger.x, o.trigger.y, o.trigger.width, o.trigger.height);
+        // Trigger to the zone it wakes; badges give the wave order
+        const tx = o.trigger.x + o.trigger.width / 2;
+        const ty = o.trigger.y + o.trigger.height / 2;
+        const zx = o.zone.x + o.zone.width / 2;
+        const zy = o.zone.y + o.zone.height / 2;
+        ctx.lineWidth = px;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(zx, zy);
+        ctx.stroke();
         ctx.setLineDash([]);
+        wave++;
+        drawBadge(ctx, zx, zy, String(wave), color, px);
+        drawBadge(ctx, tx, ty, String(wave), color, px);
         break;
+      }
       default:
         ctx.fillRect(o.x, o.y, o.width, o.height);
         ctx.strokeRect(o.x, o.y, o.width, o.height);
+        // Door i leads to column i of the next map row; enemy zones feed seeded picks in order
+        if (o.kind === 'exit-gate') drawBadge(ctx, o.x + o.width / 2, o.y + o.height / 2, String(++door), color, px);
+        if (o.kind === 'enemy-zone') drawBadge(ctx, o.x + 10 * px, o.y + 10 * px, String(++enemyZone), color, px);
+        if (o.kind === 'cracked-wall') {
+          // Loot point behind the wall
+          ctx.lineWidth = px;
+          ctx.setLineDash([3 * px, 3 * px]);
+          ctx.beginPath();
+          ctx.moveTo(o.x + o.width / 2, o.y + o.height / 2);
+          ctx.lineTo(o.lootX, o.lootY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 2 * px;
+          ctx.beginPath();
+          ctx.moveTo(o.lootX - 6, o.lootY - 6);
+          ctx.lineTo(o.lootX + 6, o.lootY + 6);
+          ctx.moveTo(o.lootX + 6, o.lootY - 6);
+          ctx.lineTo(o.lootX - 6, o.lootY + 6);
+          ctx.stroke();
+        }
         if (o.kind === 'portal') {
           // Arrow points out of the room through the portal's edge
           const cx = o.x + o.width / 2;
@@ -341,6 +403,8 @@ export default function MapEditorPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [view, setView] = useState<'room' | 'world'>('room');
   const [picking, setPicking] = useState(false);
+  /** Play room result (#252): shown beside the button until the next room loads */
+  const [playNote, setPlayNote] = useState('');
   const [creating, setCreating] = useState<{ id: string; name: string; from: 'blank' | 'copy'; error: string } | null>(null);
   // Map check runs on the deferred map so drags stay smooth
   const deferredMap = useDeferredValue(map);
@@ -401,6 +465,7 @@ export default function MapEditorPage() {
         setSavedText(stringifyMap(parsed));
         setServerIssues([]);
         setPublishing('closed');
+        setPlayNote('');
         setMap(parsed);
       })
       .catch((err) => console.warn('map load failed', err));
@@ -598,6 +663,15 @@ export default function MapEditorPage() {
     setCreating(null);
     setView('room');
     setRoomId(id);
+  };
+
+  /** One-node unranked run on the live arena, in the admin's open game tab (#252) */
+  const playRoom = async () => {
+    const m = live.current.map;
+    if (!m) return;
+    const res = await fetch(`/api/admin/maps/${encodeURIComponent(m.id)}/play`, { method: 'POST', credentials: 'same-origin' }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { error?: string } | null;
+    setPlayNote(res?.ok ? 'Started in game' : (body?.error ?? 'Failed'));
   };
 
   const nudge = (dx: number, dy: number) => {
@@ -927,6 +1001,20 @@ export default function MapEditorPage() {
           })}
         </div>
         <div className="absolute bottom-3 right-3 flex items-end gap-1 text-xs">
+          {map && isArena(map.id) && (
+            <div className="flex items-center gap-1">
+              {playNote && <span className="rounded-lg bg-slate-900/85 px-2 py-1.5 text-slate-300" role="status">{playNote}</span>}
+              <button
+                type="button"
+                disabled={dirty}
+                onClick={() => void playRoom()}
+                title={dirty ? 'Publish first' : 'Play room (unranked)'}
+                className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-900/85 px-3 py-1.5 font-bold hover:bg-slate-800 disabled:cursor-default disabled:text-slate-500"
+              >
+                <Play className="h-3.5 w-3.5" /> Play
+              </button>
+            </div>
+          )}
           <div className="relative">
             <button type="button" aria-expanded={addOpen} onClick={() => setAddOpen((v) => !v)} className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-900/85 px-3 py-1.5 font-bold hover:bg-slate-800">
               <Plus className="h-3.5 w-3.5" /> Add

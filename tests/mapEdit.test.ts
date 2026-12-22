@@ -105,4 +105,14 @@ describe('local map check (#250)', async () => {
     const dup = { ...plaza, objects: [...plaza.objects, byId(plaza, 'sakura-bench')] };
     expect(checkMapLocally(dup)[0]!.message).toMatch(/duplicate object id sakura-bench/);
   });
+
+  it('names arena markers by object id, also after a rename (#252)', () => {
+    const rest = ROOM_MAPS.map((m) => MapFile.parse(m)).find((m) => m.id === 'crypt-rest')!;
+    expect(checkMapLocally(rest)).toEqual([]);
+    // Renamed and moved onto a pillar: lint says player-spawn-0, the editor shows entry-a
+    const moved = { ...rest, objects: rest.objects.map((o) => (o.id === 'player-spawn-0' ? { ...o, id: 'entry-a', x: 380, y: 470 } : o)) };
+    const issues = checkMapLocally(moved).filter((i) => i.roomId === 'crypt-rest');
+    expect(issues.map((i) => i.objectId)).toContain('entry-a');
+    expect(issues.every((i) => !/player-spawn-0/.test(i.objectId + i.message))).toBe(true);
+  });
 });

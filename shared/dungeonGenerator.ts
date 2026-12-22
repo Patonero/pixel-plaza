@@ -155,3 +155,34 @@ export function getNode(g: GeneratedDungeon, id: string): GeneratedRoomNode {
   if (!node) throw new Error(`unknown node ${id}`);
   return node;
 }
+
+/** The dungeon whose zone uses this arena, and the node kinds it serves (first is the main one). */
+export function arenaUse(templateId: DungeonArenaId): { dungeonId: DungeonId; kinds: RoomKind[] } | null {
+  for (const [dungeonId, zone] of Object.entries(DUNGEON_ZONES) as Array<[DungeonId, (typeof DUNGEON_ZONES)[DungeonId]]>) {
+    const kinds = (Object.keys(zone.templates) as RoomKind[]).filter((k) => zone.templates[k].includes(templateId));
+    if (kinds.length) return { dungeonId, kinds };
+  }
+  return null;
+}
+
+/**
+ * Play room (#252): the run is one node on this arena. Clearing it ends the run. Takes the generated node of a kind
+ * that uses the arena; when the seed rolled none (elite rows are optional), a combat node takes that kind.
+ */
+export function pinToTemplate(g: GeneratedDungeon, templateId: DungeonArenaId): GeneratedDungeon {
+  const use = arenaUse(templateId);
+  if (!use) throw new Error(`arena ${templateId} is in no dungeon`);
+  const found = g.nodes.find((n) => use.kinds.includes(n.kind));
+  const base = found ?? g.nodes.find((n) => n.kind === 'combat')!;
+  const kind = found?.kind ?? use.kinds[0]!;
+  const encounters = DUNGEON_ZONES[g.spec.dungeonId].encounters[kind];
+  const node: GeneratedRoomNode = {
+    ...base,
+    kind,
+    templateId,
+    encounterId: found ? base.encounterId : (encounters?.[0] ?? null),
+    roomEventId: DUNGEON_ROOM_DEFINITIONS[templateId].arena?.packs ? null : base.roomEventId,
+    next: [],
+  };
+  return { ...g, nodes: [node], entryId: node.id, bossId: node.id };
+}

@@ -21,7 +21,7 @@ import {
   type StanceId,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
-import { generateDungeon, getNode, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
+import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
@@ -276,9 +276,11 @@ export class DungeonRun {
 
   constructor(
     spec: DungeonSeedSpec,
-    private readonly host: DungeonRunHost
+    private readonly host: DungeonRunHost,
+    /** Play room (#252): a one-node run on this arena */
+    playTemplate?: DungeonArenaId
   ) {
-    this.generated = generateDungeon(spec);
+    this.generated = playTemplate ? pinToTemplate(generateDungeon(spec), playTemplate) : generateDungeon(spec);
     this.affixPlan = planRunAffixes(this.generated);
     this.node = getNode(this.generated, this.generated.entryId);
     this.pathNodeIds.push(this.node.id);

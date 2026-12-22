@@ -118,6 +118,8 @@ export interface DungeonEngineConfig {
   unranked?: boolean;
   /** Admin clone (#132): stays unranked through Run Again. */
   adminClone?: boolean;
+  /** Play room (#252): the run is one node on this arena (admin only, unranked). */
+  playTemplate?: DungeonArenaId;
 }
 
 /** Everything the host persists and pays when a run ends (#130). */
@@ -507,7 +509,8 @@ export class CombatEngine {
           dungeonId: cfg.dungeonId,
           difficulty: cfg.difficulty,
         },
-        this.createRunHost()
+        this.createRunHost(),
+        cfg.playTemplate
       );
       syncDungeonArena(this.run.toState(cfg.instanceId));
     } else if (isValidRoomId(this.roomId)) {
@@ -4264,7 +4267,8 @@ export class CombatEngine {
     cfg.unranked = replaySeed || Boolean(cfg.adminClone);
     this.run = new DungeonRun(
       { seed, generatorVersion: GENERATOR_VERSION, dungeonId: cfg.dungeonId, difficulty: cfg.difficulty },
-      this.createRunHost()
+      this.createRunHost(),
+      cfg.playTemplate
     );
     // Fresh HP, cooldowns and stats: re-add everyone without a carry
     for (const [connId, p] of Array.from(this.players)) {

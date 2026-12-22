@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { DIFFICULTY_IDS, DUNGEON_DEFS, DUNGEON_IDS, type DifficultyId, type DungeonId } from '../shared/combat.js';
-import { GENERATOR_VERSION, isValidDungeonSeed } from '../shared/dungeonGenerator.js';
+import { GENERATOR_VERSION, arenaUse, createDungeonSeed, isValidDungeonSeed } from '../shared/dungeonGenerator.js';
 import { DUNGEON_ZONES } from '../shared/dungeons.js';
 import type { AuthUser } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
@@ -242,6 +242,19 @@ export function createAdminRouter(
     if (typeof roomId !== 'string') return c.json({ error: 'Invalid payload' }, 400);
     const r = publish(roomId, body!.map, 'created', c.get('admin').id, true);
     return c.json(r.body, r.status);
+  });
+
+  // Play room (#252): a one-node, unranked run on the live version of this arena; the admin must be online in-game
+  admin.post('/maps/:roomId/play', (c) => {
+    const roomId = c.req.param('roomId');
+    if (!isDungeonArenaId(roomId)) return c.json({ error: 'Not an arena' }, 404);
+    const use = arenaUse(roomId);
+    if (!use) return c.json({ error: 'Not an arena' }, 404);
+    const spec = { dungeonId: use.dungeonId, difficulty: DUNGEON_DEFS[use.dungeonId].defaultDifficulty, seed: createDungeonSeed(use.dungeonId), playTemplate: roomId };
+    const instanceId = roomManager.startAdminDungeon(c.get('admin').id, spec);
+    logEvent(config.isProduction, 'info', 'admin_play_room', { adminId: c.get('admin').id, roomId, instanceId });
+    if (!instanceId) return c.json({ error: 'Join the game first' }, 409);
+    return c.json({ ok: true, instanceId });
   });
 
   admin.post('/maps/:roomId/revert', async (c) => {
