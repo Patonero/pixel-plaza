@@ -52,6 +52,7 @@ interface PlayerDetail {
   lastSeenAt: number | null;
   onlineRoom: string | null;
   bannedAt: number | null;
+  mapEditor: boolean;
   economy: Record<string, unknown>;
   combat: Record<string, unknown>;
   feedback: Array<{ id: string; category: string; message: string; createdAt: number; resolvedAt: number | null }>;
@@ -573,7 +574,7 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
     loadDetail(selected);
   }, [selected, loadDetail]);
 
-  const moderate = async (action: 'kick' | 'ban', body?: { banned: boolean }) => {
+  const moderate = async (action: 'kick' | 'ban' | 'editor', body?: { banned: boolean } | { editor: boolean }) => {
     if (!selected) return;
     const res = await fetch(`/api/admin/players/${encodeURIComponent(selected)}/${action}`, {
       method: 'POST',
@@ -657,6 +658,15 @@ function PlayersTab({ initialUserId }: { initialUserId: string | null }) {
                 data-admin-ban
               >
                 {detail.bannedAt ? 'Unban' : 'Ban'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void moderate('editor', { editor: !detail.mapEditor })}
+                aria-pressed={detail.mapEditor}
+                className="cursor-pointer rounded-xl border border-emerald-400/40 px-3 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20"
+                data-admin-editor
+              >
+                {detail.mapEditor ? 'Revoke editor' : 'Make editor'}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">

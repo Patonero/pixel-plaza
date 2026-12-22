@@ -88,6 +88,7 @@ Built in #247 (`server/maps.ts`):
 - Arenas: a publish waits until no run is inside that arena, since a run reads its layout all through a room.
 - Boot: each room's newest version is applied if its base hash matches the repo file. A deploy that changes the repo file makes older versions stale, so the repo wins.
 - Audit: `map_published` log line (admin, room, version, note).
+- Editor role (#255): an admin sets it from the player page (Make editor / Revoke editor; `POST /api/admin/players/:id/editor` `{ editor }`, audit line `admin_map_editor`). Stored as `user_profiles.map_editor_at`. An editor reaches only the `/api/admin/maps*` routes (list, export, read, publish, create, play, revert); every other admin route answers 403. `/api/admin/me` reports `editor`.
 - Repo sync: `PLAZA_SESSION=<admin pp_session cookie> npm run maps:pull` writes live overrides into `shared/maps/` for a PR.
 - Dev: `MAPS_WRITE_REPO=1` (ignored in production) also writes `shared/maps/<roomId>.json`.
 

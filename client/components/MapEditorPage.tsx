@@ -444,7 +444,8 @@ export default function MapEditorPage() {
     fetch('/api/admin/me', { credentials: 'same-origin' })
       .then(async (me) => {
         if (!me.ok) return setAccess('signed-out');
-        if (!((await me.json()) as { admin: boolean }).admin) return setAccess('denied');
+        const who = (await me.json()) as { admin: boolean; editor?: boolean };
+        if (!who.admin && !who.editor) return setAccess('denied');
         const res = await fetch('/api/admin/maps', { credentials: 'same-origin' });
         if (!res.ok) return setAccess('denied');
         const body = (await res.json()) as { maps: RoomEntry[] };
