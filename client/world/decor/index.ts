@@ -1,4 +1,4 @@
-import type { DecorKind } from '@shared/decor';
+import { decorParams, type DecorKind } from '@shared/decor';
 import { bench } from './bench';
 import { fence } from './fence';
 import { flowerBed } from './flowerBed';
@@ -136,7 +136,7 @@ export function drawDecor(ctx: CanvasRenderingContext2D, decor: readonly { kind:
 }
 
 export function decorBounds(kind: DecorKind, params: unknown) {
-  return drawOf(kind).bounds(params as never);
+  return drawOf(kind).bounds(decorParams(kind, params) as never);
 }
 
 export type { DecorBox, DecorDraw } from './types';

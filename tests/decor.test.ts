@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DECOR_KINDS, DECOR_KIND_IDS, decorCollider } from '../shared/decor.js';
+import { DECOR_KINDS, DECOR_KIND_IDS, decorCollider, decorOverrides } from '../shared/decor.js';
 import { lintRoom } from '../shared/mapLint.js';
 import { MapFile, toRoomDefinition } from '../shared/mapSchema.js';
 import { ROOM_MAPS } from '../shared/maps/index.js';
@@ -48,7 +48,7 @@ describe('decor registry (#253)', () => {
   it('map files check decor kind and params; colliders join the room obstacles', () => {
     expect(withDecor({ decorKind: 'statue', params: {} }).success).toBe(false);
     expect(withDecor({ decorKind: 'tree', params: { radius: 'big', color: '#16a34a' } }).success).toBe(false);
-    expect(withDecor({ decorKind: 'tree', params: { radius: 34 } }).success).toBe(false);
+    expect(withDecor({ decorKind: 'tree', params: { radius: 34 } }).success).toBe(true); // missing params take the kind's defaults (#256)
     const ok = withDecor({ decorKind: 'tree', params: { radius: 40, color: '#16a34a' } });
     expect(ok.success).toBe(true);
     const def = toRoomDefinition(ok.data!);
@@ -57,5 +57,20 @@ describe('decor registry (#253)', () => {
     // Lint sees the trunk: a tree on the spawn blocks it
     const onSpawn = { ...ok.data!, objects: ok.data!.objects.map((o) => (o.id === 'd1' ? { ...o, x: def.defaultSpawn.x, y: def.defaultSpawn.y } : o)) };
     expect(lintRoom(toRoomDefinition(onSpawn), () => undefined).some((i) => i.objectId === 'spawn')).toBe(true);
+  });
+
+  it('stores overrides only: defaults fill the rest, and a changed default reaches every instance (#256)', () => {
+    const ok = withDecor({ decorKind: 'tree', params: { radius: 50 } });
+    expect(ok.success).toBe(true);
+    const d1 = toRoomDefinition(ok.data!).decor?.at(-1);
+    expect(d1?.params).toEqual({ ...DECOR_KINDS.tree.defaults, radius: 50 });
+    expect(decorOverrides('tree', { ...DECOR_KINDS.tree.defaults, radius: 50 })).toEqual({ radius: 50 });
+    expect(withDecor({ decorKind: 'tree', params: { nope: 1 } }).success).toBe(false);
+    // Committed maps keep no param equal to its default
+    for (const m of ROOM_MAPS.map((r) => MapFile.parse(r))) {
+      for (const o of m.objects) {
+        if (o.kind === 'decor' && o.decorKind in DECOR_KINDS) expect(decorOverrides(o.decorKind as 'tree', o.params as never)).toEqual(o.params);
+      }
+    }
   });
 });

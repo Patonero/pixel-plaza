@@ -12,8 +12,8 @@
   "objects": [
     {"id":"spawn","kind":"spawn","x":600,"y":160},
     {"id":"gallery","kind":"zone","label":"Fallen Gallery","x":200,"y":260,"width":800,"height":360,"accent":"#94a3b8"},
-    {"id":"gallery-rubble-w","kind":"decor","decorKind":"rubble-block","x":260,"y":320,"params":{"width":220,"height":40}},
-    {"id":"gallery-rubble-e","kind":"decor","decorKind":"rubble-block","x":720,"y":520,"params":{"width":220,"height":40}},
+    {"id":"gallery-rubble-w","kind":"decor","decorKind":"rubble-block","x":260,"y":320,"params":{"width":220}},
+    {"id":"gallery-rubble-e","kind":"decor","decorKind":"rubble-block","x":720,"y":520,"params":{"width":220}},
     {"id":"gallery-pillar","kind":"decor","decorKind":"crypt-pillar","x":600,"y":430,"params":{"radius":34}},
     {"id":"crypt-hall-b-alcove-n","kind":"decor","decorKind":"rubble-block","x":36,"y":372,"params":{"width":96,"height":18}},
     {"id":"crypt-hall-b-alcove-s","kind":"decor","decorKind":"rubble-block","x":36,"y":470,"params":{"width":96,"height":18}},

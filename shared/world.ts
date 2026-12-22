@@ -126,10 +126,16 @@ export interface ArenaRect {
   height: number;
 }
 
+/** Spawn region (#256): weight (default 1) and an optional weighted enemy table. */
+export interface EnemyZone extends ArenaRect {
+  weight?: number;
+  table?: Readonly<Record<string, number>>;
+}
+
 /** Anchors a dungeon run uses when it swaps this layout in (#122). */
 export interface ArenaLayout {
   playerSpawns: readonly WorldPoint[];
-  enemyZones: readonly ArenaRect[];
+  enemyZones: readonly EnemyZone[];
   /**
    * East exit doors (#164): door i leads to column i of the next map row. Colliders while the room is locked,
    * and always for a door with no node behind it; walking into an open door votes for it.

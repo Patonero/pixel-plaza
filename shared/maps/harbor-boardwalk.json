@@ -20,8 +20,8 @@
     {"id":"harbor-pier-fish-east","kind":"prop","propKind":"fishing_spot","label":"Pier Edge","x":560,"y":650,"radius":72},
     {"id":"npc-reed","kind":"npc","x":340,"y":520,"facing":"down","waypoints":[{"x":340,"y":520},{"x":405,"y":505}]},
     {"id":"lighthouse-tower","kind":"decor","decorKind":"lighthouse","x":195,"y":165,"params":{}},
-    {"id":"harbor-crates","kind":"decor","decorKind":"crates","x":760,"y":120,"params":{"width":140,"height":48}},
-    {"id":"pier-bench-frame","kind":"decor","decorKind":"garden-bench","x":207,"y":545,"params":{"width":76,"color":"#78350f","backColor":"#a16207"}},
+    {"id":"harbor-crates","kind":"decor","decorKind":"crates","x":760,"y":120,"params":{}},
+    {"id":"pier-bench-frame","kind":"decor","decorKind":"garden-bench","x":207,"y":545,"params":{"color":"#78350f","backColor":"#a16207"}},
     {"id":"tide-bell-post","kind":"decor","decorKind":"tide-bell","x":425,"y":555,"params":{}},
     {"id":"mooring-west","kind":"decor","decorKind":"mooring","x":245,"y":660,"params":{}},
     {"id":"mooring-east","kind":"decor","decorKind":"mooring","x":560,"y":660,"params":{}}

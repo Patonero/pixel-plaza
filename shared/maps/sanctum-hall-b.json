@@ -12,8 +12,8 @@
   "objects": [
     {"id":"spawn","kind":"spawn","x":600,"y":160},
     {"id":"shattered","kind":"zone","label":"Shattered Nave","x":200,"y":250,"width":800,"height":370,"accent":"#a78bfa"},
-    {"id":"shattered-w","kind":"decor","decorKind":"obsidian-slab","x":280,"y":520,"params":{"width":200,"height":40}},
-    {"id":"shattered-e","kind":"decor","decorKind":"obsidian-slab","x":720,"y":320,"params":{"width":200,"height":40}},
+    {"id":"shattered-w","kind":"decor","decorKind":"obsidian-slab","x":280,"y":520,"params":{"width":200}},
+    {"id":"shattered-e","kind":"decor","decorKind":"obsidian-slab","x":720,"y":320,"params":{"width":200}},
     {"id":"shattered-core","kind":"decor","decorKind":"obelisk","x":600,"y":450,"params":{"radius":30}},
     {"id":"sanctum-hall-b-alcove-n","kind":"decor","decorKind":"obsidian-slab","x":36,"y":372,"params":{"width":96,"height":18}},
     {"id":"sanctum-hall-b-alcove-s","kind":"decor","decorKind":"obsidian-slab","x":36,"y":470,"params":{"width":96,"height":18}},

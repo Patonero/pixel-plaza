@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import { Plus, X } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
-import { DECOR_KINDS, DECOR_KIND_IDS, isDecorKind } from '@shared/decor';
+import { DECOR_KINDS, DECOR_KIND_IDS, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
 import { MapObjectSchema, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
 
@@ -40,19 +40,26 @@ function Draft({ value, onCommit, type = 'text', label }: { value: string; onCom
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, revert }: { label: string; children: ReactNode; revert?: () => void }) {
+  // A button inside a <label> would become its control, so a row with a revert dot is a plain div
+  const Row = revert ? 'div' : 'label';
   return (
-    <label className="grid grid-cols-[5.5rem_1fr] items-center gap-2 text-xs">
-      <span className="truncate text-slate-400">{label}</span>
+    <Row className="grid grid-cols-[5.5rem_1fr] items-center gap-2 text-xs">
+      <span className="flex min-w-0 items-center gap-1 text-slate-400">
+        <span className="truncate">{label}</span>
+        {revert && (
+          <button type="button" aria-label={`Revert ${label}`} title="Revert" className="h-2 w-2 shrink-0 cursor-pointer rounded-full bg-sky-400 hover:bg-sky-200" onClick={revert} />
+        )}
+      </span>
       {children}
-    </label>
+    </Row>
   );
 }
 
 export function Inspector({ object, onChange }: { object: MapObject; onChange: (next: MapObject) => void }) {
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
   if (object.kind !== 'decor') return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} />;
-  // Decor (#253): the kind's own params form; a new kind starts from its defaults
+  // Decor (#253): the kind's own params form over its defaults; only overrides are stored (#256)
   const kind = isDecorKind(object.decorKind) ? object.decorKind : null;
   const params = kind ? (DECOR_KINDS[kind].schema as unknown as z.ZodObject<z.ZodRawShape>) : null;
   return (
@@ -62,15 +69,16 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
         shape={shape}
         schema={MapObjectSchema}
         skip={['params']}
-        onChange={(next) => onChange(next.kind === 'decor' && next.decorKind !== object.decorKind && isDecorKind(next.decorKind) ? { ...next, params: { ...DECOR_KINDS[next.decorKind].defaults } } : next)}
+        onChange={(next) => onChange(next.kind === 'decor' && next.decorKind !== object.decorKind && isDecorKind(next.decorKind) ? { ...next, params: {} } : next)}
       />
       {params && (
         <FieldsForm
           key={kind}
-          value={object.params as Record<string, unknown>}
+          value={decorParams(kind!, object.params)}
+          defaults={DECOR_KINDS[kind!].defaults}
           shape={params.shape}
           schema={params as z.ZodType<Record<string, unknown>, z.ZodTypeDef, unknown>}
-          onChange={(p) => onChange({ ...object, params: p as typeof object.params })}
+          onChange={(p) => onChange({ ...object, params: decorOverrides(kind!, p) as typeof object.params })}
         />
       )}
     </div>
@@ -78,12 +86,14 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
 }
 
 /** Fields for any zod object shape; also the room properties form (#251). `skip` hides keys edited elsewhere. */
-export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ...rest }: {
+export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, defaults, ...rest }: {
   value: T;
   shape: z.ZodRawShape;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   onChange: (next: T) => void;
   skip?: readonly string[];
+  /** Template defaults (#256): a field that differs gets a revert dot */
+  defaults?: Readonly<Record<string, unknown>>;
   'data-room-form'?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +114,8 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
     commit(next);
   };
   const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
+  const rev = (key: string) =>
+    defaults && key in defaults && (object as Record<string, unknown>)[key] !== defaults[key] ? () => set(key, defaults[key]) : undefined;
 
   const rows: ReactNode[] = [];
   for (const [key, raw] of Object.entries(shape)) {
@@ -113,14 +125,14 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
     if (t instanceof z.ZodLiteral) continue;
     if (t instanceof z.ZodNumber) {
       rows.push(
-        <Field key={key} label={key}>
+        <Field key={key} label={key} revert={rev(key)}>
           <Draft label={key} type="number" value={value === undefined ? '' : String(value)} onCommit={(v) => set(key, optional ? num(v) : Number(v))} />
         </Field>
       );
     } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId' || key === 'decorKind'))) {
       const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : key === 'decorKind' ? DECOR_KIND_IDS : ENEMY_IDS;
       rows.push(
-        <Field key={key} label={key}>
+        <Field key={key} label={key} revert={rev(key)}>
           <select aria-label={key} className={input} value={value === undefined ? '' : String(value)} onChange={(e) => set(key, e.target.value === '' ? undefined : e.target.value)}>
             {optional && <option value="">—</option>}
             {!options.includes(String(value)) && value !== undefined && <option value={String(value)}>{String(value)}</option>}
@@ -135,7 +147,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
     } else if (t instanceof z.ZodString) {
       const isColour = /^(accent|color)$|Color$/.test(key);
       rows.push(
-        <Field key={key} label={key}>
+        <Field key={key} label={key} revert={rev(key)}>
           <span className="flex items-center gap-1">
             {isColour && (
               <input aria-label={`${key} colour`} type="color" value={/^#[0-9a-f]{6}$/i.test(String(value)) ? String(value) : '#000000'} onChange={(e) => set(key, e.target.value)} className="h-5 w-6 cursor-pointer bg-transparent" />
@@ -146,7 +158,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
       );
     } else if (t instanceof z.ZodBoolean) {
       rows.push(
-        <Field key={key} label={key}>
+        <Field key={key} label={key} revert={rev(key)}>
           <input aria-label={key} type="checkbox" checked={Boolean(value)} onChange={(e) => set(key, e.target.checked || !optional ? e.target.checked : undefined)} />
         </Field>
       );
@@ -163,9 +175,40 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ..
           ))}
         </div>
       );
+    } else if (t instanceof z.ZodRecord) {
+      // Weighted enemy table (enemy-zone, #256): one row per enemy id
+      const table = (value as Record<string, number> | undefined) ?? {};
+      const entries = Object.entries(table);
+      const write = (next: [string, number][]) => set(key, next.length || !optional ? Object.fromEntries(next) : undefined);
+      const unused = ENEMY_IDS.filter((id) => !(id in table));
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {key}
+            <button type="button" aria-label={`Add ${key} row`} disabled={!unused.length} className="cursor-pointer rounded p-0.5 hover:bg-white/10 disabled:opacity-40" onClick={() => write([...entries, [unused[0]!, 1]])}>
+              <Plus className="h-3 w-3" />
+            </button>
+          </span>
+          {entries.map(([id, wt], i) => (
+            <span key={id} className="flex items-center gap-1">
+              <select aria-label={`${key} ${i} enemy`} className={input} value={id} onChange={(e) => write(entries.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))}>
+                {[id, ...unused].map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+              <Draft label={`${key} ${i} weight`} type="number" value={String(wt)} onCommit={(v) => write(entries.map((r, j) => (j === i ? [r[0], Number(v)] : r)))} />
+              <button type="button" aria-label={`Remove ${key} row ${i}`} className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-red-300" onClick={() => write(entries.filter((_, j) => j !== i))}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      );
     } else if (t instanceof z.ZodArray && t.element instanceof z.ZodNumber) {
       rows.push(
-        <Field key={key} label={key}>
+        <Field key={key} label={key} revert={rev(key)}>
           <Draft
             label={key}
             value={((value as number[] | undefined) ?? []).join(', ')}

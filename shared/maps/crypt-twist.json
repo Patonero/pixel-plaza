@@ -12,7 +12,7 @@
   "objects": [
     {"id":"spawn","kind":"spawn","x":600,"y":160},
     {"id":"well","kind":"zone","label":"Rune Well","x":300,"y":270,"width":600,"height":350,"accent":"#a78bfa"},
-    {"id":"well-core","kind":"decor","decorKind":"rune-well","x":600,"y":470,"params":{"radius":70,"spin":true}},
+    {"id":"well-core","kind":"decor","decorKind":"rune-well","x":600,"y":470,"params":{"radius":70}},
     {"id":"well-nw","kind":"decor","decorKind":"crypt-pillar","x":450,"y":330,"params":{"radius":18}},
     {"id":"well-ne","kind":"decor","decorKind":"crypt-pillar","x":750,"y":330,"params":{"radius":18}},
     {"id":"well-sw","kind":"decor","decorKind":"crypt-pillar","x":450,"y":590,"params":{"radius":18}},

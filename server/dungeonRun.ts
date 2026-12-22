@@ -27,7 +27,7 @@ import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFF
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
 const MARKER_MAX_Y = 610;
-import { createStream, pickOne } from '../shared/prng.js';
+import { createStream, pickOne, pickWeighted } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
@@ -162,8 +162,12 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
     for (const slot of slots) {
       const pool = zone.roster[slot.archetype];
       for (let i = 0; i < slot.count && pool.length > 0; i++) {
-        const enemyId = pickOne(rng, pool);
-        const area = packs ? packs[w]!.zone : arena ? pickOne(rng, arena.enemyZones) : null;
+        let enemyId = pickOne(rng, pool);
+        const zoneArea = packs ? null : arena ? pickWeighted(rng, arena.enemyZones, (z) => z.weight ?? 1) : null;
+        const area = packs ? packs[w]!.zone : zoneArea;
+        // A zone's table replaces the roster pick for its archetype; no table, no extra draw
+        const table = zoneArea?.table ? Object.entries(zoneArea.table).filter(([id]) => ENEMY_DEFS[id]?.archetype === slot.archetype) : [];
+        if (table.length) enemyId = pickWeighted(rng, table, ([, wt]) => wt)[0];
         wave.push(
           area
             ? { enemyId, x: Math.round(area.x + rng() * area.width), y: Math.round(area.y + rng() * area.height) }
