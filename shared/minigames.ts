@@ -133,6 +133,10 @@ export const SKETCH_MAX_PLAYERS = 4;
 export const SKETCH_ROUND_MS = 45_000;
 export const SKETCH_GUESS_REWARD = 10;
 export const SKETCH_DRAW_REWARD = 8;
+/** Word reveal between rounds before the next drawer auto-starts (#192) */
+export const SKETCH_REVEAL_MS = 5_000;
+/** Elapsed round time at which one more letter is revealed; never the last 2 hidden letters */
+export const SKETCH_HINT_AT_MS = [20_000, 32_000] as const;
 
 export const SKETCH_WORDS = [
   'sun',
@@ -262,15 +266,16 @@ export interface SketchSessionState {
   drawerConnectionId: string | null;
   drawerName: string | null;
   wordHint: string | null; // e.g. "_ _ _ _" while drawing, revealed word on round_end
+  /** Round deadline while drawing; next-round start during round_end; 0 otherwise */
   roundEndsAt: number;
   lastWinnerName: string | null;
   strokes: SketchStrokeSegment[];
 }
 
-export function maskSketchWord(word: string): string {
+export function maskSketchWord(word: string, revealed: readonly number[] = []): string {
   return word
     .split('')
-    .map((ch) => (ch === ' ' ? ' ' : '_'))
+    .map((ch, i) => (ch === ' ' || revealed.includes(i) ? ch : '_'))
     .join(' ');
 }
 
