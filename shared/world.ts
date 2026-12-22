@@ -2,11 +2,14 @@ import { loadMap, type PROP_KINDS } from './mapSchema.js';
 import { ROOM_MAPS } from './maps/index.js';
 import type { DungeonRunState, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
+import type { Direction } from './protocol.js';
 import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
 export const WORLD_HEIGHT = 800;
 export const WORLD_PADDING = 36;
+/** Talk range to an NPC (AGENTS.md walk-to-interact); the client and map lint share it */
+export const NPC_INTERACT_RANGE = 76;
 export const PLAYER_RADIUS = 16;
 export const PLAYER_SPEED = 195; // pixels per second
 export const PROXIMITY_CHAT_RADIUS = 260; // pixels for Nearby chat mode
@@ -174,7 +177,26 @@ export interface RoomDefinition {
   obstacles: readonly Obstacle[];
   portals: readonly PortalDefinition[];
   props: readonly InteractiveProp[];
+  /** NPC posts and patrol routes (#267); behaviour stays in server/room.ts keyed by id */
+  npcs?: readonly NpcPost[];
+  /** Overworld mob posts (#267) */
+  mobSpawns?: readonly MobSpawnPost[];
   arena?: ArenaLayout;
+}
+
+export interface NpcPost {
+  id: string;
+  x: number;
+  y: number;
+  facing: Direction;
+  waypoints: readonly WorldPoint[];
+}
+
+export interface MobSpawnPost {
+  id: string;
+  enemyId: string;
+  x: number;
+  y: number;
 }
 
 // Room maps (#245): authored in shared/maps/*.json, built once at load

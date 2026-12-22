@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ArenaLayout, InteractiveProp, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
+import type { ArenaLayout, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
 export const MAP_FORMAT_VERSION = 1;
@@ -38,6 +38,10 @@ const MapObject = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('light'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
+  /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
+  z.object({ id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()) }).strict(),
+  /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
+  z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
 ]);
 export type MapObject = z.infer<typeof MapObject>;
 
@@ -91,6 +95,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
   let spawn: WorldPoint = { x: 0, y: 0 };
   let merchantSpot: WorldPoint | undefined;
   let crackedWall: ArenaLayout['crackedWall'];
+  const npcs: NpcPost[] = [];
+  const mobSpawns: MobSpawnPost[] = [];
   for (const o of map.objects) {
     switch (o.kind) {
       case 'spawn': spawn = pt(o); break;
@@ -114,6 +120,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'light': lights.push(pt(o)); break;
       case 'merchant': merchantSpot = pt(o); break;
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
+      case 'npc': npcs.push({ id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt) }); break;
+      case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;
     }
   }
   const isArena = playerSpawns.length > 0 || enemyZones.length > 0 || exitGates.length > 0;
@@ -134,6 +142,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
     obstacles,
     portals,
     props,
+    ...(npcs.length ? { npcs } : {}),
+    ...(mobSpawns.length ? { mobSpawns } : {}),
     ...(isArena
       ? {
           arena: {

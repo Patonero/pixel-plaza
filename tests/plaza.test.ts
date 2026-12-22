@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { nodeOfKind } from './runHelpers.js';
-import { farFrom, mapCircle, mapPortal, mapProp, mapRect } from './mapRefs.js';
+import { farFrom, mapCircle, mapMob, mapPortal, mapProp, mapRect } from './mapRefs.js';
+
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
   getDungeonExitSpawn,
@@ -48,6 +49,11 @@ import { PlazaRoom, RoomManager } from '../server/room.js';
 import { CombatEngine } from '../server/combatEngine.js';
 import { rankPayoutMult } from '../server/dungeonScoring.js';
 import type { RoomKind } from '../shared/dungeons.js';
+
+// Grove mobs by map id (#267): combat tests stand next to them wherever the map puts them
+const WISP = mapMob('lantern-grove', 'grove-wisp-west');
+const STAG = mapMob('lantern-grove', 'grove-stag-boss');
+const BRAMBLE = mapMob('lantern-grove', 'grove-bramble-east');
 
 const COMBAT_ROOM: RoomKind = 'combat';
 const BOSS_ROOM: RoomKind = 'boss';
@@ -4128,14 +4134,14 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const connA = srv.roomManager.addPlayer(userA, (m) => inboxA.push(m));
     const connB = srv.roomManager.addPlayer(userB, (m) => inboxB.push(m));
 
-    // Place both heroes near grove-wisp (310, 310)
+    // Place both heroes near grove-wisp
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y })
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 215, spawnY: 340 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 95, spawnY: WISP.y + 30 })
     );
 
     inboxA.length = 0;
@@ -4144,7 +4150,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     // connA tags grove-wisp with a sword slash
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_attack', aimX: WISP.x, aimY: WISP.y })
     );
     const afterTag = latestCombatState(inboxA)!;
     const wispAfterTag = afterTag.enemies.find((e) => e.enemyId === 'grove-wisp')!;
@@ -4157,7 +4163,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     // Attacking immediately again is blocked by swing recovery
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_attack', aimX: WISP.x, aimY: WISP.y })
     );
     expect(
       latestCombatState(inboxA)!.enemies.find((e) => e.enemyId === 'grove-wisp')!.hp
@@ -4219,10 +4225,10 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const inbox: ServerMessage[] = [];
     const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
 
-    // Enter lantern-grove inside grove-wisp (310, 310) aggro range, outside shield-bump range
+    // Enter lantern-grove inside grove-wisp aggro range, outside shield-bump range
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 205, spawnY: 310 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 105, spawnY: WISP.y })
     );
     const grove = srv.roomManager.getRoom('lantern-grove');
     const startMaxHp = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!.maxHp;
@@ -4240,7 +4246,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     inbox.length = 0;
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_shield', active: true, aimX: WISP.x, aimY: WISP.y })
     );
 
     // Advance past telegraph resolution (inside the guard window) -> parry negates damage & stuns grove-wisp
@@ -4533,7 +4539,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
 
     // Critter bump near poise cap: costs shield HP and knocks back, but never breaks poise or clears telegraph
     send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
-    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y });
     vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
     grove.tickCombat(100, Date.now());
     const wispTell = () =>
@@ -4548,7 +4554,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       vx: 0,
       vy: 0,
     });
-    send({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 });
+    send({ type: 'combat_shield', active: true, aimX: WISP.x, aimY: WISP.y });
     expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
     expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(false);
     expect(wisp.stunUntil).toBe(0);
@@ -4562,14 +4568,14 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     applyTuningOverrides({ 'tuning.shield.bumpShieldCostPct': 1 });
     try {
       send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
-      send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 560, spawnY: 530 });
+      send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: STAG.x - 40, spawnY: STAG.y });
       vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs);
       grove.tickCombat(100, Date.now());
       const stagTell = () =>
         latestCombatState(inbox)!.telegraphs.find((t) => t.casterId === 'grove-stag-boss');
       expect(stagTell()).toBeDefined();
       inbox.length = 0;
-      send({ type: 'combat_shield', active: true, aimX: 600, aimY: 530 });
+      send({ type: 'combat_shield', active: true, aimX: STAG.x, aimY: STAG.y });
       expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
       expect(stagTell()).toBeDefined();
       const stag = latestCombatState(inbox)!.enemies.find((e) => e.id === 'grove-stag-boss')!;
@@ -4602,7 +4608,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         }
       ).enemies.get(id)!;
 
-    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y });
     vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
     grove.tickCombat(100, Date.now());
 
@@ -4617,7 +4623,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
         vy: 0,
       });
       inbox.length = 0;
-      send({ type: 'combat_shield', active: true, aimX: 310, aimY: 310 });
+      send({ type: 'combat_shield', active: true, aimX: WISP.x, aimY: WISP.y });
       expect(collectVfx(inbox).some((v) => v.kind === 'shield_bump')).toBe(true);
       expect(collectVfx(inbox).some((v) => v.kind === 'stagger' && v.targetId === 'grove-wisp-west')).toBe(false);
       expect(wisp.stunUntil).toBe(0);
@@ -7223,11 +7229,11 @@ describe('Combat tuning', () => {
       'config.SWORD_COMBO_STEPS.0.windupMs': 0,
     });
     const { inbox, send } = boot(false);
-    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 });
+    send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y });
     const wispBefore = latestEnemies(inbox).find((e) => e.enemyId === 'grove-wisp')!;
     expect(wispBefore.maxHp).toBe(ENEMY_DEFS['grove-wisp']!.maxHp * 2);
 
-    send({ type: 'combat_attack', aimX: 310, aimY: 310 });
+    send({ type: 'combat_attack', aimX: WISP.x, aimY: WISP.y });
     const wispAfter = latestEnemies(inbox).find((e) => e.enemyId === 'grove-wisp')!;
     const fullHit = scalePlayerDamage(20, computeCombatStats(DEFAULT_COMBAT_LOADOUT).power);
     expect(wispBefore.hp - wispAfter.hp).toBe(Math.round(fullHit * 0.5));
@@ -8896,14 +8902,14 @@ describe('Issue #99: Slash commands, combat lastCombatAt & name-based party invi
     const connA = rm.addPlayer(userA, (m) => inboxA.push(m));
     const connB = rm.addPlayer(userB, (m) => inboxB.push(m));
 
-    // Place FighterA near grove-wisp (310, 310) and ShieldB near grove-bramble-east (870, 320)
+    // Place FighterA near grove-wisp and ShieldB near grove-bramble-east
     rm.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 255, spawnY: 310 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y })
     );
     rm.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: 830, spawnY: 320 })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: BRAMBLE.x - 40, spawnY: BRAMBLE.y })
     );
 
     const groveRoom = rm.getRoom('lantern-grove');
@@ -8916,7 +8922,7 @@ describe('Issue #99: Slash commands, combat lastCombatAt & name-based party invi
     const attackNow = Date.now();
     rm.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'combat_attack', aimX: 310, aimY: 310 })
+      JSON.stringify({ type: 'combat_attack', aimX: WISP.x, aimY: WISP.y })
     );
     // Advance past sword C1 windup so pendingStrike runs applyEnemyHit
     vi.advanceTimersByTime(120);
@@ -8930,7 +8936,7 @@ describe('Issue #99: Slash commands, combat lastCombatAt & name-based party invi
     // Raise shield on ShieldB and advance ticks until moss-bramble hits ShieldB's shield or HP
     rm.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'combat_shield', active: true, aimX: 870, aimY: 320 })
+      JSON.stringify({ type: 'combat_shield', active: true, aimX: BRAMBLE.x, aimY: BRAMBLE.y })
     );
     // Wait past perfect guard window (200ms) so enemy hit damages shield rather than parrying
     vi.advanceTimersByTime(300);

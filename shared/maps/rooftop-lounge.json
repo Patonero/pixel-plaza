@@ -24,6 +24,8 @@
     {"id":"rooftop-dj","kind":"prop","propKind":"jukebox","label":"Lo-Fi DJ Deck","x":215,"y":174,"radius":98},
     {"id":"rooftop-jam-deck","kind":"prop","propKind":"jam_circle","label":"Rooftop Jam Pad","x":325,"y":178,"radius":78},
     {"id":"rooftop-brew-bar","kind":"prop","propKind":"brew_station","label":"Lantern Brew Bar","x":212,"y":612,"radius":78},
-    {"id":"rooftop-telescope","kind":"prop","propKind":"landmark","label":"Brass Telescope","x":985,"y":590,"radius":68,"loreLine":"Aimed at the distant Eclipse Spire."}
+    {"id":"rooftop-telescope","kind":"prop","propKind":"landmark","label":"Brass Telescope","x":985,"y":590,"radius":68,"loreLine":"Aimed at the distant Eclipse Spire."},
+    {"id":"npc-lyra","kind":"npc","x":245,"y":205,"facing":"down","waypoints":[]},
+    {"id":"npc-orion","kind":"npc","x":915,"y":590,"facing":"right","waypoints":[]}
   ]
 }

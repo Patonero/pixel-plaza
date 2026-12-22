@@ -9,6 +9,8 @@ export const LAYERS = [
   { id: 'spawns', label: 'Spawns', color: '#34d399' },
   { id: 'arena', label: 'Arena', color: '#fb923c' },
   { id: 'lights', label: 'Lights', color: '#fde68a' },
+  { id: 'npcs', label: 'NPCs', color: '#f59e0b' },
+  { id: 'mobs', label: 'Mobs', color: '#ef4444' },
 ] as const;
 export type LayerId = (typeof LAYERS)[number]['id'];
 
@@ -26,6 +28,8 @@ const LAYER_OF: Record<MapObject['kind'], LayerId> = {
   merchant: 'arena',
   'cracked-wall': 'arena',
   light: 'lights',
+  npc: 'npcs',
+  'mob-spawn': 'mobs',
 };
 export const layerOf = (o: MapObject): LayerId => LAYER_OF[o.kind];
 
@@ -50,6 +54,8 @@ export function objectBounds(o: MapObject): Box {
     case 'player-spawn':
     case 'light':
     case 'merchant':
+    case 'npc':
+    case 'mob-spawn':
       return { x: o.x - POINT_HALF, y: o.y - POINT_HALF, width: POINT_HALF * 2, height: POINT_HALF * 2 };
     case 'pack': {
       const x = Math.min(o.zone.x, o.trigger.x);

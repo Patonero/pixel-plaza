@@ -1,5 +1,5 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
-import { PLAYER_SPEED, type DungeonArenaId, type RoomId } from './world.js';
+import { PLAYER_SPEED, type DungeonArenaId } from './world.js';
 import type { AffixId } from './affixes.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -2230,6 +2230,7 @@ export const ENEMY_DEFS: Record<string, EnemyDef> = {
   },
 };
 
+/** Overworld mob posts live in the room maps (`mob-spawn` objects, #267). */
 export interface RoomEnemySpawnDef {
   spawnId: string;
   enemyId: string;
@@ -2237,15 +2238,6 @@ export interface RoomEnemySpawnDef {
   y: number;
 }
 
-export const ROOM_ENEMY_SPAWNS: Partial<Record<RoomId, readonly RoomEnemySpawnDef[]>> = {
-  'lantern-grove': [
-    { spawnId: 'grove-wisp-west', enemyId: 'grove-wisp', x: 310, y: 310 },
-    { spawnId: 'grove-bramble-east', enemyId: 'moss-bramble', x: 870, y: 320 },
-    { spawnId: 'grove-stag-boss', enemyId: 'lantern-stag', x: 600, y: 530 },
-    { spawnId: 'grove-wisp-glowcap', enemyId: 'grove-wisp', x: 1510, y: 300 },
-    { spawnId: 'grove-bramble-thicket', enemyId: 'moss-bramble', x: 2030, y: 530 },
-  ],
-};
 
 /** Pure Geometry Hit Check shared across all 6 AbilityShapes (server + unit tests) */
 export function isPointInAbilityShape(

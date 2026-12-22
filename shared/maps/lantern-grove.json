@@ -29,6 +29,12 @@
     {"id":"grove-lantern-stone","kind":"prop","propKind":"landmark","label":"Grove Waystone","x":500,"y":145,"radius":64,"loreLine":"One-hit tag shares 100% rewards with every helper."},
     {"id":"grove-armory","kind":"prop","propKind":"armory","label":"Armory","x":720,"y":150,"radius":64},
     {"id":"grove-elder-stone","kind":"prop","propKind":"landmark","label":"Elder Waystone","x":2240,"y":200,"radius":64,"loreLine":"The oldest lantern still burns where the trail ends."},
-    {"id":"grove-dungeon-gate","kind":"prop","propKind":"dungeon_gate","label":"Crypt & Sanctum Gate","x":255,"y":155,"radius":82}
+    {"id":"grove-dungeon-gate","kind":"prop","propKind":"dungeon_gate","label":"Crypt & Sanctum Gate","x":255,"y":155,"radius":82},
+    {"id":"npc-rowan","kind":"npc","x":545,"y":145,"facing":"down","waypoints":[]},
+    {"id":"grove-wisp-west","kind":"mob-spawn","enemyId":"grove-wisp","x":310,"y":310},
+    {"id":"grove-bramble-east","kind":"mob-spawn","enemyId":"moss-bramble","x":870,"y":320},
+    {"id":"grove-stag-boss","kind":"mob-spawn","enemyId":"lantern-stag","x":600,"y":530},
+    {"id":"grove-wisp-glowcap","kind":"mob-spawn","enemyId":"grove-wisp","x":1510,"y":300},
+    {"id":"grove-bramble-thicket","kind":"mob-spawn","enemyId":"moss-bramble","x":2030,"y":530}
   ]
 }

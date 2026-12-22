@@ -41,7 +41,7 @@ The server uses room data for collision, spawns, portals and dungeon runs. Any e
 ## 4. Design
 
 ### Data
-- `shared/maps/<roomId>.json` (built in #245): room fields, then a flat `objects[]`, one object per line. Kinds: `spawn`, `zone`, `obstacle-circle`, `obstacle-rect`, `portal`, `prop`, `player-spawn`, `enemy-zone`, `exit-gate`, `pack`, `light`, `merchant`, `cracked-wall`.
+- `shared/maps/<roomId>.json` (built in #245): room fields, then a flat `objects[]`, one object per line. Kinds: `spawn`, `zone`, `obstacle-circle`, `obstacle-rect`, `portal`, `prop`, `player-spawn`, `enemy-zone`, `exit-gate`, `pack`, `light`, `merchant`, `cracked-wall`, `npc` (#267: id is the NPC id, with facing and patrol waypoints; dialogue stays in `server/room.ts`), `mob-spawn` (#267: id is the spawn id, `enemyId` keys `ENEMY_DEFS`).
 - Objects keep authored order, not id order: exit gate i is door i, packs are waves in order, enemy zones feed seeded picks. The editor must preserve order and expose it where it matters.
 - `shared/mapSchema.ts`: zod schema (strict, unique ids, one spawn), `stringifyMap` (canonical text, checked by a test), `toRoomDefinition`. A `migrate` chain comes with format version 2.
 - `shared/maps/index.ts` lists every file; a test fails if a file or a room id is missing.

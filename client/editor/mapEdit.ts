@@ -76,23 +76,28 @@ export function translate(o: MapObject, dx: number, dy: number): MapObject {
       };
     case 'cracked-wall':
       return { ...o, x: round(o.x + dx), y: round(o.y + dy), lootX: round(o.lootX + dx), lootY: round(o.lootY + dy) };
+    case 'npc':
+      return { ...o, x: round(o.x + dx), y: round(o.y + dy), waypoints: o.waypoints.map((w) => ({ x: round(w.x + dx), y: round(w.y + dy) })) };
     default:
       return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
   }
 }
 
-export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'r';
+/** Rect edges and corners, circle radius, or an NPC patrol waypoint by index (Ogmo-style nodes). */
+export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'r' | `wp${number}`;
 export const RECT_HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const MIN_SIZE = 4;
 
-/** Which handles an object offers: rects get eight, circles one radius handle, points and packs none. */
+/** Which handles an object offers: rects get eight, circles one radius handle, NPCs one per waypoint, other points and packs none. */
 export function handlesFor(o: MapObject): readonly Handle[] {
+  if (o.kind === 'npc') return o.waypoints.map((_, i) => `wp${i}` as Handle);
   if (o.kind === 'obstacle-circle' || o.kind === 'prop') return ['r'];
   if ('width' in o) return RECT_HANDLES;
   return [];
 }
 
 export function handlePoint(o: MapObject, h: Handle): { x: number; y: number } {
+  if (h.startsWith('wp') && o.kind === 'npc') return o.waypoints[Number(h.slice(2))] ?? { x: o.x, y: o.y };
   if (h === 'r' && 'radius' in o) return { x: o.x + o.radius, y: o.y };
   const b = objectBounds(o);
   const x = h.includes('w') ? b.x : h.includes('e') ? b.x + b.width : b.x + b.width / 2;
@@ -102,6 +107,11 @@ export function handlePoint(o: MapObject, h: Handle): { x: number; y: number } {
 
 /** Drags handle h of the object as it was at gesture start to world point (wx, wy). */
 export function resize(o: MapObject, h: Handle, wx: number, wy: number): MapObject {
+  if (h.startsWith('wp')) {
+    if (o.kind !== 'npc') return o;
+    const i = Number(h.slice(2));
+    return { ...o, waypoints: o.waypoints.map((w, j) => (j === i ? { x: round(wx), y: round(wy) } : w)) };
+  }
   if (h === 'r') {
     if (!('radius' in o)) return o;
     return { ...o, radius: Math.max(o.kind === 'prop' ? 0 : MIN_SIZE, round(Math.hypot(wx - o.x, wy - o.y))) };
@@ -111,7 +121,7 @@ export function resize(o: MapObject, h: Handle, wx: number, wy: number): MapObje
   let y0 = o.y;
   let x1 = o.x + o.width;
   let y1 = o.y + o.height;
-  if (h.includes('w')) x0 = Math.min(round(wx), x1 - MIN_SIZE);
+  if (h.includes('w') && !h.startsWith('wp')) x0 = Math.min(round(wx), x1 - MIN_SIZE);
   if (h.includes('e')) x1 = Math.max(round(wx), x0 + MIN_SIZE);
   if (h.includes('n')) y0 = Math.min(round(wy), y1 - MIN_SIZE);
   if (h.includes('s')) y1 = Math.max(round(wy), y0 + MIN_SIZE);

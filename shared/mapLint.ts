@@ -1,5 +1,6 @@
+import { ENEMY_DEFS } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
-import { PLAYER_RADIUS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
+import { NPC_INTERACT_RANGE, PLAYER_RADIUS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
 /**
  * Map lint (#246): layout rules every room must meet, so a designer can move anything to any legal spot.
@@ -120,6 +121,20 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
   // Props: some reachable spot within interact reach
   const reachPx = COMBAT_TUNING.world.propReachPx;
   for (const p of def.props) if (!reachesPoint(open, seen, p, p.radius + reachPx)) add(p.id, 'prop unreachable from spawn');
+
+  // NPCs (#267): post and patrol nodes on open floor; talk range reachable from spawn
+  for (const n of def.npcs ?? []) {
+    if (pointBlocked(def, [], n.x, n.y)) add(n.id, 'npc post is inside a collider or the edge');
+    n.waypoints.forEach((w, i) => {
+      if (pointBlocked(def, [], w.x, w.y)) add(n.id, `waypoint ${i} is inside a collider or the edge`);
+    });
+    if (!reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
+  }
+  // Mob posts: known enemy on open floor
+  for (const m of def.mobSpawns ?? []) {
+    if (!ENEMY_DEFS[m.enemyId]) add(m.id, `unknown enemy ${m.enemyId}`);
+    if (pointBlocked(def, [], m.x, m.y)) add(m.id, 'mob post is inside a collider or the edge');
+  }
 
   if (!arena) return issues;
 

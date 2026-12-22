@@ -67,6 +67,7 @@ import type {
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import {
   PLAYER_RADIUS,
+  NPC_INTERACT_RANGE,
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
   findPath,
@@ -114,7 +115,7 @@ import {
 } from './camera';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
-export const NPC_INTERACT_RANGE = 76;
+export { NPC_INTERACT_RANGE };
 // Reused per frame: flat [x, y, ...] light positions for the dungeon overlay
 const lightBuf: number[] = [];
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;

@@ -81,6 +81,7 @@ import {
   ROOM_IDS,
   clearLoftRoomDefinition,
   getRoomDefinition,
+  type NpcPost,
   getRoomSize,
   getSpawnPoint,
   isValidRoomId,
@@ -243,6 +244,18 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
   return result.data;
 }
 
+/** NPC post and patrol route from the room map (#267); a missing post is a map bug, caught by map tests. */
+function npcPost(tpl: string, id: string): NpcPost {
+  const post = getRoomDefinition(tpl).npcs?.find((n) => n.id === id);
+  if (!post) throw new Error(`map ${tpl}: missing npc ${id}`);
+  return post;
+}
+const npcPos = (tpl: string, id: string) => {
+  const p = npcPost(tpl, id);
+  return { x: p.x, y: p.y, facing: p.facing };
+};
+const npcRoute = (tpl: string, id: string) => npcPost(tpl, id).waypoints;
+
 function createSeededNpcs(roomId: string): SeededNpc[] {
   const tpl = resolveRoomTemplateId(roomId);
   if (
@@ -261,14 +274,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Lyra',
           provider: 'npc',
           avatarId: 'pixel',
-          statusText: 'Spinning lo-fi beats',
-          x: 245,
-          y: 205,
-          facing: 'down',
+          statusText: 'Spinning lo-fi beats',...npcPos(tpl, 'npc-lyra'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-lyra'),
         waypointIndex: 0,
         idleFacings: ['down', 'right'],
         patrolEveryTicks: 0,
@@ -287,14 +297,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Orion',
           provider: 'npc',
           avatarId: 'breeze',
-          statusText: 'Spotting constellations',
-          x: 915,
-          y: 590,
-          facing: 'right',
+          statusText: 'Spotting constellations',...npcPos(tpl, 'npc-orion'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-orion'),
         waypointIndex: 0,
         idleFacings: ['right', 'down'],
         patrolEveryTicks: 0,
@@ -317,14 +324,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Bram',
           provider: 'npc',
           avatarId: 'cinder',
-          statusText: 'Head Librarian',
-          x: 235,
-          y: 195,
-          facing: 'down',
+          statusText: 'Head Librarian',...npcPos(tpl, 'npc-bram'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-bram'),
         waypointIndex: 0,
         idleFacings: ['down', 'right'],
         patrolEveryTicks: 0,
@@ -343,14 +347,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Clover',
           provider: 'npc',
           avatarId: 'sprout',
-          statusText: 'Steeping chamomile',
-          x: 840,
-          y: 610,
-          facing: 'left',
+          statusText: 'Steeping chamomile',...npcPos(tpl, 'npc-clover'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-clover'),
         waypointIndex: 0,
         idleFacings: ['left', 'down'],
         patrolEveryTicks: 0,
@@ -373,17 +374,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Capt. Reed',
           provider: 'npc',
           avatarId: 'breeze',
-          statusText: 'Watching the tide',
-          x: 340,
-          y: 520,
-          facing: 'down',
+          statusText: 'Watching the tide',...npcPos(tpl, 'npc-reed'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 340, y: 520 },
-          { x: 405, y: 505 },
-        ],
+        waypoints: npcRoute(tpl, 'npc-reed'),
         waypointIndex: 0,
         idleFacings: ['down', 'right'],
         patrolEveryTicks: 3,
@@ -407,14 +402,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Sora',
           provider: 'npc',
           avatarId: 'cinder',
-          statusText: 'Market Curator',
-          x: 520,
-          y: 330,
-          facing: 'down',
+          statusText: 'Market Curator',...npcPos(tpl, 'npc-sora'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-sora'),
         waypointIndex: 0,
         idleFacings: ['down', 'right'],
         patrolEveryTicks: 0,
@@ -437,17 +429,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Fern',
           provider: 'npc',
           avatarId: 'sprout',
-          statusText: 'Pressing wildflowers',
-          x: 430,
-          y: 265,
-          facing: 'left',
+          statusText: 'Pressing wildflowers',...npcPos(tpl, 'npc-fern'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [
-          { x: 430, y: 265 },
-          { x: 490, y: 295 },
-        ],
+        waypoints: npcRoute(tpl, 'npc-fern'),
         waypointIndex: 0,
         idleFacings: ['left', 'down'],
         patrolEveryTicks: 3,
@@ -470,14 +456,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           username: 'Rowan',
           provider: 'npc',
           avatarId: 'cinder',
-          statusText: 'Grove Guide',
-          x: 545,
-          y: 145,
-          facing: 'down',
+          statusText: 'Grove Guide',...npcPos(tpl, 'npc-rowan'),
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: [],
+        waypoints: npcRoute(tpl, 'npc-rowan'),
         waypointIndex: 0,
         idleFacings: ['down', 'right'],
         patrolEveryTicks: 0,
@@ -501,14 +484,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         username: 'Milo',
         provider: 'npc',
         avatarId: 'mochi',
-        statusText: 'Café Barista',
-        x: 285,
-        y: 185,
-        facing: 'down',
+        statusText: 'Café Barista',...npcPos(tpl, 'npc-milo'),
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: [],
+      waypoints: npcRoute(tpl, 'npc-milo'),
       waypointIndex: 0,
       idleFacings: ['down', 'left', 'right'],
       patrolEveryTicks: 0,
@@ -527,18 +507,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         username: 'Pip',
         provider: 'npc',
         avatarId: 'sprout',
-        statusText: 'Sakura watcher',
-        x: 890,
-        y: 235,
-        facing: 'left',
+        statusText: 'Sakura watcher',...npcPos(tpl, 'npc-pip'),
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: [
-        { x: 890, y: 235 },
-        { x: 855, y: 265 },
-        { x: 915, y: 260 },
-      ],
+      waypoints: npcRoute(tpl, 'npc-pip'),
       waypointIndex: 0,
       idleFacings: ['left', 'down'],
       patrolEveryTicks: 3,
@@ -557,14 +530,11 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         username: 'Nova',
         provider: 'npc',
         avatarId: 'cosmo',
-        statusText: 'Campfire regular',
-        x: 325,
-        y: 615,
-        facing: 'left',
+        statusText: 'Campfire regular',...npcPos(tpl, 'npc-nova'),
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: [],
+      waypoints: npcRoute(tpl, 'npc-nova'),
       waypointIndex: 0,
       idleFacings: ['left', 'down'],
       patrolEveryTicks: 0,
@@ -2175,6 +2145,24 @@ export class PlazaRoom {
     this.onPlayerMove?.(connId, x, y);
   }
 
+  /** After a live map publish (#247/#267): NPCs take their new posts and routes; mobs their new posts. */
+  applyMapPosts(): void {
+    const tpl = resolveRoomTemplateId(this.roomId);
+    const posts = getRoomDefinition(tpl).npcs ?? [];
+    for (const npc of this.npcs) {
+      const post = posts.find((p) => p.id === npc.player.id);
+      if (!post) continue;
+      npc.player.x = post.x;
+      npc.player.y = post.y;
+      npc.player.facing = post.facing;
+      npc.waypoints = post.waypoints;
+      npc.waypointIndex = 0;
+      this.dirtyMoves.set(npc.player.id, { delta: { id: npc.player.id, x: post.x, y: post.y, facing: post.facing }, forceSelf: true });
+    }
+    this.flushDirtyMoves();
+    this.combat?.applyMobSpawns();
+  }
+
   /** After a live map publish (#247): players now inside a collider or past the edge move to the nearest open spot. */
   relocateBlocked(): void {
     for (const [connId, c] of this.clients) {
@@ -2332,7 +2320,10 @@ export class RoomManager {
   applyMapUpdate(map: MapFile): void {
     for (const room of this.rooms.values()) {
       room.broadcast({ type: 'map_update', map });
-      if (resolveRoomTemplateId(room.roomId) === map.id) room.relocateBlocked();
+      if (resolveRoomTemplateId(room.roomId) === map.id) {
+        room.relocateBlocked();
+        room.applyMapPosts();
+      }
     }
   }
   private loftEditLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });

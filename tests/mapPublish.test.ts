@@ -128,6 +128,27 @@ describe('live map publishing (#247)', () => {
     expect(exported.maps[ROOM]).toBe(after.text);
   });
 
+  it('moves live NPCs and mobs to their new posts (#267)', async () => {
+    const srv = boot();
+    const grove = srv.roomManager.getRoom('lantern-grove');
+    const text = ((await (await srv.app.request('/api/admin/maps/lantern-grove', { headers: headers(ADMIN) })).json()) as { text: string }).text;
+    const map = JSON.parse(text) as Map;
+    const npc = map.objects.find((o) => o.kind === 'npc')!;
+    const mob = map.objects.find((o) => o.kind === 'mob-spawn')!;
+    const moved = {
+      ...map,
+      objects: map.objects
+        .map((o) => (o.id === npc.id ? { ...o, x: o.x + 40, waypoints: [] } : o.id === mob.id ? { ...o, x: o.x + 40 } : o))
+        .filter((o) => o.id !== 'grove-bramble-thicket'),
+    };
+    const res = await srv.app.request('/api/admin/maps/lantern-grove', { method: 'PUT', headers: headers(ADMIN), body: JSON.stringify({ map: moved }) });
+    expect(res.status).toBe(200);
+    expect(grove.getAllPlayers().find((p) => p.id === npc.id)?.x).toBe(npc.x + 40);
+    const enemies = grove.combat!.getSnapshot().enemies;
+    expect(enemies.find((e) => e.id === mob.id)?.x).toBe(mob.x + 40);
+    expect(enemies.some((e) => e.id === 'grove-bramble-thicket')).toBe(false);
+  });
+
   it('refuses to publish an arena while a run is in it', async () => {
     const srv = boot();
     srv.profiles.upsertProfile({ userId: ADMIN.id, provider: 'discord', username: ADMIN.username, avatarId: 'cosmo', avatarCustom: null, statusText: null, nameColor: 'default' });

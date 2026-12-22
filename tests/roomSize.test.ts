@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { ROOM_ENEMY_SPAWNS } from '../shared/combat.js';
 import {
   WORLD_HEIGHT,
   WORLD_PADDING,
@@ -52,7 +51,7 @@ describe('per-room world sizes', () => {
       ...def.props,
       ...def.obstacles,
       ...def.portals,
-      ...(ROOM_ENEMY_SPAWNS['lantern-grove'] ?? []),
+      ...(def.mobSpawns ?? []),
     ];
     expect(points.some((p) => p.x > WORLD_WIDTH)).toBe(true);
     for (const p of points) {
