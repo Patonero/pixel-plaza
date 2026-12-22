@@ -58,13 +58,10 @@ import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import { SettingsModal } from './components/SettingsModal';
 import {
-  hiddenEntries,
-  readHiddenNames,
   readLanguageFilter,
-  rememberHiddenName,
   writeLanguageFilter,
 } from './socialSettings';
-import { maskMildProfanity } from '@shared/names';
+import { maskProfanity } from '@shared/names';
 import {
   FishingOverlay,
   type FishingAttemptInfo,
@@ -191,7 +188,6 @@ export function App() {
   const [loftPlacing, setLoftPlacing] = useState<LoftPlacing | null>(null);
 
   const mutedPlayers = useStoredIdSet('pp_muted_players');
-  const hiddenPlayers = useStoredIdSet('pp_hidden_players');
   const aimWorldRef = useRef({ x: 600, y: 400 });
   const userRef = useRef(user);
   userRef.current = user;
@@ -1040,8 +1036,7 @@ export function App() {
 
   const handleResetModeration = useCallback(() => {
     mutedPlayers.clear();
-    hiddenPlayers.clear();
-  }, [mutedPlayers, hiddenPlayers]);
+  }, [mutedPlayers]);
 
   const handleSelectTarget = useCallback((player: PlayerState | null) => {
     setSelectedTargetId(player?.id ?? null);
@@ -1092,7 +1087,7 @@ export function App() {
       }
       if (cmd.kind === 'reply') {
         const from = socket.lastWhisper;
-        if (!from || mutedPlayers.ids.has(from.playerId) || hiddenPlayers.ids.has(from.playerId)) {
+        if (!from || mutedPlayers.ids.has(from.playerId)) {
           socket.showToast('No one to reply to');
         } else {
           socket.sendWhisper(from.username, cmd.text);
@@ -1101,7 +1096,7 @@ export function App() {
       }
       socket.showToast(cmd.message);
     },
-    [socket, chatScope, mutedPlayers.ids, hiddenPlayers.ids]
+    [socket, chatScope, mutedPlayers.ids]
   );
 
   // One grid editor for Personal Lofts and Club Lounges (#191)
@@ -1172,11 +1167,9 @@ export function App() {
     setUser(null);
   }, [activeTabletopProp, activeSketchProp, leaveTabletop, leaveSketch]);
 
-  const unmutedChatMessages = socket.chatMessages.filter(
-    (m) => !mutedPlayers.ids.has(m.playerId) && !hiddenPlayers.ids.has(m.playerId)
-  );
+  const unmutedChatMessages = socket.chatMessages.filter((m) => !mutedPlayers.ids.has(m.playerId));
   const visibleChatMessages = languageFilter
-    ? unmutedChatMessages.map((m) => ({ ...m, text: maskMildProfanity(m.text) }))
+    ? unmutedChatMessages.map((m) => ({ ...m, text: maskProfanity(m.text) }))
     : unmutedChatMessages;
   const selectedTarget = selectedTargetId
     ? (socket.players.find((p) => p.id === selectedTargetId) ?? null)
@@ -1215,7 +1208,7 @@ export function App() {
   const followingName = followTargetId
     ? (socket.players.find((p) => p.id === followTargetId)?.username ?? null)
     : null;
-  const moderatedCount = new Set([...mutedPlayers.ids, ...hiddenPlayers.ids]).size;
+  const moderatedCount = mutedPlayers.ids.size;
 
   const activeErrandNpcId = useMemo(() => {
     const id = economy?.activeErrand?.errandId;
@@ -1398,7 +1391,6 @@ export function App() {
         selfId={socket.selfId}
         mutedPlayerIds={mutedPlayers.ids}
         languageFilter={languageFilter}
-        hiddenPlayerIds={hiddenPlayers.ids}
         followTargetId={followTargetId}
         selectedTargetId={selectedTargetId}
         activeNpcDialogueId={activeNpcDialogueId}
@@ -1623,7 +1615,6 @@ export function App() {
           )}
           isFollowing={followTargetId === selectedTarget.id}
           isMuted={mutedPlayers.ids.has(selectedTarget.id)}
-          isHidden={hiddenPlayers.ids.has(selectedTarget.id)}
           contextMenuPos={canvasContextMenu}
           onCloseContextMenu={() => setCanvasContextMenu(null)}
           onTalkNpc={
@@ -1676,12 +1667,6 @@ export function App() {
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
           }
           onToggleMute={() => mutedPlayers.toggle(selectedTarget.id)}
-          onToggleHide={() => {
-            if (!hiddenPlayers.ids.has(selectedTarget.id)) {
-              rememberHiddenName(selectedTarget.id, selectedTarget.username);
-            }
-            hiddenPlayers.toggle(selectedTarget.id);
-          }}
           onClose={() => {
             setSelectedTargetId(null);
             setActiveNpcDialogueId(null);
@@ -1747,9 +1732,7 @@ export function App() {
           onStartRound={socket.startSketchRound}
           onStroke={socket.sendSketchStroke}
           onClear={socket.clearSketch}
-          guesses={socket.sketchGuesses.filter(
-            (g) => !mutedPlayers.ids.has(g.playerId) && !hiddenPlayers.ids.has(g.playerId)
-          )}
+          guesses={socket.sketchGuesses.filter((g) => !mutedPlayers.ids.has(g.playerId))}
           onGuess={socket.sendSketchGuess}
           onClose={() => {
             socket.leaveSketch(activeSketchProp.id);
@@ -1926,11 +1909,6 @@ export function App() {
         <SettingsModal
           muted={muted}
           languageFilter={languageFilter}
-          hidden={hiddenEntries(
-            hiddenPlayers.ids,
-            new Map(socket.players.map((p) => [p.id, p.username])),
-            readHiddenNames()
-          )}
           onToggleMute={handleToggleMute}
           onToggleLanguageFilter={() =>
             setLanguageFilter((prev) => {
@@ -1938,7 +1916,6 @@ export function App() {
               return !prev;
             })
           }
-          onUnhide={hiddenPlayers.toggle}
           onClose={() => setSettingsOpen(false)}
         />
       )}

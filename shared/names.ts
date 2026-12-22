@@ -1,9 +1,14 @@
-// Severe terms: masked server-side for everyone; never opt-out (#194).
-export const SEVERE_TERMS = ['bitch', 'cunt', 'slut', 'whore'] as const;
-// Mild profanity: delivered as-is, masked client-side while Language Filter is on (#194).
-export const MILD_TERMS = ['fuck', 'shit', 'asshole', 'bastard', 'dickhead'] as const;
-// Names, tags, club names and profile text keep blocking every term.
-export const BLOCKED_TERMS = [...SEVERE_TERMS, ...MILD_TERMS] as const;
+export const BLOCKED_TERMS = [
+  'fuck',
+  'shit',
+  'bitch',
+  'asshole',
+  'bastard',
+  'cunt',
+  'dickhead',
+  'slut',
+  'whore',
+] as const;
 
 /** Leading word boundary only, so inflections ("fucking") match but "Scunthorpe" does not.
  *  Letters may be split by spaces or punctuation ("f u c k", "s.h.i.t"). */
@@ -15,9 +20,10 @@ export function maskTerms(text: string, regex: RegExp): string {
   return text.replace(regex, (match) => '*'.repeat(match.length));
 }
 
-const MILD_REGEX = termsRegex(MILD_TERMS);
-export function maskMildProfanity(text: string): string {
-  return maskTerms(text, MILD_REGEX);
+const BLOCKED_REGEX = termsRegex(BLOCKED_TERMS);
+/** Masks every blocked term; chat runs through this client-side while Language Filter is on (#194). */
+export function maskProfanity(text: string): string {
+  return maskTerms(text, BLOCKED_REGEX);
 }
 
 const RESERVED_NAMES = [

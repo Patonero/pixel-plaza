@@ -1,44 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeChatMessage, sanitizeChatText } from '../server/moderation.js';
-import { BLOCKED_TERMS, MILD_TERMS, SEVERE_TERMS, maskMildProfanity } from '../shared/names.js';
-import { hiddenEntries } from '../client/socialSettings.js';
+import { normalizeChatText, sanitizeChatText } from '../server/moderation.js';
+import { maskProfanity } from '../shared/names.js';
 
-describe('language filter split (#194)', () => {
-  it('keeps every term blocked for names and profile text', () => {
-    expect([...BLOCKED_TERMS].sort()).toEqual([...SEVERE_TERMS, ...MILD_TERMS].sort());
+describe('language filter (#194)', () => {
+  it('server keeps masking every term in profile text', () => {
     expect(sanitizeChatText('oh shit you bitch')).toBe('oh **** you *****');
   });
 
-  it('server chat masks severe terms with all evasion tricks, delivers mild ones', () => {
-    expect(sanitizeChatMessage('oh shit that was wild')).toBe('oh shit that was wild');
-    expect(sanitizeChatMessage('you bitch')).toBe('you *****');
-    expect(sanitizeChatMessage('b i t c h')).toBe('*********');
-    expect(sanitizeChatMessage('w.h.o.r.e')).toBe('*********');
-    expect(sanitizeChatMessage('sl\u200But')).toBe('****');
-    expect(sanitizeChatMessage('\uFF43\uFF55\uFF4E\uFF54s')).toBe('*****');
-    // Zero-width tricks are still stripped from mild terms, so the client mask can catch them
-    expect(sanitizeChatMessage('sh\u200Bit')).toBe('shit');
+  it('server chat is normalized but not masked', () => {
+    expect(normalizeChatText('  oh   shit you bitch ')).toBe('oh shit you bitch');
+    // Zero-width and full-width tricks are stripped so the client mask can catch them
+    expect(normalizeChatText('sh\u200Bit')).toBe('shit');
+    expect(normalizeChatText('\uFF53\uFF48\uFF49\uFF54')).toBe('shit');
   });
 
-  it('client mask hides mild profanity only', () => {
-    expect(maskMildProfanity('fucking hell')).toBe('******* hell');
-    expect(maskMildProfanity('f u c k off')).toBe('******* off');
-    expect(maskMildProfanity('Scunthorpe classic')).toBe('Scunthorpe classic');
-    expect(maskMildProfanity('hello plaza')).toBe('hello plaza');
-  });
-});
-
-describe('hidden players list (#263)', () => {
-  it('prefers live name, then stored name, then short id; sorted by name', () => {
-    const rows = hiddenEntries(
-      new Set(['u-online', 'u-stored', 'abcdef123456']),
-      new Map([['u-online', 'Zed']]),
-      { 'u-stored': 'Amy', 'u-online': 'OldName' }
-    );
-    expect(rows).toEqual([
-      { id: 'abcdef123456', name: '#abcdef' },
-      { id: 'u-stored', name: 'Amy' },
-      { id: 'u-online', name: 'Zed' },
-    ]);
+  it('client mask covers every blocked term with evasion handling', () => {
+    expect(maskProfanity('Oh shit that was wild')).toBe('Oh **** that was wild');
+    expect(maskProfanity('fucking hell')).toBe('******* hell');
+    expect(maskProfanity('f u c k off')).toBe('******* off');
+    expect(maskProfanity('s.h.i.t')).toBe('*******');
+    expect(maskProfanity('you bitch')).toBe('you *****');
+    expect(maskProfanity('Scunthorpe classic')).toBe('Scunthorpe classic');
+    expect(maskProfanity(normalizeChatText('sh\u200Bit'))).toBe('****');
   });
 });

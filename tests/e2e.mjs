@@ -413,9 +413,9 @@ async function main() {
       (await playerMenuTrade.isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Follow$/i }).isVisible()) &&
         (await page.getByRole('menuitem', { name: /^Mute$/i }).isVisible()) &&
-        (await page.getByRole('menuitem', { name: /^Hide$/i }).isVisible()) &&
+        (await page.getByRole('menuitem', { name: /^Hide$/i }).count()) === 0 &&
         (await page.getByRole('menuitem', { name: /^Talk$/i }).count()) === 0,
-      'Player right-click context menu must show Wave/Trade/Follow/Mute/Hide and NOT NPC Talk'
+      'Player right-click context menu must show Wave/Trade/Follow/Mute and NOT Hide or NPC Talk'
     );
     await saveShot(page, 'e2e-p2-player-target.png');
     await playerMenuTrade.click();

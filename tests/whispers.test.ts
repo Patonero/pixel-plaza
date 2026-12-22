@@ -80,9 +80,9 @@ describe('Whispers (#193)', () => {
     const a = add('guest-a', 'Alice');
     const b = add('guest-b', 'Bob');
 
-    // Severe terms masked server-side; mild profanity left for the client Language Filter (#194)
+    // Chat is not masked server-side; the client Language Filter masks it (#194)
     send(a.connId, { type: 'whisper', targetName: 'Bob', text: 'oh shit you bitch' });
-    expect(whispers(b.inbox)[0]?.text).toBe('oh shit you *****');
+    expect(whispers(b.inbox)[0]?.text).toBe('oh shit you bitch');
 
     send(a.connId, { type: 'whisper', targetName: 'Bob', text: 'x'.repeat(161) });
     expect(whispers(b.inbox)).toHaveLength(1);

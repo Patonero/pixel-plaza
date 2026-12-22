@@ -547,16 +547,6 @@ export function ChatHud({
             <MessageSquarePlus className="h-3.5 w-3.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onOpenSettings?.()}
-            aria-label="Settings"
-            title="Settings"
-            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 p-2 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-
           {roomsOpen && (
             <div className="absolute left-0 top-full z-20 mt-2 w-72 rounded-2xl border border-white/15 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/50 backdrop-blur-xl">
               <div className="mb-2 flex items-center justify-between">
@@ -864,6 +854,15 @@ export function ChatHud({
                 {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onOpenSettings?.()}
+              aria-label="Settings"
+              title="Settings"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={onToggleMute}

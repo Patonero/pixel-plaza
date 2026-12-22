@@ -1,13 +1,11 @@
 import { useEffect, type ReactNode } from 'react';
-import { EyeOff, Settings, X } from 'lucide-react';
+import { Settings, X } from 'lucide-react';
 
 export interface SettingsModalProps {
   muted: boolean;
   languageFilter: boolean;
-  hidden: ReadonlyArray<{ id: string; name: string }>;
   onToggleMute: () => void;
   onToggleLanguageFilter: () => void;
-  onUnhide: (id: string) => void;
   onClose: () => void;
 }
 
@@ -46,10 +44,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function SettingsModal({
   muted,
   languageFilter,
-  hidden,
   onToggleMute,
   onToggleLanguageFilter,
-  onUnhide,
   onClose,
 }: SettingsModalProps) {
   useEffect(() => {
@@ -95,32 +91,6 @@ export function SettingsModal({
           </Section>
           <Section title="Social">
             <Toggle label="Language Filter" on={languageFilter} onClick={onToggleLanguageFilter} />
-            <div className="mt-1 flex items-center justify-between px-2.5 py-1 text-xs font-semibold text-slate-200">
-              <span className="inline-flex items-center gap-1.5">
-                <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-                Hidden
-              </span>
-              <span className="tabular-nums text-slate-400">{hidden.length}</span>
-            </div>
-            {hidden.length > 0 && (
-              <ul className="max-h-40 space-y-0.5 overflow-y-auto px-1">
-                {hidden.map((h) => (
-                  <li
-                    key={h.id}
-                    className="flex items-center justify-between rounded-lg px-1.5 py-1 text-xs text-slate-300 hover:bg-white/5"
-                  >
-                    <span className="truncate">{h.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => onUnhide(h.id)}
-                      className="cursor-pointer rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] font-bold text-slate-200 transition hover:border-emerald-400/50 hover:text-emerald-200"
-                    >
-                      Unhide
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
           </Section>
         </div>
       </div>
