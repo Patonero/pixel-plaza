@@ -224,6 +224,38 @@ export const DECOR_KINDS = {
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 40 }),
   }),
+  // Whispering Meadow (#254)
+  'curve-path': spec({
+    schema: z.object({ cx: n.min(-2000).max(2000), cy: n.min(-2000).max(2000), dx: n.min(-2000).max(2000), dy: n.min(-2000).max(2000), width: n.min(8).max(200), color: colour }).strict(),
+    defaults: { cx: 150, cy: -40, dx: 300, dy: 0, width: 54, color: '#d6c39c' },
+  }),
+  'picnic-blanket': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  pond: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 56 }),
+  }),
+  boulder: spec({
+    schema: z.object({ radius: n.min(8).max(120) }).strict(),
+    defaults: { radius: 34 },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
+  }),
+  'wildflower-scatter': spec({
+    schema: z.object({ width: n.min(20).max(2400), height: n.min(20).max(2400), count: z.number().int().min(1).max(200) }).strict(),
+    defaults: { width: 1020, height: 640, count: 42 },
+  }),
+  'wildflower-patch': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  willow: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 44 }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;

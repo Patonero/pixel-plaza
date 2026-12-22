@@ -74,6 +74,7 @@ Converted in #254 (one PR per room; screenshot diff of the ground layer before a
 - Cozy Library: `reading-rug`, `fireplace` (hearth glow), `bookshelf`, `study-desk`, `tea-counter`, `museum-case`; all but the rug have colliders. Floor, planks and walls stay in the room routine.
 - Harbor Boardwalk: `lighthouse` (rotating beam), `crates`, `tide-bell`, `mooring` (water ripples); the pier bench reuses `garden-bench`, which got colour params. Sea, deck, planks and wave glints stay in the room routine; the water edge stays an `obstacle-rect`.
 - Lantern Market: `market-stall`, `vend-mat`, `notice-board`, `lantern-tree` (orbiting lanterns); the medallion and the tree bench are `tint-rect` (a radius of half the size draws a circle). Cobbles and the brick border stay in the room routine.
+- Whispering Meadow: `curve-path`, `picnic-blanket`, `pond`, `boulder`, `wildflower-scatter`, `wildflower-patch` (glow, fireflies), `willow` (swaying canopy); the planter reuses `cedar-planter`. Grass and border stay in the room routine.
 - A kind's `draw`/`animate` must leave `globalAlpha` at 1: the decor test checks every kind.
 
 ### Save and publish (admins, live)
