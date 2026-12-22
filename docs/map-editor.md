@@ -74,7 +74,14 @@ Built in #248 (`/admin/maps`, `client/components/MapEditorPage.tsx`, `client/edi
 - Layer toggles: Zones, Colliders, Portals (edge arrow, target label), Props, Spawns, Arena (enemy zones, exit gates, packs with dashed trigger, merchant, cracked wall), Lights. Labels from 100% zoom. Selected prop shows its interact reach.
 - Camera: drag to pan, wheel zooms on the cursor in fixed steps (25%–400%), `F` or Fit, `+`/`-`.
 - Click selects the smallest visible object under the cursor; the inspector lists its fields. `Esc` clears.
-- Layer lock waits for #249, when objects can move.
+
+Built in #249 (`client/editor/mapEdit.ts`): editing, local until publish (#250).
+- Every change is a diff of whole objects by id (`before`/`after`, null for add/delete). A gesture marks the objects it touches at pointer-down, edits live, then squashes into one undo entry at pointer-up; `Esc` rolls it back. Selection and camera are not in history.
+- Select: click (smallest object under the cursor, 4 px screen tolerance), Shift+click toggles, Alt+click steps through the stack, drag on empty floor draws a marquee. Left drag moves the selection; middle or right drag pans.
+- Move carries seats, the cracked wall's loot spot and a pack's trigger. Portal landing spots belong to the target room and stay.
+- Resize: eight handles on rects, one radius handle on circles and props; the nearest handle wins. Points and packs move only.
+- Snap: grid (step and offset in the toolbar), smart guides to other objects' edges and centres (6 px screen), Ctrl for free placement. Arrows nudge 1 px, Shift+arrows one grid cell.
+- Layer lock: a locked layer stays visible but cannot be selected. Lock Zones to marquee inside big zones.
 
 ## 5. Phases
 

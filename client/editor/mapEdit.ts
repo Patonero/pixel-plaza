@@ -1,0 +1,166 @@
+import type { MapFile, MapObject } from '@shared/mapSchema';
+import { objectBounds, type Box } from './mapGeometry';
+
+/**
+ * Map edits (#249). Every change is a diff of whole objects by id, so undo, redo, and later publish (#250)
+ * and add/delete (null before or after) share one path.
+ */
+export interface ObjectChange {
+  id: string;
+  before: MapObject | null;
+  after: MapObject | null;
+}
+export type Diff = ObjectChange[];
+
+export function applyDiff(map: MapFile, diff: Diff, reverse = false): MapFile {
+  let objects = map.objects.slice();
+  for (const c of reverse ? [...diff].reverse() : diff) {
+    const to = reverse ? c.before : c.after;
+    const i = objects.findIndex((o) => o.id === c.id);
+    if (to && i >= 0) objects[i] = to;
+    else if (to) objects.push(to);
+    else if (i >= 0) objects = objects.filter((o) => o.id !== c.id);
+  }
+  return { ...map, objects };
+}
+
+/** Undo stack. A gesture marks the objects it touches, edits live, then squashes into one entry or rolls back. */
+export interface History {
+  past: Diff[];
+  future: Diff[];
+}
+export const emptyHistory = (): History => ({ past: [], future: [] });
+
+/** Diff from the objects marked at gesture start to their state now; unchanged objects drop out. */
+export function diffFrom(marked: ReadonlyMap<string, MapObject>, map: MapFile): Diff {
+  const diff: Diff = [];
+  for (const [id, before] of marked) {
+    const after = map.objects.find((o) => o.id === id) ?? null;
+    if (JSON.stringify(before) !== JSON.stringify(after)) diff.push({ id, before, after });
+  }
+  return diff;
+}
+
+export const commit = (h: History, diff: Diff): History => (diff.length ? { past: [...h.past, diff], future: [] } : h);
+
+export function undo(h: History, map: MapFile): { history: History; map: MapFile } | null {
+  const diff = h.past.at(-1);
+  if (!diff) return null;
+  return { history: { past: h.past.slice(0, -1), future: [...h.future, diff] }, map: applyDiff(map, diff, true) };
+}
+
+export function redo(h: History, map: MapFile): { history: History; map: MapFile } | null {
+  const diff = h.future.at(-1);
+  if (!diff) return null;
+  return { history: { past: [...h.past, diff], future: h.future.slice(0, -1) }, map: applyDiff(map, diff) };
+}
+
+const round = (v: number) => Math.round(v);
+
+/** Moves everything that belongs to the object: seats, loot spot, pack trigger. Portal landing spots are in the target room and stay. */
+export function translate(o: MapObject, dx: number, dy: number): MapObject {
+  switch (o.kind) {
+    case 'pack':
+      return {
+        ...o,
+        zone: { ...o.zone, x: round(o.zone.x + dx), y: round(o.zone.y + dy) },
+        trigger: { ...o.trigger, x: round(o.trigger.x + dx), y: round(o.trigger.y + dy) },
+      };
+    case 'prop':
+      return {
+        ...o,
+        x: round(o.x + dx),
+        y: round(o.y + dy),
+        ...(o.seatX !== undefined ? { seatX: round(o.seatX + dx) } : {}),
+        ...(o.seatY !== undefined ? { seatY: round(o.seatY + dy) } : {}),
+      };
+    case 'cracked-wall':
+      return { ...o, x: round(o.x + dx), y: round(o.y + dy), lootX: round(o.lootX + dx), lootY: round(o.lootY + dy) };
+    default:
+      return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
+  }
+}
+
+export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'r';
+export const RECT_HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const MIN_SIZE = 4;
+
+/** Which handles an object offers: rects get eight, circles one radius handle, points and packs none. */
+export function handlesFor(o: MapObject): readonly Handle[] {
+  if (o.kind === 'obstacle-circle' || o.kind === 'prop') return ['r'];
+  if ('width' in o) return RECT_HANDLES;
+  return [];
+}
+
+export function handlePoint(o: MapObject, h: Handle): { x: number; y: number } {
+  if (h === 'r' && 'radius' in o) return { x: o.x + o.radius, y: o.y };
+  const b = objectBounds(o);
+  const x = h.includes('w') ? b.x : h.includes('e') ? b.x + b.width : b.x + b.width / 2;
+  const y = h.includes('n') ? b.y : h.includes('s') ? b.y + b.height : b.y + b.height / 2;
+  return { x, y };
+}
+
+/** Drags handle h of the object as it was at gesture start to world point (wx, wy). */
+export function resize(o: MapObject, h: Handle, wx: number, wy: number): MapObject {
+  if (h === 'r') {
+    if (!('radius' in o)) return o;
+    return { ...o, radius: Math.max(o.kind === 'prop' ? 0 : MIN_SIZE, round(Math.hypot(wx - o.x, wy - o.y))) };
+  }
+  if (!('width' in o)) return o;
+  let x0 = o.x;
+  let y0 = o.y;
+  let x1 = o.x + o.width;
+  let y1 = o.y + o.height;
+  if (h.includes('w')) x0 = Math.min(round(wx), x1 - MIN_SIZE);
+  if (h.includes('e')) x1 = Math.max(round(wx), x0 + MIN_SIZE);
+  if (h.includes('n')) y0 = Math.min(round(wy), y1 - MIN_SIZE);
+  if (h.includes('s')) y1 = Math.max(round(wy), y0 + MIN_SIZE);
+  return { ...o, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+export interface Grid {
+  step: number;
+  offset: number;
+}
+export const snapValue = (v: number, g: Grid) => Math.round((v - g.offset) / g.step) * g.step + g.offset;
+
+export interface Guide {
+  axis: 'x' | 'y';
+  at: number;
+}
+
+/**
+ * Snaps a moving box: smart guides to other objects' edges and centres win when within tolerance;
+ * otherwise the box's top-left snaps to the grid (grid null = free placement).
+ */
+export function snapMove(moving: Box, others: readonly Box[], grid: Grid | null, tolerance: number): { dx: number; dy: number; guides: Guide[] } {
+  const axis = (a: 'x' | 'y') => {
+    const pos = a === 'x' ? moving.x : moving.y;
+    const size = a === 'x' ? moving.width : moving.height;
+    const mine = [pos, pos + size / 2, pos + size];
+    let best: { d: number; at: number } | null = null;
+    for (const b of others) {
+      const bp = a === 'x' ? b.x : b.y;
+      const bs = a === 'x' ? b.width : b.height;
+      for (const t of [bp, bp + bs / 2, bp + bs]) {
+        for (const m of mine) {
+          const d = t - m;
+          if (Math.abs(d) <= tolerance && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
+        }
+      }
+    }
+    if (best) return { d: best.d, guide: { axis: a, at: best.at } as Guide };
+    return { d: grid ? snapValue(pos, grid) - pos : 0, guide: null };
+  };
+  const x = axis('x');
+  const y = axis('y');
+  return { dx: x.d, dy: y.d, guides: [x.guide, y.guide].filter((g): g is Guide => g !== null) };
+}
+
+export function unionBounds(boxes: readonly Box[]): Box {
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
+}
+
+export const intersects = (a: Box, b: Box) => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;

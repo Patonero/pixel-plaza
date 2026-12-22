@@ -66,22 +66,20 @@ export function objectBounds(o: MapObject): Box {
   }
 }
 
-/** Smallest visible object under the point, so a prop wins over the zone it sits in. */
-export function hitTest(objects: readonly MapObject[], x: number, y: number, visible: ReadonlySet<LayerId>): MapObject | null {
-  let best: MapObject | null = null;
-  let bestArea = Infinity;
+/** Every object under the point (bounds grown by tol), smallest first, so a prop wins over the zone it sits in. */
+export function hitAll(objects: readonly MapObject[], x: number, y: number, layers: ReadonlySet<LayerId>, tol = 0): MapObject[] {
+  const hits: Array<{ o: MapObject; area: number }> = [];
   for (const o of objects) {
-    if (!visible.has(layerOf(o))) continue;
+    if (!layers.has(layerOf(o))) continue;
     const b = objectBounds(o);
-    if (x < b.x || y < b.y || x > b.x + b.width || y > b.y + b.height) continue;
-    const area = b.width * b.height;
-    if (area <= bestArea) {
-      best = o;
-      bestArea = area;
-    }
+    if (x < b.x - tol || y < b.y - tol || x > b.x + b.width + tol || y > b.y + b.height + tol) continue;
+    hits.push({ o, area: b.width * b.height });
   }
-  return best;
+  return hits.sort((a, b) => a.area - b.area).map((h) => h.o);
 }
+
+export const hitTest = (objects: readonly MapObject[], x: number, y: number, layers: ReadonlySet<LayerId>, tol = 0): MapObject | null =>
+  hitAll(objects, x, y, layers, tol)[0] ?? null;
 
 /** screen = (world - camera) * zoom */
 export interface Camera {
