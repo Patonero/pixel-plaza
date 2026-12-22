@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "test": "vitest run",
     "test:e2e": "node tests/e2e.mjs",
-    "maps:pull": "node scripts/maps-pull.mjs"
+    "maps:pull": "node scripts/maps-pull.mjs",
+    "maps:index": "node scripts/maps-index.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",

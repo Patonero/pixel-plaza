@@ -3,6 +3,8 @@ import type { ArenaLayout, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, Por
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
 export const MAP_FORMAT_VERSION = 1;
+/** New room ids (#251): lower-case slug; never a prefix the room keys use for instances */
+export const NEW_ROOM_ID = /^(?!(?:home|club|dungeon)(?:-|$))[a-z][a-z0-9-]{1,39}$/;
 
 export const PROP_KINDS = [
   'seat', 'jukebox', 'arcade', 'landmark', 'guestbook', 'wish_fountain', 'market_mat', 'fishing_spot', 'forage_spot',

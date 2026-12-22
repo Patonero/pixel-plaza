@@ -213,8 +213,8 @@ export function createAdminRouter(
     });
   });
 
-  const publish = (roomId: string, raw: unknown, note: string, adminId: string) => {
-    const check = checkMap(roomId, raw);
+  const publish = (roomId: string, raw: unknown, note: string, adminId: string, create = false) => {
+    const check = checkMap(roomId, raw, create);
     if (!check.ok) return { status: 422 as const, body: { error: 'Map check failed', errors: check.errors } };
     if (isDungeonArenaId(roomId) && roomManager.isArenaInUse(roomId)) return { status: 409 as const, body: { error: 'Arena in use' } };
     const version = publishMap(profiles, check.map, check.text, adminId, note);
@@ -232,6 +232,15 @@ export function createAdminRouter(
     const note = MapNote.safeParse(body?.note);
     if (!note.success || body?.map === undefined) return c.json({ error: 'Invalid payload' }, 400);
     const r = publish(roomId, body.map, note.data ?? '', c.get('admin').id);
+    return c.json(r.body, r.status);
+  });
+
+  // New plaza room (#251): published as v1 at once, so it is live (with no portal in yet) and in the room list
+  admin.post('/maps', mapBodyLimit, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { map?: { id?: unknown } } | null;
+    const roomId = body?.map?.id;
+    if (typeof roomId !== 'string') return c.json({ error: 'Invalid payload' }, 400);
+    const r = publish(roomId, body!.map, 'created', c.get('admin').id, true);
     return c.json(r.body, r.status);
   });
 

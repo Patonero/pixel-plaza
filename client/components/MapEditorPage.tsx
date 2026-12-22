@@ -1,13 +1,15 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, Lock, Magnet, Maximize, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
+import { AlertTriangle, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { MapFile, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
+import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import type { MapIssue } from '@shared/mapLint';
-import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_PADDING, applyRoomDefinition, getRoomSize } from '@shared/world';
+import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, applyRoomDefinition, getRoomDefinition, getRoomSize } from '@shared/world';
 import { drawRoomGround, invalidateStaticRoom } from '../world/drawPlaza';
 import { LAYERS, fitRoom, hitAll, layerOf, objectBounds, toWorld, zoomAt, type Box, type Camera, type LayerId } from '../editor/mapGeometry';
-import { Inspector } from '../editor/Inspector';
+import { ArrivalPicker } from '../editor/ArrivalPicker';
+import { FieldsForm, Inspector } from '../editor/Inspector';
+import { WorldOverview } from '../editor/WorldOverview';
 import { checkMapLocally } from '../editor/mapCheck';
 import { ADDABLE_KINDS, cloneObjects, kindsInLayer, newObject } from '../editor/objectPalette';
 import {
@@ -39,11 +41,18 @@ interface RoomEntry {
 }
 
 const LAYER_COLOR = Object.fromEntries(LAYERS.map((l) => [l.id, l.color])) as Record<LayerId, string>;
+const isArena = (id: string) => (DUNGEON_ARENA_IDS as readonly string[]).includes(id);
 const GROUPS: Array<{ label: string; test: (id: string) => boolean }> = [
-  { label: 'Plaza', test: (id) => (ROOM_IDS as readonly string[]).includes(id) },
-  { label: 'Arenas', test: (id) => (DUNGEON_ARENA_IDS as readonly string[]).includes(id) },
-  { label: 'Other', test: (id) => !(ROOM_IDS as readonly string[]).includes(id) && !(DUNGEON_ARENA_IDS as readonly string[]).includes(id) },
+  { label: 'Plaza', test: (id) => !isArena(id) && id !== 'club-lounge' },
+  { label: 'Arenas', test: isArena },
+  { label: 'Other', test: (id) => id === 'club-lounge' },
 ];
+/** Room properties form: every map field except the ones edited elsewhere */
+const ROOM_SHAPE = MapFile.innerType().shape;
+const ROOM_SKIP = ['id', 'objects'] as const;
+/** Colours of a blank room (#251) */
+const BLANK_BACKDROP = '#1e293b';
+const BLANK_ACCENT = '#38bdf8';
 /** Labels appear once the map is zoomed in this far. */
 const LABEL_MIN_ZOOM = 1;
 /** Screen px: pointer travel that turns a click into a drag, handle size, click and guide tolerance. */
@@ -290,10 +299,8 @@ function RoomSummary({ map }: { map: MapFile }) {
   const size = getRoomSize(map.id);
   const rows: Array<[string, unknown]> = [
         ['id', map.id],
-        ['name', map.name],
         ['size', `${size.width} × ${size.height}`],
         ['objects', map.objects.length],
-        ['combat', Boolean(map.combatEnabled)],
       ];
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-room-summary>
@@ -332,6 +339,9 @@ export default function MapEditorPage() {
   const [note, setNote] = useState('');
   const [serverIssues, setServerIssues] = useState<MapIssue[]>([]);
   const [addOpen, setAddOpen] = useState(false);
+  const [view, setView] = useState<'room' | 'world'>('room');
+  const [picking, setPicking] = useState(false);
+  const [creating, setCreating] = useState<{ id: string; name: string; from: 'blank' | 'copy'; error: string } | null>(null);
   // Map check runs on the deferred map so drags stay smooth
   const deferredMap = useDeferredValue(map);
   const issues = useMemo(() => (deferredMap ? checkMapLocally(deferredMap) : []), [deferredMap]);
@@ -354,6 +364,9 @@ export default function MapEditorPage() {
         const res = await fetch('/api/admin/maps', { credentials: 'same-origin' });
         if (!res.ok) return setAccess('denied');
         const body = (await res.json()) as { maps: RoomEntry[] };
+        // Other rooms' published versions, so links, the overview and checks see the live world
+        const exp = await fetch('/api/admin/maps-export', { credentials: 'same-origin' });
+        if (exp.ok) for (const text of Object.values(((await exp.json()) as { maps: Record<string, string> }).maps)) applyRoomDefinition(toRoomDefinition(MapFile.parse(JSON.parse(text))));
         setRooms(body.maps);
         setAccess('ok');
         setRoomId(new URLSearchParams(window.location.search).get('room') ?? body.maps[0]?.roomId ?? null);
@@ -545,6 +558,46 @@ export default function MapEditorPage() {
     const errors = body?.errors ?? [body?.error ?? `HTTP ${res?.status ?? 'network error'}`];
     setServerIssues(errors.map((message) => ({ roomId: m.id, objectId: '', message })));
     setPublishing('open');
+  };
+
+  /** Room properties (#251). Not in undo history: history holds object edits only. */
+  const setRoomProps = (next: MapFile) => {
+    const m = live.current.map;
+    if (!m) return;
+    const resized = next.width !== m.width || next.height !== m.height;
+    setMap(next);
+    invalidateStaticRoom(m.id);
+    if (resized) fitPending.current = true;
+  };
+
+  const createRoom = async () => {
+    const m = live.current.map;
+    if (!creating) return;
+    const id = creating.id.trim();
+    const cols = ROOM_IDS.map((r) => getRoomDefinition(r).mapPos);
+    // A free cell right of the widest row, so the overview shows the room on its own
+    const mapPos = { col: Math.max(...cols.map((p) => p.col)) + 1, row: m?.mapPos.row ?? 0 };
+    const base: MapFile = creating.from === 'copy' && m
+      ? { ...m, id, name: creating.name, mapPos }
+      : {
+          formatVersion: MAP_FORMAT_VERSION, id, name: creating.name, tagline: '', backdropColor: BLANK_BACKDROP, accentColor: BLANK_ACCENT, mapPos,
+          objects: [{ id: 'spawn', kind: 'spawn', x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 }],
+        };
+    const res = await fetch('/api/admin/maps', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map: base }),
+    }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { version?: number; error?: string; errors?: string[] } | null;
+    if (!res?.ok || !body?.version) {
+      setCreating({ ...creating, error: (body?.errors ?? [body?.error ?? 'Failed']).join('; ') });
+      return;
+    }
+    setRooms((rs) => [...rs, { roomId: id, name: creating.name, liveVersion: body.version! }]);
+    setCreating(null);
+    setView('room');
+    setRoomId(id);
   };
 
   const nudge = (dx: number, dy: number) => {
@@ -747,6 +800,33 @@ export default function MapEditorPage() {
         <a href="/admin" className="flex items-center gap-2 text-sm font-extrabold">
           <Shield className="h-4 w-4 text-emerald-300" /> Maps
         </a>
+        <div className="flex gap-1 text-xs">
+          <button type="button" aria-pressed={view === 'world'} onClick={() => setView((v) => (v === 'world' ? 'room' : 'world'))} className={`flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1 ${view === 'world' ? 'bg-white/15 text-white' : 'text-slate-300 hover:bg-white/5'}`}>
+            <Globe className="h-3 w-3" /> World
+          </button>
+          <button type="button" aria-expanded={creating !== null} onClick={() => setCreating((c) => (c ? null : { id: '', name: '', from: 'blank', error: '' }))} className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1 text-slate-300 hover:bg-white/5">
+            <Plus className="h-3 w-3" /> Room
+          </button>
+        </div>
+        {creating && (
+          <form
+            aria-label="New room"
+            className="flex flex-col gap-1 rounded-lg bg-white/5 p-2 text-xs"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createRoom();
+            }}
+          >
+            <input autoFocus aria-label="Room id" placeholder="id" title="a-z, 0-9, -" aria-invalid={creating.id !== '' && !NEW_ROOM_ID.test(creating.id)} value={creating.id} onChange={(e) => setCreating({ ...creating, id: e.target.value.toLowerCase() })} className="rounded bg-black/40 px-1.5 py-0.5 font-mono outline-none aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-red-400" />
+            <input aria-label="Room name" placeholder="Name" value={creating.name} onChange={(e) => setCreating({ ...creating, name: e.target.value })} className="rounded bg-black/40 px-1.5 py-0.5 outline-none" />
+            <select aria-label="Start from" value={creating.from} onChange={(e) => setCreating({ ...creating, from: e.target.value as 'blank' | 'copy' })} className="rounded bg-black/40 px-1 py-0.5">
+              <option value="blank">Blank</option>
+              {map && <option value="copy">Copy of {map.name}</option>}
+            </select>
+            {creating.error && <p className="text-[11px] text-red-300">{creating.error}</p>}
+            <button type="submit" disabled={!NEW_ROOM_ID.test(creating.id) || !creating.name} className="cursor-pointer rounded-lg bg-emerald-500 px-2 py-1 font-bold text-slate-950 disabled:cursor-default disabled:opacity-40">Create</button>
+          </form>
+        )}
         <nav aria-label="Rooms" className="flex flex-col gap-3">
           {GROUPS.map((g) => {
             const list = rooms.filter((r) => g.test(r.roomId));
@@ -758,7 +838,10 @@ export default function MapEditorPage() {
                   <button
                     key={r.roomId}
                     type="button"
-                    onClick={() => setRoomId(r.roomId)}
+                    onClick={() => {
+                      setRoomId(r.roomId);
+                      setView('room');
+                    }}
                     aria-current={r.roomId === roomId}
                     className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-left text-xs ${
                       r.roomId === roomId ? 'bg-white/15 text-white' : 'text-slate-300 hover:bg-white/5'
@@ -785,6 +868,29 @@ export default function MapEditorPage() {
           onPointerCancel={() => endGesture(true)}
           onContextMenu={(e) => e.preventDefault()}
         />
+        {view === 'world' && (
+          <div className="absolute inset-0 z-10 bg-slate-950 p-6">
+            <WorldOverview
+              current={roomId}
+              onOpen={(id) => {
+                setRoomId(id);
+                setView('room');
+              }}
+            />
+          </div>
+        )}
+        {picking && selected?.kind === 'portal' && (
+          <ArrivalPicker
+            roomId={selected.targetRoomId}
+            x={selected.spawnX}
+            y={selected.spawnY}
+            onClose={() => setPicking(false)}
+            onPick={(x, y) => {
+              applyEdit([{ id: selected.id, before: selected, after: { ...selected, spawnX: x, spawnY: y } }]);
+              setPicking(false);
+            }}
+          />
+        )}
         <div className="absolute left-3 top-3 flex items-center gap-1 rounded-xl bg-slate-900/85 p-1 text-xs">
           {LAYERS.map((l) => {
             const on = visible.has(l.id);
@@ -917,7 +1023,17 @@ export default function MapEditorPage() {
             onChange={(after) => applyEdit([{ id: selected.id, before: selected, after }], [after.id])}
           />
         )}
-        {map && !selected && selection.size === 0 && <RoomSummary map={map} />}
+        {selected?.kind === 'portal' && (
+          <button type="button" onClick={() => setPicking(true)} className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg bg-violet-500/20 px-2 py-1 text-xs font-bold text-violet-200 hover:bg-violet-500/30">
+            <Crosshair className="h-3 w-3" /> Pick arrival
+          </button>
+        )}
+        {map && !selected && selection.size === 0 && (
+          <div className="flex flex-col gap-3">
+            <RoomSummary map={map} />
+            <FieldsForm key={map.id} value={map} shape={ROOM_SHAPE} schema={MapFile} skip={ROOM_SKIP} onChange={setRoomProps} data-room-form />
+          </div>
+        )}
         {[...serverIssues, ...issues].length > 0 && (
           <section className="mt-4 border-t border-white/10 pt-3" aria-label="Problems" data-map-problems>
             <h3 className="mb-1 flex items-center gap-1 text-xs font-extrabold text-red-300">

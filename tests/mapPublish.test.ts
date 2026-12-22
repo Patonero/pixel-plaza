@@ -7,7 +7,7 @@ import { baselineHash } from '../server/maps.js';
 import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
 import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import { createDungeonSeed } from '../shared/dungeonGenerator.js';
-import { getRoomDefinition, resolveRoomTemplateId } from '../shared/world.js';
+import { ROOM_IDS, getRoomDefinition, isValidRoomId, resolveRoomTemplateId } from '../shared/world.js';
 import { openSpot } from './mapRefs.js';
 
 const SECRET = 'map-publish-secret-0123456789';
@@ -177,5 +177,38 @@ describe('live map publishing (#247)', () => {
     srv = boot(true);
     expect(getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x).toBe(benchX);
     expect((await getMap(srv)).versions[0]).toMatchObject({ version: 2, stale: true });
+  });
+
+  it('creates a plaza room from the editor: live, linkable, kept on restart (#251)', async () => {
+    let srv = boot();
+    const blank = (id: string) => ({
+      formatVersion: 1, id, name: 'Test Nook', tagline: '', backdropColor: '#1e293b', accentColor: '#38bdf8',
+      mapPos: { col: 5, row: 5 }, objects: [{ id: 'spawn', kind: 'spawn', x: 600, y: 400 }],
+    });
+    const create = (map: unknown) => srv.app.request('/api/admin/maps', { method: 'POST', headers: headers(ADMIN), body: JSON.stringify({ map }) });
+    expect((await create(blank('Bad Id'))).status).toBe(422);
+    expect((await create(blank('dungeon-x'))).status).toBe(422);
+    expect((await create(blank(ROOM))).status).toBe(422);
+    expect((await srv.app.request('/api/admin/maps', { method: 'POST', headers: headers(PLAYER), body: JSON.stringify({ map: blank('test-nook') }) })).status).toBe(403);
+    expect(await (await create(blank('test-nook'))).json()).toMatchObject({ ok: true, version: 1 });
+    expect(isValidRoomId('test-nook') && ROOM_IDS.includes('test-nook')).toBe(true);
+    expect(srv.roomManager.hasRoom('test-nook')).toBe(true);
+    const list = (await (await srv.app.request('/api/admin/maps', { headers: headers(ADMIN) })).json()) as { maps: Array<{ roomId: string; liveVersion: number }> };
+    expect(list.maps.find((m) => m.roomId === 'test-nook')).toMatchObject({ liveVersion: 1 });
+
+    // A portal into the new room passes the publish check
+    const base = JSON.parse((await getMap(srv)).text) as Map;
+    const door = { id: 'plaza-to-nook', kind: 'portal', label: 'Nook', targetRoomId: 'test-nook', x: 560, y: 40, width: 80, height: 30, spawnX: 600, spawnY: 400, accent: '#38bdf8', edge: 'top' };
+    expect((await put(srv, { ...base, objects: [...base.objects, door] })).status).toBe(200);
+    await srv.close();
+
+    srv = boot(true);
+    expect(srv.roomManager.hasRoom('test-nook')).toBe(true);
+    expect(getRoomDefinition(ROOM).portals.some((p) => p.targetRoomId === 'test-nook')).toBe(true);
+    await srv.close();
+    fs.rmSync(tmpDir!, { recursive: true, force: true });
+    srv = boot();
+    expect(isValidRoomId('test-nook')).toBe(false);
+    expect(getRoomDefinition(ROOM).portals.some((p) => p.targetRoomId === 'test-nook')).toBe(false);
   });
 });

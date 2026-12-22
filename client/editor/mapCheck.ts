@@ -2,7 +2,6 @@ import { lintRoom, type MapIssue } from '@shared/mapLint';
 import { MapFile, toRoomDefinition } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS, getRoomDefinition, type RoomDefinition } from '@shared/world';
 
-const KNOWN = new Set<string>([...ROOM_IDS, ...DUNGEON_ARENA_IDS, 'club-lounge']);
 
 /**
  * What the server's publish check (server/maps.ts checkMap) will say, run in the browser on every edit (#250):
@@ -12,6 +11,8 @@ export function checkMapLocally(map: MapFile): MapIssue[] {
   const parsed = MapFile.safeParse(map);
   if (!parsed.success) return parsed.error.issues.map((i) => ({ roomId: map.id, objectId: '', message: `${i.path.join('.') || 'map'}: ${i.message}` }));
   const def = toRoomDefinition(parsed.data);
+  // Read per call: ROOM_IDS grows when a room is made in the editor (#251)
+  const KNOWN = new Set<string>([...ROOM_IDS, ...DUNGEON_ARENA_IDS, 'club-lounge', map.id]);
   const get = (id: string): RoomDefinition | undefined => (id === map.id ? def : KNOWN.has(id) ? getRoomDefinition(id) : undefined);
   const rooms = [def, ...[...KNOWN].filter((id) => id !== map.id).map((id) => get(id)!).filter((d) => d.portals.some((p) => p.targetRoomId === map.id))];
   return rooms.flatMap((d) => lintRoom(d, get));

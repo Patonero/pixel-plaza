@@ -90,6 +90,16 @@ Built in #250 (`client/editor/Inspector.tsx`, `objectPalette.ts`, `mapCheck.ts`)
 - The browser runs the publish check (schema plus map lint on this room and rooms linking in) on every edit. Flagged objects get a red badge; the problems list selects an object on click. A blocked spawn is reported once, not once per unreachable object.
 - Publish (bottom right) is enabled when the map differs from the server version and has no problems. It asks for an optional note, then calls the #247 endpoint. Server errors (422, 409 for an arena in use) show in the problems list.
 
+Built in #251:
+- The plaza room list is data: every map file that is not a dungeon arena or the club lounge is a plaza room (`ROOM_IDS` in `shared/world.ts`, sorted by map position). `RoomId` is a string; `isValidRoomId` checks the registry.
+- New room (sidebar, Room): blank (one spawn, plain ground) or a copy of the open room. `POST /api/admin/maps` checks the id (`NEW_ROOM_ID`: lower-case slug, not `home`/`club`/`dungeon`) and publishes v1 at once. The server makes its live room; clients get it through `map_update`. It has no portal in until one is published.
+- Rooms made in the editor live only as published versions. On boot they load before the rest, so portals into them check clean. `npm run maps:pull` writes their files and rewrites `shared/maps/index.ts` (`npm run maps:index` does that alone). After a deploy with the file, the repo version wins.
+- Rooms with no hand-drawn art draw a plain ground: backdrop, accent border, zones, colliders.
+- Room properties form (nothing selected): name, tagline, colours, map position, outdoor, combat, size. It reuses the inspector (`FieldsForm`). It is not in undo history. Objects cut off by a resize show in the problems list (map lint) and block publish.
+- Portal Pick arrival: the target room's ground; a click sets `spawnX/spawnY`. The editor loads every published map first (`/maps-export`), so previews, links and checks see the live world.
+- World overview (sidebar, World): plaza rooms at `mapPos`, one arrow per portal, click to open.
+- Not built: arrival facing (portals have no facing field; players keep their direction) and a matching return portal.
+
 ## 5. Phases
 
 1. #245 Maps to JSON with schema and stable ids; no behaviour change.

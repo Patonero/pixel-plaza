@@ -25,6 +25,7 @@ import type { FishingVisualState, MarketStallState } from '@shared/protocol';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  WORLD_PADDING,
   getActiveSeason,
   getRoomDefinition,
   getRoomSize,
@@ -298,7 +299,8 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else if (tpl === 'home-loft') drawLoftStatic(octx);
-  else drawPlazaStatic(octx);
+  else if (tpl === 'sunbeam-plaza') drawPlazaStatic(octx);
+  else drawEditorRoomStatic(octx, getRoomDefinition(tpl));
 
   drawZonePlaques(octx, tpl);
   staticRoomCache.set(tpl, offscreen);
@@ -409,7 +411,7 @@ export function drawRoomGround(
   else if (tpl === 'home-loft') {
     if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
   }
-  else drawPlazaAnimated(ctx, time);
+  else if (tpl === 'sunbeam-plaza') drawPlazaAnimated(ctx, time);
 
   const arena = getDungeonArena(roomId);
   if (arena) {
@@ -2484,6 +2486,33 @@ function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition
     if (o.kind === 'rect') drawRubbleBlock(ctx, o);
     else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
     else drawCryptPillar(ctx, o.x, o.y, o.radius);
+  }
+}
+
+/** Rooms made in the map editor (#251) have no hand-drawn art: backdrop, zones and colliders from the map itself. */
+function drawEditorRoomStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
+  const w = def.width ?? WORLD_WIDTH;
+  const h = def.height ?? WORLD_HEIGHT;
+  ctx.fillStyle = def.backdropColor;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = def.accentColor;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(WORLD_PADDING / 2, WORLD_PADDING / 2, w - WORLD_PADDING, h - WORLD_PADDING);
+  for (const z of def.zones) {
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = z.accent;
+    roundRectPath(ctx, z.x, z.y, z.width, z.height, 12);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.6)';
+  for (const o of def.obstacles) {
+    if (o.kind === 'rect') roundRectPath(ctx, o.x, o.y, o.width, o.height, 6);
+    else {
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.radius, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
 }
 
