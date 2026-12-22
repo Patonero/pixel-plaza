@@ -1,0 +1,10 @@
+# Handcrafted room templates
+- Spelunky: 10x8 char grids; probabilistic cells (50% solid etc.); obstacle sub-template slots; room type fixes exits; random mirroring.
+- Dead Cells: hand concept graph per biome; hand rooms with entrance/exit/purpose; pick random room per node, reject+reroll on mismatch; monster density rules (1 per N tiles, per-type limits); CastleDB + Tiled.
+- Gungeon: hand flow graphs (4-8/stage), node chains, injected nodes with probability + preconditions; ~300 rooms/stage, avoid repeats; overlap reject, 3 rerolls. Enemies/deco separate from geometry.
+- Isaac / Basement Renovator: room type, variant, difficulty, weight, shape; inline validation (red/yellow markers, blocked doors shown barred); InstaPreview boots straight into room; save hooks run scripts.
+- Hades: spawn points are map objects; encounters in separate Lua data; geometry decoupled from encounter.
+- PoE: rotatable/flippable rooms, type tags, batch-generate thousands of levels for density stats.
+Pattern: template = geometry + exits + type + weight + tags; spawns are regions/points; encounter data elsewhere; validate in editor, in generator, offline batch.
+Steal: room vs encounter split (we already have encounters); template metadata (type, weight, tags, depth range, mirrorable); inline editor validation also in npm test (spawn rects on floor, A* spawn->exit gates, trigger rects on floor, breakables never seal only path); seed scrubber preview; "play this room" button (single-node dungeon in dev); batch stats script over ~1000 seeds.
+Sources: tinysubversions.com/spelunkyGen2/, tinysubversions.com/2013/10/spelunky-generator-lessons-part-2-room-generation/, deepnight.net/tutorial/the-level-design-of-dead-cells-a-hybrid-approach/, boristhebrave.com/2019/07/28/dungeon-generation-in-enter-the-gungeon, ondrejnepozitek.github.io/Edgar-Unity/docs/examples/enter-the-gungeon, github.com/Basement-Renovator/basement-renovator, parashadesmods.github.io/ParasDoorPredictions/reference/enemy_spawns.html, pathofexile.com/forum/view-thread/1654235
