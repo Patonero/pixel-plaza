@@ -40,7 +40,6 @@ import {
 import { findFreeSeat, getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
 import { soundEngine } from './audio/chimes';
 import { PlazaCanvas } from './world/PlazaCanvas';
-import { hiddenEnemies } from './world/enemyVisibility';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './world/loftEdit';
 import { usePlazaSocket } from './hooks/usePlazaSocket';
 import { useStoredIdSet } from './hooks/useUiHelpers';
@@ -1319,42 +1318,8 @@ export function App() {
     return count;
   }, [isCombatRoom, socket.combatState, socket.selfId]);
 
-  const attackPrimary = socket.attackPrimary;
   const setCombatShield = socket.setShield;
   const dodgeRoll = socket.dodgeRoll;
-
-  const handleCombatBarAttack = useCallback(() => {
-    const liveCoords = socket.liveCoordsRef.current;
-    const selfPlayer = socket.selfId
-      ? socket.players.find((p) => p.id === socket.selfId)
-      : undefined;
-    const selfCoord = (socket.selfId ? liveCoords.get(socket.selfId) : undefined) ?? selfPlayer;
-    let aimX = aimWorldRef.current.x;
-    let aimY = aimWorldRef.current.y;
-    const combatSnap = socket.combatStateRef.current ?? socket.combatState;
-    if (selfCoord && combatSnap) {
-      let bestDistSq = 340 * 340;
-      for (const enemy of combatSnap.enemies) {
-        if (!enemy.alive || hiddenEnemies.has(enemy.id)) continue;
-        const dx = enemy.x - selfCoord.x;
-        const dy = enemy.y - selfCoord.y;
-        const distSq = dx * dx + dy * dy;
-        if (distSq <= bestDistSq) {
-          bestDistSq = distSq;
-          aimX = enemy.x;
-          aimY = enemy.y;
-        }
-      }
-    }
-    attackPrimary(aimX, aimY);
-  }, [
-    attackPrimary,
-    socket.combatState,
-    socket.combatStateRef,
-    socket.liveCoordsRef,
-    socket.players,
-    socket.selfId,
-  ]);
 
   const handleCombatBarShield = useCallback(
     (active: boolean) => {
@@ -1609,15 +1574,12 @@ export function App() {
           localHud={localCombatHud}
           activeBombCount={activeBombCount}
           nearbyFaintedAlly={nearbyFaintedAlly}
-          onAttack={handleCombatBarAttack}
           onShieldChange={handleCombatBarShield}
           onDodge={handleCombatBarDodge}
           onSwitchStance={socket.switchStance}
           onCastAbility={(slot) =>
             socket.castWeaponAbility(slot, aimWorldRef.current.x, aimWorldRef.current.y)
           }
-          onEquipGear={socket.equipCombatGear}
-          onSelectTitle={socket.selectCombatTitle}
           onCheerRevive={socket.dungeon ? socket.reviveChannel : socket.cheerRevive}
           reviveLabel={socket.dungeon ? 'Revive' : 'Cheer'}
         />
