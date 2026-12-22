@@ -9,7 +9,7 @@ import {
   clearDungeonArena,
   findPath,
   getDungeonArena,
-  hasLineOfSight,
+  hasWalkLine,
   resolveCollisions,
 } from '../shared/world.js';
 
@@ -65,7 +65,7 @@ describe('Cracked Wall (#162)', () => {
     const outside = { x: cw.wall.x + cw.wall.width + 40, y: cw.loot.y };
     const far = { x: 200, y: 300 };
     expect(walk(outside, cw.loot).x).toBeGreaterThanOrEqual(cw.wall.x + cw.wall.width + PLAYER_RADIUS - 1);
-    expect(hasLineOfSight(KEY, outside, cw.loot)).toBe(false);
+    expect(hasWalkLine(KEY, outside, cw.loot)).toBe(false);
     expect(findPath(KEY, far, cw.loot)).toHaveLength(1); // unreachable: A* falls back to the bare goal
 
     // An attack out of reach does nothing
@@ -92,7 +92,7 @@ describe('Cracked Wall (#162)', () => {
     expect(internals.pickups.length).toBe(pickupsBefore + t.lootHearts);
     expect(getDungeonArena(KEY)!.wallHitsLeft).toBe(0);
 
-    expect(hasLineOfSight(KEY, outside, cw.loot)).toBe(true);
+    expect(hasWalkLine(KEY, outside, cw.loot)).toBe(true);
     const path = findPath(KEY, far, cw.loot);
     expect(path.length).toBeGreaterThan(1);
     expect(Math.abs(walk(outside, cw.loot).x - cw.loot.x)).toBeLessThan(8);
