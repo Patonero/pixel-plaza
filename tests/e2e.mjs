@@ -1469,12 +1469,15 @@ async function main() {
     await merchant.getByText(/^1\/\d+$/).first().waitFor({ timeout: 3000 });
     await saveShot(page, 'e2e-128-merchant.png');
     await merchant.getByRole('button', { name: 'Close' }).click();
+    await page.locator('#run-boons-shelf').waitFor({ state: 'visible', timeout: 4000 });
 
     // #131 summary: dev-jump to the boss with near-zero enemy HP, win, read the summary modal
     devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01 } });
     await page.waitForTimeout(200);
     devSend({ type: 'dev_dungeon_jump', roomIndex: live.dungeon.roomCount - 1 });
     await dungeonPill.getByText(`Act 2 · ${live.dungeon.roomCount}/${live.dungeon.roomCount}`).waitFor({ timeout: 6000 });
+    await page.locator('#boss-bar').waitFor({ state: 'visible', timeout: 6000 });
+    await saveShot(page, 'e2e-294-boss-bar.png');
     const bossStart = Date.now();
     while (live.dungeon?.lifecycle !== 'SUMMARY') {
       assert(Date.now() - bossStart < 30000, 'Boss room should clear within 30s');
