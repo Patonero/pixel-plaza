@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from './combatTuning.js';
-import { DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle } from './world.js';
+import { DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle, type RoomDefinition } from './world.js';
 
 /**
  * Line of sight (#313): one geometry for the client fog, the editor preview and the server AI.
@@ -33,6 +33,16 @@ function pushRect(out: number[], x: number, y: number, w: number, h: number): vo
   out.push(x, y, x + w, y, x + w, y, x + w, y + h, x + w, y + h, x, y + h, x, y + h, x, y);
 }
 
+/** Sight segments for a room definition plus extra blockers (dynamic colliders, or the editor's locked-room preview). */
+export function buildSightSegments(def: RoomDefinition, width: number, height: number, extra: readonly Obstacle[] = []): Float64Array {
+  const out: number[] = [];
+  pushRect(out, 0, 0, width, height);
+  for (const o of def.obstacles) if (o.blocksLoS !== false) pushObstacle(out, o);
+  for (const o of def.sightBlockers ?? []) if (o.blocksLoS !== false) pushObstacle(out, o);
+  for (const o of extra) pushObstacle(out, o);
+  return Float64Array.from(out);
+}
+
 /** Room edges, sight-blocking obstacles and active dynamic colliders (locked gates, intact cracked wall). Cached per room state. */
 export function getSightSegments(roomId: string): Float64Array {
   const slot = getDungeonArena(roomId);
@@ -41,16 +51,13 @@ export function getSightSegments(roomId: string): Float64Array {
   const key = slot ? `${slot.arenaId}|${dynamicMask(roomId)}` : roomId;
   const cached = segmentCache.get(key);
   if (cached && cachedDefs.get(key) === def) return cached;
-  const out: number[] = [];
-  const { width, height } = getRoomSize(roomId);
-  pushRect(out, 0, 0, width, height);
-  for (const o of def.obstacles) if (o.blocksLoS !== false) pushObstacle(out, o);
-  for (const o of def.sightBlockers ?? []) if (o.blocksLoS !== false) pushObstacle(out, o);
+  const dyn: Obstacle[] = [];
   for (let i = 0; i < DYNAMIC_SLOTS; i++) {
     const o = dynamicObstacle(roomId, i);
-    if (o) pushObstacle(out, o);
+    if (o) dyn.push(o);
   }
-  const segs = Float64Array.from(out);
+  const { width, height } = getRoomSize(roomId);
+  const segs = buildSightSegments(def, width, height, dyn);
   segmentCache.set(key, segs);
   cachedDefs.set(key, def);
   return segs;
