@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { DIFFICULTY_IDS, DUNGEON_DEFS, DUNGEON_IDS, type DifficultyId, type DungeonId } from '../shared/combat.js';
 import { GENERATOR_VERSION, isValidDungeonSeed } from '../shared/dungeonGenerator.js';
@@ -9,6 +10,9 @@ import { utcDay, type Analytics } from './analytics.js';
 import type { ProfileStore } from './db.js';
 import { getTickSummary, logEvent, type MetricsRegistry } from './observability.js';
 import type { RoomManager } from './room.js';
+import { MAP_BODY_LIMIT, baselineHash, checkMap, currentMapText, isMapRoomId, liveMapOverrides, liveMapVersion, mapRoomIds, publishMap, writeRepoMap } from './maps.js';
+import { stringifyMap } from '../shared/mapSchema.js';
+import { getRoomDefinition, isDungeonArenaId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
 
 const ResolveSchema = z.object({ resolved: z.boolean() });
@@ -18,6 +22,8 @@ const CloneSchema = z.union([
 ]);
 const DAY_MS = 86_400_000;
 const BanSchema = z.object({ banned: z.boolean() });
+const RevertSchema = z.object({ version: z.number().int().positive() }).strict();
+const MapNote = z.string().trim().max(200).optional();
 
 /** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS. */
 export function createAdminRouter(
@@ -184,6 +190,60 @@ export function createAdminRouter(
     logEvent(config.isProduction, 'info', 'admin_dungeon_clone', { adminId: c.get('admin').id, ...spec, instanceId });
     if (!instanceId) return c.json({ error: 'Join the game first' }, 409);
     return c.json({ ok: true, instanceId, ...spec });
+  });
+
+  // Room maps (#247): list, read with history, publish, revert, export for `npm run maps:pull`
+  admin.get('/maps', (c) =>
+    c.json({
+      maps: mapRoomIds().map((roomId) => ({ roomId, name: getRoomDefinition(roomId).name, liveVersion: liveMapVersion(roomId) })),
+    })
+  );
+
+  admin.get('/maps-export', (c) => c.json({ maps: Object.fromEntries(liveMapOverrides().map((m) => [m.id, stringifyMap(m)])) }));
+
+  admin.get('/maps/:roomId', (c) => {
+    const roomId = c.req.param('roomId');
+    if (!isMapRoomId(roomId)) return c.json({ error: 'Not found' }, 404);
+    const base = baselineHash(roomId);
+    return c.json({
+      roomId,
+      text: currentMapText(roomId),
+      liveVersion: liveMapVersion(roomId),
+      versions: profiles.listMapVersions(roomId).map((v) => ({ ...v, stale: v.baseHash !== base })),
+    });
+  });
+
+  const publish = (roomId: string, raw: unknown, note: string, adminId: string) => {
+    const check = checkMap(roomId, raw);
+    if (!check.ok) return { status: 422 as const, body: { error: 'Map check failed', errors: check.errors } };
+    if (isDungeonArenaId(roomId) && roomManager.isArenaInUse(roomId)) return { status: 409 as const, body: { error: 'Arena in use' } };
+    const version = publishMap(profiles, check.map, check.text, adminId, note);
+    if (config.mapsWriteRepo) writeRepoMap(roomId, check.text);
+    roomManager.applyMapUpdate(check.map);
+    logEvent(config.isProduction, 'info', 'map_published', { adminId, roomId, version, note });
+    return { status: 200 as const, body: { ok: true, version } };
+  };
+
+  const mapBodyLimit = bodyLimit({ maxSize: MAP_BODY_LIMIT, onError: (c) => c.json({ error: 'Map too large' }, 413) });
+  admin.put('/maps/:roomId', mapBodyLimit, async (c) => {
+    const roomId = c.req.param('roomId');
+    if (!isMapRoomId(roomId)) return c.json({ error: 'Not found' }, 404);
+    const body = (await c.req.json().catch(() => null)) as { map?: unknown; note?: unknown } | null;
+    const note = MapNote.safeParse(body?.note);
+    if (!note.success || body?.map === undefined) return c.json({ error: 'Invalid payload' }, 400);
+    const r = publish(roomId, body.map, note.data ?? '', c.get('admin').id);
+    return c.json(r.body, r.status);
+  });
+
+  admin.post('/maps/:roomId/revert', async (c) => {
+    const roomId = c.req.param('roomId');
+    if (!isMapRoomId(roomId)) return c.json({ error: 'Not found' }, 404);
+    const parsed = RevertSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid payload' }, 400);
+    const stored = profiles.getMapVersion(roomId, parsed.data.version);
+    if (!stored) return c.json({ error: 'Not found' }, 404);
+    const r = publish(roomId, JSON.parse(stored.mapJson), `revert to v${parsed.data.version}`, c.get('admin').id);
+    return c.json(r.body, r.status);
   });
 
   return admin;

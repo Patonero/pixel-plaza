@@ -1,3 +1,5 @@
+import { liveMapOverrides } from './maps.js';
+import type { MapFile } from '../shared/mapSchema.js';
 import crypto from 'node:crypto';
 import { accountIdFor, publicId } from './publicIds.js';
 import { writeFileSync } from 'node:fs';
@@ -70,7 +72,7 @@ import {
   type TreatGiftEvent,
 } from '../shared/protocol.js';
 import {
-  DUNGEON_EXIT_SPAWN,
+  getDungeonExitSpawn,
   getPropSeats,
   isSeatTaken,
   PLAYER_RADIUS,
@@ -838,21 +840,7 @@ export class PlazaRoom {
               y: c.player.y,
               facing: c.player.facing,
             })),
-          moveHuman: (connId, x, y, facing) => {
-            const c = this.clients.get(connId);
-            if (!c) return;
-            c.player.x = x;
-            c.player.y = y;
-            c.player.facing = facing;
-            c.player.seated = false;
-            c.lastMoveAt = Date.now();
-            this.dirtyMoves.set(connId, {
-              delta: { id: connId, x, y, facing, seated: false },
-              forceSelf: true,
-            });
-            this.flushDirtyMoves();
-            this.onPlayerMove?.(connId, x, y);
-          },
+          moveHuman: (connId, x, y, facing) => this.forceMove(connId, x, y, facing),
           pushHuman: (connId, x, y, durMs) => {
             const c = this.clients.get(connId);
             if (!c) return;
@@ -1166,6 +1154,7 @@ export class PlazaRoom {
       combatProgress: this.getInitialCombatProgress?.(user.id) ?? null,
       clubLounge,
       loft: this.getLoftState?.(user.id) ?? null,
+      mapOverrides: liveMapOverrides(),
     });
 
     this.broadcastExcept(connectionId, {
@@ -2169,6 +2158,31 @@ export class PlazaRoom {
     }
   }
 
+  /** Server-side move the client must take (combat placement, map publish). */
+  private forceMove(connId: string, x: number, y: number, facing: Direction): void {
+    const c = this.clients.get(connId);
+    if (!c) return;
+    c.player.x = x;
+    c.player.y = y;
+    c.player.facing = facing;
+    c.player.seated = false;
+    c.lastMoveAt = Date.now();
+    this.dirtyMoves.set(connId, {
+      delta: { id: connId, x, y, facing, seated: false },
+      forceSelf: true,
+    });
+    this.flushDirtyMoves();
+    this.onPlayerMove?.(connId, x, y);
+  }
+
+  /** After a live map publish (#247): players now inside a collider or past the edge move to the nearest open spot. */
+  relocateBlocked(): void {
+    for (const [connId, c] of this.clients) {
+      const p = resolveCollisions(c.player.x, c.player.y, PLAYER_RADIUS, this.roomId);
+      if (p.x !== c.player.x || p.y !== c.player.y) this.forceMove(connId, p.x, p.y, c.player.facing);
+    }
+  }
+
   broadcast(payload: ServerMessage): void {
     for (const client of this.clients.values()) {
       client.send(payload);
@@ -2305,6 +2319,22 @@ export interface RoomManagerOptions {
 
 export class RoomManager {
   private rooms = new Map<string, PlazaRoom>();
+
+  /** Arena runs read their layout all through a room, so a publish waits until nobody is in that arena (#247). */
+  isArenaInUse(templateId: string): boolean {
+    for (const room of this.rooms.values()) {
+      if (resolveRoomTemplateId(room.roomId) === templateId && room.getHumanClients().length > 0) return true;
+    }
+    return false;
+  }
+
+  /** Live map publish (#247): every client gets the new map; anyone in that room left inside a collider moves out. */
+  applyMapUpdate(map: MapFile): void {
+    for (const room of this.rooms.values()) {
+      room.broadcast({ type: 'map_update', map });
+      if (resolveRoomTemplateId(room.roomId) === map.id) room.relocateBlocked();
+    }
+  }
   private loftEditLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
   private lastRoomsUpdateAt = 0;
   private roomsUpdateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2562,7 +2592,7 @@ export class RoomManager {
     const instance = this.rooms.get(instanceId);
     if (instance) {
       for (const connId of instance.getConnectionIdsForUser(userId)) {
-        this.switchRoom(connId, 'lantern-grove', DUNGEON_EXIT_SPAWN);
+        this.switchRoom(connId, 'lantern-grove', getDungeonExitSpawn());
       }
     }
 
@@ -2899,7 +2929,7 @@ export class RoomManager {
   }
 
   leaveDungeon(connectionId: string): boolean {
-    return this.switchRoom(connectionId, 'lantern-grove', DUNGEON_EXIT_SPAWN);
+    return this.switchRoom(connectionId, 'lantern-grove', getDungeonExitSpawn());
   }
 
   getClubLoungeOnlineCount(clubId: string): number {

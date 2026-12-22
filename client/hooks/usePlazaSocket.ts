@@ -67,13 +67,29 @@ import type {
 } from '@shared/protocol';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
 import {
+  applyRoomDefinition,
   clearDungeonArena,
   clearLoftRoomDefinition,
   setLoftRoomDefinition,
   syncDungeonArena,
   type RoomId,
 } from '@shared/world';
+import { loadMap } from '@shared/mapSchema';
+import { invalidateStaticRoom } from '../world/drawPlaza';
 import { soundEngine } from '../audio/chimes';
+
+/** Live room maps (#247): swap the bundled definition and rebuild the room's static layer. */
+function applyMapOverrides(maps: readonly unknown[] | undefined): void {
+  for (const raw of maps ?? []) {
+    try {
+      const def = loadMap(raw);
+      applyRoomDefinition(def);
+      invalidateStaticRoom(def.id);
+    } catch (err) {
+      console.warn('map override rejected', err);
+    }
+  }
+}
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'replaced';
 
@@ -454,6 +470,7 @@ export function usePlazaSocket(
 
         switch (msg.type) {
           case 'welcome':
+            applyMapOverrides(msg.mapOverrides);
             selfIdRef.current = msg.selfId;
             currentRoomRef.current = msg.roomId;
             liveCoordsRef.current.clear();
@@ -906,6 +923,9 @@ export function usePlazaSocket(
             break;
           case 'club_lounge_state':
             setClubLounge(msg.lounge);
+            break;
+          case 'map_update':
+            applyMapOverrides([msg.map]);
             break;
           case 'loft_state':
             serverLoftRef.current = msg.loft;

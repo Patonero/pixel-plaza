@@ -54,11 +54,15 @@ The server uses room data for collision, spawns, portals and dungeon runs. Any e
 - Hand-drawn routines are split into decor kinds room by room. A screenshot diff per room checks the result matches before/after.
 
 ### Save and publish (admins, live)
-- Admin `PUT /api/admin/maps/:roomId` with the full map JSON. Server: zod parse, invariants, then store a new version in `map_versions` (room id, version, json, author, created_at).
-- Published version overrides the repo baseline at load. Rooms reload in place (players stay; out-of-bounds players move to the default spawn).
-- History list with revert. Audit log entry per publish.
-- Repo sync: `npm run maps:pull` downloads published versions into `shared/maps/` for a PR, so tests and fresh deploys carry them. A baseline newer in the repo than in the DB wins after deploy.
-- Dev: the same endpoint also writes `shared/maps/<roomId>.json` directly.
+Built in #247 (`server/maps.ts`):
+- `PUT /api/admin/maps/:roomId` body `{ map, note? }`, max 512 KiB. Server: zod parse, id check, map lint on this room and every room with a portal into it, then a new row in `map_versions` (room id, version, json, base hash, author, note, created_at). Errors: 422 with the lint list; 409 for an arena with a run inside it.
+- `GET /api/admin/maps` (rooms and live versions), `GET /api/admin/maps/:roomId` (current text and history), `POST /api/admin/maps/:roomId/revert` `{ version }` (publishes that version again as a new one), `GET /api/admin/maps-export`.
+- Live: the room definition is swapped in place and walk grids rebuilt. Clients get `map_update`; joiners get `mapOverrides` in `welcome`. Players left inside a collider or past the edge move to the nearest open spot.
+- Arenas: a publish waits until no run is inside that arena, since a run reads its layout all through a room.
+- Boot: each room's newest version is applied if its base hash matches the repo file. A deploy that changes the repo file makes older versions stale, so the repo wins.
+- Audit: `map_published` log line (admin, room, version, note).
+- Repo sync: `PLAZA_SESSION=<admin pp_session cookie> npm run maps:pull` writes live overrides into `shared/maps/` for a PR.
+- Dev: `MAPS_WRITE_REPO=1` (ignored in production) also writes `shared/maps/<roomId>.json`.
 
 ### Editor UI
 - Admin-only route. Left: room list (tree is organizational only) and layers (visible/lock). Centre: canvas. Right: inspector. Top: tools, snap, undo/redo, publish. Labels 1–3 words (AGENTS.md).

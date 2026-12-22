@@ -23,6 +23,8 @@ export interface AppConfig {
   adminUserIds?: string[];
   /** Optional Grafana dashboard link shown on /admin */
   grafanaUrl?: string;
+  /** Dev only (MAPS_WRITE_REPO=1, ignored in production): published maps also write shared/maps/*.json (#247) */
+  mapsWriteRepo?: boolean;
 }
 
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
@@ -90,5 +92,6 @@ export function loadConfig(): AppConfig {
     appVersion,
     adminUserIds,
     grafanaUrl,
+    mapsWriteRepo: process.env.NODE_ENV !== 'production' && process.env.MAPS_WRITE_REPO === '1',
   };
 }
