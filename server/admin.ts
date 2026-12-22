@@ -22,10 +22,13 @@ const CloneSchema = z.union([
 ]);
 const DAY_MS = 86_400_000;
 const BanSchema = z.object({ banned: z.boolean() });
+const EditorSchema = z.object({ editor: z.boolean() }).strict();
 const RevertSchema = z.object({ version: z.number().int().positive() }).strict();
 const MapNote = z.string().trim().max(200).optional();
+/** Routes a map editor may use: the map list, export, read, publish, create, play and revert. */
+const MAP_ROUTE = /\/admin\/maps(?:-export)?(?:\/|$)/;
 
-/** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS. */
+/** Support/ops API. Access: signed-in users listed in ADMIN_USER_IDS; map editors (#255) reach the map routes only. */
 export function createAdminRouter(
   config: AppConfig,
   profiles: ProfileStore,
@@ -46,13 +49,15 @@ export function createAdminRouter(
   admin.get('/me', (c) => {
     const user = sessionUser(c.req.header('cookie'));
     if (!user) return c.json({ error: 'Not signed in' }, 401);
-    return c.json({ userId: user.id, username: user.username, admin: allowlist.has(user.id) });
+    return c.json({ userId: user.id, username: user.username, admin: allowlist.has(user.id), editor: profiles.isMapEditor(user.id) });
   });
 
   admin.use('*', async (c, next) => {
     const user = sessionUser(c.req.header('cookie'));
     if (!user) return c.json({ error: 'Not signed in' }, 401);
-    if (!allowlist.has(user.id)) return c.json({ error: 'Forbidden' }, 403);
+    if (!allowlist.has(user.id) && !(MAP_ROUTE.test(new URL(c.req.url).pathname) && profiles.isMapEditor(user.id))) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     c.set('admin', user);
     c.header('Cache-Control', 'no-store');
     await next();
@@ -122,6 +127,7 @@ export function createAdminRouter(
       profile,
       lastSeenAt: profiles.getLastSeen(userId),
       bannedAt: profiles.getBannedAt(userId),
+      mapEditor: profiles.isMapEditor(userId),
       onlineRoom: roomManager.getUserRoomId(userId),
       economy: {
         sunbeams: economy.sunbeams,
@@ -161,6 +167,19 @@ export function createAdminRouter(
       adminId: c.get('admin').id,
       targetUserId: userId,
       banned: parsed.data.banned,
+    });
+    return c.json({ ok: true });
+  });
+
+  admin.post('/players/:id/editor', async (c) => {
+    const parsed = EditorSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid payload' }, 400);
+    const userId = c.req.param('id');
+    if (!profiles.setMapEditor(userId, parsed.data.editor)) return c.json({ error: 'Not found' }, 404);
+    logEvent(config.isProduction, 'info', 'admin_map_editor', {
+      adminId: c.get('admin').id,
+      targetUserId: userId,
+      editor: parsed.data.editor,
     });
     return c.json({ ok: true });
   });

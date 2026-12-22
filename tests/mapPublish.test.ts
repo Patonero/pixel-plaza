@@ -74,6 +74,30 @@ describe('live map publishing (#247)', () => {
     expect((await srv.app.request('/api/admin/maps/../../etc', { method: 'PUT', headers: headers(ADMIN), body: '{}' })).status).toBe(404);
   });
 
+  it('a map editor reaches the map routes and nothing else; only admins grant the role (#255)', async () => {
+    const srv = boot();
+    srv.profiles.upsertProfile({ userId: PLAYER.id, provider: 'discord', username: PLAYER.username, avatarId: 'cosmo', avatarCustom: null, statusText: null, nameColor: 'default' });
+    const grant = (by: AuthUser, editor: boolean) =>
+      srv.app.request(`/api/admin/players/${PLAYER.id}/editor`, { method: 'POST', headers: headers(by), body: JSON.stringify({ editor }) });
+    const me = async () => (await (await srv.app.request('/api/admin/me', { headers: headers(PLAYER) })).json()) as { admin: boolean; editor: boolean };
+    expect((await grant(PLAYER, true)).status).toBe(403);
+    expect(await me()).toMatchObject({ admin: false, editor: false });
+    expect((await grant(ADMIN, true)).status).toBe(200);
+    expect(await me()).toMatchObject({ admin: false, editor: true });
+
+    expect((await srv.app.request('/api/admin/maps', { headers: headers(PLAYER) })).status).toBe(200);
+    expect((await srv.app.request('/api/admin/maps-export', { headers: headers(PLAYER) })).status).toBe(200);
+    const base = JSON.parse((await getMap(srv)).text) as Map;
+    expect((await put(srv, moved(base, 20), PLAYER)).status).toBe(200);
+    for (const path of ['/api/admin/status', '/api/admin/players', `/api/admin/players/${PLAYER.id}`, '/api/admin/feedback', '/api/admin/mapsx']) {
+      expect((await srv.app.request(path, { headers: headers(PLAYER) })).status, path).toBe(403);
+    }
+    expect((await grant(PLAYER, false)).status).toBe(403);
+
+    expect((await grant(ADMIN, false)).status).toBe(200);
+    expect((await srv.app.request('/api/admin/maps', { headers: headers(PLAYER) })).status).toBe(403);
+  });
+
   it('rejects bad files, a mismatched id and maps that fail lint', async () => {
     const srv = boot();
     const base = JSON.parse((await getMap(srv)).text) as Map;

@@ -719,6 +719,11 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE user_profiles ADD COLUMN map_editor_at INTEGER;');
+    } catch {
+      // Column already exists
+    }
 
     this.migrateUsernamesAndCreateIndex();
 
@@ -2213,6 +2218,20 @@ export class ProfileStore {
     const res = this.db
       .prepare('UPDATE user_profiles SET banned_at = ?, session_version = session_version + ? WHERE user_id = ?')
       .run(banned ? now : null, banned ? 1 : 0, userId);
+    return Number(res.changes) > 0;
+  }
+
+  /** Map editor role (#255): may open the map editor and publish maps, nothing else. */
+  isMapEditor(userId: string): boolean {
+    const row = this.db.prepare('SELECT map_editor_at FROM user_profiles WHERE user_id = ?').get(userId) as
+      | { map_editor_at: number | null }
+      | undefined;
+    return row?.map_editor_at != null;
+  }
+
+  /** False = no such profile. */
+  setMapEditor(userId: string, editor: boolean, now = Date.now()): boolean {
+    const res = this.db.prepare('UPDATE user_profiles SET map_editor_at = ? WHERE user_id = ?').run(editor ? now : null, userId);
     return Number(res.changes) > 0;
   }
 
