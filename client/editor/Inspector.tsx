@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import { Plus, X } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
-import { DECOR_KINDS, DECOR_KIND_IDS, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
+import { DECOR_KINDS, DECOR_KIND_IDS, decorBlocksLoS, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
 import { MapObjectSchema, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
 
@@ -56,9 +56,12 @@ function Field({ label, children, revert }: { label: string; children: ReactNode
   );
 }
 
+/** Line-of-sight flags (#314): absent means the default; the checkbox shows the default and stores only overrides */
+const LOS_DEFAULTS = { blocksLoS: true, blocksMove: true, revealsFog: true } as const;
+
 export function Inspector({ object, onChange }: { object: MapObject; onChange: (next: MapObject) => void }) {
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
-  if (object.kind !== 'decor') return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} />;
+  if (object.kind !== 'decor') return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} boolDefaults={LOS_DEFAULTS} />;
   // Decor (#253): the kind's own params form over its defaults; only overrides are stored (#256)
   const kind = isDecorKind(object.decorKind) ? object.decorKind : null;
   const params = kind ? (DECOR_KINDS[kind].schema as unknown as z.ZodObject<z.ZodRawShape>) : null;
@@ -69,6 +72,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
         shape={shape}
         schema={MapObjectSchema}
         skip={['params']}
+        boolDefaults={{ blocksLoS: decorBlocksLoS(object.decorKind, undefined) }}
         onChange={(next) => onChange(next.kind === 'decor' && next.decorKind !== object.decorKind && isDecorKind(next.decorKind) ? { ...next, params: {} } : next)}
       />
       {params && (
@@ -86,7 +90,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
 }
 
 /** Fields for any zod object shape; also the room properties form (#251). `skip` hides keys edited elsewhere. */
-export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, defaults, ...rest }: {
+export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, defaults, boolDefaults, ...rest }: {
   value: T;
   shape: z.ZodRawShape;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
@@ -94,6 +98,8 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
   skip?: readonly string[];
   /** Template defaults (#256): a field that differs gets a revert dot */
   defaults?: Readonly<Record<string, unknown>>;
+  /** Optional booleans with a known default: shown as the default, stored only when they differ, revert dot clears */
+  boolDefaults?: Readonly<Record<string, boolean>>;
   'data-room-form'?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -154,6 +160,13 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
             )}
             <Draft label={key} value={value === undefined ? '' : String(value)} onCommit={(v) => set(key, optional && v === '' ? undefined : v)} />
           </span>
+        </Field>
+      );
+    } else if (t instanceof z.ZodBoolean && optional && boolDefaults?.[key] !== undefined) {
+      const def = boolDefaults[key]!;
+      rows.push(
+        <Field key={key} label={key} revert={value !== undefined ? () => set(key, undefined) : undefined}>
+          <input aria-label={key} type="checkbox" checked={value === undefined ? def : Boolean(value)} onChange={(e) => set(key, e.target.checked === def ? undefined : e.target.checked)} />
         </Field>
       );
     } else if (t instanceof z.ZodBoolean) {

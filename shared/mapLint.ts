@@ -12,6 +12,9 @@ export interface MapIssue {
   message: string;
 }
 
+/** Fog lights per room (#314): each is a visibility polygon in the fog pass */
+export const MAX_FOG_LIGHTS = 8;
+
 // Same grid and clearance as the server's walk grid (shared/world.ts getWalkGrid)
 const CELL = 20;
 const CLEARANCE = PLAYER_RADIUS + 2;
@@ -140,7 +143,20 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     if (pointBlocked(def, [], m.x, m.y)) add(m.id, 'mob post is inside a collider or the edge');
   }
 
+  // Line of sight (#314): a sight-only blocker that is also low cover does nothing
+  for (const o of def.sightBlockers ?? []) if (o.blocksLoS === false) add(o.id, 'blocks neither sight nor movement');
+
   if (!arena) return issues;
+
+  // Fog lights (#314): a light inside a sight blocker lights nothing; too many make fog pointless and cost frame time
+  const sightBlocks = (o: Obstacle, x: number, y: number) => o.blocksLoS !== false && obstacleBlocks(o, x, y, 0);
+  let fogLights = 0;
+  for (const l of arena.lights ?? []) {
+    if (l.revealsFog === false) continue;
+    fogLights++;
+    if (def.obstacles.some((o) => sightBlocks(o, l.x, l.y)) || def.sightBlockers?.some((o) => sightBlocks(o, l.x, l.y))) add(l.id, 'light is inside a sight blocker');
+  }
+  if (fogLights > MAX_FOG_LIGHTS) add(arena.lights!.find((l) => l.revealsFog !== false)!.id, `more than ${MAX_FOG_LIGHTS} fog lights`);
 
   // Arena: from every player spawn, with the cracked wall closed, every exit gate and pack trigger is reachable
   const closed = grid(def, arena.crackedWall ? [arena.crackedWall.wall] : []);

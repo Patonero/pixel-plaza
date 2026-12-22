@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
+import { AlertTriangle, BrickWall, CloudFog, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
-import { DECOR_KIND_IDS, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
+import { DECOR_KIND_IDS, decorBlocksLoS, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import type { MapIssue } from '@shared/mapLint';
@@ -12,7 +12,8 @@ import { ArrivalPicker } from '../editor/ArrivalPicker';
 import { FieldsForm, Inspector } from '../editor/Inspector';
 import { WorldOverview } from '../editor/WorldOverview';
 import { checkMapLocally } from '../editor/mapCheck';
-import { ADDABLE_KINDS, cloneObjects, kindsInLayer, newDecor, newObject } from '../editor/objectPalette';
+import { ADDABLE_KINDS, cloneObjects, freeId, kindsInLayer, newDecor, newObject } from '../editor/objectPalette';
+import { drawFogPreview, drawProbe, editorSightSegments, wallSegment } from '../editor/losTools';
 import { DecorThumb } from '../editor/DecorThumb';
 import { DECOR_DRAW } from '../world/decor';
 import {
@@ -108,6 +109,11 @@ function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, text: st
   ctx.font = `${11 * px}px ui-sans-serif, system-ui`;
 }
 
+/** Low cover outline (#314): colliders that block movement but not sight */
+const LOW_COVER_DASH = [6, 4];
+/** Sight segments for the Fog preview and Probe (#314), rebuilt when the edited map object changes */
+let sightCache: { map: MapFile | null; def: ReturnType<typeof toRoomDefinition> | null; segs: Float64Array | null } = { map: null, def: null, segs: null };
+
 function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlayState, zoom: number): void {
   const { visible, selection } = st;
   const { width, height } = getRoomSize(map.id);
@@ -151,10 +157,14 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
     ctx.lineWidth = 2 * px;
     switch (o.kind) {
       case 'obstacle-circle':
+        // Line of sight (#314): solid = blocks sight, dashed = low cover; sight-only blockers in the light colour
+        if (o.blocksLoS === false) ctx.setLineDash(LOW_COVER_DASH.map((d) => d * px));
+        if (o.blocksMove === false) ctx.strokeStyle = LAYER_COLOR.lights;
         ctx.beginPath();
         ctx.arc(o.x, o.y, o.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.setLineDash([]);
         break;
       case 'prop':
         ctx.beginPath();
@@ -187,11 +197,14 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         ctx.arc(o.x, o.y, 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        // Fog radius ring (#314); a light that does not reveal fog gets a faint ring
         ctx.setLineDash([3 * px, 5 * px]);
         ctx.lineWidth = px;
+        if (o.revealsFog === false) ctx.globalAlpha = 0.35;
         ctx.beginPath();
-        ctx.arc(o.x, o.y, lightRadius, 0, Math.PI * 2);
+        ctx.arc(o.x, o.y, o.radiusPx ?? lightRadius, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.setLineDash([]);
         break;
       case 'npc': {
@@ -258,25 +271,34 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         break;
       }
       case 'decor': {
-        // The art is in the ground layer: outline its bounds, and its collider in the collider colour
+        // The art is in the ground layer: a faint outline of its bounds; its collider in the collider colour,
+        // solid when it blocks sight, dashed for low cover (#314)
         const b = objectBounds(o);
-        ctx.setLineDash([4 * px, 3 * px]);
         ctx.lineWidth = px;
+        ctx.globalAlpha = 0.4;
         ctx.strokeRect(b.x, b.y, b.width, b.height);
-        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
         const c = isDecorKind(o.decorKind) ? decorCollider(o.decorKind, o.params) : null;
         if (c) {
           ctx.strokeStyle = LAYER_COLOR.obstacles;
+          ctx.lineWidth = 2 * px;
+          if (!decorBlocksLoS(o.decorKind, o.blocksLoS)) ctx.setLineDash(LOW_COVER_DASH.map((d) => d * px));
           ctx.beginPath();
           if (c.kind === 'circle') ctx.arc(o.x + c.dx, o.y + c.dy, c.radius, 0, Math.PI * 2);
           else ctx.rect(o.x + c.dx, o.y + c.dy, c.width, c.height);
           ctx.stroke();
+          ctx.setLineDash([]);
         }
         break;
       }
       default:
+        if (o.kind === 'obstacle-rect') {
+          if (o.blocksLoS === false) ctx.setLineDash(LOW_COVER_DASH.map((d) => d * px));
+          if (o.blocksMove === false) ctx.strokeStyle = LAYER_COLOR.lights;
+        }
         ctx.fillRect(o.x, o.y, o.width, o.height);
         ctx.strokeRect(o.x, o.y, o.width, o.height);
+        ctx.setLineDash([]);
         // Door i leads to column i of the next map row; enemy zones feed seeded picks in order
         if (o.kind === 'exit-gate') drawBadge(ctx, o.x + o.width / 2, o.y + o.height / 2, String(++door), color, px);
         if (o.kind === 'enemy-zone') drawBadge(ctx, o.x + 10 * px, o.y + 10 * px, o.weight !== undefined && o.weight !== 1 ? `${++enemyZone} ×${o.weight}` : String(++enemyZone), color, px);
@@ -411,6 +433,11 @@ export default function MapEditorPage() {
   const [hist, setHist] = useState<History>(emptyHistory);
   const [grid, setGrid] = useState<Grid>(DEFAULT_GRID);
   const [snapOn, setSnapOn] = useState(true);
+  // Line-of-sight tools (#314): Wall draws chained wall rects, Probe shows one point's sight; Fog previews the fog
+  const [tool, setTool] = useState<'select' | 'wall' | 'probe'>('select');
+  const [fogOn, setFogOn] = useState(false);
+  const wallChain = useRef<{ x: number; y: number } | null>(null);
+  const pointerWorld = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const camRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
   const [zoomLabel, setZoomLabel] = useState(100);
@@ -436,8 +463,8 @@ export default function MapEditorPage() {
   const flagged = useMemo(() => new Set(issues.filter((i) => i.roomId === map?.id).map((i) => i.objectId)), [issues, map?.id]);
   const dirty = Boolean(map) && stringifyMap(map!) !== savedText;
   // Handlers and the frame loop read the latest state through this ref instead of re-binding
-  const live = useRef({ map, visible, locked, selection, hist, grid, snapOn });
-  live.current = { map, visible, locked, selection, hist, grid, snapOn };
+  const live = useRef({ map, visible, locked, selection, hist, grid, snapOn, tool, fogOn });
+  live.current = { map, visible, locked, selection, hist, grid, snapOn, tool, fogOn };
   const flaggedRef = useRef(flagged);
   flaggedRef.current = flagged;
   const editable = (l: ReadonlySet<LayerId>, lk: ReadonlySet<LayerId>) => new Set([...l].filter((id) => !lk.has(id)));
@@ -528,13 +555,30 @@ export default function MapEditorPage() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#020617';
       ctx.fillRect(0, 0, w, h);
-      const { map: m, visible: v, selection: sel, grid: g, snapOn: snap } = live.current;
+      const { map: m, visible: v, selection: sel, grid: g, snapOn: snap, tool: tl, fogOn: fog } = live.current;
       if (!m) return;
       const cam = camRef.current;
       const s = cam.zoom * dpr;
       ctx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s);
       drawRoomGround(ctx, time, m.id);
+      if (fog || tl !== 'select') {
+        if (sightCache.map !== m) {
+          const def = toRoomDefinition(m);
+          sightCache = { map: m, def, segs: editorSightSegments(m, def) };
+        }
+        if (fog) drawFogPreview(ctx, m, sightCache.def!, sightCache.segs!);
+      }
       drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null, flagged: flaggedRef.current }, cam.zoom);
+      const pw = pointerWorld.current;
+      if (tl === 'probe' && pw && sightCache.segs) drawProbe(ctx, sightCache.segs, pw.x, pw.y, 1 / cam.zoom);
+      const chain = wallChain.current;
+      if (tl === 'wall' && chain && pw) {
+        const seg = wallSegment(chain.x, chain.y, pw.x, pw.y);
+        if (seg) {
+          ctx.fillStyle = `${LAYER_COLOR.obstacles}55`;
+          ctx.fillRect(seg.rect.x, seg.rect.y, seg.rect.width, seg.rect.height);
+        }
+      }
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -752,7 +796,9 @@ export default function MapEditorPage() {
         camRef.current = zoomAt(camRef.current, canvas.clientWidth / 2, canvas.clientHeight / 2, e.key !== '-');
         setZoomLabel(Math.round(camRef.current.zoom * 100));
       } else if (e.key === 'Escape') {
-        if (gesture.current.mode === 'idle') setSelection(new Set());
+        if (wallChain.current) wallChain.current = null;
+        else if (live.current.tool !== 'select') setTool('select');
+        else if (gesture.current.mode === 'idle') setSelection(new Set());
         else endGesture(true);
       }
     };
@@ -778,6 +824,21 @@ export default function MapEditorPage() {
       return;
     }
     const w = toWorld(cam, sx, sy);
+    if (live.current.tool === 'probe') return;
+    if (live.current.tool === 'wall') {
+      // Click adds a chain point; each step becomes one wall (obstacle-rect); double-click or Esc ends the chain
+      const gr = live.current.snapOn && !(e.ctrlKey || e.metaKey) ? live.current.grid : null;
+      const p = gr ? { x: snapValue(w.x, gr), y: snapValue(w.y, gr) } : w;
+      const prev = wallChain.current;
+      const seg = prev ? wallSegment(prev.x, prev.y, p.x, p.y) : null;
+      if (prev && seg) {
+        const o: MapObject = { id: freeId(m, 'wall'), kind: 'obstacle-rect', ...seg.rect };
+        setVisible((vv) => (vv.has('obstacles') ? vv : new Set([...vv, 'obstacles'])));
+        applyEdit([{ id: o.id, before: null, after: o }], [o.id]);
+        wallChain.current = seg.end;
+      } else if (!prev) wallChain.current = p;
+      return;
+    }
     const layers = editable(v, lk);
     // A handle of the single selected object starts a resize
     if (sel.size === 1) {
@@ -821,6 +882,10 @@ export default function MapEditorPage() {
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const g = gesture.current;
     const { map: m, visible: v, selection: sel, grid: gr, snapOn: snap } = live.current;
+    if (live.current.tool !== 'select') {
+      const { sx: px, sy: py } = screenPoint(e);
+      pointerWorld.current = toWorld(camRef.current, px, py);
+    }
     if (!m || g.mode === 'idle') return;
     const cam = camRef.current;
     if (g.mode === 'panning') {
@@ -962,6 +1027,7 @@ export default function MapEditorPage() {
           className="block h-full w-full cursor-crosshair"
           aria-label="Map canvas"
           onPointerDown={onPointerDown}
+            onDoubleClick={() => (wallChain.current = null)}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={() => endGesture(true)}
@@ -1110,6 +1176,15 @@ export default function MapEditorPage() {
           <span className="mx-1 h-4 w-px bg-white/10" />
           <button type="button" aria-pressed={snapOn} onClick={() => setSnapOn((v) => !v)} title="Snap (hold Ctrl for free)" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${snapOn ? 'text-pink-300' : 'text-slate-500'}`}>
             <Magnet className="h-3 w-3" /> Snap
+          </button>
+          <span className="mx-1 h-4 w-px bg-white/10" />
+          {(['wall', 'probe'] as const).map((t) => (
+            <button key={t} type="button" aria-pressed={tool === t} onClick={() => { wallChain.current = null; setTool((cur) => (cur === t ? 'select' : t)); }} title={t === 'wall' ? 'Wall (click points, Esc ends)' : 'Probe sight'} className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 capitalize ${tool === t ? 'text-amber-300' : 'text-slate-500'}`}>
+              {t === 'wall' ? <BrickWall className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {t}
+            </button>
+          ))}
+          <button type="button" aria-pressed={fogOn} onClick={() => setFogOn((v) => !v)} title="Fog preview" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${fogOn ? 'text-sky-300' : 'text-slate-500'}`}>
+            <CloudFog className="h-3 w-3" /> Fog
           </button>
           <label className="flex items-center gap-1 text-slate-400">
             Grid
