@@ -59,9 +59,53 @@ export function getLoftItemDef(id: string): LoftItemDef | undefined {
   return ITEMS_BY_ID.get(id);
 }
 
+export type DecorSlotCategory = 'wall' | 'corner' | 'center' | 'table';
+
+/** Club art items (drawn by the lounge renderer); `category` doubles as their catalog tab */
+export const CLUB_DECOR_ITEMS = [
+  { id: 'banner-crest', name: 'Club Banner', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'hearth-wreath', name: 'Hearth Wreath', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'neon-vibe', name: 'Cozy Neon', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'star-garland', name: 'Star Garland', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'potted-sakura', name: 'Potted Sakura', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'lantern-tree', name: 'Lantern Tree', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'cat-tower', name: 'Cat Tower', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'vinyl-rack', name: 'Vinyl Shelf', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'tea-service', name: 'Tea Service', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'mini-bonsai', name: 'Bonsai', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'trophy-pedestal', name: 'Trophy Stand', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'snack-platter', name: 'Pastry Tray', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'rug-sunbeam', name: 'Sunbeam Rug', category: 'center', w: 7, h: 4, blocks: false },
+  { id: 'rug-starlit', name: 'Starlit Rug', category: 'center', w: 7, h: 4, blocks: false },
+  { id: 'rug-meadow', name: 'Meadow Rug', category: 'center', w: 7, h: 4, blocks: false },
+] as const satisfies readonly (GridItemDef & { id: string; name: string; category: DecorSlotCategory })[];
+
+export type ClubDecorItemId = (typeof CLUB_DECOR_ITEMS)[number]['id'];
+export type DecorItemId = LoftItemId | ClubDecorItemId;
+
+/** One catalog for Personal Lofts and Club Lounges (#191) */
+export interface DecorItemDef extends GridItemDef {
+  id: DecorItemId;
+  name: string;
+  tab: LoftTab | DecorSlotCategory;
+  seat?: Facing;
+  seatOffsets?: readonly number[];
+}
+
+export const DECOR_ITEMS: readonly DecorItemDef[] = [
+  ...LOFT_ITEMS,
+  ...CLUB_DECOR_ITEMS.map((i) => ({ ...i, tab: i.category })),
+];
+export const DECOR_ITEM_IDS = DECOR_ITEMS.map((i) => i.id) as [DecorItemId, ...DecorItemId[]];
+const DECOR_BY_ID = new Map<string, DecorItemDef>(DECOR_ITEMS.map((i) => [i.id, i]));
+
+export function getDecorItemDef(id: string): DecorItemDef | undefined {
+  return DECOR_BY_ID.get(id);
+}
+
 export const LoftLayoutItemSchema = z
   .object({
-    itemId: z.enum(LOFT_ITEM_IDS),
+    itemId: z.enum(DECOR_ITEM_IDS),
     gx: z.number().int().min(0).max(LOFT_GRID_COLS - 1),
     gy: z.number().int().min(0).max(LOFT_GRID_ROWS - 1),
     rot: z.number().int().min(0).max(3),
@@ -126,6 +170,8 @@ export interface DecorGrid {
   /** 1 = no solid item may cover the cell */
   keepClear: Uint8Array;
   keepClearError: string;
+  /** Walkway check: `targets` cells stay reachable from `from` over `open` cells not under solid items */
+  reach?: { open: Uint8Array; from: number; targets: readonly number[] };
 }
 
 const loftBlocked = new Uint8Array(LOFT_GRID_COLS * LOFT_GRID_ROWS);
@@ -144,7 +190,7 @@ export const LOFT_GRID: DecorGrid = {
   cols: LOFT_GRID_COLS,
   rows: LOFT_GRID_ROWS,
   maxItems: LOFT_MAX_ITEMS,
-  getDef: getLoftItemDef,
+  getDef: getDecorItemDef,
   blocked: loftBlocked,
   keepClear: loftKeepClear,
   keepClearError: 'Door blocked',
@@ -162,6 +208,7 @@ export function validateGridLayout(
 ): { ok: true } | { ok: false; error: string } {
   if (layout.length > grid.maxItems) return { ok: false, error: 'Too many items' };
   const occupied = new Uint8Array(grid.cols * grid.rows);
+  let movedSolid = false;
   const unchanged = new Map<string, number>();
   for (const s of stored) {
     const key = `${s.itemId},${s.gx},${s.gy},${s.rot}`;
@@ -198,8 +245,52 @@ export function validateGridLayout(
         occupied[idx] = 1;
       }
     }
+    if (def.blocks && !exempt) movedSolid = true;
+  }
+  // New or moved solid items must keep every target reachable, unless a map edit already cut one off
+  if (
+    grid.reach &&
+    movedSolid &&
+    !isReachable(grid, grid.reach, occupied) &&
+    (stored.length === 0 || isReachable(grid, grid.reach, solidCells(stored, grid)))
+  ) {
+    return { ok: false, error: grid.keepClearError };
   }
   return { ok: true };
+}
+
+function solidCells(layout: readonly GridLayoutItem[], grid: DecorGrid): Uint8Array {
+  const cells = new Uint8Array(grid.cols * grid.rows);
+  for (const item of layout) {
+    const def = grid.getDef(item.itemId);
+    if (!def?.blocks) continue;
+    const { w, h } = getLoftFootprint(def, item.rot);
+    for (let y = item.gy; y < Math.min(item.gy + h, grid.rows); y++) {
+      for (let x = item.gx; x < Math.min(item.gx + w, grid.cols); x++) cells[y * grid.cols + x] = 1;
+    }
+  }
+  return cells;
+}
+
+function isReachable(
+  grid: DecorGrid,
+  reach: NonNullable<DecorGrid['reach']>,
+  occupied: Uint8Array
+): boolean {
+  const seen = new Uint8Array(grid.cols * grid.rows);
+  const queue = [reach.from];
+  seen[reach.from] = 1;
+  for (let q = 0; q < queue.length; q++) {
+    const idx = queue[q]!;
+    const gx = idx % grid.cols;
+    for (const next of [idx - grid.cols, idx + grid.cols, gx > 0 ? idx - 1 : -1, gx < grid.cols - 1 ? idx + 1 : -1]) {
+      if (next < 0 || next >= seen.length || seen[next] || !reach.open[next] || occupied[next]) continue;
+      seen[next] = 1;
+      queue.push(next);
+    }
+  }
+  // A target under a stored item (map edit) is skipped: nothing new can fix it
+  return reach.targets.every((t) => seen[t] || occupied[t]);
 }
 
 export function validateLoftLayout(
@@ -226,10 +317,10 @@ export function snapGridCell(
 }
 
 /** Shape + rules check for untrusted input (DB rows, share codes). Never throws. */
-export function parseLoftLayout(value: unknown): LoftLayoutItem[] | null {
+export function parseLoftLayout(value: unknown, grid: DecorGrid = LOFT_GRID): LoftLayoutItem[] | null {
   const parsed = LoftLayoutSchema.safeParse(value);
   if (!parsed.success) return null;
-  return validateLoftLayout(parsed.data).ok ? parsed.data : null;
+  return validateGridLayout(parsed.data, grid).ok ? parsed.data : null;
 }
 
 export const HOME_LOFT_ROOM_DEFINITION: RoomDefinition = {
@@ -262,12 +353,15 @@ export const HOME_LOFT_ROOM_DEFINITION: RoomDefinition = {
   props: [],
 };
 
-/** Layout must already be validated */
-export function compileLoftRoom(layout: readonly LoftLayoutItem[]): RoomDefinition {
-  const obstacles: Obstacle[] = [];
-  const props: InteractiveProp[] = [];
+/** Layout must already be validated; items add colliders and seats on top of the base room */
+export function compileLoftRoom(
+  layout: readonly GridLayoutItem[],
+  base: RoomDefinition = HOME_LOFT_ROOM_DEFINITION
+): RoomDefinition {
+  const obstacles: Obstacle[] = [...base.obstacles];
+  const props: InteractiveProp[] = [...base.props];
   layout.forEach((item, i) => {
-    const def = getLoftItemDef(item.itemId);
+    const def = getDecorItemDef(item.itemId);
     if (!def) return;
     const { w, h } = getLoftFootprint(def, item.rot);
     const x = item.gx * LOFT_TILE;
@@ -292,10 +386,10 @@ export function compileLoftRoom(layout: readonly LoftLayoutItem[]): RoomDefiniti
       });
     }
   });
-  return { ...HOME_LOFT_ROOM_DEFINITION, obstacles, props };
+  return { ...base, obstacles, props };
 }
 
-export function encodeLoftShareCode(layout: readonly LoftLayoutItem[]): string {
+export function encodeLoftShareCode(layout: readonly GridLayoutItem[]): string {
   const bytes = new TextEncoder().encode(JSON.stringify(layout));
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -304,7 +398,7 @@ export function encodeLoftShareCode(layout: readonly LoftLayoutItem[]): string {
 }
 
 /** Returns a valid layout or null; never throws */
-export function decodeLoftShareCode(code: unknown): LoftLayoutItem[] | null {
+export function decodeLoftShareCode(code: unknown, grid: DecorGrid = LOFT_GRID): LoftLayoutItem[] | null {
   if (typeof code !== 'string') return null;
   const trimmed = code.trim();
   if (trimmed.length > LOFT_SHARE_MAX_LENGTH || !trimmed.startsWith(LOFT_SHARE_PREFIX)) {
@@ -315,7 +409,7 @@ export function decodeLoftShareCode(code: unknown): LoftLayoutItem[] | null {
   try {
     const bin = atob(body.replace(/-/g, '+').replace(/_/g, '/'));
     const json = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-    return parseLoftLayout(JSON.parse(json));
+    return parseLoftLayout(JSON.parse(json), grid);
   } catch {
     return null;
   }

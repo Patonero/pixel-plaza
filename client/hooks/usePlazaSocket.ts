@@ -11,7 +11,6 @@ import type {
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubGridItem, ClubLoungeState } from '@shared/clubs';
 import {
-  compileLoftRoom,
   type LoftDoor,
   type LoftLayoutItem,
   type LoftState,
@@ -69,8 +68,8 @@ import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
 import {
   applyRoomDefinition,
   clearDungeonArena,
-  clearLoftRoomDefinition,
-  setLoftRoomDefinition,
+  clearInstanceDecor,
+  setInstanceDecor,
   syncDungeonArena,
   type RoomId,
 } from '@shared/world';
@@ -342,10 +341,10 @@ export function usePlazaSocket(
   const arenaRoomRef = useRef<string | null>(null);
   const applyLoft = useCallback((roomKey: string | null, next: LoftState | null) => {
     if (loftRoomRef.current && loftRoomRef.current !== roomKey) {
-      clearLoftRoomDefinition(loftRoomRef.current);
+      clearInstanceDecor(loftRoomRef.current);
     }
     loftRoomRef.current = next && roomKey ? roomKey : null;
-    if (next && roomKey) setLoftRoomDefinition(roomKey, compileLoftRoom(next.layout));
+    if (next && roomKey) setInstanceDecor(roomKey, next.layout);
     setLoftState(next);
   }, []);
   const [pendingTradeInvite, setPendingTradeInvite] = useState<TradeInviteState | null>(null);
@@ -370,6 +369,13 @@ export function usePlazaSocket(
   const wsRef = useRef<WebSocket | null>(null);
   const selfIdRef = useRef<string | null>(null);
   const currentRoomRef = useRef<string>(initialRoom);
+
+  // Lounge furniture colliders and seats, compiled like a loft's (#191)
+  useEffect(() => {
+    if (!clubLounge || !roomId.startsWith('club:')) return;
+    setInstanceDecor(roomId, clubLounge.layout);
+    return () => clearInstanceDecor(roomId);
+  }, [roomId, clubLounge]);
   const dungeonStageRef = useRef<string | null>(null);
   const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
   const combatStateRef = useRef<CombatSnapshotState | null>(null);

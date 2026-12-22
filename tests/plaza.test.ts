@@ -206,7 +206,7 @@ import {
   validateLoftLayout,
   type LoftLayoutItem,
 } from '../shared/lofts.js';
-import { clearLoftRoomDefinition, getRoomDefinition, setLoftRoomDefinition } from '../shared/world.js';
+import { clearInstanceDecor, getRoomDefinition, setInstanceDecor } from '../shared/world.js';
 
 const TEST_SECRET = 'test-secret-for-pixel-plaza-unit-tests';
 
@@ -6917,6 +6917,8 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     const stateAfterDecorA = latestClubLounge(inboxA);
     const stateAfterDecorB = latestClubLounge(inboxB);
     expect(stateAfterDecorA?.layout).toContainEqual(starlit);
+    // Server compiles solid decor into this lounge's colliders (starter Potted Sakura + Lantern Tree)
+    expect(getRoomDefinition(clubRoomKey).obstacles).toHaveLength(CLUB_LOUNGE_ROOM_DEFINITION.obstacles.length + 2);
     expect(stateAfterDecorB?.layout).toContainEqual(starlit);
     expect(stateAfterDecorA?.vibePoints).toBeGreaterThanOrEqual(2);
     expect(stateAfterDecorB?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
@@ -7346,15 +7348,15 @@ describe('P4.1 Personal Lofts', () => {
         ? 'left'
         : 'right';
     try {
-      setLoftRoomDefinition(roomA, compileLoftRoom(wallWithGap('right')));
-      setLoftRoomDefinition(roomB, compileLoftRoom(wallWithGap('left')));
+      setInstanceDecor(roomA, wallWithGap('right'));
+      setInstanceDecor(roomB, wallWithGap('left'));
       expect(crossesAt(roomA)).toBe('right');
       expect(crossesAt(roomB)).toBe('left');
-      setLoftRoomDefinition(roomA, compileLoftRoom(wallWithGap('left')));
+      setInstanceDecor(roomA, wallWithGap('left'));
       expect(crossesAt(roomA)).toBe('left');
     } finally {
-      clearLoftRoomDefinition(roomA);
-      clearLoftRoomDefinition(roomB);
+      clearInstanceDecor(roomA);
+      clearInstanceDecor(roomB);
     }
     expect(getRoomDefinition(roomA).obstacles).toHaveLength(0);
   });

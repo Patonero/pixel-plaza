@@ -444,7 +444,7 @@ function drawItemShape(
   }
 }
 
-function drawItem(
+export function drawLoftItem(
   ctx: CanvasRenderingContext2D,
   itemId: string,
   gx: number,
@@ -481,13 +481,15 @@ function footprintRect(
 
 // Rugs lie flat, string lights hang overhead, everything else draws back-to-front by row
 function layerOf(itemId: string): number {
-  return itemId === 'rug' ? 0 : itemId === 'lantern-string' ? 2 : 1;
+  return itemId === 'rug' || itemId.startsWith('rug-') ? 0 : itemId === 'lantern-string' ? 2 : 1;
 }
 
+/** `draw` renders one item of the shared catalog (loft art or club art) */
 export function drawLoftFurniture(
   ctx: CanvasRenderingContext2D,
   view: LoftDrawView,
-  time: number
+  time: number,
+  draw: GridItemDrawer = drawLoftItem
 ): void {
   const layout = view.layout;
   if (view.editing) drawDecorGrid(ctx, view.grid);
@@ -499,12 +501,12 @@ export function drawLoftFurniture(
         if (i === view.liftedIndex) continue;
         const item = layout[i]!;
         if (layerOf(item.itemId) !== layer || (layer === 1 && item.gy !== gy)) continue;
-        drawItem(ctx, item.itemId, item.gx, item.gy, item.rot, time, i);
+        draw(ctx, item.itemId, item.gx, item.gy, item.rot, time, i);
       }
     }
   }
 
-  drawGridEditOverlay(ctx, view, time, drawItem);
+  drawGridEditOverlay(ctx, view, time, draw);
 }
 
 export type GridItemDrawer = (

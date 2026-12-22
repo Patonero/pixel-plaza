@@ -47,13 +47,14 @@ import { evictOtherArenaLayers, roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
 import {
-  drawDecorGrid,
-  drawGridEditOverlay,
   drawLoftFurniture,
+  drawLoftItem,
+  drawLoftItemPreview,
   drawLoftStatic,
+  type GridItemDrawer,
   type LoftDrawView,
 } from './drawLoft';
-import { LOFT_GRID_ROWS, LOFT_TILE } from '@shared/lofts';
+import { LOFT_TILE } from '@shared/lofts';
 
 export interface DrawPlazaOptions {
   brews?: readonly BrewStationState[];
@@ -386,7 +387,8 @@ export function drawRoomGround(
     drawClubLoungeAnimated(ctx, time, options?.clubLounge ?? null, options?.loft ?? null);
   }
   else if (tpl === 'home-loft') {
-    if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
+    clubGridEmblem = 'sun';
+    if (options?.loft) drawLoftFurniture(ctx, options.loft, time, drawAnyDecorItem);
   }
   drawDecor(ctx, getRoomDefinition(tpl).decor, true, time);
 
@@ -3445,39 +3447,30 @@ function drawClubLoungeAnimated(
   clubLounge: ClubLoungeState | null,
   view: LoftDrawView | null
 ): void {
-  const layout = clubLounge?.layout;
   clubGridEmblem = clubLounge?.emblemId ?? 'sun';
-  const lifted = view?.editing ? view.liftedIndex : -1;
-  if (view?.editing) drawDecorGrid(ctx, view.grid);
 
-  // 1. Rugs lie flat under the hearth glow & players
-  for (let i = 0; layout && i < layout.length; i++) {
-    const item = layout[i]!;
-    if (i !== lifted && getClubDecorItemDef(item.itemId)?.category === 'center') {
-      drawClubGridItem(ctx, item.itemId, item.gx, item.gy, item.rot, time);
-    }
-  }
-
-  // 2. Animated Hearth Fire & Weekly Vibe Glow at (600, 128)
+  // Animated Hearth Fire & Weekly Vibe Glow at (600, 128)
   drawClubHearthFire(ctx, 600, 128, clubLounge?.vibeTier.id ?? 'spark', time);
 
-  // 3. Vintage Jukebox soft pulsing neon arch aura at (1005, 268)
+  // Vintage Jukebox soft pulsing neon arch aura at (1005, 268)
   const jukePulse = 0.65 + 0.35 * Math.sin(time * 0.005);
   ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * jukePulse})`;
   ctx.beginPath();
   ctx.arc(1005, 266, 28, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. Grid decor, back-to-front by row
-  for (let gy = 0; layout && gy < LOFT_GRID_ROWS; gy++) {
-    for (let i = 0; i < layout.length; i++) {
-      const item = layout[i]!;
-      if (i === lifted || item.gy !== gy || getClubDecorItemDef(item.itemId)?.category === 'center') continue;
-      drawClubGridItem(ctx, item.itemId, item.gx, item.gy, item.rot, time);
-    }
-  }
+  if (view) drawLoftFurniture(ctx, view, time, drawAnyDecorItem);
+}
 
-  if (view) drawGridEditOverlay(ctx, view, time, drawClubGridItem);
+/** Shared catalog (#191): club art or loft art, whichever owns the id */
+const drawAnyDecorItem: GridItemDrawer = (ctx, itemId, gx, gy, rot, time, seed) =>
+  getClubDecorItemDef(itemId)
+    ? drawClubGridItem(ctx, itemId, gx, gy, rot, time)
+    : drawLoftItem(ctx, itemId, gx, gy, rot, time, seed);
+
+export function drawDecorPreview(ctx: CanvasRenderingContext2D, itemId: string, size: number): void {
+  if (getClubDecorItemDef(itemId)) drawClubDecorPreview(ctx, itemId, size);
+  else drawLoftItemPreview(ctx, itemId, size);
 }
 
 // Set per frame by drawClubLoungeAnimated: the banner item shows the club emblem

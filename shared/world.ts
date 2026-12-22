@@ -4,7 +4,7 @@ import type { DecorKind } from './decor.js';
 import type { DungeonRunState, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
-import { HOME_LOFT_ROOM_DEFINITION } from './lofts.js';
+import { HOME_LOFT_ROOM_DEFINITION, compileLoftRoom, type GridLayoutItem } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
 export const WORLD_HEIGHT = 800;
@@ -391,26 +391,35 @@ function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
   return slot.wallHitsLeft > 0 ? (arena.crackedWall?.wall ?? null) : null;
 }
 
-// Compiled per-instance loft definitions (home:<userId>); server and client both fill this
-const loftRooms = new Map<string, RoomDefinition>();
+// Per-instance decor (home:<userId> lofts, club:<clubId> lounges), compiled onto the
+// template and recompiled when a live map edit swaps it; server and client both fill this
+const instanceDecor = new Map<
+  string,
+  { layout: readonly GridLayoutItem[]; base: RoomDefinition | null; def: RoomDefinition | null }
+>();
 
-export function setLoftRoomDefinition(roomId: string, def: RoomDefinition): void {
-  loftRooms.set(roomId, def);
+export function setInstanceDecor(roomId: string, layout: readonly GridLayoutItem[]): void {
+  instanceDecor.set(roomId, { layout, base: null, def: null });
   walkGridCache.delete(roomId);
 }
 
-export function clearLoftRoomDefinition(roomId: string): void {
-  loftRooms.delete(roomId);
+export function clearInstanceDecor(roomId: string): void {
+  instanceDecor.delete(roomId);
   walkGridCache.delete(roomId);
 }
 
 export function getRoomDefinition(roomId: string): RoomDefinition {
   const tpl = resolveRoomTemplateId(roomId);
-  if (tpl === 'home-loft') {
-    return loftRooms.get(roomId) ?? HOME_LOFT_ROOM_DEFINITION;
-  }
-  if (tpl === 'club-lounge') {
-    return CLUB_LOUNGE_ROOM_DEFINITION;
+  if (tpl === 'home-loft' || tpl === 'club-lounge') {
+    const base = tpl === 'home-loft' ? HOME_LOFT_ROOM_DEFINITION : CLUB_LOUNGE_ROOM_DEFINITION;
+    const entry = instanceDecor.get(roomId);
+    if (!entry) return base;
+    if (entry.base !== base || !entry.def) {
+      entry.def = compileLoftRoom(entry.layout, base);
+      entry.base = base;
+      walkGridCache.delete(roomId);
+    }
+    return entry.def;
   }
   if (isDungeonArenaId(tpl)) {
     return DUNGEON_ROOM_DEFINITIONS[tpl];
@@ -709,9 +718,9 @@ export function hasLineOfSight(
 }
 
 function getWalkGrid(roomId: string): WalkGrid {
-  // Lofts differ per instance, so they cache per room id; dungeon arenas per template and collider state (#162)
+  // Lofts and lounges differ per instance, so they cache per room id; dungeon arenas per template and collider state (#162)
   const slot = dungeonArenas.get(roomId);
-  const key = roomId.startsWith('home:')
+  const key = roomId.startsWith('home:') || roomId.startsWith('club:')
     ? roomId
     : slot
       ? `${slot.arenaId}|${dynamicMask(roomId)}`

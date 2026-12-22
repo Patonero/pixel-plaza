@@ -14,7 +14,6 @@ import { SlidingWindowLimiter } from './rateLimit.js';
 import { normalizeUsername, usernameError } from '../shared/names.js';
 import type { StoredLoft } from './db.js';
 import {
-  compileLoftRoom,
   loftOwnerFromRoomId,
   loftRoomId,
   validateLoftLayout,
@@ -82,7 +81,7 @@ import {
   HUB_ROOM_ID,
   baselineRoom,
   type DungeonArenaId,
-  clearLoftRoomDefinition,
+  clearInstanceDecor,
   getRoomDefinition,
   type NpcPost,
   getRoomSize,
@@ -92,7 +91,7 @@ import {
   resolveRoomTemplateId,
   clearDungeonArena,
   type InteractiveProp,
-  setLoftRoomDefinition,
+  setInstanceDecor,
   type RoomId,
 } from '../shared/world.js';
 
@@ -2637,7 +2636,7 @@ export class RoomManager {
       instance.combat?.abandonRun();
       instance.stopNpcLoop();
       this.rooms.delete(roomKey);
-      if (isLoft) clearLoftRoomDefinition(roomKey);
+      if (isLoft || roomKey.startsWith('club:')) clearInstanceDecor(roomKey);
       else clearDungeonArena(roomKey);
       const partyId = this.dungeonPartyIds.get(roomKey);
       if (partyId) {
@@ -3013,6 +3012,8 @@ export class RoomManager {
       caller.send({ type: 'club_lounge_state', lounge: snap.lounge });
       return true;
     }
+    // Lounge furniture: colliders and seats compile onto the lounge template, like lofts
+    setInstanceDecor(roomKey, snap.lounge.layout);
 
     if (!this.rooms.has(roomKey)) {
       const instance = new PlazaRoom({
@@ -3088,7 +3089,7 @@ export class RoomManager {
     }
 
     if (!this.rooms.has(roomKey)) {
-      setLoftRoomDefinition(roomKey, compileLoftRoom(loft.layout));
+      setInstanceDecor(roomKey, loft.layout);
       this.rooms.set(
         roomKey,
         new PlazaRoom({
@@ -3170,7 +3171,7 @@ export class RoomManager {
         return;
       }
       store.saveLoftLayout(ownerId, msg.layout);
-      setLoftRoomDefinition(roomKey, compileLoftRoom(msg.layout));
+      setInstanceDecor(roomKey, msg.layout);
       this.rooms.get(roomKey)?.nudgeBlockedPlayers();
     }
     this.syncLoft(ownerId);
@@ -3432,6 +3433,7 @@ export class RoomManager {
         client.send({ type: 'error', message: res.error });
         return;
       }
+      setInstanceDecor(roomKey, res.layout);
       this.syncClubLounge(clubId);
       return;
     }

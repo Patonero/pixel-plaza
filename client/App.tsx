@@ -70,7 +70,7 @@ import {
 } from './components/FishingOverlay';
 import { GuestbookModal } from './components/GuestbookModal';
 import { JamOverlay } from './components/JamOverlay';
-import { CLUB_CATALOG, LOFT_CATALOG, LoftHud, type GridCatalog } from './components/LoftHud';
+import { LoftHud } from './components/LoftHud';
 import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
@@ -83,7 +83,6 @@ import { TradeModal } from './components/TradeModal';
 interface GridEditTarget {
   layout: readonly GridLayoutItem[];
   grid: DecorGrid;
-  catalog: GridCatalog;
   // Method syntax: each grid passes its own narrower item type
   setLayout(layout: GridLayoutItem[]): void;
 }
@@ -1118,13 +1117,12 @@ export function App() {
   const { setLoftLayout, setClubLayout } = socket;
   const gridEdit = useMemo((): GridEditTarget | null => {
     if (socket.loft?.canEdit) {
-      return { layout: socket.loft.layout, grid: LOFT_GRID, catalog: LOFT_CATALOG, setLayout: setLoftLayout };
+      return { layout: socket.loft.layout, grid: LOFT_GRID, setLayout: setLoftLayout };
     }
     if (socket.clubLounge?.canDecorate) {
       return {
         layout: socket.clubLounge.layout,
         grid: getClubGrid(),
-        catalog: CLUB_CATALOG,
         setLayout: setClubLayout,
       };
     }
@@ -1589,7 +1587,7 @@ export function App() {
         <LoftHud
           loft={socket.loft ?? undefined}
           layout={gridEdit.layout}
-          catalog={gridEdit.catalog}
+          grid={gridEdit.grid}
           editing={loftEditActive}
           placing={loftEditActive ? loftPlacing : null}
           onSetEditing={(next) => {
