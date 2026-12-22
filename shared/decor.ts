@@ -154,6 +154,36 @@ export const DECOR_KINDS = {
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 26 }),
   }),
+  // Cozy Library (#254)
+  'reading-rug': spec({
+    schema: z.object({ width: n.min(60).max(1200), height: n.min(60).max(1200) }).strict(),
+    defaults: { width: 340, height: 260 },
+  }),
+  fireplace: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 160, height: 48 }),
+  }),
+  bookshelf: spec({
+    schema: z.object({ width: n.min(40).max(600), height: n.min(24).max(120) }).strict(),
+    defaults: { width: 130, height: 42 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
+  'study-desk': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 130, height: 52 }),
+  }),
+  'tea-counter': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 165, height: 50 }),
+  }),
+  'museum-case': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 124, height: 44 }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;

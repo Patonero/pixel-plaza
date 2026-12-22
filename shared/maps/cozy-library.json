@@ -14,14 +14,6 @@
     {"id":"reading-rug","kind":"zone","label":"Reading Lounge","x":460,"y":290,"width":280,"height":220,"accent":"#fb7185"},
     {"id":"study-tables","kind":"zone","label":"Study Desks","x":120,"y":525,"width":410,"height":190,"accent":"#22c55e"},
     {"id":"tea-bar","kind":"zone","label":"Tea Corner","x":830,"y":525,"width":270,"height":190,"accent":"#f59e0b"},
-    {"id":"fireplace","kind":"obstacle-rect","x":150,"y":88,"width":160,"height":48},
-    {"id":"museum-case","kind":"obstacle-rect","x":538,"y":153,"width":124,"height":44},
-    {"id":"bookshelf-1","kind":"obstacle-rect","x":785,"y":98,"width":130,"height":42},
-    {"id":"bookshelf-2","kind":"obstacle-rect","x":960,"y":98,"width":130,"height":42},
-    {"id":"bookshelf-3","kind":"obstacle-rect","x":865,"y":205,"width":155,"height":42},
-    {"id":"study-desk-1","kind":"obstacle-rect","x":155,"y":560,"width":130,"height":52},
-    {"id":"study-desk-2","kind":"obstacle-rect","x":350,"y":560,"width":130,"height":52},
-    {"id":"tea-counter","kind":"obstacle-rect","x":885,"y":558,"width":165,"height":50},
     {"id":"library-to-rooftop","kind":"portal","label":"↑ Rooftop Lounge","targetRoomId":"rooftop-lounge","x":600,"y":66,"width":150,"height":44,"spawnX":600,"spawnY":645,"accent":"#818cf8","edge":"top"},
     {"id":"library-to-plaza","kind":"portal","label":"← Sunbeam Plaza","targetRoomId":"sunbeam-plaza","x":52,"y":400,"width":44,"height":150,"spawnX":1082,"spawnY":400,"accent":"#4ade80","edge":"left"},
     {"id":"library-to-meadow","kind":"portal","label":"Whispering Meadow →","targetRoomId":"whispering-meadow","x":1148,"y":400,"width":44,"height":150,"spawnX":118,"spawnY":400,"accent":"#a3e635","edge":"right"},
@@ -31,6 +23,15 @@
     {"id":"library-guestbook","kind":"prop","propKind":"guestbook","label":"Library Ledger","x":420,"y":295,"radius":68},
     {"id":"library-museum-case","kind":"prop","propKind":"museum_case","label":"Museum Display","x":600,"y":175,"radius":76},
     {"id":"npc-bram","kind":"npc","x":235,"y":195,"facing":"down","waypoints":[]},
-    {"id":"npc-clover","kind":"npc","x":840,"y":610,"facing":"left","waypoints":[]}
+    {"id":"npc-clover","kind":"npc","x":840,"y":610,"facing":"left","waypoints":[]},
+    {"id":"library-rug","kind":"decor","decorKind":"reading-rug","x":430,"y":265,"params":{"width":340,"height":260}},
+    {"id":"fireplace","kind":"decor","decorKind":"fireplace","x":150,"y":88,"params":{}},
+    {"id":"bookshelf-1","kind":"decor","decorKind":"bookshelf","x":785,"y":98,"params":{"width":130,"height":42}},
+    {"id":"bookshelf-2","kind":"decor","decorKind":"bookshelf","x":960,"y":98,"params":{"width":130,"height":42}},
+    {"id":"bookshelf-3","kind":"decor","decorKind":"bookshelf","x":865,"y":205,"params":{"width":155,"height":42}},
+    {"id":"study-desk-1","kind":"decor","decorKind":"study-desk","x":155,"y":560,"params":{}},
+    {"id":"study-desk-2","kind":"decor","decorKind":"study-desk","x":350,"y":560,"params":{}},
+    {"id":"tea-counter","kind":"decor","decorKind":"tea-counter","x":885,"y":558,"params":{}},
+    {"id":"museum-case","kind":"decor","decorKind":"museum-case","x":538,"y":153,"params":{}}
   ]
 }
