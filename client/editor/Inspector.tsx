@@ -9,7 +9,8 @@ import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
  * Inspector fields from the zod shape of the selected kind (#250); a hand-written switch, no form library.
  * Every commit is the whole object, validated against its kind before it reaches history.
  */
-const ROOM_REFS = [...ROOM_IDS, ...DUNGEON_ARENA_IDS, 'club-lounge'];
+// ROOM_IDS grows when a room is made in the editor (#251), so the list is read per render
+const roomRefs = () => [...ROOM_IDS, ...DUNGEON_ARENA_IDS, 'club-lounge'];
 const ENEMY_IDS = Object.keys(ENEMY_DEFS).sort();
 const input = 'w-full rounded bg-black/40 px-1.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:ring-1 focus:ring-sky-400';
 
@@ -48,12 +49,23 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function Inspector({ object, onChange }: { object: MapObject; onChange: (next: MapObject) => void }) {
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setError(null), [object.id]);
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
+  return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} />;
+}
+
+/** Fields for any zod object shape; also the room properties form (#251). `skip` hides keys edited elsewhere. */
+export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, ...rest }: {
+  value: T;
+  shape: z.ZodRawShape;
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  onChange: (next: T) => void;
+  skip?: readonly string[];
+  'data-room-form'?: boolean;
+}) {
+  const [error, setError] = useState<string | null>(null);
 
   const commit = (next: Record<string, unknown>) => {
-    const parsed = MapObjectSchema.safeParse(next);
+    const parsed = schema.safeParse(next);
     if (!parsed.success) {
       setError(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       return;
@@ -62,7 +74,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
     onChange(parsed.data);
   };
   const set = (key: string, value: unknown) => {
-    const next: Record<string, unknown> = { ...object };
+    const next: Record<string, unknown> = { ...(object as Record<string, unknown>) };
     if (value === undefined) delete next[key];
     else next[key] = value;
     commit(next);
@@ -71,6 +83,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
 
   const rows: ReactNode[] = [];
   for (const [key, raw] of Object.entries(shape)) {
+    if (skip?.includes(key)) continue;
     const { t, optional } = unwrap(raw as z.ZodTypeAny);
     const value = (object as Record<string, unknown>)[key];
     if (t instanceof z.ZodLiteral) continue;
@@ -81,7 +94,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
         </Field>
       );
     } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId'))) {
-      const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? ROOM_REFS : ENEMY_IDS;
+      const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : ENEMY_IDS;
       rows.push(
         <Field key={key} label={key}>
           <select aria-label={key} className={input} value={value === undefined ? '' : String(value)} onChange={(e) => set(key, e.target.value === '' ? undefined : e.target.value)}>
@@ -96,7 +109,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
         </Field>
       );
     } else if (t instanceof z.ZodString) {
-      const isColour = key === 'accent';
+      const isColour = /^accent$|Color$/.test(key);
       rows.push(
         <Field key={key} label={key}>
           <span className="flex items-center gap-1">
@@ -110,11 +123,11 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
     } else if (t instanceof z.ZodBoolean) {
       rows.push(
         <Field key={key} label={key}>
-          <input aria-label={key} type="checkbox" checked={Boolean(value)} onChange={(e) => set(key, e.target.checked)} />
+          <input aria-label={key} type="checkbox" checked={Boolean(value)} onChange={(e) => set(key, e.target.checked || !optional ? e.target.checked : undefined)} />
         </Field>
       );
     } else if (t instanceof z.ZodObject) {
-      // Nested rect (pack zone / trigger)
+      // Nested rect (pack zone / trigger) or the room's map position
       const sub = value as Record<string, number>;
       rows.push(
         <div key={key} className="flex flex-col gap-1">
@@ -164,7 +177,7 @@ export function Inspector({ object, onChange }: { object: MapObject; onChange: (
   }
 
   return (
-    <div className="flex flex-col gap-1.5" data-map-inspector>
+    <div className="flex flex-col gap-1.5" data-map-inspector {...rest}>
       {rows}
       {error && <p className="rounded bg-red-500/15 px-2 py-1 text-[11px] text-red-300">{error}</p>}
     </div>

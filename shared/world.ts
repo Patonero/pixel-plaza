@@ -14,17 +14,10 @@ export const PLAYER_RADIUS = 16;
 export const PLAYER_SPEED = 195; // pixels per second
 export const PROXIMITY_CHAT_RADIUS = 260; // pixels for Nearby chat mode
 
-export const ROOM_IDS = [
-  'sunbeam-plaza',
-  'rooftop-lounge',
-  'cozy-library',
-  'harbor-boardwalk',
-  'lantern-market',
-  'whispering-meadow',
-  'lantern-grove',
-] as const;
-
-export type RoomId = (typeof ROOM_IDS)[number];
+/** Plaza room id: any map that is not a dungeon arena or the club lounge (#251). The list is data: see ROOM_IDS. */
+export type RoomId = string;
+/** The hub: default room, and the fallback for unknown keys */
+export const HUB_ROOM_ID = 'sunbeam-plaza';
 // Dungeon arena registry: one entry per DUNGEON_ROOM_DEFINITIONS layout (#122)
 export const DUNGEON_ARENA_IDS = [
   'sunken-crypt',
@@ -212,12 +205,25 @@ function builtRoom(id: string): RoomDefinition {
   return def;
 }
 
-export const ROOM_DEFINITIONS = Object.fromEntries(ROOM_IDS.map((id) => [id, builtRoom(id)])) as Record<RoomId, RoomDefinition>;
+const NOT_PLAZA = new Set<string>([...DUNGEON_ARENA_IDS, 'club-lounge']);
+const byMapPos = (a: string, b: string) => {
+  const pa = ROOM_DEFINITIONS[a]!.mapPos;
+  const pb = ROOM_DEFINITIONS[b]!.mapPos;
+  return pa.row - pb.row || pa.col - pb.col || a.localeCompare(b);
+};
+export const ROOM_DEFINITIONS: Record<RoomId, RoomDefinition> = Object.fromEntries(
+  [...BUILT_ROOMS.keys()].filter((id) => !NOT_PLAZA.has(id)).map((id) => [id, builtRoom(id)])
+);
+/**
+ * Plaza rooms (#251), top map row first: the map files decide, not code. Live: a room created in the
+ * editor joins this list (applyRoomDefinition), so loops over rooms pick it up.
+ */
+export const ROOM_IDS: string[] = Object.keys(ROOM_DEFINITIONS).sort(byMapPos);
 
 
 /** Where players land after a dungeon: beside the Grove gate. */
 export function getDungeonExitSpawn(): WorldPoint {
-  const gate = ROOM_DEFINITIONS['lantern-grove'].props.find((p) => p.kind === 'dungeon_gate')!;
+  const gate = ROOM_DEFINITIONS['lantern-grove']!.props.find((p) => p.kind === 'dungeon_gate')!;
   return { x: gate.x + 70, y: gate.y };
 }
 
@@ -231,11 +237,25 @@ export let CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = builtRoom('club-lounge'
 /** Live map publish (#247): swap a room's definition in place and drop the walk grids built from the old one. */
 export function applyRoomDefinition(def: RoomDefinition): void {
   const id = def.id;
-  if (isValidRoomId(id)) ROOM_DEFINITIONS[id] = def;
-  else if (isDungeonArenaId(id)) DUNGEON_ROOM_DEFINITIONS[id] = def;
+  if (isDungeonArenaId(id)) DUNGEON_ROOM_DEFINITIONS[id] = def;
   else if (id === 'club-lounge') CLUB_LOUNGE_ROOM_DEFINITION = def;
-  else throw new Error(`applyRoomDefinition: unknown room ${id}`);
+  else if (id === 'home-loft') throw new Error('applyRoomDefinition: lofts are per player');
+  else {
+    // A plaza room, maybe new (#251)
+    ROOM_DEFINITIONS[id] = def;
+    if (!ROOM_IDS.includes(id)) {
+      ROOM_IDS.push(id);
+      ROOM_IDS.sort(byMapPos);
+    }
+  }
   for (const key of [...walkGridCache.keys()]) if (key === id || key.startsWith(`${id}|`)) walkGridCache.delete(key);
+}
+
+/** Drops a plaza room made in the editor (#251); tests start a second server from the repo maps. */
+export function forgetRoomDefinition(id: string): void {
+  delete ROOM_DEFINITIONS[id];
+  const i = ROOM_IDS.indexOf(id);
+  if (i >= 0) ROOM_IDS.splice(i, 1);
 }
 
 export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
@@ -252,11 +272,11 @@ export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
     if (isDungeonArenaId(tpl)) return tpl;
   }
   if (isDungeonArenaId(roomKey)) return roomKey;
-  return isValidRoomId(roomKey) ? roomKey : 'sunbeam-plaza';
+  return isValidRoomId(roomKey) ? roomKey : HUB_ROOM_ID;
 }
 
-export function isValidRoomId(value: string): value is RoomId {
-  return (ROOM_IDS as readonly string[]).includes(value);
+export function isValidRoomId(value: string): boolean {
+  return Object.hasOwn(ROOM_DEFINITIONS, value);
 }
 
 // Current arena per dungeon run key; server and client both fill this (#122)
@@ -374,7 +394,7 @@ export function getRoomDefinition(roomId: string): RoomDefinition {
   if (isDungeonArenaId(tpl)) {
     return DUNGEON_ROOM_DEFINITIONS[tpl];
   }
-  return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS['sunbeam-plaza'];
+  return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS[HUB_ROOM_ID]!;
 }
 
 export interface RoomSize {

@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { lintRoom } from '../shared/mapLint.js';
-import { MapFile, stringifyMap, toRoomDefinition } from '../shared/mapSchema.js';
+import { MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition } from '../shared/mapSchema.js';
 import { ROOM_MAPS } from '../shared/maps/index.js';
-import { CLUB_LOUNGE_ROOM_DEFINITION, DUNGEON_ROOM_DEFINITIONS, ROOM_DEFINITIONS, applyRoomDefinition, type RoomDefinition } from '../shared/world.js';
+import { CLUB_LOUNGE_ROOM_DEFINITION, DUNGEON_ROOM_DEFINITIONS, ROOM_DEFINITIONS, applyRoomDefinition, forgetRoomDefinition, type RoomDefinition } from '../shared/world.js';
 import type { ProfileStore } from './db.js';
 
 /**
@@ -23,8 +23,9 @@ const liveVersion = new Map<string, number>();
 export const MAP_BODY_LIMIT = 512 * 1024;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-export const isMapRoomId = (roomId: string): boolean => baseline.has(roomId);
-export const mapRoomIds = (): string[] => [...baseline.keys()];
+/** Repo rooms plus rooms made in the editor (#251), which exist only as published versions until pulled into the repo */
+export const isMapRoomId = (roomId: string): boolean => baseline.has(roomId) || live.has(roomId);
+export const mapRoomIds = (): string[] => [...new Set([...baseline.keys(), ...live.keys()])];
 export const baselineHash = (roomId: string): string => hash(baseline.get(roomId) ?? '');
 export const liveMapOverrides = (): MapFile[] => [...live.values()];
 export const liveMapVersion = (roomId: string): number | null => liveVersion.get(roomId) ?? null;
@@ -41,8 +42,11 @@ function currentDefs(): Map<string, RoomDefinition> {
 export type MapCheck = { ok: true; map: MapFile; text: string } | { ok: false; errors: string[] };
 
 /** Schema, id, then map lint for this room and for every room whose portals land in it. */
-export function checkMap(roomId: string, raw: unknown): MapCheck {
-  if (!isMapRoomId(roomId)) return { ok: false, errors: [`unknown room ${roomId}`] };
+export function checkMap(roomId: string, raw: unknown, create = false): MapCheck {
+  if (create) {
+    if (!NEW_ROOM_ID.test(roomId)) return { ok: false, errors: ['id: lower-case letters, digits and dashes'] };
+    if (isMapRoomId(roomId)) return { ok: false, errors: [`room ${roomId} exists`] };
+  } else if (!isMapRoomId(roomId)) return { ok: false, errors: [`unknown room ${roomId}`] };
   const parsed = MapFile.safeParse(raw);
   if (!parsed.success) return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'map'}: ${i.message}`) };
   if (parsed.data.id !== roomId) return { ok: false, errors: [`map id ${parsed.data.id} does not match ${roomId}`] };
@@ -74,23 +78,33 @@ export function publishMap(profiles: ProfileStore, map: MapFile, text: string, a
   return version;
 }
 
-/** Dev only (MAPS_WRITE_REPO=1): also write the repo file so the edit can be committed. Room id is whitelisted. */
+/** Dev only (MAPS_WRITE_REPO=1): also write the repo file so the edit can be committed. Room id is whitelisted or a checked new id. */
 export function writeRepoMap(roomId: string, text: string): void {
-  if (!isMapRoomId(roomId)) throw new Error(`unknown room ${roomId}`);
+  if (!isMapRoomId(roomId) || (!baseline.has(roomId) && !NEW_ROOM_ID.test(roomId))) throw new Error(`unknown room ${roomId}`);
   writeFileSync(path.join(process.cwd(), 'shared', 'maps', `${roomId}.json`), text);
 }
 
 /** Boot: re-apply each room's newest version unless a deploy changed that room's baseline since. */
 export function loadPublishedMaps(profiles: ProfileStore, log: (event: string, data: Record<string, unknown>) => void): void {
   // A second server in one process (tests) starts from the repo baseline
-  for (const id of [...live.keys()]) apply(MapFile.parse(JSON.parse(baseline.get(id)!)), null);
-  for (const row of profiles.latestMapVersions()) {
-    if (!isMapRoomId(row.roomId)) continue;
+  for (const id of [...live.keys()]) {
+    const text = baseline.get(id);
+    if (text) apply(MapFile.parse(JSON.parse(text)), null);
+    else {
+      forgetRoomDefinition(id);
+      live.delete(id);
+      liveVersion.delete(id);
+    }
+  }
+  // Rooms made in the editor load first, so portals into them check clean
+  const rows = profiles.latestMapVersions().sort((a, b) => Number(baseline.has(a.roomId)) - Number(baseline.has(b.roomId)));
+  for (const row of rows) {
+    if (!baseline.has(row.roomId) && !NEW_ROOM_ID.test(row.roomId)) continue;
     if (row.baseHash !== baselineHash(row.roomId)) {
       log('map_version_stale', { roomId: row.roomId, version: row.version });
       continue;
     }
-    const check = checkMap(row.roomId, JSON.parse(row.mapJson));
+    const check = checkMap(row.roomId, JSON.parse(row.mapJson), !baseline.has(row.roomId) && !live.has(row.roomId));
     if (!check.ok) {
       log('map_version_invalid', { roomId: row.roomId, version: row.version, errors: check.errors.slice(0, 5) });
       continue;

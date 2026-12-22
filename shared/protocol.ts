@@ -15,7 +15,7 @@ import {
   type AvatarId,
   type NameColorId,
 } from './avatars.js';
-import { ROOM_IDS, type RoomId } from './world.js';
+import { isValidRoomId, type RoomId } from './world.js';
 import type { MapFile } from './mapSchema.js';
 import { RUN_BUFF_IDS } from './dungeons.js';
 import {
@@ -435,7 +435,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('switch_room'),
-    roomId: z.enum(ROOM_IDS),
+    roomId: z.string().max(64).refine(isValidRoomId),
     spawnX: z.number().finite().optional(),
     spawnY: z.number().finite().optional(),
   }),

@@ -79,6 +79,7 @@ import {
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
+  HUB_ROOM_ID,
   clearLoftRoomDefinition,
   getRoomDefinition,
   type NpcPost,
@@ -477,6 +478,8 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
   }
 
   // Default: sunbeam-plaza
+  // Rooms made in the editor (#251) have no NPC code; only the hub gets the default trio
+  if (tpl !== HUB_ROOM_ID) return [];
   return [
     {
       player: {
@@ -2318,6 +2321,8 @@ export class RoomManager {
 
   /** Live map publish (#247): every client gets the new map; anyone in that room left inside a collider moves out. */
   applyMapUpdate(map: MapFile): void {
+    // A room made in the editor (#251) gets its live room on first publish
+    if (isValidRoomId(map.id) && !this.rooms.has(map.id)) this.rooms.set(map.id, this.createOverworldRoom(map.id));
     for (const room of this.rooms.values()) {
       room.broadcast({ type: 'map_update', map });
       if (resolveRoomTemplateId(room.roomId) === map.id) {
@@ -2350,35 +2355,39 @@ export class RoomManager {
       this.graceSweepTimer = setInterval(() => this.sweepDungeonGrace(), 1_000);
       this.graceSweepTimer.unref?.();
     }
-    const lastBrewStartByUser = new Map<string, number>();
-    for (const roomId of ROOM_IDS) {
-      this.rooms.set(
-        roomId,
-        new PlazaRoom({
-          roomId,
-          lastBrewStartByUser,
-          enableNpcLoop: options?.enableNpcLoop,
-          initialArcadeScores: options?.initialArcadeScores,
-          initialArcadeScoresByGame: options?.initialArcadeScoresByGame,
-          onRecordArcadeScore: options?.onRecordArcadeScore,
-          getInitialHeldItem: options?.getInitialHeldItem,
-          getInitialClubBadge: options?.getInitialClubBadge,
-          onPlayerAction: options?.onPlayerAction,
-          getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
-          onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
-          onBrewComplete: options?.onBrewComplete,
-          onMinigameReward: options?.onMinigameReward,
-          onCombatReward: options?.onCombatReward,
-          getInitialCombatProgress: options?.getInitialCombatProgress,
-          onCombatLoadoutChanged: options?.onCombatLoadoutChanged,
-          onCombatSelectTitle: options?.onCombatSelectTitle,
-          onDungeonCleared: options?.onDungeonCleared,
-          onDungeonWiped: options?.onDungeonWiped,
-          onDungeonRunEnded: options?.onDungeonRunEnded,
-          isUsernameTaken: options?.isUsernameTaken,
-        })
-      );
-    }
+    for (const roomId of ROOM_IDS) this.rooms.set(roomId, this.createOverworldRoom(roomId));
+  }
+
+  /** Brew cooldown shared by every plaza room */
+  private readonly lastBrewStartByUser = new Map<string, number>();
+
+  /** A plaza room; also used when the editor publishes a new room (#251). */
+  private createOverworldRoom(roomId: string): PlazaRoom {
+    const options = this.options;
+    const lastBrewStartByUser = this.lastBrewStartByUser;
+    return new PlazaRoom({
+      roomId,
+      lastBrewStartByUser,
+      enableNpcLoop: options?.enableNpcLoop,
+      initialArcadeScores: options?.initialArcadeScores,
+      initialArcadeScoresByGame: options?.initialArcadeScoresByGame,
+      onRecordArcadeScore: options?.onRecordArcadeScore,
+      getInitialHeldItem: options?.getInitialHeldItem,
+      getInitialClubBadge: options?.getInitialClubBadge,
+      onPlayerAction: options?.onPlayerAction,
+      getInitialStalls: () => this.tradingHandler?.getStallsForRoom(roomId) ?? [],
+      onPlayerMove: (connId, x, y) => this.tradingHandler?.handlePlayerMoved(connId, x, y),
+      onBrewComplete: options?.onBrewComplete,
+      onMinigameReward: options?.onMinigameReward,
+      onCombatReward: options?.onCombatReward,
+      getInitialCombatProgress: options?.getInitialCombatProgress,
+      onCombatLoadoutChanged: options?.onCombatLoadoutChanged,
+      onCombatSelectTitle: options?.onCombatSelectTitle,
+      onDungeonCleared: options?.onDungeonCleared,
+      onDungeonWiped: options?.onDungeonWiped,
+      onDungeonRunEnded: options?.onDungeonRunEnded,
+      isUsernameTaken: options?.isUsernameTaken,
+    });
   }
 
   attachTradingHandler(handler: TradingHandler): void {
