@@ -242,6 +242,8 @@ export interface PartyMemberState {
   connectionId: string | null;
   username: string;
   avatarId: AvatarId;
+  /** Discord account: can be added as a friend */
+  persistent: boolean;
   isLeader: boolean;
   online: boolean;
   roomId: RoomId;

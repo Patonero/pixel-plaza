@@ -26,6 +26,7 @@ import {
   type MarketStallState,
   type PartyDungeonPromptState,
   type PartyInviteState,
+  type PartyMemberState,
   type PartyState,
   type PlayerState,
   type RoomCelebrationState,
@@ -173,6 +174,7 @@ interface ChatHudProps {
   onLeaveParty?: () => void;
   onKickFromParty?: (targetId: string) => void;
   onPromotePartyLeader?: (targetId: string) => void;
+  onPartyMemberContextMenu?: (member: PartyMemberState, clientX: number, clientY: number) => void;
 }
 
 export function ChatHud({
@@ -253,6 +255,7 @@ export function ChatHud({
   onLeaveParty,
   onKickFromParty,
   onPromotePartyLeader,
+  onPartyMemberContextMenu,
 }: ChatHudProps) {
   const [draft, setDraft] = useState('');
   const [runMapOpen, setRunMapOpen] = useState(false);
@@ -761,6 +764,7 @@ export function ChatHud({
               onLeave={onLeaveParty}
               onKick={onKickFromParty}
               onPromote={onPromotePartyLeader}
+              onMemberContextMenu={onPartyMemberContextMenu}
             />
           )}
         </div>

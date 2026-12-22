@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import type { AvatarId } from '../shared/avatars.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import type {
-  ClientMessage,
-  PartyMemberState,
-  PartyState,
-  ServerMessage,
+import {
+  isPersistentAccountId,
+  type ClientMessage,
+  type PartyMemberState,
+  type PartyState,
+  type ServerMessage,
 } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
 import { accountIdFor, publicId } from './publicIds.js';
@@ -736,6 +737,7 @@ export class PartyManager {
         connectionId: live?.connectionId ?? null,
         username: member.username,
         avatarId: member.avatarId,
+        persistent: isPersistentAccountId(member.userId),
         isLeader: party.leaderId === member.userId,
         online: member.online && Boolean(live),
         roomId: live ? live.roomId : member.lastRoomId,

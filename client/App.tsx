@@ -34,6 +34,7 @@ import {
   type Direction,
   type FriendEntry,
   type MarketStallState,
+  type PartyMemberState,
   type PlayerState,
 } from '@shared/protocol';
 import { findFreeSeat, getRoomDefinition, isCampfireLit, isValidRoomId, type InteractiveProp, type RoomId } from '@shared/world';
@@ -76,7 +77,7 @@ import { QuestJournalModal } from './components/QuestJournalModal';
 import { SketchModal } from './components/SketchModal';
 import { StallModal } from './components/StallModal';
 import { TabletopModal } from './components/TabletopModal';
-import { TargetFrame } from './components/TargetFrame';
+import { TargetContextMenu, TargetFrame, remoteMemberDisabledActions } from './components/TargetFrame';
 import { TradeModal } from './components/TradeModal';
 
 interface GridEditTarget {
@@ -174,6 +175,11 @@ export function App() {
   } | null>(null);
   const [chatPrefill, setChatPrefill] = useState<{ text: string; nonce: number } | null>(null);
   const [canvasContextMenu, setCanvasContextMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [partyMemberMenu, setPartyMemberMenu] = useState<{
+    userId: string;
     x: number;
     y: number;
   } | null>(null);
@@ -584,7 +590,7 @@ export function App() {
   );
 
   const handleToggleFriend = useCallback(
-    async (player: PlayerState) => {
+    async (player: Pick<PlayerState, 'id' | 'username' | 'avatarId' | 'provider'>) => {
       if (!user || !isPersistentProvider(user.provider) || !isPersistentProvider(player.provider)) {
         return;
       }
@@ -641,7 +647,7 @@ export function App() {
   const clearClubInvite = socket.clearClubInvite;
 
   const handleClubInvite = useCallback(
-    async (target: PlayerState) => {
+    async (target: Pick<PlayerState, 'id' | 'username'>) => {
       const error = await postJson('/api/clubs/invite', { targetId: target.id });
       showToast(error ?? `Club invite sent to ${target.username}`);
     },
@@ -1058,6 +1064,15 @@ export function App() {
     []
   );
 
+  const handlePartyMemberContextMenu = (member: PartyMemberState, x: number, y: number) => {
+    const inRoom = member.connectionId
+      ? socket.players.find((p) => p.id === member.connectionId)
+      : undefined;
+    setPartyMemberMenu(inRoom ? null : { userId: member.userId, x, y });
+    if (inRoom) handleContextMenuPlayer(inRoom, x, y);
+    else setCanvasContextMenu(null);
+  };
+
   const handleSendChat = useCallback(
     (text: string) => {
       const cmd = parseSlashCommand(text);
@@ -1190,6 +1205,11 @@ export function App() {
   const isSelfPartyLeader = Boolean(
     socket.party && selfPublicId && socket.party.leaderId === selfPublicId
   );
+  // Self is excluded at the row; a member who left the party closes the menu
+  const partyMenuMember = partyMemberMenu
+    ? (socket.party?.members.find((m) => m.userId === partyMemberMenu.userId) ?? null)
+    : null;
+  const partyMenuConnectionId = partyMenuMember?.connectionId ?? null;
   const maxPartySize = Math.max(2, Math.floor(COMBAT_TUNING.party.maxSize));
   const canInviteSelectedTarget = Boolean(
     selectedTarget &&
@@ -1486,6 +1506,7 @@ export function App() {
           onLeaveParty={socket.leaveParty}
           onKickFromParty={socket.kickFromParty}
           onPromotePartyLeader={socket.promotePartyLeader}
+          onPartyMemberContextMenu={handlePartyMemberContextMenu}
           friends={friends}
           followingName={followingName}
           onlineCount={socket.players.filter((p) => p.provider !== 'npc').length}
@@ -1672,6 +1693,60 @@ export function App() {
             setActiveNpcDialogueId(null);
             setCanvasContextMenu(null);
           }}
+        />
+      )}
+
+      {user && partyMenuMember && partyMemberMenu && (
+        <TargetContextMenu
+          target={{
+            username: partyMenuMember.username,
+            provider: partyMenuMember.persistent ? 'discord' : 'guest',
+          }}
+          x={partyMemberMenu.x}
+          y={partyMemberMenu.y}
+          disabledActions={remoteMemberDisabledActions(partyMenuMember.online)}
+          sunbeams={economy?.sunbeams}
+          canAddFriend={isPersistentProvider(user.provider) && partyMenuMember.persistent}
+          isFriend={friends.some(
+            (f) => f.status !== 'incoming' && f.friendId === partyMenuMember.userId
+          )}
+          isFollowing={false}
+          isMuted={Boolean(partyMenuConnectionId && mutedPlayers.ids.has(partyMenuConnectionId))}
+          onWave={() => {}}
+          onWhisper={() =>
+            setChatPrefill({ text: `/w ${partyMenuMember.username} `, nonce: Date.now() })
+          }
+          onPromoteParty={
+            isSelfPartyLeader && partyMenuMember.online
+              ? () => socket.promotePartyLeader(partyMenuMember.userId)
+              : undefined
+          }
+          onKickParty={
+            isSelfPartyLeader ? () => socket.kickFromParty(partyMenuMember.userId) : undefined
+          }
+          onGiftTreat={() => {}}
+          onTrade={() => {}}
+          onVisitLoft={() => enterLoft(partyMenuMember.userId)}
+          onClubInvite={
+            myClub?.hostUserId === selfPublicId
+              ? () =>
+                  void handleClubInvite({
+                    id: partyMenuMember.userId,
+                    username: partyMenuMember.username,
+                  })
+              : undefined
+          }
+          onToggleFriend={() =>
+            handleToggleFriend({
+              id: partyMenuMember.userId,
+              username: partyMenuMember.username,
+              avatarId: partyMenuMember.avatarId,
+              provider: partyMenuMember.persistent ? 'discord' : 'guest',
+            })
+          }
+          onToggleFollow={() => {}}
+          onToggleMute={() => partyMenuConnectionId && mutedPlayers.toggle(partyMenuConnectionId)}
+          onClose={() => setPartyMemberMenu(null)}
         />
       )}
 

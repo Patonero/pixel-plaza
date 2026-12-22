@@ -1,6 +1,6 @@
 import type { CombatSnapshotState } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import type { PartyState } from '@shared/protocol';
+import type { PartyMemberState, PartyState } from '@shared/protocol';
 import { Crown, LogOut, Users, X } from 'lucide-react';
 
 interface PartyFrameProps {
@@ -10,6 +10,7 @@ interface PartyFrameProps {
   onLeave: () => void;
   onKick: (targetId: string) => void;
   onPromote: (targetId: string) => void;
+  onMemberContextMenu?: (member: PartyMemberState, clientX: number, clientY: number) => void;
 }
 
 export function PartyFrame({
@@ -19,6 +20,7 @@ export function PartyFrame({
   onLeave,
   onKick,
   onPromote,
+  onMemberContextMenu,
 }: PartyFrameProps) {
   const isSelfLeader = party.leaderId === selfUserId;
   const maxSize = Math.max(2, Math.floor(COMBAT_TUNING.party.maxSize));
@@ -70,6 +72,10 @@ export function PartyFrame({
             <div
               key={member.userId}
               data-party-member={member.userId}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (!isSelf) onMemberContextMenu?.(member, e.clientX, e.clientY);
+              }}
               className={`rounded-xl border px-2 py-1.5 transition ${
                 member.online
                   ? 'border-white/8 bg-white/5'
