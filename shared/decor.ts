@@ -128,6 +128,32 @@ export const DECOR_KINDS = {
     defaults: { radius: 34, trunk: 26 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.trunk }),
   }),
+  // Rooftop Lounge (#254)
+  'reflection-pool': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 52 }),
+  }),
+  'dj-console': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 175, height: 50 }),
+  }),
+  'skyline-sofa': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 210, height: 46 }),
+  }),
+  'neon-bar': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 165, height: 48 }),
+  }),
+  telescope: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 26 }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;

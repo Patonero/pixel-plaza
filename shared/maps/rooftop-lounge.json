@@ -14,11 +14,6 @@
     {"id":"stargaze-pool","kind":"zone","label":"Reflection Pool","x":480,"y":275,"width":240,"height":220,"accent":"#818cf8"},
     {"id":"lantern-bar","kind":"zone","label":"Lantern Bar","x":100,"y":510,"width":280,"height":190,"accent":"#f472b6"},
     {"id":"telescope-deck","kind":"zone","label":"Telescope Deck","x":820,"y":510,"width":280,"height":190,"accent":"#facc15"},
-    {"id":"rooftop-pool","kind":"obstacle-circle","x":600,"y":385,"radius":52},
-    {"id":"dj-console","kind":"obstacle-rect","x":130,"y":115,"width":175,"height":50},
-    {"id":"skyline-couch","kind":"obstacle-rect","x":845,"y":110,"width":210,"height":46},
-    {"id":"bar-counter","kind":"obstacle-rect","x":130,"y":545,"width":165,"height":48},
-    {"id":"telescope-stand","kind":"obstacle-circle","x":985,"y":590,"radius":26},
     {"id":"rooftop-to-library","kind":"portal","label":"↓ Cozy Library","targetRoomId":"cozy-library","x":600,"y":716,"width":150,"height":44,"spawnX":600,"spawnY":122,"accent":"#f59e0b","edge":"bottom"},
     {"id":"rooftop-sofa","kind":"prop","propKind":"seat","label":"Skyline Sofa","x":950,"y":162,"radius":78,"seatX":950,"seatY":146,"seatFacing":"down"},
     {"id":"rooftop-dj","kind":"prop","propKind":"jukebox","label":"Lo-Fi DJ Deck","x":215,"y":174,"radius":98},
@@ -26,6 +21,17 @@
     {"id":"rooftop-brew-bar","kind":"prop","propKind":"brew_station","label":"Lantern Brew Bar","x":212,"y":612,"radius":78},
     {"id":"rooftop-telescope","kind":"prop","propKind":"landmark","label":"Brass Telescope","x":985,"y":590,"radius":68,"loreLine":"Aimed at the distant Eclipse Spire."},
     {"id":"npc-lyra","kind":"npc","x":245,"y":205,"facing":"down","waypoints":[]},
-    {"id":"npc-orion","kind":"npc","x":915,"y":590,"facing":"right","waypoints":[]}
+    {"id":"npc-orion","kind":"npc","x":915,"y":590,"facing":"right","waypoints":[]},
+    {"id":"walkway-ns","kind":"decor","decorKind":"tint-rect","x":540,"y":120,"params":{"width":120,"height":600,"radius":20,"color":"#6366f1","alpha":0.14}},
+    {"id":"walkway-ew","kind":"decor","decorKind":"tint-rect","x":180,"y":330,"params":{"width":840,"height":110,"radius":20,"color":"#6366f1","alpha":0.14}},
+    {"id":"dj-area","kind":"decor","decorKind":"tint-rect","x":95,"y":90,"params":{"width":280,"height":185,"radius":18,"color":"#a855f7","alpha":0.16}},
+    {"id":"sofa-area","kind":"decor","decorKind":"tint-rect","x":800,"y":90,"params":{"width":300,"height":185,"radius":18,"color":"#38bdf8","alpha":0.12}},
+    {"id":"bar-area","kind":"decor","decorKind":"tint-rect","x":100,"y":510,"params":{"width":280,"height":185,"radius":18,"color":"#f472b6","alpha":0.14}},
+    {"id":"telescope-area","kind":"decor","decorKind":"tint-rect","x":820,"y":510,"params":{"width":280,"height":185,"radius":18,"color":"#facc15","alpha":0.12}},
+    {"id":"rooftop-pool","kind":"decor","decorKind":"reflection-pool","x":600,"y":385,"params":{}},
+    {"id":"dj-console","kind":"decor","decorKind":"dj-console","x":130,"y":115,"params":{}},
+    {"id":"skyline-couch","kind":"decor","decorKind":"skyline-sofa","x":845,"y":110,"params":{}},
+    {"id":"bar-counter","kind":"decor","decorKind":"neon-bar","x":130,"y":545,"params":{}},
+    {"id":"telescope-stand","kind":"decor","decorKind":"telescope","x":985,"y":590,"params":{}}
   ]
 }
