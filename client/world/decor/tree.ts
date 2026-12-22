@@ -4,7 +4,6 @@ import type { DecorDraw } from './types';
 export const tree: DecorDraw<'tree'> = {
   kind: 'tree',
   label: 'Tree',
-  animated: false,
   bounds: (p) => ({ x: -p.radius, y: -p.radius * 1.6, width: p.radius * 2, height: p.radius * 1.6 + p.radius * 0.35 }),
   draw(ctx, x, y, p) {
     const r = p.radius;

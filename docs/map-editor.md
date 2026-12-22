@@ -57,7 +57,7 @@ Built in #253. Map object: `{ "id", "kind": "decor", "decorKind", "x", "y", "par
 
 How to add a decor kind (example: `rock`):
 1. `shared/decor.ts`: add `rock: spec({ schema: z.object({ radius: n.min(8).max(80) }).strict(), defaults: { radius: 20 }, collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }) })`. Leave `collider` out for walkable decor. The server and lint read this half.
-2. `client/world/decor/rock.ts`: export `rock: DecorDraw<'rock'>` with `label`, `animated` (false: drawn once into the room's cached layer; true: every frame), `bounds(p)` relative to (x, y), and `draw(ctx, x, y, p, time)`. Draw must not allocate: no arrays, objects or template strings per call.
+2. `client/world/decor/rock.ts`: export `rock: DecorDraw<'rock'>` with `label`, `bounds(p)` relative to (x, y), `draw(ctx, x, y, p)` (once, into the room's cached layer) and optionally `animate(ctx, x, y, p, time)` (every frame, on top). Neither may allocate: no arrays, objects or template strings per call.
 3. `client/world/decor/index.ts`: add `rock,` to `DECOR_DRAW`.
 4. `npm test`: `tests/decor.test.ts` checks that every kind has a draw file, valid defaults, bounds and a collider inside them, and that it draws.
 
@@ -66,6 +66,9 @@ Notes:
 - Colliders join `obstacles` under the decor's id, so movement, walk grids and lint see them.
 - Decor draws in the ground layer, under avatars. Y-sorting is not built.
 - First kinds: lantern (animated), tree (trunk collider), bench (decor only; a sittable bench is a `seat` prop), flower bed, fence.
+
+Converted in #254 (one PR per room; screenshot diff of the ground layer before and after):
+- Lantern Grove: `glade`, `stone-ring`, `stepping-stone`, `grove-pillar` (collider, animated glow). The eight pillar obstacles became pillar decor with the same ids. Moss, ferns and fireflies stay in the room routine as background; waystones stay drawn from their landmark props.
 
 ### Save and publish (admins, live)
 Built in #247 (`server/maps.ts`):

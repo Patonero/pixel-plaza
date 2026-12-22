@@ -167,13 +167,11 @@ const LIBRARY_MOTES = Array.from({ length: 16 }, (_, i) => ({
 
 // Rebuilt when a live map publish (#247) swaps the grove definition; cached per definition for the frame loop
 let groveDef: RoomDefinition | null = null;
-let LANTERN_GROVE_PILLARS: Array<{ x: number; y: number; r: number }> = [];
 let GROVE_WAYSTONES: RoomDefinition['props'] = [];
 function syncGroveLayout(): void {
   const def = getRoomDefinition('lantern-grove');
   if (def === groveDef) return;
   groveDef = def;
-  LANTERN_GROVE_PILLARS = def.obstacles.flatMap((o) => (o.kind === 'circle' ? [{ x: o.x, y: o.y, r: o.radius }] : []));
   GROVE_WAYSTONES = def.props.filter((p) => p.kind === 'landmark');
 }
 
@@ -1977,98 +1975,6 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
   ctx.lineWidth = 6;
   ctx.strokeRect(24, 24, W - 48, H - 48);
 
-  // East glades: Glowcap Hollow & Elder Thicket
-  ctx.fillStyle = 'rgba(167, 139, 250, 0.08)';
-  ctx.beginPath();
-  ctx.ellipse(1510, 300, 170, 108, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(244, 114, 182, 0.07)';
-  ctx.beginPath();
-  ctx.ellipse(2030, 530, 200, 120, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Soft glade clearings (Wisp Hollow, Bramble Patch, Stag Clearing)
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
-  ctx.beginPath();
-  ctx.ellipse(305, 325, 138, 92, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(74, 222, 128, 0.08)';
-  ctx.beginPath();
-  ctx.ellipse(895, 325, 138, 92, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Stag Clearing ancient mossy stone arena ring
-  ctx.fillStyle = 'rgba(251, 191, 36, 0.06)';
-  ctx.beginPath();
-  ctx.arc(600, 535, 165, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([12, 10]);
-  ctx.beginPath();
-  ctx.arc(600, 535, 146, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(251, 191, 36, 0.16)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(600, 535, 76, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Stepping stone trails from northern portal to all 3 clearings
-  const trails: readonly (readonly [number, number, number, number])[] = [
-    // North entry spine: (600, 86) -> (600, 410)
-    [600, 102, 18, 11],
-    [594, 140, 16, 10],
-    [605, 178, 19, 12],
-    [598, 218, 17, 11],
-    [604, 260, 18, 11],
-    [596, 304, 16, 10],
-    [602, 348, 19, 12],
-    [599, 392, 18, 11],
-    // West trail toward Wisp Hollow
-    [546, 224, 16, 10],
-    [496, 250, 15, 10],
-    [454, 288, 16, 10],
-    [402, 314, 17, 11],
-    [352, 324, 16, 10],
-    // East trail toward Bramble Patch
-    [654, 224, 16, 10],
-    [704, 250, 15, 10],
-    [746, 288, 16, 10],
-    [798, 314, 17, 11],
-    [848, 324, 16, 10],
-    // East trail: Bramble Patch -> Glowcap Hollow -> Elder Thicket -> Elder Waystone
-    [1150, 360, 16, 10],
-    [1200, 340, 17, 11],
-    [1252, 326, 16, 10],
-    [1304, 318, 18, 11],
-    [1700, 352, 16, 10],
-    [1750, 384, 17, 11],
-    [1798, 420, 16, 10],
-    [1846, 452, 18, 11],
-    [2140, 470, 16, 10],
-    [2176, 420, 17, 11],
-    [2204, 368, 16, 10],
-    [2226, 314, 18, 11],
-    [2238, 262, 16, 10],
-  ];
-  for (let i = 0; i < trails.length; i++) {
-    const [sx, sy, rx, ry] = trails[i]!;
-    ctx.fillStyle = 'rgba(6, 26, 20, 0.35)';
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + 2.5, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = i % 2 === 0 ? '#4b665c' : '#577368';
-    ctx.beginPath();
-    ctx.ellipse(sx, sy, rx, ry, (i % 3 - 1) * 0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(167, 243, 208, 0.18)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-  }
-
   // Waystone landmarks (Grove Waystone, Elder Waystone)
   for (let i = 0; i < GROVE_WAYSTONES.length; i++) {
     const { x, y } = GROVE_WAYSTONES[i]!;
@@ -2088,46 +1994,6 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
     ctx.fill();
   }
 
-  // Four carved mossy stone lantern pillars around obstacles
-  for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
-    const p = LANTERN_GROVE_PILLARS[i]!;
-    // Ground shadow
-    ctx.fillStyle = 'rgba(6, 26, 20, 0.42)';
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 6, p.r + 3, p.r * 0.72, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Mossy stone pedestal
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Moss rim accents
-    ctx.fillStyle = '#15803d';
-    ctx.beginPath();
-    ctx.arc(p.x - p.r * 0.45, p.y + p.r * 0.35, 6.5, 0, Math.PI * 2);
-    ctx.arc(p.x + p.r * 0.42, p.y - p.r * 0.38, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner stone lantern housing & warm amber glass core
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * 0.56, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * 0.36, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fef08a';
-    ctx.beginPath();
-    ctx.arc(p.x - 1.5, p.y - 1.5, p.r * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   // Scattered little forest ferns & glowing moss pebbles near perimeter
   for (let ox = 0; ox < W; ox += WORLD_WIDTH) {
     for (let i = 0; i < 28; i++) {
@@ -2144,21 +2010,6 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
 
 function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): void {
   syncGroveLayout();
-  // Warm flickering lantern glow halos around the 4 stone pillars
-  for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
-    const p = LANTERN_GROVE_PILLARS[i]!;
-    const pulse = 0.78 + 0.22 * Math.sin(time * 0.0048 + i * 1.6);
-    ctx.fillStyle = `rgba(251, 191, 36, ${0.14 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r + 30, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(254, 240, 138, ${0.24 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r + 10, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   // Soft pulsing Waystone rune glow
   const runePulse = 0.65 + 0.35 * Math.sin(time * 0.005);
   ctx.fillStyle = `rgba(52, 211, 153, ${0.26 * runePulse})`;

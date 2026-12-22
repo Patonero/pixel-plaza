@@ -4,7 +4,6 @@ import type { DecorDraw } from './types';
 export const bench: DecorDraw<'bench'> = {
   kind: 'bench',
   label: 'Bench',
-  animated: false,
   bounds: (p) => (p.vertical ? { x: -12, y: -p.width / 2 - 2, width: 24, height: p.width + 6 } : { x: -p.width / 2 - 2, y: -14, width: p.width + 4, height: 24 }),
   draw(ctx, x, y, p) {
     const w = p.vertical ? 18 : p.width;
