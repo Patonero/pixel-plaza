@@ -163,10 +163,17 @@ const LIBRARY_MOTES = Array.from({ length: 16 }, (_, i) => ({
   phase: i * 1.3,
 }));
 
-const LANTERN_GROVE_PILLARS = getRoomDefinition('lantern-grove').obstacles.flatMap((o) =>
-  o.kind === 'circle' ? [{ x: o.x, y: o.y, r: o.radius }] : []
-);
-const GROVE_WAYSTONES = getRoomDefinition('lantern-grove').props.filter((p) => p.kind === 'landmark');
+// Rebuilt when a live map publish (#247) swaps the grove definition; cached per definition for the frame loop
+let groveDef: RoomDefinition | null = null;
+let LANTERN_GROVE_PILLARS: Array<{ x: number; y: number; r: number }> = [];
+let GROVE_WAYSTONES: RoomDefinition['props'] = [];
+function syncGroveLayout(): void {
+  const def = getRoomDefinition('lantern-grove');
+  if (def === groveDef) return;
+  groveDef = def;
+  LANTERN_GROVE_PILLARS = def.obstacles.flatMap((o) => (o.kind === 'circle' ? [{ x: o.x, y: o.y, r: o.radius }] : []));
+  GROVE_WAYSTONES = def.props.filter((p) => p.kind === 'landmark');
+}
 
 const GROVE_FIREFLIES = Array.from({ length: 22 }, (_, i) => ({
   x: 90 + ((i * 113) % 1020),
@@ -259,6 +266,11 @@ const CELEBRATION_SPARKLES = Array.from({ length: 36 }, (_, i) => ({
 
 // Offscreen cache of static room floors/furniture/plaques, one per template; run arenas keep only the current one (#167)
 const staticRoomCache = new Map<string, HTMLCanvasElement>();
+
+/** A live map publish (#247) changed this room: rebuild its static layer on the next frame. */
+export function invalidateStaticRoom(templateId: string): void {
+  staticRoomCache.delete(templateId);
+}
 
 function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -1930,6 +1942,7 @@ function drawMeadowAnimated(ctx: CanvasRenderingContext2D, time: number): void {
 // === LANTERN GROVE (CO-OP ADVENTURE GLADE) ===
 
 function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
+  syncGroveLayout();
   const { width: W, height: H } = getRoomSize('lantern-grove');
   // Deep mossy emerald glade backdrop
   const gladeGrad = ctx.createLinearGradient(0, 0, W, H);
@@ -2125,6 +2138,7 @@ function drawLanternGroveStatic(ctx: CanvasRenderingContext2D): void {
 }
 
 function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): void {
+  syncGroveLayout();
   // Warm flickering lantern glow halos around the 4 stone pillars
   for (let i = 0; i < LANTERN_GROVE_PILLARS.length; i++) {
     const p = LANTERN_GROVE_PILLARS[i]!;

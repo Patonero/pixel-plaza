@@ -16,6 +16,7 @@ import {
   type NameColorId,
 } from './avatars.js';
 import { ROOM_IDS, type RoomId } from './world.js';
+import type { MapFile } from './mapSchema.js';
 import { RUN_BUFF_IDS } from './dungeons.js';
 import {
   LOFT_DOORS,
@@ -808,6 +809,13 @@ export type ServerMessage =
     combatProgress?: CombatProgressionState | null;
     clubLounge?: ClubLoungeState | null;
     loft?: LoftState | null;
+    /** Published room maps that differ from the bundled ones (#247) */
+    mapOverrides?: MapFile[];
+  }
+  | {
+    /** A room map was published live (#247) */
+    type: 'map_update';
+    map: MapFile;
   }
   | {
     type: 'rooms_update';

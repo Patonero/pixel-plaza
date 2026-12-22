@@ -1,0 +1,160 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createPlazaServer, type PlazaServerInstance } from '../server/app.js';
+import { baselineHash } from '../server/maps.js';
+import { SESSION_COOKIE_NAME, signSession } from '../server/session.js';
+import type { AuthUser, ServerMessage } from '../shared/protocol.js';
+import { createDungeonSeed } from '../shared/dungeonGenerator.js';
+import { getRoomDefinition, resolveRoomTemplateId } from '../shared/world.js';
+import { openSpot } from './mapRefs.js';
+
+const SECRET = 'map-publish-secret-0123456789';
+const user = (id: string, username: string): AuthUser => ({
+  id, username, provider: 'discord', discordAvatarUrl: null, avatarId: 'cosmo', avatarCustom: null, statusText: null, nameColor: 'default',
+});
+const ADMIN = user('discord-admin-maps', 'Mapper');
+const PLAYER = user('discord-player-maps', 'Walker');
+const ROOM = 'sunbeam-plaza';
+type Obj = { id: string; kind: string; x: number; y: number; [k: string]: unknown };
+type Map = { id: string; objects: Obj[]; [k: string]: unknown };
+
+describe('live map publishing (#247)', () => {
+  let server: PlazaServerInstance | null = null;
+  let tmpDir: string | null = null;
+  let dbFile = '';
+
+  function boot(reuse = false): PlazaServerInstance {
+    if (!reuse) {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-plaza-maps-'));
+      dbFile = path.join(tmpDir, 'maps.sqlite');
+    }
+    server = createPlazaServer(
+      {
+        port: 0, clientOrigin: 'http://localhost:5173', sessionSecret: SECRET, databasePath: dbFile,
+        discordClientId: '', discordClientSecret: '', discordRedirectUri: 'http://localhost/cb',
+        isDiscordConfigured: false, isProduction: false, adminUserIds: [ADMIN.id],
+      },
+      { enableNpcLoop: false, staticDir: '/nonexistent', databasePath: dbFile }
+    );
+    return server;
+  }
+
+  afterEach(async () => {
+    if (server) await server.close();
+    server = null;
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  });
+
+  const headers = (u: AuthUser | null) => ({
+    'Content-Type': 'application/json',
+    ...(u ? { Cookie: `${SESSION_COOKIE_NAME}=${signSession(u, SECRET)}` } : {}),
+  });
+  const getMap = async (srv: PlazaServerInstance) =>
+    (await (await srv.app.request(`/api/admin/maps/${ROOM}`, { headers: headers(ADMIN) })).json()) as {
+      text: string; liveVersion: number | null; versions: Array<{ version: number; note: string; stale: boolean }>;
+    };
+  const put = (srv: PlazaServerInstance, map: unknown, u: AuthUser | null = ADMIN, note = 'test') =>
+    srv.app.request(`/api/admin/maps/${ROOM}`, { method: 'PUT', headers: headers(u), body: JSON.stringify({ map, note }) });
+  const moved = (base: Map, dx: number): Map => ({
+    ...base,
+    objects: base.objects.map((o) => (o.id === 'sakura-bench' ? { ...o, x: o.x + dx, seatX: (o.seatX as number) + dx } : o)),
+  });
+
+  it('only admins read or publish maps', async () => {
+    const srv = boot();
+    for (const u of [null, PLAYER]) {
+      expect((await srv.app.request('/api/admin/maps', { headers: headers(u) })).status).toBe(u ? 403 : 401);
+      expect((await put(srv, {}, u)).status).toBe(u ? 403 : 401);
+    }
+    const huge = await srv.app.request(`/api/admin/maps/${ROOM}`, { method: 'PUT', headers: headers(ADMIN), body: JSON.stringify({ map: 'x'.repeat(600_000) }) });
+    expect(huge.status).toBe(413);
+    expect((await srv.app.request('/api/admin/maps/../../etc', { method: 'PUT', headers: headers(ADMIN), body: '{}' })).status).toBe(404);
+  });
+
+  it('rejects bad files, a mismatched id and maps that fail lint', async () => {
+    const srv = boot();
+    const base = JSON.parse((await getMap(srv)).text) as Map;
+    const bad = await put(srv, { ...base, objects: 'nope' });
+    expect(bad.status).toBe(422);
+    expect(((await put(srv, { ...base, id: 'cozy-library' })).status)).toBe(422);
+    const fountain = base.objects.find((o) => o.id === 'fountain-basin')!;
+    const blocked = { ...base, objects: base.objects.map((o) => (o.kind === 'spawn' ? { ...o, x: fountain.x, y: fountain.y } : o)) };
+    const res = await put(srv, blocked);
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { errors: string[] }).errors.join()).toMatch(/sunbeam-plaza\/spawn/);
+    expect((await getMap(srv)).liveVersion).toBeNull();
+  });
+
+  it('publishes live: new version, room swapped, clients told, blocked players moved, history and revert', async () => {
+    const srv = boot();
+    const inbox: ServerMessage[] = [];
+    const conn = srv.roomManager.addPlayer(PLAYER, (m) => inbox.push(m));
+    const base = JSON.parse((await getMap(srv)).text) as Map;
+    const benchX = getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x;
+
+    // Move the bench and drop a crate on the player
+    const spot = openSpot(ROOM, 60);
+    Object.assign(srv.roomManager.getRoom(ROOM).getClient(conn)!.player, spot);
+    const crate = { id: 'test-crate', kind: 'obstacle-rect', x: spot.x - 20, y: spot.y - 20, width: 40, height: 40 };
+    const v1 = { ...moved(base, -20), objects: [...moved(base, -20).objects, crate] };
+    const res = await put(srv, v1);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, version: 1 });
+    expect(getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x).toBe(benchX - 20);
+    expect(inbox.some((m) => m.type === 'map_update' && m.map.id === ROOM)).toBe(true);
+    const player = srv.roomManager.getRoom(ROOM).getClient(conn)!.player;
+    expect(player.x !== spot.x || player.y !== spot.y).toBe(true);
+
+    // New joiners get the override in their welcome
+    const late: ServerMessage[] = [];
+    srv.roomManager.addPlayer(user('discord-late', 'Late'), (m) => late.push(m));
+    const welcome = late.find((m) => m.type === 'welcome');
+    expect(welcome?.type === 'welcome' && welcome.mapOverrides?.map((m) => m.id)).toEqual([ROOM]);
+
+    // Publishing the baseline again clears the override; revert brings v1 back as v3
+    expect((await put(srv, base)).status).toBe(200);
+    expect((await getMap(srv)).liveVersion).toBeNull();
+    expect(getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x).toBe(benchX);
+    const rev = await srv.app.request(`/api/admin/maps/${ROOM}/revert`, { method: 'POST', headers: headers(ADMIN), body: JSON.stringify({ version: 1 }) });
+    expect(await rev.json()).toEqual({ ok: true, version: 3 });
+    const after = await getMap(srv);
+    expect(after.liveVersion).toBe(3);
+    expect(after.versions.map((v) => [v.version, v.note])).toEqual([[3, 'revert to v1'], [2, 'test'], [1, 'test']]);
+    const exported = (await (await srv.app.request('/api/admin/maps-export', { headers: headers(ADMIN) })).json()) as { maps: Record<string, string> };
+    expect(Object.keys(exported.maps)).toEqual([ROOM]);
+    expect(exported.maps[ROOM]).toBe(after.text);
+  });
+
+  it('refuses to publish an arena while a run is in it', async () => {
+    const srv = boot();
+    srv.profiles.upsertProfile({ userId: ADMIN.id, provider: 'discord', username: ADMIN.username, avatarId: 'cosmo', avatarCustom: null, statusText: null, nameColor: 'default' });
+    srv.roomManager.addPlayer(ADMIN, () => {});
+    const instanceId = srv.roomManager.startAdminDungeon(ADMIN.id, { dungeonId: 'sunken-crypt', difficulty: 'normal', seed: createDungeonSeed('sunken-crypt') });
+    expect(instanceId).toBeTruthy();
+    const arena = resolveRoomTemplateId(instanceId!);
+    const text = ((await (await srv.app.request(`/api/admin/maps/${arena}`, { headers: headers(ADMIN) })).json()) as { text: string }).text;
+    const res = await srv.app.request(`/api/admin/maps/${arena}`, { method: 'PUT', headers: headers(ADMIN), body: JSON.stringify({ map: JSON.parse(text) }) });
+    expect(res.status).toBe(409);
+  });
+
+  it('a restart re-applies the newest version unless its baseline changed', async () => {
+    let srv = boot();
+    const base = JSON.parse((await getMap(srv)).text) as Map;
+    const benchX = getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x;
+    expect((await put(srv, moved(base, 15))).status).toBe(200);
+    await srv.close();
+
+    srv = boot(true);
+    expect(getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x).toBe(benchX + 15);
+    // A version made against another baseline (a deploy changed the repo file) is skipped
+    srv.profiles.insertMapVersion(ROOM, JSON.stringify(moved(base, 30)), 'old-baseline', ADMIN.id, 'stale');
+    expect(baselineHash(ROOM)).not.toBe('old-baseline');
+    await srv.close();
+    srv = boot(true);
+    expect(getRoomDefinition(ROOM).props.find((p) => p.id === 'sakura-bench')!.x).toBe(benchX);
+    expect((await getMap(srv)).versions[0]).toMatchObject({ version: 2, stale: true });
+  });
+});

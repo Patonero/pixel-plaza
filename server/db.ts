@@ -110,6 +110,14 @@ export type DungeonRunOutcome = 'VICTORY' | 'DEFEAT' | 'ABANDONED';
 export type DungeonRunRank = 'S' | 'A' | 'B' | 'C';
 
 /** The inputs that regenerate a run exactly (#120 generator). */
+export interface MapVersionMeta {
+  version: number;
+  baseHash: string;
+  authorId: string;
+  note: string;
+  createdAt: number;
+}
+
 export interface DungeonRunSpec {
   seed: string;
   generatorVersion: number;
@@ -570,6 +578,16 @@ export class ProfileStore {
         donor_user_id TEXT NOT NULL,
         donor_name TEXT NOT NULL,
         donated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS map_versions (
+        room_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        map_json TEXT NOT NULL,
+        base_hash TEXT NOT NULL,
+        author_id TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, version)
       );
       CREATE TABLE IF NOT EXISTS beta_feedback (
         id TEXT PRIMARY KEY,
@@ -1343,6 +1361,42 @@ export class ProfileStore {
       };
     });
     return { rows, recent, anomalies };
+  }
+
+  /** Published room maps (#247): every publish is a new version; the newest per room is live. */
+  insertMapVersion(roomId: string, mapJson: string, baseHash: string, authorId: string, note: string, now = Date.now()): number {
+    const row = this.db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM map_versions WHERE room_id = ?').get(roomId) as { v: number };
+    const version = row.v + 1;
+    this.db
+      .prepare('INSERT INTO map_versions (room_id, version, map_json, base_hash, author_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(roomId, version, mapJson, baseHash, authorId, note, now);
+    return version;
+  }
+
+  listMapVersions(roomId: string): MapVersionMeta[] {
+    return (
+      this.db
+        .prepare('SELECT version, base_hash, author_id, note, created_at FROM map_versions WHERE room_id = ? ORDER BY version DESC LIMIT 50')
+        .all(roomId) as Array<{ version: number; base_hash: string; author_id: string; note: string; created_at: number }>
+    ).map((r) => ({ version: r.version, baseHash: r.base_hash, authorId: r.author_id, note: r.note, createdAt: r.created_at }));
+  }
+
+  getMapVersion(roomId: string, version: number): { mapJson: string; baseHash: string } | null {
+    const row = this.db.prepare('SELECT map_json, base_hash FROM map_versions WHERE room_id = ? AND version = ?').get(roomId, version) as
+      | { map_json: string; base_hash: string }
+      | undefined;
+    return row ? { mapJson: row.map_json, baseHash: row.base_hash } : null;
+  }
+
+  latestMapVersions(): Array<{ roomId: string; version: number; mapJson: string; baseHash: string }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT m.room_id, m.version, m.map_json, m.base_hash FROM map_versions m
+           JOIN (SELECT room_id, MAX(version) AS v FROM map_versions GROUP BY room_id) t ON t.room_id = m.room_id AND t.v = m.version`
+        )
+        .all() as Array<{ room_id: string; version: number; map_json: string; base_hash: string }>
+    ).map((r) => ({ roomId: r.room_id, version: r.version, mapJson: r.map_json, baseHash: r.base_hash }));
   }
 
   getDungeonRunSpec(runId: string): DungeonRunSpec | null {

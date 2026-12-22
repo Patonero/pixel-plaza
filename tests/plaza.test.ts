@@ -5,7 +5,7 @@ import { nodeOfKind } from './runHelpers.js';
 import { farFrom, mapCircle, mapPortal, mapProp, mapRect } from './mapRefs.js';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
-  DUNGEON_EXIT_SPAWN,
+  getDungeonExitSpawn,
   CLUB_LOUNGE_ROOM_DEFINITION,
   ROOM_IDS,
   findFreeSeat,
@@ -6242,11 +6242,11 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
     // Place both friends at the Crypt Gate in lantern-grove
     srv.roomManager.handleClientRawMessage(
       connA,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: getDungeonExitSpawn().x, spawnY: getDungeonExitSpawn().y })
     );
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: getDungeonExitSpawn().x, spawnY: getDungeonExitSpawn().y })
     );
 
     // Locked BoP crypt-cloak is rejected before clearing Sunken Crypt
@@ -6442,7 +6442,7 @@ describe('P3.2 Tiered Adventure Content (Lantern Grove, Sunken Crypt, Eclipse Sa
 
     srv.roomManager.handleClientRawMessage(
       conn,
-      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: DUNGEON_EXIT_SPAWN.x, spawnY: DUNGEON_EXIT_SPAWN.y })
+      JSON.stringify({ type: 'switch_room', roomId: 'lantern-grove', spawnX: getDungeonExitSpawn().x, spawnY: getDungeonExitSpawn().y })
     );
 
     // Enter Eclipse Sanctum in Starlit Hard Mode, then jump the run to its boss room
@@ -8130,11 +8130,11 @@ describe('Movement and room-entry trust (#81)', () => {
     const manager = new RoomManager({ enableNpcLoop: false });
     const inbox: ServerMessage[] = [];
     const id = manager.addPlayer(TEST_USER, (m) => inbox.push(m));
-    manager.switchRoom(id, 'lantern-grove', { x: DUNGEON_EXIT_SPAWN.x + 700, y: 500 });
+    manager.switchRoom(id, 'lantern-grove', { x: getDungeonExitSpawn().x + 700, y: 500 });
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(manager.getClientInfo(id)?.roomId).toBe('lantern-grove');
 
-    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, DUNGEON_EXIT_SPAWN);
+    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, getDungeonExitSpawn());
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(manager.getClientInfo(id)?.roomId?.startsWith('dungeon:sunken-crypt:')).toBe(true);
   });
@@ -8148,7 +8148,7 @@ describe('Movement and room-entry trust (#81)', () => {
       },
     });
     const id = manager.addPlayer(TEST_USER, () => {});
-    manager.switchRoom(id, 'lantern-grove', DUNGEON_EXIT_SPAWN);
+    manager.switchRoom(id, 'lantern-grove', getDungeonExitSpawn());
     manager.handleClientRawMessage(id, JSON.stringify({ type: 'dungeon_enter', dungeonId: 'sunken-crypt' }));
     expect(entries).toHaveLength(1);
     manager.getRoom(manager.getClientInfo(id)!.roomId).combat!.dungeonRun!.wipe();
@@ -9061,7 +9061,7 @@ describe('Party Dungeons (#100)', () => {
 
     // Move farGroveMate far away from the gate inside lantern-grove
     const farClient = rm.getRoom('lantern-grove').getClient(farGroveMate.connId)!;
-    farClient.player.x = DUNGEON_EXIT_SPAWN.x + 700;
+    farClient.player.x = getDungeonExitSpawn().x + 700;
     farClient.player.y = 500;
 
     const partyId = formParty(leader, [gateMate, awayMate, farGroveMate]);
@@ -9207,8 +9207,8 @@ describe('Party Dungeons (#100)', () => {
     send(p1.connId, { type: 'party_kick', targetId: p2.connId });
     expect(lastWelcome(p2.inbox)?.roomId).toBe('lantern-grove');
     const p2Client = rm.getRoom('lantern-grove').getClient(p2.connId)!;
-    expect(p2Client.player.x).toBe(DUNGEON_EXIT_SPAWN.x);
-    expect(p2Client.player.y).toBe(DUNGEON_EXIT_SPAWN.y);
+    expect(p2Client.player.x).toBe(getDungeonExitSpawn().x);
+    expect(p2Client.player.y).toBe(getDungeonExitSpawn().y);
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(2);
     expect(rm.getDungeonPartyId(instanceId)).toBe(partyId);
 
@@ -9217,8 +9217,8 @@ describe('Party Dungeons (#100)', () => {
     send(p3.connId, { type: 'party_leave' });
     expect(lastWelcome(p3.inbox)?.roomId).toBe('lantern-grove');
     const p3Client = rm.getRoom('lantern-grove').getClient(p3.connId)!;
-    expect(p3Client.player.x).toBe(DUNGEON_EXIT_SPAWN.x);
-    expect(p3Client.player.y).toBe(DUNGEON_EXIT_SPAWN.y);
+    expect(p3Client.player.x).toBe(getDungeonExitSpawn().x);
+    expect(p3Client.player.y).toBe(getDungeonExitSpawn().y);
     expect(rm.getRoom(instanceId).getHumanCount()).toBe(1);
     expect(rm.getRoom(instanceId).getClient(p1.connId)).toBeDefined();
     expect(rm.getDungeonPartyId(instanceId)).toBeNull();

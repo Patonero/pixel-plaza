@@ -194,15 +194,27 @@ export const ROOM_DEFINITIONS = Object.fromEntries(ROOM_IDS.map((id) => [id, bui
 
 
 /** Where players land after a dungeon: beside the Grove gate. */
-const GROVE_GATE = ROOM_DEFINITIONS['lantern-grove'].props.find((p) => p.kind === 'dungeon_gate')!;
-export const DUNGEON_EXIT_SPAWN: WorldPoint = { x: GROVE_GATE.x + 70, y: GROVE_GATE.y };
+export function getDungeonExitSpawn(): WorldPoint {
+  const gate = ROOM_DEFINITIONS['lantern-grove'].props.find((p) => p.kind === 'dungeon_gate')!;
+  return { x: gate.x + 70, y: gate.y };
+}
 
 export const DUNGEON_ROOM_DEFINITIONS = Object.fromEntries(DUNGEON_ARENA_IDS.map((id) => [id, builtRoom(id)])) as Record<
   DungeonArenaId,
   RoomDefinition
 >;
 
-export const CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = builtRoom('club-lounge');
+export let CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = builtRoom('club-lounge');
+
+/** Live map publish (#247): swap a room's definition in place and drop the walk grids built from the old one. */
+export function applyRoomDefinition(def: RoomDefinition): void {
+  const id = def.id;
+  if (isValidRoomId(id)) ROOM_DEFINITIONS[id] = def;
+  else if (isDungeonArenaId(id)) DUNGEON_ROOM_DEFINITIONS[id] = def;
+  else if (id === 'club-lounge') CLUB_LOUNGE_ROOM_DEFINITION = def;
+  else throw new Error(`applyRoomDefinition: unknown room ${id}`);
+  for (const key of [...walkGridCache.keys()]) if (key === id || key.startsWith(`${id}|`)) walkGridCache.delete(key);
+}
 
 export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
   if (roomKey.startsWith('home:') || roomKey === 'home-loft') {

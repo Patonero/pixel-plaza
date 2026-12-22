@@ -16,6 +16,7 @@ import { getPocketItemDef } from '../shared/economy.js';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT, type AuthUser, type ServerMessage } from '../shared/protocol.js';
 import type { AppConfig } from './config.js';
 import { createAdminRouter } from './admin.js';
+import { loadPublishedMaps } from './maps.js';
 import { initPublicIds } from './publicIds.js';
 import { createAuthRouter, hydrateUserFromStore } from './auth.js';
 import { createClubsRouter } from './clubs.js';
@@ -114,6 +115,8 @@ export function createPlazaServer(
   const startedAt = Date.now();
   const metrics = new MetricsRegistry();
   const profiles = new ProfileStore(options?.databasePath ?? config.databasePath);
+  // Published room maps (#247) before any room is built
+  loadPublishedMaps(profiles, (event, data) => logEvent(config.isProduction, 'warn', event, data));
   initPublicIds(config.sessionSecret, profiles.listUserIds());
   const analytics = new Analytics(profiles.sqlite);
   analytics.start();
