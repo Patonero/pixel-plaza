@@ -179,6 +179,21 @@ describe('live map publishing (#247)', () => {
     expect((await getMap(srv)).versions[0]).toMatchObject({ version: 2, stale: true });
   });
 
+  it('refuses to drop an NPC the game uses; boot skips a stored version that does', async () => {
+    let srv = boot();
+    const grove = (await (await srv.app.request('/api/admin/maps/lantern-grove', { headers: headers(ADMIN) })).json()) as { text: string };
+    const base = JSON.parse(grove.text) as Map;
+    const noRowan = { ...base, objects: base.objects.filter((o) => o.id !== 'npc-rowan') };
+    const res = await srv.app.request('/api/admin/maps/lantern-grove', { method: 'PUT', headers: headers(ADMIN), body: JSON.stringify({ map: noRowan }) });
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toMatch(/npc-rowan: npc is used by the game/);
+    // A version stored before this check (or written by hand) must not stop boot
+    srv.profiles.insertMapVersion('lantern-grove', JSON.stringify(noRowan), baselineHash('lantern-grove'), ADMIN.id, 'bad');
+    await srv.close();
+    srv = boot(true);
+    expect(getRoomDefinition('lantern-grove').npcs?.some((n) => n.id === 'npc-rowan')).toBe(true);
+  });
+
   it('creates a plaza room from the editor: live, linkable, kept on restart (#251)', async () => {
     let srv = boot();
     const blank = (id: string) => ({

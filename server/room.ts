@@ -80,6 +80,7 @@ import {
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
   HUB_ROOM_ID,
+  baselineRoom,
   type DungeonArenaId,
   clearLoftRoomDefinition,
   getRoomDefinition,
@@ -246,9 +247,12 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
   return result.data;
 }
 
-/** NPC post and patrol route from the room map (#267); a missing post is a map bug, caught by map tests. */
+/**
+ * NPC post and patrol route from the room map (#267). Map lint refuses a publish that drops one; a live map that still
+ * lacks it falls back to the repo map's post, so a bad version never stops boot. Missing from the repo map: a map bug.
+ */
 function npcPost(tpl: string, id: string): NpcPost {
-  const post = getRoomDefinition(tpl).npcs?.find((n) => n.id === id);
+  const post = getRoomDefinition(tpl).npcs?.find((n) => n.id === id) ?? baselineRoom(tpl)?.npcs?.find((n) => n.id === id);
   if (!post) throw new Error(`map ${tpl}: missing npc ${id}`);
   return post;
 }
