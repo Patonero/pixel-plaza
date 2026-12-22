@@ -43,10 +43,10 @@ function assert(condition, message) {
   if (!condition) throw new Error(`Assertion failed: ${message}`);
 }
 
-const MILO_SCREEN_WAYPOINTS = [
-  [325, 185],
-  [225, 205],
-  [350, 245],
+const MILO_WORLD_POINTS = [
+  [285, 185],
+  [185, 205],
+  [310, 245],
 ];
 
 async function getSunbeams(page, timeoutMs = 6000) {
@@ -80,12 +80,33 @@ async function waitUntil(predicate, message, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for condition: ${message}`);
 }
 
+/** Clicks a world point through the live camera hook (#167): HUD overscroll (#297) moves the view, so screen guesses miss. */
+async function clickWorld(page, wx, wy, options) {
+  const at = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [wx, wy]);
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName ?? 'none', [at.x, at.y]);
+  assert(hit === 'CANVAS', `World point (${wx}, ${wy}) is under the HUD (${hit}) at screen (${Math.round(at.x)}, ${Math.round(at.y)})`);
+  await page.mouse.click(at.x, at.y, options);
+}
+
+/** Clicks the first live enemy that is on open canvas (#297: combat HUD overscroll can put enemies under the bar). */
+async function clickVisibleFoe(page, enemies) {
+  for (const foe of enemies ?? []) {
+    if (!foe.alive) continue;
+    const at = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [foe.x, foe.y]);
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName ?? 'none', [at.x, at.y]);
+    if (hit !== 'CANVAS') continue;
+    await page.mouse.click(at.x, at.y);
+    return true;
+  }
+  return false;
+}
+
 async function walkAndTalkToMilo(page) {
   const clearTargetBtn = page.getByRole('button', { name: 'Clear target' });
   const closeDialogueBtn = page.getByRole('button', { name: 'Close dialogue' });
   for (let round = 0; round < 4; round += 1) {
-    for (const [x, y] of MILO_SCREEN_WAYPOINTS) {
-      await page.mouse.click(x, y);
+    for (const [x, y] of MILO_WORLD_POINTS) {
+      await clickWorld(page, x, y);
       await page.waitForTimeout(160);
       if (await clearTargetBtn.isVisible()) {
         // Walking to melee range via A* automatically opens the dedicated NPC dialogue on arrival
@@ -109,7 +130,7 @@ async function catchFishOnPier(page) {
   const escapedBadge = fishingDialog.getByText(/Line snapped!|Got away!/i);
 
   // Click Pier Edge fishing spot (world 560, 650 -> screen 600, 650) -> walks up and casts
-  await page.mouse.click(600, 650);
+  await clickWorld(page, 560, 650);
   await fishingDialog.waitFor({ timeout: 8000 });
   await fishingDialog.getByText(/Bamboo Rod/i).waitFor({ timeout: 4000 });
   await waitUntil(
@@ -365,7 +386,7 @@ async function main() {
 
     // 3d. 2-Player MMO Targeting & P2.2 Face-to-Face 2-Step P2P Trade (BraveE2E <-> SunnyPeer)
     // Walk BraveE2E west of the fountain (world 440, 400 -> screen 480, 400) so both players are within TRADE_RANGE
-    await page.mouse.click(480, 400);
+    await clickWorld(page, 440, 400);
 
     await peerPage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await peerPage.locator('button[title^="Sprout"]').click();
@@ -379,11 +400,10 @@ async function main() {
     );
     await expectSunbeams(peerPage, 35);
     // Walk SunnyPeer to a clear open spot west of the fountain (world 470, 400 -> screen 510, 400)
-    await peerPage.mouse.click(510, 400);
+    await clickWorld(peerPage, 470, 400);
     const playerMenuWave = page.getByRole('menuitem', { name: /^Wave$/i });
     await waitUntil(async () => {
-      await page.mouse.move(510, 394);
-      await page.mouse.click(510, 394, { button: 'right' });
+      await clickWorld(page, 470, 394, { button: 'right' });
       await page.waitForTimeout(180);
       return await playerMenuWave.isVisible();
     }, 'Player right-click context menu should open on SunnyPeer', 7000);
@@ -479,7 +499,7 @@ async function main() {
     const beforeBrewPeer = await getSunbeams(peerPage);
 
     // BraveE2E walks to Café Brew Bar (world 158, 168 -> screen 198, 168) & starts Sunbeam Latte
-    await page.mouse.click(198, 168);
+    await clickWorld(page, 158, 168);
     const brewDialog = page.getByRole('dialog', { name: /Café Brew Bar/i });
     await brewDialog.waitFor({ timeout: 8000 });
     const startLatteBtn = brewDialog
@@ -491,7 +511,7 @@ async function main() {
     await brewProgress.waitFor({ timeout: 5000 });
 
     // SunnyPeer walks to Café Brew Bar -> sees Help Stir! -> helps stir
-    await peerPage.mouse.click(198, 168);
+    await clickWorld(peerPage, 158, 168);
     const peerBrewDialog = peerPage.getByRole('dialog', { name: /Café Brew Bar/i });
     await peerBrewDialog.waitFor({ timeout: 8000 });
     const helpStirBtn = peerBrewDialog.getByRole('button', { name: /Help Stir!/i });
@@ -520,8 +540,11 @@ async function main() {
     const afterP24Brave = await getSunbeams(page);
     const afterP24Peer = await getSunbeams(peerPage);
 
-    // BraveE2E walks to Campfire Jam (world 255, 562 -> screen 295, 562) & plays pentatonic notes
-    await page.mouse.click(295, 562);
+    // BraveE2E walks to Campfire Jam (world 255, 562, radius 76) & plays pentatonic notes.
+    // Its centre starts under the chat HUD: walk to the top edge first, then click the centre once the camera follows.
+    await clickWorld(page, 255, 500);
+    await page.waitForTimeout(1500);
+    await clickWorld(page, 255, 562);
     const jamDialog = page.getByRole('dialog', { name: /Campfire Jam/i });
     await jamDialog.waitFor({ timeout: 8000 });
     await jamDialog.getByRole('button', { name: 'Play C4' }).click();
@@ -540,7 +563,7 @@ async function main() {
 
     // 3f. P2.5 Drop-in Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel, 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE
     // 3f-1. Connect 4 Café Tabletop vs Café Bot (world 335, 204 -> screen 375, 204)
-    await page.mouse.click(375, 204);
+    await clickWorld(page, 335, 204);
     const tabletopDialog = page.getByRole('dialog', { name: /Connect 4 Table/i });
     await tabletopDialog.waitFor({ timeout: 8000 });
     await tabletopDialog.getByRole('button', { name: /vs Café Bot/i }).click();
@@ -555,8 +578,8 @@ async function main() {
     // 3f-2. 2P Quick-Sketch Easel & Plaza Chat Guessing (world 835, 252 -> screen 875, 252)
     const beforeSketchBrave = await getSunbeams(page);
     const beforeSketchPeer = await getSunbeams(peerPage);
-    await page.mouse.click(875, 252);
-    await peerPage.mouse.click(875, 252);
+    await clickWorld(page, 835, 252);
+    await clickWorld(peerPage, 835, 252);
     const sketchDialog = page.getByRole('dialog', { name: /Sketch Easel/i });
     const peerSketchDialog = peerPage.getByRole('dialog', { name: /Sketch Easel/i });
     await sketchDialog.waitFor({ timeout: 10000 });
@@ -602,7 +625,7 @@ async function main() {
     await peerSketchDialog.waitFor({ state: 'hidden', timeout: 3000 });
 
     // 3f-3. 3-Game Arcade Suite (arcade-meteor world 955, 590 -> screen 995, 590)
-    await page.mouse.click(995, 590);
+    await clickWorld(page, 955, 590);
     await page.getByRole('heading', { name: 'Meteor Dodge' }).waitFor({ timeout: 8000 });
     const starCatchTab = page.getByRole('button', { name: /Star Catch/i });
     const meteorDodgeTab = page.getByRole('button', { name: /Meteor Dodge/i });
@@ -622,7 +645,7 @@ async function main() {
     await page.getByRole('button', { name: 'Close arcade' }).waitFor({ state: 'hidden', timeout: 3000 });
 
     // 3f-4. 30s Live-Canvas Fountain Tile-Flip Mini-GATE (world 600, 318 -> screen 640, 318)
-    await page.mouse.click(640, 318);
+    await clickWorld(page, 600, 318);
     await page.getByText(/⚡\s*Tile-Flip/i).waitFor({ timeout: 10000 });
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p25-tileflip.png');
@@ -854,7 +877,7 @@ async function main() {
 
     // Click Museum Display (world 600, 175 -> screen 640, 175) -> walks up & opens Cozy Library Museum
     const beforeDonate = await getSunbeams(page);
-    await page.mouse.click(640, 175);
+    await clickWorld(page, 600, 175);
     const museumHeading = page.getByRole('heading', { name: 'Cozy Library Museum' });
     await museumHeading.waitFor({ timeout: 8000 });
     await page.getByText(sizeText, { exact: true }).waitFor({ timeout: 4000 });
@@ -903,7 +926,7 @@ async function main() {
     await peerPage.waitForTimeout(350);
 
     // Click Market Mat 1 (world 858, 261 -> screen 898, 261) -> walks up & opens StallModal setup
-    await peerPage.mouse.click(898, 261);
+    await clickWorld(peerPage, 858, 261);
     const openStallHeading = peerPage.getByRole('heading', { name: /^Open Stall$/i });
     await openStallHeading.waitFor({ timeout: 6000 });
     await peerPage.getByLabel('Stall title').fill('Sunny Cocoa');
@@ -915,7 +938,7 @@ async function main() {
     await page.waitForTimeout(300);
 
     // BraveE2E clicks floating RO overhead shop sign (world 858, 210 -> screen 898, 210) -> walks up & browses stall
-    await page.mouse.click(898, 210);
+    await clickWorld(page, 858, 210);
     const stallBrowseHeading = page.getByRole('heading', { name: /Sunny Cocoa/i });
     await stallBrowseHeading.waitFor({ timeout: 6000 });
     await page.waitForTimeout(200);
@@ -991,7 +1014,7 @@ async function main() {
     // SunnyPeer stands right on the top-left Pop-Up Mat at screen (898, 255)
     const socialInviteItem = page.getByRole('menuitem', { name: /^Invite$/i });
     await waitUntil(async () => {
-      await page.mouse.click(898, 255, { button: 'right' });
+      await clickWorld(page, 858, 255, { button: 'right' });
       await page.waitForTimeout(180);
       return await socialInviteItem.isVisible();
     }, 'Social room right-click on SunnyPeer opens context menu with Invite', 6000);
@@ -1026,14 +1049,13 @@ async function main() {
     await page.keyboard.up('KeyA');
     await page.waitForTimeout(250);
 
-    // Locate SunnyPeer near default spawn (600±20, 155±20) via left-click -> sets Target Frame (no attack!)
+    // Locate SunnyPeer near default spawn (world 600±20, 155±20, through the camera hook) via left-click -> sets Target Frame (no attack!)
     const clearTargetBtn = page.getByRole('button', { name: 'Clear target' });
     let grovePeerPt = null;
     const probeOffsets = [0, -18, 18, -32, 32];
     for (const dy of probeOffsets) {
       for (const dx of probeOffsets) {
-        const px = 600 + dx;
-        const py = 155 + dy;
+        const { x: px, y: py } = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [600 + dx, 155 + dy]);
         await page.mouse.click(px, py);
         await page.waitForTimeout(100);
         if (await clearTargetBtn.isVisible()) {
@@ -1157,10 +1179,8 @@ async function main() {
 
     // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (-25 Sunbeams)
     const beforeWish = await getSunbeams(page);
-    await page.mouse.move(640, 472);
-    await page.waitForTimeout(150);
-    await page.mouse.click(640, 472);
-    await page.getByText(/BraveE2E_Prime's Wish/i).waitFor({ timeout: 6000 });
+    await clickWorld(page, 600, 472);
+    await page.getByText(/BraveE2E_Prime's Wish/i).waitFor({ timeout: 10000 });
     await expectSunbeams(page, beforeWish - 25);
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-p2-fountain-wish.png');
@@ -1209,7 +1229,7 @@ async function main() {
     );
 
     // 12a. P3.4 Armory (world 470, 150 -> screen 510, 150): build Sword + Bomb (Healing Mist on Q)
-    await page.mouse.click(510, 150);
+    await clickWorld(page, 470, 150);
     const armoryDialog = page.getByRole('dialog', { name: 'Armory' });
     await armoryDialog.waitFor({ timeout: 8000 });
     await armoryDialog.locator('[data-armory-slot="1"]').click();
@@ -1323,15 +1343,25 @@ async function main() {
       async () => (await swordBtn.first().getAttribute('aria-pressed')) === 'true',
       'Swap back to Sword via key 1'
     );
-    await gearBtn.click();
+    // The chip shifts while hits add a Dizzy badge beside it, so click without the stability wait and check the result
     const weaponHeading = page.getByText('Weapon', { exact: true });
     const charmHeading = page.getByText('Charm', { exact: true });
     const cloakHeading = page.getByText('Cloak', { exact: true });
+    await waitUntil(async () => {
+      if (await weaponHeading.isVisible()) return true;
+      await gearBtn.click({ force: true, timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(150);
+      return weaponHeading.isVisible();
+    }, 'Combat Gear popover should open', 10000);
     await weaponHeading.waitFor({ timeout: 4000 });
     await charmHeading.waitFor({ timeout: 4000 });
     await cloakHeading.waitFor({ timeout: 4000 });
-    await gearBtn.click();
-    await weaponHeading.waitFor({ state: 'hidden', timeout: 4000 });
+    await waitUntil(async () => {
+      if (!(await weaponHeading.isVisible())) return true;
+      await gearBtn.click({ force: true, timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(150);
+      return !(await weaponHeading.isVisible());
+    }, 'Combat Gear popover should close', 10000);
     console.log(
       '[e2e] 12. Lantern Grove combat (combo, charge, Shield, Q Lunge Strike, swap to Bomb, Q Healing Mist, Dash & Gear) OK'
     );
@@ -1340,7 +1370,7 @@ async function main() {
     // Click grove-dungeon-gate directly on the northwest clearing -> walks up & opens Adventure Gate
     // Grove is 2400px wide, so the camera follows: near spawn the view starts at world x=0 (world 255, 155 -> screen 255, 155)
     await saveShot(page, 'e2e-p32-before-gate.png');
-    await page.mouse.click(255, 155);
+    await clickWorld(page, 255, 155);
     const gateDialog = page.getByRole('dialog', { name: 'Adventure Gate' });
     await gateDialog.waitFor({ timeout: 10000 });
     await gateDialog.getByRole('heading', { name: 'Sunken Lantern Crypt' }).waitFor({ timeout: 4000 });
@@ -1374,16 +1404,10 @@ async function main() {
     await dungeonPill.getByText('Act 1 · 1/10').waitFor({ timeout: 8000 });
     await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
     await attackBtn.waitFor({ timeout: 4000 });
-    // #167 camera hook: world -> screen through the live camera, whatever the room size
-    const toScreen = (x, y) => page.evaluate(([wx, wy]) => window.__plazaCamera.worldToScreen(wx, wy), [x, y]);
     const fightStart = Date.now();
     while (live.dungeon?.roomState !== 'CLEARED') {
       assert(Date.now() - fightStart < 60000, 'Room 1 should clear within 60s');
-      const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
-      if (foe) {
-        const at = await toScreen(foe.x, foe.y);
-        await page.mouse.click(at.x, at.y);
-      }
+      await clickVisibleFoe(page, live.combat?.enemies);
       await page.waitForTimeout(220);
     }
     // #164 two doors with node plates; walking into the north door picks column 0
@@ -1435,7 +1459,7 @@ async function main() {
     await page.keyboard.press('m');
     assert(live.dungeon.emberShards > 0, 'Room 1 kills should drop Ember Shards');
     await page.waitForTimeout(400);
-    await page.mouse.click(420 + 40, 330); // Ember Merchant prop
+    await clickWorld(page, 420, 330); // Ember Merchant prop
     const merchant = page.getByRole('dialog', { name: 'Ember Merchant' });
     await merchant.waitFor({ timeout: 8000 });
     const shardsBefore = live.dungeon.emberShards;
@@ -1457,8 +1481,7 @@ async function main() {
     const bossStart = Date.now();
     while (live.dungeon?.lifecycle !== 'SUMMARY') {
       assert(Date.now() - bossStart < 30000, 'Boss room should clear within 30s');
-      const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
-      if (foe) await page.mouse.click(foe.x + 40, foe.y);
+      await clickVisibleFoe(page, live.combat?.enemies);
       await page.waitForTimeout(220);
     }
     devSend({ type: 'dev_combat_tuning', overrides: {}, reset: true });
@@ -1480,9 +1503,9 @@ async function main() {
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
 
     // Re-click grove-dungeon-gate directly and enter Tier 3 Eclipse Sanctum (Starlit Hard Mode)
-    // The exit spawn is near the west edge, so the camera stays at world x=0 and the gate at screen (255, 155)
+    // grove-dungeon-gate at world (255, 155), clicked through the camera hook
     await page.waitForTimeout(400);
-    await page.mouse.click(255, 155);
+    await clickWorld(page, 255, 155);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).nth(1).click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1536,7 +1559,7 @@ async function main() {
 
     // Leader BraveE2E Prime opens gate (screen 255, 155) and enters Sunken Lantern Crypt
     await page.waitForTimeout(300);
-    await page.mouse.click(255, 155);
+    await clickWorld(page, 255, 155);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).first().click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1629,7 +1652,7 @@ async function main() {
     await saveShot(page, 'e2e-p33-lounge.png');
 
     // Click Center Rug decor slot (world 600, 425 -> screen 640, 425) -> walks up & opens ClubDecorPopover
-    await page.mouse.click(640, 425);
+    await clickWorld(page, 600, 425);
     const decorDialog = page.getByRole('dialog', { name: 'Center Rug' });
     await decorDialog.waitFor({ timeout: 8000 });
     await decorDialog.getByRole('button', { name: /Starlit Rug/i }).click();
@@ -1660,12 +1683,11 @@ async function main() {
     });
     await invitePeer.goto(BASE_URL, { waitUntil: 'networkidle' });
     await invitePeer.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 8000 });
-    await page.mouse.click(480, 400);
-    await invitePeer.mouse.click(510, 400);
+    await clickWorld(page, 440, 400);
+    await clickWorld(invitePeer, 470, 400);
     const clubInviteItem = page.getByRole('menuitem', { name: /^Club Invite$/i });
     await waitUntil(async () => {
-      await page.mouse.move(510, 394);
-      await page.mouse.click(510, 394, { button: 'right' });
+      await clickWorld(page, 470, 394, { button: 'right' });
       await page.waitForTimeout(180);
       return await clubInviteItem.isVisible();
     }, 'Host context menu should offer Club Invite on SunnyPeer', 7000);
@@ -1679,7 +1701,7 @@ async function main() {
     console.log('[e2e] 14b. #104 Club invite -> accept -> peer joins [COZY] OK');
 
     // 15. P4.1 Personal Lofts: My Loft -> edit (place, rotate) -> door Open -> sit -> share -> exit via door
-    // World -> screen offset is (+40, 0) at 1280x800
+    // Loft clicks go through the camera hook (clickWorld): world coordinates below
     await page.getByRole('button', { name: /BraveE2E/i }).click();
     await page.getByRole('button', { name: /^My Loft$/ }).click();
     const loftPill = page.getByRole('button', { name: /BraveE2E_Prime's Loft/ });
@@ -1694,19 +1716,19 @@ async function main() {
 
     // Sofa (seating) at tiles 5-6, row 4
     await page.locator('button[data-loft-item="sofa"]').click();
-    await page.mouse.click(328, 216);
+    await clickWorld(page, 288, 216);
     await waitUntil(async () => (await loftCount.innerText()) === '1/40', 'sofa placed', 5000);
 
     // Plant (decor) at tile 9, row 4
     await catalog.getByRole('tab', { name: 'Decor' }).click();
     await page.locator('button[data-loft-item="plant"]').click();
-    await page.mouse.click(496, 216);
+    await clickWorld(page, 456, 216);
     await waitUntil(async () => (await loftCount.innerText()) === '2/40', 'plant placed', 5000);
 
     // Rug rotated once (2x3) at tiles 14-15, rows 5-7
     await page.locator('button[data-loft-item="rug"]').click();
     await page.keyboard.press('r');
-    await page.mouse.click(760, 312);
+    await clickWorld(page, 720, 312);
     await waitUntil(async () => (await loftCount.innerText()) === '3/40', 'rotated rug placed', 5000);
 
     const doorOpenBtn = page.getByRole('radio', { name: 'Door Open' });
@@ -1731,7 +1753,7 @@ async function main() {
     await saveShot(page, 'e2e-p41-loft.png');
 
     // Sit on the sofa (walks up via A*, then sits)
-    await page.mouse.click(328, 216);
+    await clickWorld(page, 288, 216);
     await page.waitForTimeout(2500);
     await saveShot(page, 'e2e-p41-loft-sit.png');
 
@@ -1757,7 +1779,7 @@ async function main() {
     await importBtn.click();
 
     // Exit through the left-wall door portal (world 24, 360)
-    await page.mouse.click(64, 360);
+    await clickWorld(page, 24, 360);
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 10000 });
 
     // Open Lofts directory lists the loft
