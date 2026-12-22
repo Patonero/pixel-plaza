@@ -8,6 +8,21 @@ import { lantern } from './lantern';
 import { steppingStone } from './steppingStone';
 import { stoneRing } from './stoneRing';
 import { tree } from './tree';
+import { pathSegment } from './pathSegment';
+import { cobbleCircle } from './cobbleCircle';
+import { woodDeck } from './woodDeck';
+import { awningCounter } from './awningCounter';
+import { bistroTable } from './bistroTable';
+import { tintRect } from './tintRect';
+import { gardenBench } from './gardenBench';
+import { petalCluster } from './petalCluster';
+import { cedarPlanter } from './cedarPlanter';
+import { campfire } from './campfire';
+import { logSeat } from './logSeat';
+import { arcadeCarpet } from './arcadeCarpet';
+import { arcadeCabinet } from './arcadeCabinet';
+import { fountain } from './fountain';
+import { sakuraTree } from './sakuraTree';
 import type { DecorDraw } from './types';
 
 /** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
@@ -21,6 +36,21 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'stone-ring': stoneRing,
   'stepping-stone': steppingStone,
   'grove-pillar': grovePillar,
+  'path-segment': pathSegment,
+  'cobble-circle': cobbleCircle,
+  'wood-deck': woodDeck,
+  'awning-counter': awningCounter,
+  'bistro-table': bistroTable,
+  'tint-rect': tintRect,
+  'garden-bench': gardenBench,
+  'petal-cluster': petalCluster,
+  'cedar-planter': cedarPlanter,
+  campfire,
+  'log-seat': logSeat,
+  'arcade-carpet': arcadeCarpet,
+  'arcade-cabinet': arcadeCabinet,
+  fountain,
+  'sakura-tree': sakuraTree,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;

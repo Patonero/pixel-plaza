@@ -62,6 +62,72 @@ export const DECOR_KINDS = {
     defaults: { radius: 28 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
   }),
+  // Sunbeam Plaza (#254). Rect-like kinds are placed by their top-left corner.
+  'path-segment': spec({
+    schema: z.object({ dx: n.min(-2000).max(2000), dy: n.min(-2000).max(2000), width: n.min(8).max(200), edge: colour, fill: colour }).strict(),
+    defaults: { dx: 200, dy: 0, width: 66, edge: '#e5dcc5', fill: '#f1ead7' },
+  }),
+  'cobble-circle': spec({
+    schema: z.object({ radius: n.min(40).max(400) }).strict(),
+    defaults: { radius: 175 },
+  }),
+  'wood-deck': spec({
+    schema: z.object({ width: n.min(40).max(1200), height: n.min(40).max(1200) }).strict(),
+    defaults: { width: 310, height: 200 },
+  }),
+  'awning-counter': spec({
+    schema: z.object({ width: n.min(60).max(400), stripes: z.number().int().min(2).max(30) }).strict(),
+    defaults: { width: 175, stripes: 9 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: 52 }),
+  }),
+  'bistro-table': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 22 }),
+  }),
+  'tint-rect': spec({
+    schema: z.object({ width: n.min(10).max(2400), height: n.min(10).max(2400), radius: n.min(0).max(200), color: colour, alpha: n.min(0).max(1) }).strict(),
+    defaults: { width: 310, height: 210, radius: 24, color: '#bbf7d0', alpha: 0.32 },
+  }),
+  'garden-bench': spec({
+    schema: z.object({ width: n.min(30).max(200) }).strict(),
+    defaults: { width: 76 },
+  }),
+  'petal-cluster': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  'cedar-planter': spec({
+    schema: z.object({ blossoms: z.enum(['sakura', 'meadow']) }).strict(),
+    defaults: { blossoms: 'sakura' },
+  }),
+  campfire: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 30 }),
+  }),
+  'log-seat': spec({
+    schema: z.object({ rotation: n.min(-3.2).max(3.2) }).strict(),
+    defaults: { rotation: 0 },
+  }),
+  'arcade-carpet': spec({
+    schema: z.object({ width: n.min(80).max(1200), height: n.min(80).max(1200) }).strict(),
+    defaults: { width: 310, height: 200 },
+  }),
+  'arcade-cabinet': spec({
+    schema: z.object({ color: colour, screen: colour }).strict(),
+    defaults: { color: '#ec4899', screen: '#22d3ee' },
+  }),
+  fountain: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 58 }),
+  }),
+  'sakura-tree': spec({
+    schema: z.object({ radius: n.min(12).max(80), trunk: n.min(4).max(60) }).strict(),
+    defaults: { radius: 34, trunk: 26 },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.trunk }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;
