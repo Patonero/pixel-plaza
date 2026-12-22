@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
 import type { PartyOnlinePlayer } from './party.js';
-import { MAX_HUMANS_PER_ROOM, sanitizeChatText } from './moderation.js';
+import { MAX_HUMANS_PER_ROOM, sanitizeChatMessage, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
 import { logEvent, recordTick } from './observability.js';
 import { SlidingWindowLimiter } from './rateLimit.js';
@@ -1485,7 +1485,7 @@ export class PlazaRoom {
         if (!this.allowChat(client, now)) return;
 
         const scope: ChatScope = msg.scope ?? 'room';
-        const cleanText = sanitizeChatText(msg.text);
+        const cleanText = sanitizeChatMessage(msg.text);
         if (!cleanText) return;
         const chatMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -3354,7 +3354,7 @@ export class RoomManager {
     if (msg.type === 'whisper') {
       const now = Date.now();
       if (!room.allowChat(client, now)) return;
-      const text = sanitizeChatText(msg.text);
+      const text = sanitizeChatMessage(msg.text);
       if (!text) return;
       const target = this.findOnlinePlayerByIdOrName(undefined, msg.targetName);
       if (!target) {

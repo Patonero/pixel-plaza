@@ -83,6 +83,7 @@ import {
   type WorldPoint,
 } from '@shared/world';
 import { soundEngine } from '../audio/chimes';
+import { maskChatCached } from '../socialSettings';
 import { roundRectPath, vectorToDirection } from './canvasUtils';
 import { createCombatJuice, type CombatJuiceController } from './combatJuice';
 import { drawAvatarSprite, type AvatarCombatAnim } from './drawAvatar';
@@ -144,6 +145,7 @@ interface PlazaCanvasProps {
   selectedTargetId?: string | null;
   activeNpcDialogueId?: string | null;
   mutedPlayerIds?: ReadonlySet<string>;
+  languageFilter?: boolean;
   hiddenPlayerIds?: ReadonlySet<string>;
   followTargetId?: string | null;
   celebrationEndsAt?: number | null;
@@ -3158,7 +3160,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         const speech =
           !isMuted && p.lastMessage && wallNow - p.lastMessage.timestamp < 7500
             ? {
-              text: p.lastMessage.text,
+              text: cur.languageFilter ? maskChatCached(p.lastMessage.text) : p.lastMessage.text,
               ageMs: wallNow - p.lastMessage.timestamp,
               scope: p.lastMessage.scope,
             }

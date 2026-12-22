@@ -57,6 +57,15 @@ import { DungeonMerchantModal } from './components/DungeonMerchantModal';
 import { DungeonSummaryModal } from './components/DungeonSummaryModal';
 import { ArmoryModal } from './components/ArmoryModal';
 import { FeedbackModal } from './components/FeedbackModal';
+import { SettingsModal } from './components/SettingsModal';
+import {
+  hiddenEntries,
+  readHiddenNames,
+  readLanguageFilter,
+  rememberHiddenName,
+  writeLanguageFilter,
+} from './socialSettings';
+import { maskMildProfanity } from '@shared/names';
 import {
   FishingOverlay,
   type FishingAttemptInfo,
@@ -132,6 +141,8 @@ export function App() {
   const [activeSketchProp, setActiveSketchProp] = useState<InteractiveProp | null>(null);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [languageFilter, setLanguageFilter] = useState(readLanguageFilter);
   const [stallModal, setStallModal] = useState<{ mode: 'setup' | 'browse'; matId: string } | null>(
     null
   );
@@ -1158,9 +1169,12 @@ export function App() {
     setUser(null);
   }, [activeTabletopProp, activeSketchProp, leaveTabletop, leaveSketch]);
 
-  const visibleChatMessages = socket.chatMessages.filter(
+  const unmutedChatMessages = socket.chatMessages.filter(
     (m) => !mutedPlayers.ids.has(m.playerId) && !hiddenPlayers.ids.has(m.playerId)
   );
+  const visibleChatMessages = languageFilter
+    ? unmutedChatMessages.map((m) => ({ ...m, text: maskMildProfanity(m.text) }))
+    : unmutedChatMessages;
   const selectedTarget = selectedTargetId
     ? (socket.players.find((p) => p.id === selectedTargetId) ?? null)
     : null;
@@ -1386,6 +1400,7 @@ export function App() {
         liveCoordsRef={socket.liveCoordsRef}
         selfId={socket.selfId}
         mutedPlayerIds={mutedPlayers.ids}
+        languageFilter={languageFilter}
         hiddenPlayerIds={hiddenPlayers.ids}
         followTargetId={followTargetId}
         selectedTargetId={selectedTargetId}
@@ -1531,6 +1546,7 @@ export function App() {
           onOpenAtlas={() => setAtlasOpen((prev) => !prev)}
           onOpenQuestJournal={() => setQuestJournalOpen((prev) => !prev)}
           onOpenFeedback={() => setFeedbackOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onJoinFriend={handleJoinFriend}
           onAnswerFriend={handleAnswerFriend}
           onRefreshFriends={refreshFriends}
@@ -1658,7 +1674,12 @@ export function App() {
             setFollowTargetId((prev) => (prev === selectedTarget.id ? null : selectedTarget.id))
           }
           onToggleMute={() => mutedPlayers.toggle(selectedTarget.id)}
-          onToggleHide={() => hiddenPlayers.toggle(selectedTarget.id)}
+          onToggleHide={() => {
+            if (!hiddenPlayers.ids.has(selectedTarget.id)) {
+              rememberHiddenName(selectedTarget.id, selectedTarget.username);
+            }
+            hiddenPlayers.toggle(selectedTarget.id);
+          }}
           onClose={() => {
             setSelectedTargetId(null);
             setActiveNpcDialogueId(null);
@@ -1892,6 +1913,27 @@ export function App() {
           roomId={overworldRoomId}
           roomName={socket.roomName}
           onClose={() => setGuestbookOpen(false)}
+        />
+      )}
+
+      {user && settingsOpen && (
+        <SettingsModal
+          muted={muted}
+          languageFilter={languageFilter}
+          hidden={hiddenEntries(
+            hiddenPlayers.ids,
+            new Map(socket.players.map((p) => [p.id, p.username])),
+            readHiddenNames()
+          )}
+          onToggleMute={handleToggleMute}
+          onToggleLanguageFilter={() =>
+            setLanguageFilter((prev) => {
+              writeLanguageFilter(!prev);
+              return !prev;
+            })
+          }
+          onUnhide={hiddenPlayers.toggle}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

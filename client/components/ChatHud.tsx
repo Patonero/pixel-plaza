@@ -57,6 +57,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   MessageSquarePlus,
+  Settings,
   Music,
   Palette,
   Radio,
@@ -117,6 +118,7 @@ interface ChatHudProps {
   onOpenQuestJournal?: () => void;
   onOpenCodex?: () => void;
   onOpenFeedback?: () => void;
+  onOpenSettings?: () => void;
   onJoinFriend: (friend: FriendEntry) => void;
   onAnswerFriend: (friend: FriendEntry, accept: boolean) => void;
   onRefreshFriends: () => void;
@@ -199,6 +201,7 @@ export function ChatHud({
   onOpenQuestJournal,
   onOpenCodex,
   onOpenFeedback,
+  onOpenSettings,
   onJoinFriend,
   onRefreshFriends,
   onStopFollow,
@@ -527,6 +530,16 @@ export function ChatHud({
             className="inline-flex cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 p-2 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSettings?.()}
+            aria-label="Settings"
+            title="Settings"
+            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 p-2 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+          >
+            <Settings className="h-3.5 w-3.5" />
           </button>
 
           {roomsOpen && (
