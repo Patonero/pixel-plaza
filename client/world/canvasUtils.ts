@@ -49,3 +49,76 @@ export function hexLuminance(hex: string): number {
   luminanceCache.set(hex, lum);
   return lum;
 }
+
+/** Four-point sparkle centred on the origin (translate first). */
+export function drawFourPointStarPath(ctx: CanvasRenderingContext2D, r: number): void {
+  const inner = r * 0.24;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(inner, -inner, r, 0);
+  ctx.quadraticCurveTo(inner, inner, 0, r);
+  ctx.quadraticCurveTo(-inner, inner, -r, 0);
+  ctx.quadraticCurveTo(-inner, -inner, 0, -r);
+  ctx.closePath();
+}
+
+/** Raised cedar planter box (54x28) centred on (cx, cy). */
+export function drawCedarPlanterBox(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  blossomColors: readonly string[]
+): void {
+  const left = cx - 27;
+  const top = cy - 14;
+
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  roundRectPath(ctx, left + 1, top + 4, 54, 28, 6);
+  ctx.fill();
+
+  // Warm cedar raised box (54x28)
+  ctx.fillStyle = '#9a5b2d';
+  roundRectPath(ctx, left, top, 54, 28, 6);
+  ctx.fill();
+  ctx.fillStyle = '#c2783e';
+  roundRectPath(ctx, left + 2, top + 2, 50, 7, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, left, top, 54, 28, 6);
+  ctx.stroke();
+
+  // Soil bed
+  ctx.fillStyle = '#451a03';
+  roundRectPath(ctx, left + 5, top + 5, 44, 16, 4);
+  ctx.fill();
+
+  // Lush leafy sprouts
+  for (let i = 0; i < 4; i++) {
+    const lx = left + 12 + i * 10;
+    const ly = top + 12 + (i % 2) * 2;
+    ctx.fillStyle = i % 2 === 0 ? '#16a34a' : '#22c55e';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath();
+    ctx.arc(lx - 2, ly - 2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Blossoms perched on foliage
+  for (let i = 0; i < blossomColors.length; i++) {
+    const bx = left + 11 + i * 8.2;
+    const by = top + 9 + (i % 2) * 5;
+    ctx.fillStyle = blossomColors[i]!;
+    ctx.beginPath();
+    ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(bx, by, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
