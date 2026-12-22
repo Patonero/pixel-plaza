@@ -390,9 +390,9 @@ export function syncDungeonArena(
 }
 
 /** Dynamic colliders per arena: exit doors 0..1 (#164), then the Cracked Wall (#162). */
-const DYNAMIC_SLOTS = 3;
+export const DYNAMIC_SLOTS = 3;
 
-function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
+export function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
   const slot = dungeonArenas.get(roomKey);
   if (!slot) return null;
   const arena = DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena;
@@ -687,7 +687,7 @@ function isPointBlocked(
   return false;
 }
 
-function dynamicMask(roomKey: string): number {
+export function dynamicMask(roomKey: string): number {
   let mask = 0;
   for (let i = 0; i < DYNAMIC_SLOTS; i++) if (dynamicObstacle(roomKey, i)) mask |= 1 << i;
   return mask;
@@ -707,7 +707,8 @@ export function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: numb
   return dx * dx + dy * dy < radius * radius;
 }
 
-export function hasLineOfSight(
+/** Walkable straight line: samples against obstacles grown by the player radius. Sight is shared/los.ts (#313). */
+export function hasWalkLine(
   roomId: string,
   from: WorldPoint,
   to: WorldPoint
@@ -800,7 +801,7 @@ function smoothWaypoints(
   while (i < points.length) {
     let furthest = i;
     for (let j = points.length - 1; j > i; j--) {
-      if (hasLineOfSight(roomId, anchor, points[j]!)) {
+      if (hasWalkLine(roomId, anchor, points[j]!)) {
         furthest = j;
         break;
       }
@@ -850,7 +851,7 @@ export function findPath(
 ): WorldPoint[] {
   const goal = resolveCollisions(to.x, to.y, PLAYER_RADIUS, roomId);
   if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return [];
-  if (hasLineOfSight(roomId, from, goal)) return [goal];
+  if (hasWalkLine(roomId, from, goal)) return [goal];
 
   const walk = getWalkGrid(roomId);
   const { cells: grid, cols: NAV_COLS, rows: NAV_ROWS } = walk;
