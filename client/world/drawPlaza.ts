@@ -1,5 +1,5 @@
 import { drawDecor } from './decor';
-import { drawFourPointStarPath } from './canvasUtils';
+import { drawFourPointStarPath, drawOctagonPath } from './canvasUtils';
 import {
   JAM_STEP_MS,
   PENTATONIC_NOTES,
@@ -72,10 +72,6 @@ const JAM_NOTE_DURATION_MS = 1600;
 const JAM_RING_DASH = [4, 4];
 const TILE_FLIP_HALO_DASH = [5, 5];
 const EASEL_PALETTE_COLORS = ['#ef4444', '#facc15', '#38bdf8', '#a855f7'] as const;
-const OCTAGON_UNIT_POINTS = Array.from({ length: 8 }, (_, i) => {
-  const angle = (i * Math.PI) / 4 + Math.PI / 8;
-  return { cx: Math.cos(angle), cy: Math.sin(angle) };
-});
 const BREW_STEAM_OFFSETS = [-4.5, 0.5, 5] as const;
 const BREW_BURST_SPARKLES = Array.from({ length: 8 }, (_, i) => ({
   angle: (i / 8) * Math.PI * 2 + 0.25,
@@ -182,13 +178,6 @@ const GROVE_FIREFLIES = Array.from({ length: 22 }, (_, i) => ({
   phase: i * 1.35,
   warm: i % 3 !== 0,
 }));
-
-const SUNKEN_CRYPT_PILLARS = [
-  { x: 460, y: 345, r: 24 },
-  { x: 740, y: 345, r: 24 },
-  { x: 420, y: 585, r: 26 },
-  { x: 780, y: 585, r: 26 },
-] as const;
 
 const CRYPT_MOTES = Array.from({ length: 20 }, (_, i) => ({
   x: 110 + ((i * 131) % 980),
@@ -393,7 +382,7 @@ export function drawRoomGround(
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
-  else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time, getRoomDefinition(tpl));
+  else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time);
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaAnimated(ctx, time, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(
@@ -1155,44 +1144,6 @@ function drawCryptShell(ctx: CanvasRenderingContext2D, W = WORLD_WIDTH, H = WORL
   }
 }
 
-function drawCryptPillar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.54)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 7, r + 4, r * 0.74, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Octagonal carved stone column base
-  drawOctagonPath(ctx, x, y, r);
-  ctx.fillStyle = '#334155';
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-
-  // Moss accent patch
-  ctx.fillStyle = '#15803d';
-  ctx.beginPath();
-  ctx.arc(x - r * 0.42, y + r * 0.34, 5.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Inner engraved cap & cyan lantern crystal socket
-  drawOctagonPath(ctx, x, y, r * 0.58);
-  ctx.fillStyle = '#0f172a';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  ctx.fillStyle = '#38bdf8';
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#e0f2fe';
-  ctx.beginPath();
-  ctx.arc(x - 1, y - 1, r * 0.12, 0, Math.PI * 2);
-  ctx.fill();
-}
-
 function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
   drawCryptShell(ctx);
 
@@ -1260,12 +1211,6 @@ function drawSunkenCryptStatic(ctx: CanvasRenderingContext2D): void {
   ctx.beginPath();
   ctx.arc(600, 565, 76, 0, Math.PI * 2);
   ctx.stroke();
-
-  // 4 carved stone crypt pillars at exact obstacle coordinates
-  for (let i = 0; i < SUNKEN_CRYPT_PILLARS.length; i++) {
-    const p = SUNKEN_CRYPT_PILLARS[i]!;
-    drawCryptPillar(ctx, p.x, p.y, p.r);
-  }
 }
 
 function drawSunkenCryptAnimated(
@@ -1279,16 +1224,6 @@ function drawSunkenCryptAnimated(
   ctx.beginPath();
   ctx.ellipse(600, 148, 128, 52, 0, 0, Math.PI * 2);
   ctx.fill();
-
-  // Animated cyan rune glow halos around the 4 carved pillars
-  for (let i = 0; i < SUNKEN_CRYPT_PILLARS.length; i++) {
-    const p = SUNKEN_CRYPT_PILLARS[i]!;
-    const pPulse = 0.72 + 0.28 * Math.sin(time * 0.0048 + i * 1.5);
-    ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * pPulse})`;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r + 22, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
   // Drifting subterranean cyan & indigo spirit motes
   for (let i = 0; i < CRYPT_MOTES.length; i++) {
@@ -1318,31 +1253,6 @@ function drawSunkenCryptAnimated(
 /** Circles this big are rune wells, not pillars. */
 const RUNE_WELL_MIN_RADIUS = 50;
 
-function drawRubbleBlock(ctx: CanvasRenderingContext2D, o: { x: number; y: number; width: number; height: number }): void {
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
-  roundRectPath(ctx, o.x + 3, o.y + 7, o.width, o.height, 6);
-  ctx.fill();
-  ctx.fillStyle = '#334155';
-  roundRectPath(ctx, o.x, o.y, o.width, o.height, 6);
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  // Broken block seams and moss
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let bx = o.x + 34; bx < o.x + o.width - 10; bx += 46) {
-    ctx.moveTo(bx, o.y + 3);
-    ctx.lineTo(bx - 6, o.y + o.height - 3);
-  }
-  ctx.stroke();
-  ctx.fillStyle = '#15803d';
-  ctx.beginPath();
-  ctx.arc(o.x + 14, o.y + o.height - 8, 5, 0, Math.PI * 2);
-  ctx.fill();
-}
-
 function drawRuneWell(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   ctx.fillStyle = '#1e293b';
   ctx.beginPath();
@@ -1370,11 +1280,6 @@ function drawRuneWell(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 function drawCryptArenaStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition): void {
   drawCryptShell(ctx, def.width ?? WORLD_WIDTH, def.height ?? WORLD_HEIGHT);
   drawArenaZonesAndRug(ctx, def);
-  for (const o of def.obstacles) {
-    if (o.kind === 'rect') drawRubbleBlock(ctx, o);
-    else if (o.radius >= RUNE_WELL_MIN_RADIUS) drawRuneWell(ctx, o.x, o.y, o.radius);
-    else drawCryptPillar(ctx, o.x, o.y, o.radius);
-  }
 }
 
 /** Rooms made in the map editor (#251) have no hand-drawn art: backdrop, zones and colliders from the map itself. */
@@ -1468,25 +1373,7 @@ function drawArenaZonesAndRug(ctx: CanvasRenderingContext2D, def: RoomDefinition
   }
 }
 
-function drawCryptArenaAnimated(ctx: CanvasRenderingContext2D, time: number, def: RoomDefinition): void {
-  const obstacles = def.obstacles;
-  for (let i = 0; i < obstacles.length; i++) {
-    const o = obstacles[i]!;
-    if (o.kind !== 'circle') continue;
-    const pulse = 0.72 + 0.28 * Math.sin(time * 0.0048 + i * 1.5);
-    if (o.radius >= RUNE_WELL_MIN_RADIUS) {
-      ctx.strokeStyle = `rgba(196, 181, 253, ${0.35 * pulse})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(o.x, o.y, o.radius * 0.7, time * 0.0012, time * 0.0012 + Math.PI * 1.2);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * pulse})`;
-      ctx.beginPath();
-      ctx.arc(o.x, o.y, o.radius + 22, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+function drawCryptArenaAnimated(ctx: CanvasRenderingContext2D, time: number): void {
   for (let i = 0; i < CRYPT_MOTES.length; i++) {
     const m = CRYPT_MOTES[i]!;
     const glow = 0.28 + 0.72 * Math.abs(Math.sin(time * 0.003 + m.phase));
@@ -2656,22 +2543,6 @@ export function drawJamNoteParticles(
 
 // === P2.5 MINIGAME PROPS & LIVE-CANVAS FOUNTAIN TILE-FLIP ARENA ===
 
-function drawOctagonPath(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number
-): void {
-  ctx.beginPath();
-  for (let i = 0; i < OCTAGON_UNIT_POINTS.length; i++) {
-    const pt = OCTAGON_UNIT_POINTS[i]!;
-    const px = cx + pt.cx * r;
-    const py = cy + pt.cy * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-}
 
 function drawCompactPropPill(
   ctx: CanvasRenderingContext2D,

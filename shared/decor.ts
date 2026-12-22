@@ -256,6 +256,22 @@ export const DECOR_KINDS = {
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 44 }),
   }),
+  // Sunken Crypt hub and run arenas (#254)
+  'crypt-pillar': spec({
+    schema: z.object({ radius: n.min(10).max(49) }).strict(),
+    defaults: { radius: 24 },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
+  }),
+  'rune-well': spec({
+    schema: z.object({ radius: n.min(20).max(200), spin: z.boolean() }).strict(),
+    defaults: { radius: 60, spin: true },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
+  }),
+  'rubble-block': spec({
+    schema: z.object({ width: n.min(4).max(1200), height: n.min(4).max(1200) }).strict(),
+    defaults: { width: 120, height: 40 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;

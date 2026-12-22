@@ -12,8 +12,8 @@
   "objects": [
     {"id":"spawn","kind":"spawn","x":600,"y":160},
     {"id":"shrine","kind":"zone","label":"Lantern Shrine","x":300,"y":260,"width":600,"height":360,"accent":"#f59e0b"},
-    {"id":"shrine-w","kind":"obstacle-circle","x":380,"y":470,"radius":22},
-    {"id":"shrine-e","kind":"obstacle-circle","x":820,"y":470,"radius":22},
+    {"id":"shrine-w","kind":"decor","decorKind":"crypt-pillar","x":380,"y":470,"params":{"radius":22}},
+    {"id":"shrine-e","kind":"decor","decorKind":"crypt-pillar","x":820,"y":470,"params":{"radius":22}},
     {"id":"shrine-campfire","kind":"prop","propKind":"dungeon_campfire","label":"Shrine Fire","x":600,"y":330,"radius":66},
     {"id":"shrine-merchant","kind":"prop","propKind":"dungeon_merchant","label":"Ember Merchant","x":420,"y":330,"radius":34},
     {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},

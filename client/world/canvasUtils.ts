@@ -122,3 +122,26 @@ export function drawCedarPlanterBox(
     ctx.fill();
   }
 }
+
+const OCTAGON_UNIT_POINTS = Array.from({ length: 8 }, (_, i) => {
+  const angle = (i * Math.PI) / 4 + Math.PI / 8;
+  return { cx: Math.cos(angle), cy: Math.sin(angle) };
+});
+
+/** Octagon of circumradius r centred on (cx, cy), flat sides on the axes. */
+export function drawOctagonPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < OCTAGON_UNIT_POINTS.length; i++) {
+    const pt = OCTAGON_UNIT_POINTS[i]!;
+    const px = cx + pt.cx * r;
+    const py = cy + pt.cy * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
