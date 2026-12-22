@@ -59,6 +59,7 @@ import {
   MessageSquarePlus,
   Music,
   Palette,
+  Pencil,
   Radio,
   ScrollText,
   Send,
@@ -156,6 +157,8 @@ interface ChatHudProps {
   clubLounge?: ClubLoungeState | null;
   onOpenClubModal?: () => void;
   onLeaveClubLounge?: () => void;
+  loungeEditing?: boolean;
+  onToggleLoungeEdit?: () => void;
   roomPlayers?: readonly PlayerState[];
   party?: PartyState | null;
   pendingPartyInvite?: PartyInviteState | null;
@@ -233,6 +236,8 @@ export function ChatHud({
   clubLounge,
   onOpenClubModal,
   onLeaveClubLounge,
+  loungeEditing = false,
+  onToggleLoungeEdit,
   roomPlayers,
   party,
   pendingPartyInvite,
@@ -321,10 +326,7 @@ export function ChatHud({
     ? [...tileFlip.scores].sort((a, b) => b.score - a.score).slice(0, 3)
     : [];
 
-  const visibleNearbyProp =
-    nearbyProp && (nearbyProp.kind !== 'club_decor_slot' || Boolean(clubLounge?.canDecorate))
-      ? nearbyProp
-      : null;
+  const visibleNearbyProp = nearbyProp?.kind === 'club_decor_slot' ? null : nearbyProp;
 
   const selfPublicId = selfId?.split('#')[0] ?? user.id;
   const canInviteToParty = Boolean(
@@ -1033,6 +1035,22 @@ export function ChatHud({
             <span className="shrink-0 text-[11px] font-bold tabular-nums text-amber-200">
               🔥 {clubLounge.vibeTier.label} · {clubLounge.vibePoints}
             </span>
+            {clubLounge.canDecorate && onToggleLoungeEdit && (
+              <button
+                type="button"
+                aria-label="Edit lounge"
+                aria-pressed={loungeEditing}
+                onClick={onToggleLoungeEdit}
+                className={`ml-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                  loungeEditing
+                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                {loungeEditing ? <Check className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                {loungeEditing ? 'Done' : 'Edit'}
+              </button>
+            )}
             {onLeaveClubLounge && (
               <button
                 type="button"
@@ -1346,12 +1364,6 @@ export function ChatHud({
               <>
                 <Gem className="h-3.5 w-3.5 text-orange-300" />
                 <span>Merchant</span>
-              </>
-            )}
-            {visibleNearbyProp.kind === 'club_decor_slot' && (
-              <>
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Swap {visibleNearbyProp.label}</span>
               </>
             )}
             {visibleNearbyProp.kind === 'club_hearth' && (

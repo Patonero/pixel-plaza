@@ -1613,7 +1613,7 @@ async function main() {
     await saveShot(page, 'e2e-grove-scrolled.png');
     console.log('[e2e] 13b. Walked east into the enlarged Lantern Grove (camera follow) OK');
 
-    // 14. P3.3 Cozy Clubs, Instanced Club Lounge & Pin-and-Swap Decor
+    // 14. P3.3 Cozy Clubs, Instanced Club Lounge & Grid Decor (#191)
     // Return to peaceful Sunbeam Plaza via Atlas before opening Cozy Clubs
     await page.getByRole('button', { name: /^Map$/i }).click();
     await atlasHeading.waitFor({ timeout: 4000 });
@@ -1655,12 +1655,19 @@ async function main() {
     await page.waitForTimeout(700);
     await saveShot(page, 'e2e-p33-lounge.png');
 
-    // Click Center Rug decor slot (world 600, 425 -> screen 640, 425) -> walks up & opens ClubDecorPopover
+    // #191 grid decor: Edit -> Rugs -> Starlit Rug -> drop at world (600, 425) through the camera hook -> Done
+    const loungeEditBtn = loungePill.getByRole('button', { name: 'Edit lounge' });
+    await loungeEditBtn.click();
+    await page.getByRole('tab', { name: 'Rugs' }).click();
+    await page.getByRole('button', { name: 'Starlit Rug' }).click();
+    const rugAt = await page.evaluate(() => window.__plazaCamera.worldToScreen(600, 425));
+    await page.mouse.move(rugAt.x, rugAt.y);
+    await page.waitForTimeout(120);
+    await saveShot(page, 'e2e-191-lounge-grid.png');
     await clickWorld(page, 600, 425);
-    const decorDialog = page.getByRole('dialog', { name: 'Center Rug' });
-    await decorDialog.waitFor({ timeout: 8000 });
-    await decorDialog.getByRole('button', { name: /Starlit Rug/i }).click();
-    await decorDialog.waitFor({ state: 'hidden', timeout: 4000 });
+    await page.getByRole('button', { name: 'Starlit Rug', pressed: false }).waitFor({ timeout: 4000 });
+    await loungeEditBtn.click();
+    await page.getByRole('tab', { name: 'Rugs' }).waitFor({ state: 'hidden', timeout: 4000 });
 
     // Send a short chat message in lounge to tick Weekly Hearth Vibe & capture [COZY] nameplate + speech bubble + Starlit Rug
     const loungeChatInput = page.getByPlaceholder(/Message (room|nearby)/i);
@@ -1676,7 +1683,7 @@ async function main() {
     await loungeExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).first().waitFor({ timeout: 6000 });
     console.log(
-      '[e2e] 14. P3.3 Cozy Clubs ([COZY]), instanced Club Lounge, Pin-and-Swap Starlit Rug & Hearth Vibe OK'
+      '[e2e] 14. P3.3 Cozy Clubs ([COZY]), instanced Club Lounge, grid Starlit Rug & Hearth Vibe OK'
     );
 
     // 14b. #104 Club invite: host right-clicks SunnyPeer -> Club Invite -> peer accepts -> [COZY] badge

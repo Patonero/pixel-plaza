@@ -54,7 +54,7 @@ import {
   type DungeonRunState,
 } from './combat.js';
 import {
-  CLUB_DECOR_ITEM_IDS,
+  ClubGridLayoutSchema,
   type ClubBadge,
   type ClubLoungeState,
 } from './clubs.js';
@@ -752,11 +752,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
       door: z.enum(LOFT_DOORS),
     })
     .strict(),
-  z.object({
-    type: z.literal('club_set_decor'),
-    slotId: z.string().trim().min(1).max(40),
-    itemId: z.enum(CLUB_DECOR_ITEM_IDS),
-  }),
+  z
+    .object({
+      type: z.literal('club_set_layout'),
+      layout: ClubGridLayoutSchema,
+    })
+    .strict(),
   // Dev-only combat tuning (server rejects in production)
   z.object({
     type: z.literal('dev_combat_tuning'),

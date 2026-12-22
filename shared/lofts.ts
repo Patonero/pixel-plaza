@@ -94,48 +94,135 @@ export function loftOwnerFromRoomId(roomId: string): string | null {
 }
 
 /** Footprint in tiles after rotation (odd rot swaps w/h) */
-export function getLoftFootprint(def: LoftItemDef, rot: number): { w: number; h: number } {
+export function getLoftFootprint(def: GridItemDef, rot: number): { w: number; h: number } {
   return rot % 2 === 1 ? { w: def.h, h: def.w } : { w: def.w, h: def.h };
 }
 
 const FACING_CW: readonly Facing[] = ['down', 'left', 'up', 'right'];
 
-export function validateLoftLayout(
-  layout: readonly LoftLayoutItem[]
+/** Footprint + overlap rule: the grid rules need only these fields of an item */
+export interface GridItemDef {
+  w: number;
+  h: number;
+  /** Solid items may not overlap each other or keep-clear cells */
+  blocks: boolean;
+}
+
+export interface GridLayoutItem {
+  itemId: string;
+  gx: number;
+  gy: number;
+  rot: number;
+}
+
+/** Placement rules for one tile grid (Personal Lofts, Club Lounges) */
+export interface DecorGrid {
+  cols: number;
+  rows: number;
+  maxItems: number;
+  getDef(id: string): GridItemDef | undefined;
+  /** 1 = no item may cover the cell */
+  blocked: Uint8Array;
+  /** 1 = no solid item may cover the cell */
+  keepClear: Uint8Array;
+  keepClearError: string;
+}
+
+const loftBlocked = new Uint8Array(LOFT_GRID_COLS * LOFT_GRID_ROWS);
+for (let gy = 0; gy < LOFT_GRID_ROWS; gy++) {
+  for (let gx = 0; gx < LOFT_GRID_COLS; gx++) {
+    // Edge ring (walls + door) stays clear
+    if (gx === 0 || gy === 0 || gx === LOFT_GRID_COLS - 1 || gy === LOFT_GRID_ROWS - 1) {
+      loftBlocked[gy * LOFT_GRID_COLS + gx] = 1;
+    }
+  }
+}
+const loftKeepClear = new Uint8Array(LOFT_GRID_COLS * LOFT_GRID_ROWS);
+loftKeepClear[LOFT_DOOR_TILE.gy * LOFT_GRID_COLS + LOFT_DOOR_TILE.gx + 1] = 1;
+
+export const LOFT_GRID: DecorGrid = {
+  cols: LOFT_GRID_COLS,
+  rows: LOFT_GRID_ROWS,
+  maxItems: LOFT_MAX_ITEMS,
+  getDef: getLoftItemDef,
+  blocked: loftBlocked,
+  keepClear: loftKeepClear,
+  keepClearError: 'Door blocked',
+};
+
+/**
+ * `stored`: the saved layout. An unchanged item from it skips the blocked and
+ * keep-clear checks: it was valid when placed, and a later map edit must not
+ * stop the owner from saving (removing or moving it).
+ */
+export function validateGridLayout(
+  layout: readonly GridLayoutItem[],
+  grid: DecorGrid,
+  stored: readonly GridLayoutItem[] = []
 ): { ok: true } | { ok: false; error: string } {
-  if (layout.length > LOFT_MAX_ITEMS) return { ok: false, error: 'Too many items' };
-  const occupied = new Uint8Array(LOFT_GRID_COLS * LOFT_GRID_ROWS);
+  if (layout.length > grid.maxItems) return { ok: false, error: 'Too many items' };
+  const occupied = new Uint8Array(grid.cols * grid.rows);
+  const unchanged = new Map<string, number>();
+  for (const s of stored) {
+    const key = `${s.itemId},${s.gx},${s.gy},${s.rot}`;
+    unchanged.set(key, (unchanged.get(key) ?? 0) + 1);
+  }
   for (const item of layout) {
-    const def = getLoftItemDef(item.itemId);
+    const key = `${item.itemId},${item.gx},${item.gy},${item.rot}`;
+    const left = unchanged.get(key) ?? 0;
+    if (left > 0) unchanged.set(key, left - 1);
+    const exempt = left > 0;
+    const def = grid.getDef(item.itemId);
     if (!def) return { ok: false, error: 'Unknown item' };
     if (!Number.isInteger(item.rot) || item.rot < 0 || item.rot > 3) {
       return { ok: false, error: 'Bad rotation' };
     }
     const { w, h } = getLoftFootprint(def, item.rot);
-    // Edge ring (walls + door) stays clear
     if (
       !Number.isInteger(item.gx) ||
       !Number.isInteger(item.gy) ||
-      item.gx < 1 ||
-      item.gy < 1 ||
-      item.gx + w > LOFT_GRID_COLS - 1 ||
-      item.gy + h > LOFT_GRID_ROWS - 1
+      item.gx < 0 ||
+      item.gy < 0 ||
+      item.gx + w > grid.cols ||
+      item.gy + h > grid.rows
     ) {
       return { ok: false, error: 'Out of bounds' };
     }
-    if (!def.blocks) continue;
     for (let y = item.gy; y < item.gy + h; y++) {
       for (let x = item.gx; x < item.gx + w; x++) {
-        const idx = y * LOFT_GRID_COLS + x;
+        const idx = y * grid.cols + x;
+        if (grid.blocked[idx] && !exempt) return { ok: false, error: 'Spot blocked' };
+        if (!def.blocks) continue;
+        if (grid.keepClear[idx] && !exempt) return { ok: false, error: grid.keepClearError };
         if (occupied[idx]) return { ok: false, error: 'Items overlap' };
         occupied[idx] = 1;
       }
     }
   }
-  if (occupied[LOFT_DOOR_TILE.gy * LOFT_GRID_COLS + LOFT_DOOR_TILE.gx + 1]) {
-    return { ok: false, error: 'Door blocked' };
-  }
   return { ok: true };
+}
+
+export function validateLoftLayout(
+  layout: readonly LoftLayoutItem[]
+): { ok: true } | { ok: false; error: string } {
+  return validateGridLayout(layout, LOFT_GRID);
+}
+
+/** Top-left cell that centers the footprint on the point, clamped to the grid */
+export function snapGridCell(
+  x: number,
+  y: number,
+  def: GridItemDef | undefined,
+  rot: number,
+  grid: DecorGrid
+): { gx: number; gy: number } {
+  const { w, h } = def ? getLoftFootprint(def, rot) : { w: 1, h: 1 };
+  const gx = Math.round(x / LOFT_TILE - w / 2);
+  const gy = Math.round(y / LOFT_TILE - h / 2);
+  return {
+    gx: Math.max(0, Math.min(grid.cols - w, gx)),
+    gy: Math.max(0, Math.min(grid.rows - h, gy)),
+  };
 }
 
 /** Shape + rules check for untrusted input (DB rows, share codes). Never throws. */

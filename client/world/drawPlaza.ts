@@ -9,7 +9,7 @@ import {
   type JamNoteEvent,
 } from '@shared/activities';
 import {
-  CLUB_DECOR_SLOTS,
+  getClubDecorItemDef,
   getClubEmblemDef,
   type ClubDecorItemId,
   type ClubEmblemId,
@@ -46,7 +46,14 @@ import { serverNow } from '../serverClock';
 import { evictOtherArenaLayers, roundRectPath } from './canvasUtils';
 import { drawClubEmblem } from './drawAvatar';
 import { drawCombatForeground, drawCombatGround } from './drawCombat';
-import { drawLoftFurniture, drawLoftStatic, type LoftDrawView } from './drawLoft';
+import {
+  drawDecorGrid,
+  drawGridEditOverlay,
+  drawLoftFurniture,
+  drawLoftStatic,
+  type LoftDrawView,
+} from './drawLoft';
+import { LOFT_GRID_ROWS, LOFT_TILE } from '@shared/lofts';
 
 export interface DrawPlazaOptions {
   brews?: readonly BrewStationState[];
@@ -201,7 +208,6 @@ const ECLIPSE_STARLIGHT_DUST = Array.from({ length: 28 }, (_, i) => ({
 
 const ECLIPSE_RING_DASH = [10, 8];
 const RUNE_RING_DASH = [6, 5];
-const CLUB_DECOR_PIN_DASH = [4, 3];
 const CLUB_HEARTH_AURA_DASH = [8, 6];
 
 const CLUB_HEARTH_EMBERS = Array.from({ length: 10 }, (_, i) => ({
@@ -377,12 +383,7 @@ export function drawRoomGround(
   else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time);
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaAnimated(ctx, time);
   else if (tpl === 'club-lounge') {
-    drawClubLoungeAnimated(
-      ctx,
-      time,
-      options?.clubLounge ?? null,
-      options?.hoveredPropId ?? null
-    );
+    drawClubLoungeAnimated(ctx, time, options?.clubLounge ?? null, options?.loft ?? null);
   }
   else if (tpl === 'home-loft') {
     if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
@@ -3442,18 +3443,19 @@ function drawClubLoungeAnimated(
   ctx: CanvasRenderingContext2D,
   time: number,
   clubLounge: ClubLoungeState | null,
-  hoveredPropId: string | null
+  view: LoftDrawView | null
 ): void {
-  const decor = clubLounge?.decor;
-  const canDecorate = Boolean(clubLounge?.canDecorate);
-  const emblemId: ClubEmblemId = clubLounge?.emblemId ?? 'sun';
+  const layout = clubLounge?.layout;
+  clubGridEmblem = clubLounge?.emblemId ?? 'sun';
+  const lifted = view?.editing ? view.liftedIndex : -1;
+  if (view?.editing) drawDecorGrid(ctx, view.grid);
 
-  // 1. Center Rug drawn first UNDER hearth floor wash & players
-  const rugItem: ClubDecorItemId = decor?.['center-rug'] ?? 'none';
-  if (rugItem !== 'none') {
-    drawClubCenterRug(ctx, 600, 425, rugItem, time);
-  } else if (canDecorate) {
-    drawClubDecorPinSocket(ctx, 600, 425, time, hoveredPropId === 'center-rug');
+  // 1. Rugs lie flat under the hearth glow & players
+  for (let i = 0; layout && i < layout.length; i++) {
+    const item = layout[i]!;
+    if (i !== lifted && getClubDecorItemDef(item.itemId)?.category === 'center') {
+      drawClubGridItem(ctx, item.itemId, item.gx, item.gy, item.rot, time);
+    }
   }
 
   // 2. Animated Hearth Fire & Weekly Vibe Glow at (600, 128)
@@ -3466,19 +3468,54 @@ function drawClubLoungeAnimated(
   ctx.arc(1005, 266, 28, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. Remaining 9 Safe Pin-and-Swap Decor Slots (wall, corner, table)
-  for (let i = 0; i < CLUB_DECOR_SLOTS.length; i++) {
-    const slot = CLUB_DECOR_SLOTS[i]!;
-    if (slot.id === 'center-rug') continue;
-    const itemId: ClubDecorItemId = decor?.[slot.id] ?? 'none';
-    if (itemId === 'none') {
-      if (canDecorate) {
-        drawClubDecorPinSocket(ctx, slot.x, slot.y, time, hoveredPropId === slot.id);
-      }
-    } else {
-      drawClubDecorItem(ctx, slot.id, slot.x, slot.y, itemId, emblemId, time);
+  // 4. Grid decor, back-to-front by row
+  for (let gy = 0; layout && gy < LOFT_GRID_ROWS; gy++) {
+    for (let i = 0; i < layout.length; i++) {
+      const item = layout[i]!;
+      if (i === lifted || item.gy !== gy || getClubDecorItemDef(item.itemId)?.category === 'center') continue;
+      drawClubGridItem(ctx, item.itemId, item.gx, item.gy, item.rot, time);
     }
   }
+
+  if (view) drawGridEditOverlay(ctx, view, time, drawClubGridItem);
+}
+
+// Set per frame by drawClubLoungeAnimated: the banner item shows the club emblem
+let clubGridEmblem: ClubEmblemId = 'sun';
+
+function drawClubGridItem(
+  ctx: CanvasRenderingContext2D,
+  itemId: string,
+  gx: number,
+  gy: number,
+  rot: number,
+  time: number
+) {
+  const def = getClubDecorItemDef(itemId);
+  if (!def) return null;
+  // Inline footprint (odd rot swaps w/h): this runs per item per frame
+  const w = rot % 2 ? def.h : def.w;
+  const h = rot % 2 ? def.w : def.h;
+  ctx.save();
+  ctx.translate((gx + w / 2) * LOFT_TILE, (gy + h / 2) * LOFT_TILE);
+  ctx.rotate((rot * Math.PI) / 2);
+  if (def.category === 'center') drawClubCenterRug(ctx, 0, 0, def.id, time);
+  else drawClubDecorItem(ctx, 0, 0, def.id, clubGridEmblem, time);
+  ctx.restore();
+  return def;
+}
+
+/** Catalog tile art: the item fitted into a size×size box */
+export function drawClubDecorPreview(ctx: CanvasRenderingContext2D, itemId: string, size: number): void {
+  const def = getClubDecorItemDef(itemId);
+  if (!def) return;
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+  const scale = size / (def.category === 'center' ? CLUB_RUG_W + 16 : 56);
+  ctx.scale(scale, scale);
+  if (def.category === 'center') drawClubCenterRug(ctx, 0, 0, def.id, 0);
+  else drawClubDecorItem(ctx, 0, 0, def.id, 'sun', 0);
+  ctx.restore();
 }
 
 function drawClubHearthFire(
@@ -3602,50 +3639,6 @@ function drawClubHearthFire(
       ctx.fill();
     }
   }
-
-  ctx.restore();
-}
-
-function drawClubDecorPinSocket(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  time: number,
-  isHovered: boolean
-): void {
-  const pulse = 0.65 + 0.35 * Math.sin(time * 0.004 + x * 0.02);
-  ctx.save();
-  ctx.translate(x, y);
-
-  // Subtle warm amber socket pad
-  ctx.fillStyle = isHovered
-    ? 'rgba(251, 191, 36, 0.28)'
-    : `rgba(251, 191, 36, ${0.09 + 0.05 * pulse})`;
-  ctx.beginPath();
-  ctx.arc(0, 0, isHovered ? 16 : 14, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Dashed amber pin ring
-  ctx.strokeStyle = isHovered
-    ? 'rgba(254, 240, 138, 0.92)'
-    : `rgba(251, 191, 36, ${0.42 + 0.2 * pulse})`;
-  ctx.lineWidth = isHovered ? 2 : 1.5;
-  ctx.setLineDash(CLUB_DECOR_PIN_DASH);
-  ctx.beginPath();
-  ctx.arc(0, 0, isHovered ? 16 : 14, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Crisp tiny '+' pin icon
-  ctx.strokeStyle = isHovered ? '#fef9c3' : `rgba(253, 224, 71, ${0.65 + 0.2 * pulse})`;
-  ctx.lineWidth = 1.8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-4.5, 0);
-  ctx.lineTo(4.5, 0);
-  ctx.moveTo(0, -4.5);
-  ctx.lineTo(0, 4.5);
-  ctx.stroke();
 
   ctx.restore();
 }
@@ -3852,7 +3845,6 @@ function drawClubCenterRug(
 
 function drawClubDecorItem(
   ctx: CanvasRenderingContext2D,
-  slotId: string,
   x: number,
   y: number,
   itemId: ClubDecorItemId,
@@ -3860,9 +3852,7 @@ function drawClubDecorItem(
   time: number
 ): void {
   ctx.save();
-  // Lift wall slots slightly onto the wall/mantel face while keeping them centered in click range
-  const anchorY = slotId === 'hearth-mantel' ? y - 20 : slotId.startsWith('wall-') ? y - 16 : y;
-  ctx.translate(x, anchorY);
+  ctx.translate(x, y);
 
   switch (itemId) {
     // === WALL DECOR ===
