@@ -6,6 +6,7 @@ import { objectBounds, type Box } from './mapGeometry';
  * and add/delete (null before or after) share one path.
  */
 export interface ObjectChange {
+  /** Id before the change (after it, for an add) */
   id: string;
   before: MapObject | null;
   after: MapObject | null;
@@ -16,7 +17,9 @@ export function applyDiff(map: MapFile, diff: Diff, reverse = false): MapFile {
   let objects = map.objects.slice();
   for (const c of reverse ? [...diff].reverse() : diff) {
     const to = reverse ? c.before : c.after;
-    const i = objects.findIndex((o) => o.id === c.id);
+    // A rename keeps the object's slot: authored order is runtime order (exit gate i is door i)
+    const from = (reverse ? c.after : c.before)?.id ?? c.id;
+    const i = objects.findIndex((o) => o.id === from);
     if (to && i >= 0) objects[i] = to;
     else if (to) objects.push(to);
     else if (i >= 0) objects = objects.filter((o) => o.id !== c.id);

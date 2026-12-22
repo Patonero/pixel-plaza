@@ -31,6 +31,15 @@ describe('map edit core (#249)', () => {
     expect(commit(h, diffFrom(marked, plaza))).toBe(h);
   });
 
+  it('a rename keeps the object in its slot, both ways', () => {
+    const i = plaza.objects.findIndex((o) => o.id === 'sakura-bench');
+    const before = plaza.objects[i]!;
+    const after = { ...before, id: 'bench-renamed' };
+    const renamed = applyDiff(plaza, [{ id: before.id, before, after }]);
+    expect(renamed.objects[i]).toEqual(after);
+    expect(applyDiff(renamed, [{ id: before.id, before, after }], true).objects).toEqual(plaza.objects);
+  });
+
   it('add and delete diffs round trip', () => {
     const light: MapObject = { id: 'l-new', kind: 'light', x: 5, y: 5 };
     const added = applyDiff(plaza, [{ id: light.id, before: null, after: light }]);
@@ -66,5 +75,34 @@ describe('map edit core (#249)', () => {
     expect(snapMove(moving, [], null, 4)).toEqual({ dx: 0, dy: 0, guides: [] });
     // Centre-to-centre on x
     expect(snapMove({ x: 208, y: 0, width: 20, height: 20 }, [other], null, 4).dx).toBe(2);
+  });
+});
+
+describe('object palette (#250)', async () => {
+  const { ADDABLE_KINDS, cloneObjects, freeId, newObject } = await import('../client/editor/objectPalette.js');
+  it('every addable kind parses and lands where asked; ids stay unique', () => {
+    for (const kind of ADDABLE_KINDS) {
+      const o = newObject(plaza, kind, 300, 200);
+      expect(o.kind).toBe(kind);
+      expect(plaza.objects.some((p) => p.id === o.id)).toBe(false);
+    }
+    expect(newObject(plaza, 'light', 300, 200)).toMatchObject({ x: 300, y: 200 });
+    expect(freeId(plaza, 'sakura-bench')).toBe('sakura-bench-2');
+    const copies = cloneObjects(plaza, [byId(plaza, 'sakura-bench'), byId(plaza, 'sakura-bench')], 20, 20);
+    expect(copies.map((c) => c.id)).toEqual(['sakura-bench-2', 'sakura-bench-3']);
+    expect(MapFile.safeParse({ ...plaza, objects: [...plaza.objects, ...copies] }).success).toBe(true);
+  });
+});
+
+describe('local map check (#250)', async () => {
+  const { checkMapLocally } = await import('../client/editor/mapCheck.js');
+  it('passes a clean map and reports schema and lint problems by object id', () => {
+    expect(checkMapLocally(plaza)).toEqual([]);
+    const fountain = byId(plaza, 'fountain-basin') as { x: number; y: number };
+    const blocked = { ...plaza, objects: plaza.objects.map((o) => (o.kind === 'spawn' ? { ...o, x: fountain.x, y: fountain.y } : o)) };
+    // One root cause, not a cascade of unreachable objects
+    expect(checkMapLocally(blocked).filter((i) => i.roomId === 'sunbeam-plaza').map((i) => i.objectId)).toEqual(['spawn']);
+    const dup = { ...plaza, objects: [...plaza.objects, byId(plaza, 'sakura-bench')] };
+    expect(checkMapLocally(dup)[0]!.message).toMatch(/duplicate object id sakura-bench/);
   });
 });

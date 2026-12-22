@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Lock, Magnet, Maximize, Redo2, Shield, Undo2, Unlock } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Eye, EyeOff, Lock, Magnet, Maximize, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
-import { MapFile, toRoomDefinition, type MapObject } from '@shared/mapSchema';
+import { MapFile, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
+import type { MapIssue } from '@shared/mapLint';
 import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_PADDING, applyRoomDefinition, getRoomSize } from '@shared/world';
 import { drawRoomGround, invalidateStaticRoom } from '../world/drawPlaza';
 import { LAYERS, fitRoom, hitAll, layerOf, objectBounds, toWorld, zoomAt, type Box, type Camera, type LayerId } from '../editor/mapGeometry';
+import { Inspector } from '../editor/Inspector';
+import { checkMapLocally } from '../editor/mapCheck';
+import { ADDABLE_KINDS, cloneObjects, kindsInLayer, newObject } from '../editor/objectPalette';
 import {
+  applyDiff,
   commit,
   diffFrom,
   emptyHistory,
@@ -22,6 +27,7 @@ import {
   unionBounds,
   type Grid,
   type Guide,
+  type Diff,
   type Handle,
   type History,
 } from '../editor/mapEdit';
@@ -63,7 +69,11 @@ interface OverlayState {
   guides: readonly Guide[];
   marquee: Box | null;
   grid: Grid | null;
+  /** Object ids with map check problems: drawn with a warning badge */
+  flagged: ReadonlySet<string>;
 }
+/** Paste offset so copies do not cover the originals. */
+const PASTE_OFFSET = 20;
 
 function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlayState, zoom: number): void {
   const { visible, selection } = st;
@@ -252,6 +262,22 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
     }
     ctx.stroke();
   }
+  for (const o of map.objects) {
+    if (!st.flagged.has(o.id)) continue;
+    const b = objectBounds(o);
+    const r = 7 * px;
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(b.x + b.width, b.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${10 * px}px ui-sans-serif, system-ui`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', b.x + b.width, b.y + 0.5 * px);
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'top';
+  }
   if (st.marquee) {
     ctx.fillStyle = 'rgba(56,189,248,0.12)';
     ctx.strokeStyle = '#38bdf8';
@@ -260,11 +286,9 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
   }
 }
 
-function Inspector({ map, selected }: { map: MapFile; selected: MapObject | null }) {
+function RoomSummary({ map }: { map: MapFile }) {
   const size = getRoomSize(map.id);
-  const rows: Array<[string, unknown]> = selected
-    ? Object.entries(selected)
-    : [
+  const rows: Array<[string, unknown]> = [
         ['id', map.id],
         ['name', map.name],
         ['size', `${size.width} × ${size.height}`],
@@ -272,7 +296,7 @@ function Inspector({ map, selected }: { map: MapFile; selected: MapObject | null
         ['combat', Boolean(map.combatEnabled)],
       ];
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-map-inspector>
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-room-summary>
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-slate-400">{k}</dt>
@@ -301,9 +325,23 @@ export default function MapEditorPage() {
   const overlay = useRef<{ guides: Guide[]; marquee: Box | null }>({ guides: [], marquee: null });
   const fitPending = useRef(false);
   const altCycle = useRef<{ key: string; index: number }>({ key: '', index: 0 });
+  const clipboard = useRef<MapObject[]>([]);
+  /** Text of the version on the server; publish is enabled when the map differs from it */
+  const [savedText, setSavedText] = useState('');
+  const [publishing, setPublishing] = useState<'closed' | 'open' | 'sending'>('closed');
+  const [note, setNote] = useState('');
+  const [serverIssues, setServerIssues] = useState<MapIssue[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  // Map check runs on the deferred map so drags stay smooth
+  const deferredMap = useDeferredValue(map);
+  const issues = useMemo(() => (deferredMap ? checkMapLocally(deferredMap) : []), [deferredMap]);
+  const flagged = useMemo(() => new Set(issues.filter((i) => i.roomId === map?.id).map((i) => i.objectId)), [issues, map?.id]);
+  const dirty = Boolean(map) && stringifyMap(map!) !== savedText;
   // Handlers and the frame loop read the latest state through this ref instead of re-binding
   const live = useRef({ map, visible, locked, selection, hist, grid, snapOn });
   live.current = { map, visible, locked, selection, hist, grid, snapOn };
+  const flaggedRef = useRef(flagged);
+  flaggedRef.current = flagged;
   const editable = (l: ReadonlySet<LayerId>, lk: ReadonlySet<LayerId>) => new Set([...l].filter((id) => !lk.has(id)));
 
   useEffect(() => {
@@ -347,6 +385,9 @@ export default function MapEditorPage() {
         setHist(emptyHistory());
         gesture.current = { mode: 'idle' };
         fitPending.current = true;
+        setSavedText(stringifyMap(parsed));
+        setServerIssues([]);
+        setPublishing('closed');
         setMap(parsed);
       })
       .catch((err) => console.warn('map load failed', err));
@@ -390,7 +431,7 @@ export default function MapEditorPage() {
       const s = cam.zoom * dpr;
       ctx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s);
       drawRoomGround(ctx, time, m.id);
-      drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null }, cam.zoom);
+      drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null, flagged: flaggedRef.current }, cam.zoom);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -439,6 +480,73 @@ export default function MapEditorPage() {
     invalidateStaticRoom(m.id);
   };
 
+  /** One undoable edit from outside a gesture (inspector, add, delete, paste). */
+  const applyEdit = (diff: Diff, select?: string[]) => {
+    const m = live.current.map;
+    if (!m || !diff.length || gesture.current.mode !== 'idle') return;
+    setMap(applyDiff(m, diff));
+    setHist((h) => commit(h, diff));
+    if (select) setSelection(new Set(select));
+    invalidateStaticRoom(m.id);
+  };
+
+  const viewCentre = () => {
+    const canvas = canvasRef.current;
+    return toWorld(camRef.current, (canvas?.clientWidth ?? 0) / 2, (canvas?.clientHeight ?? 0) / 2);
+  };
+
+  const selectedObjects = () => {
+    const { map: m, selection: sel } = live.current;
+    return m ? m.objects.filter((o) => sel.has(o.id)) : [];
+  };
+
+  const deleteSelected = () => {
+    // The room's one spawn stays: the schema needs exactly one
+    const gone = selectedObjects().filter((o) => o.kind !== 'spawn');
+    applyEdit(gone.map((o) => ({ id: o.id, before: o, after: null })), []);
+  };
+
+  const paste = (objects: readonly MapObject[]) => {
+    const m = live.current.map;
+    if (!m || !objects.length) return;
+    const copies = cloneObjects(m, objects.filter((o) => o.kind !== 'spawn'), PASTE_OFFSET, PASTE_OFFSET);
+    applyEdit(copies.map((o) => ({ id: o.id, before: null, after: o })), copies.map((o) => o.id));
+  };
+
+  const add = (kind: (typeof ADDABLE_KINDS)[number]) => {
+    const m = live.current.map;
+    if (!m) return;
+    const c = viewCentre();
+    const o = newObject(m, kind, c.x, c.y);
+    setVisible((v) => (v.has(layerOf(o)) ? v : new Set([...v, layerOf(o)])));
+    applyEdit([{ id: o.id, before: null, after: o }], [o.id]);
+    setAddOpen(false);
+  };
+
+  const publish = async () => {
+    const m = live.current.map;
+    if (!m) return;
+    setPublishing('sending');
+    const res = await fetch(`/api/admin/maps/${encodeURIComponent(m.id)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map: m, note: note.trim() || undefined }),
+    }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { version?: number; error?: string; errors?: string[] } | null;
+    if (res?.ok && body?.version) {
+      setSavedText(stringifyMap(m));
+      setRooms((rs) => rs.map((r) => (r.roomId === m.id ? { ...r, liveVersion: body.version! } : r)));
+      setServerIssues([]);
+      setNote('');
+      setPublishing('closed');
+      return;
+    }
+    const errors = body?.errors ?? [body?.error ?? `HTTP ${res?.status ?? 'network error'}`];
+    setServerIssues(errors.map((message) => ({ roomId: m.id, objectId: '', message })));
+    setPublishing('open');
+  };
+
   const nudge = (dx: number, dy: number) => {
     const { map: m, selection: sel } = live.current;
     if (!m || !sel.size || gesture.current.mode !== 'idle') return;
@@ -452,10 +560,29 @@ export default function MapEditorPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        deleteSelected();
+        return;
+      }
+      if (mod && (e.key === 'c' || e.key === 'C')) {
+        clipboard.current = selectedObjects();
+        return;
+      }
+      if (mod && (e.key === 'v' || e.key === 'V')) {
+        e.preventDefault();
+        paste(clipboard.current);
+        return;
+      }
+      if (mod && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        paste(selectedObjects());
+        return;
+      }
       const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (mod && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
@@ -693,6 +820,56 @@ export default function MapEditorPage() {
             );
           })}
         </div>
+        <div className="absolute bottom-3 right-3 flex items-end gap-1 text-xs">
+          <div className="relative">
+            <button type="button" aria-expanded={addOpen} onClick={() => setAddOpen((v) => !v)} className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-900/85 px-3 py-1.5 font-bold hover:bg-slate-800">
+              <Plus className="h-3.5 w-3.5" /> Add
+            </button>
+            {addOpen && (
+              <div role="menu" className="absolute bottom-full right-0 mb-1 max-h-[70vh] w-48 overflow-y-auto rounded-xl bg-slate-900/95 p-1 shadow-xl ring-1 ring-white/10">
+                {LAYERS.map((l) => {
+                  const kinds = kindsInLayer(l.id);
+                  if (!kinds.length) return null;
+                  return (
+                    <div key={l.id} className="py-0.5">
+                      <div className="px-2 text-[10px] font-bold uppercase tracking-wider" style={{ color: l.color }}>{l.label}</div>
+                      {kinds.map((k) => (
+                        <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-col-reverse items-end gap-1">
+            <button
+              type="button"
+              disabled={!dirty || issues.length > 0 || publishing === 'sending'}
+              onClick={() => setPublishing((v) => (v === 'closed' ? 'open' : 'closed'))}
+              title={issues.length ? 'Fix problems first' : dirty ? 'Publish live' : 'No changes'}
+              className="flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:cursor-default disabled:bg-slate-700 disabled:text-slate-400"
+            >
+              <Upload className="h-3.5 w-3.5" /> Publish
+            </button>
+            {publishing !== 'closed' && (
+              <form
+                className="flex items-center gap-1 rounded-xl bg-slate-900/95 p-1 ring-1 ring-white/10"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void publish();
+                }}
+              >
+                <input autoFocus aria-label="Publish note" placeholder="Note" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} className="w-48 rounded bg-black/40 px-2 py-1 text-slate-100 outline-none" />
+                <button type="submit" disabled={publishing === 'sending'} className="cursor-pointer rounded-lg bg-emerald-500 px-2 py-1 font-bold text-slate-950 disabled:opacity-50">
+                  {publishing === 'sending' ? '…' : 'Go live'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
         <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-xl bg-slate-900/85 p-1 text-xs">
           <button type="button" onClick={fit} className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/10" title="Fit (F)">
             <Maximize className="h-3 w-3" /> Fit
@@ -725,8 +902,43 @@ export default function MapEditorPage() {
       </main>
 
       <aside className="w-64 shrink-0 overflow-y-auto border-l border-white/10 p-3">
-        <h2 className="mb-2 text-xs font-extrabold">{selected ? selected.kind : selection.size > 1 ? `${selection.size} selected` : (map?.name ?? '')}</h2>
-        {map && <Inspector map={map} selected={selected} />}
+        <h2 className="mb-2 flex items-center justify-between text-xs font-extrabold">
+          {selected ? selected.kind : selection.size > 1 ? `${selection.size} selected` : (map?.name ?? '')}
+          {selection.size > 0 && (
+            <button type="button" aria-label="Delete" title="Delete (Del)" onClick={deleteSelected} className="cursor-pointer rounded p-1 text-slate-400 hover:bg-white/10 hover:text-red-300">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </h2>
+        {map && selected && (
+          <Inspector
+            key={selected.id}
+            object={selected}
+            onChange={(after) => applyEdit([{ id: selected.id, before: selected, after }], [after.id])}
+          />
+        )}
+        {map && !selected && selection.size === 0 && <RoomSummary map={map} />}
+        {[...serverIssues, ...issues].length > 0 && (
+          <section className="mt-4 border-t border-white/10 pt-3" aria-label="Problems" data-map-problems>
+            <h3 className="mb-1 flex items-center gap-1 text-xs font-extrabold text-red-300">
+              <AlertTriangle className="h-3.5 w-3.5" /> {serverIssues.length + issues.length} problems
+            </h3>
+            <ul className="flex flex-col gap-0.5">
+              {[...serverIssues, ...issues].map((i, k) => (
+                <li key={k}>
+                  <button
+                    type="button"
+                    onClick={() => map?.objects.some((o) => o.id === i.objectId) && i.roomId === map.id && setSelection(new Set([i.objectId]))}
+                    className="w-full cursor-pointer rounded px-1.5 py-0.5 text-left text-[11px] text-slate-300 hover:bg-white/5"
+                  >
+                    {i.roomId !== map?.id && <span className="text-slate-500">{i.roomId}/</span>}
+                    {i.objectId && <span className="font-mono text-red-200">{i.objectId}</span>} {i.message}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </aside>
     </div>
   );
