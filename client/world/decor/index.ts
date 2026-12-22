@@ -38,6 +38,10 @@ import { lighthouse } from './lighthouse';
 import { crates } from './crates';
 import { tideBell } from './tideBell';
 import { mooring } from './mooring';
+import { marketStall } from './marketStall';
+import { vendMat } from './vendMat';
+import { noticeBoard } from './noticeBoard';
+import { lanternTree } from './lanternTree';
 import type { DecorDraw } from './types';
 
 /** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
@@ -80,6 +84,10 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   crates,
   'tide-bell': tideBell,
   mooring,
+  'market-stall': marketStall,
+  'vend-mat': vendMat,
+  'notice-board': noticeBoard,
+  'lantern-tree': lanternTree,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;

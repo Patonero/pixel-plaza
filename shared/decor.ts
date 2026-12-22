@@ -204,6 +204,26 @@ export const DECOR_KINDS = {
     schema: z.object({}).strict(),
     defaults: {},
   }),
+  // Lantern Market (#254)
+  'market-stall': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 150, height: 48 }),
+  }),
+  'vend-mat': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+  }),
+  'notice-board': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 140, height: 38 }),
+  }),
+  'lantern-tree': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 40 }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;
