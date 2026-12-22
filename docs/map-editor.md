@@ -83,6 +83,13 @@ Built in #249 (`client/editor/mapEdit.ts`): editing, local until publish (#250).
 - Snap: grid (step and offset in the toolbar), smart guides to other objects' edges and centres (6 px screen), Ctrl for free placement. Arrows nudge 1 px, Shift+arrows one grid cell.
 - Layer lock: a locked layer stays visible but cannot be selected. Lock Zones to marquee inside big zones.
 
+Built in #250 (`client/editor/Inspector.tsx`, `objectPalette.ts`, `mapCheck.ts`):
+- Inspector fields come from the zod shape of the selected kind: numbers, enums (selects), strings, `accent` colour picker, `targetRoomId` and `enemyId` selects, nested rects (pack zone and trigger), number lists, waypoint node lists. A commit validates the whole object; a bad value shows the zod error and changes nothing. A rename keeps the object's slot (order is runtime order).
+- Add menu per layer with a starting shape per kind (`objectPalette.ts`), dropped at the view centre with a free id. The one spawn cannot be added or deleted.
+- Delete (Del), duplicate (Ctrl+D), copy/paste in the room (Ctrl+C/V), all through history.
+- The browser runs the publish check (schema plus map lint on this room and rooms linking in) on every edit. Flagged objects get a red badge; the problems list selects an object on click. A blocked spawn is reported once, not once per unreachable object.
+- Publish (bottom right) is enabled when the map differs from the server version and has no problems. It asks for an optional note, then calls the #247 endpoint. Server errors (422, 409 for an arena in use) show in the problems list.
+
 ## 5. Phases
 
 1. #245 Maps to JSON with schema and stable ids; no behaviour change.

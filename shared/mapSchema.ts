@@ -16,7 +16,8 @@ const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
 const rectObj = z.object(rect).strict();
 
-const MapObject = z.discriminatedUnion('kind', [
+/** Exported for the editor inspector (#250), which builds its fields from these shapes */
+export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('spawn'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('zone'), label: z.string(), ...rect, accent: z.string() }).strict(),
   z.object({ id, kind: z.literal('obstacle-circle'), x: n, y: n, radius: n.positive() }).strict(),
@@ -43,7 +44,7 @@ const MapObject = z.discriminatedUnion('kind', [
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
 ]);
-export type MapObject = z.infer<typeof MapObject>;
+export type MapObject = z.infer<typeof MapObjectSchema>;
 
 export const MapFile = z.object({
   formatVersion: z.literal(MAP_FORMAT_VERSION),
@@ -59,7 +60,7 @@ export const MapFile = z.object({
   width: n.positive().optional(),
   height: n.positive().optional(),
   /** Authored order is runtime order: exit gate i is door i, packs are waves, enemy zones feed seeded picks */
-  objects: z.array(MapObject),
+  objects: z.array(MapObjectSchema),
 }).strict().superRefine((m, ctx) => {
   const seen = new Set<string>();
   for (const o of m.objects) {

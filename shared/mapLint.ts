@@ -111,16 +111,18 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
 
   // Portals: target exists, landing spot is open there, portal reachable here
   const seen = reach(open, def.defaultSpawn);
+  // A blocked spawn reaches nothing: report it once (above), not once per object
+  const spawnOk = !pointBlocked(def, [], def.defaultSpawn.x, def.defaultSpawn.y);
   for (const p of def.portals) {
     const target = getRoom(p.targetRoomId);
     if (!target) add(p.id, `target room ${p.targetRoomId} missing`);
     else if (pointBlocked(target, [], p.spawnX, p.spawnY)) add(p.id, `landing spot blocked in ${p.targetRoomId}`);
-    if (!reachesRect(open, seen, p, CLEARANCE)) add(p.id, 'portal unreachable from spawn');
+    if (spawnOk && !reachesRect(open, seen, p, CLEARANCE)) add(p.id, 'portal unreachable from spawn');
   }
 
   // Props: some reachable spot within interact reach
   const reachPx = COMBAT_TUNING.world.propReachPx;
-  for (const p of def.props) if (!reachesPoint(open, seen, p, p.radius + reachPx)) add(p.id, 'prop unreachable from spawn');
+  for (const p of def.props) if (spawnOk && !reachesPoint(open, seen, p, p.radius + reachPx)) add(p.id, 'prop unreachable from spawn');
 
   // NPCs (#267): post and patrol nodes on open floor; talk range reachable from spawn
   for (const n of def.npcs ?? []) {
@@ -128,7 +130,7 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     n.waypoints.forEach((w, i) => {
       if (pointBlocked(def, [], w.x, w.y)) add(n.id, `waypoint ${i} is inside a collider or the edge`);
     });
-    if (!reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
+    if (spawnOk && !reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
   }
   // Mob posts: known enemy on open floor
   for (const m of def.mobSpawns ?? []) {
