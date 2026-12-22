@@ -134,6 +134,19 @@ Built in #252:
 - Lint names markers by kind and order (`pack-0`); the editor maps those names to object ids, so badges and the problems list work after adds and renames.
 - Play (arena maps): `POST /api/admin/maps/:roomId/play` starts an unranked admin run of one node on the live arena (`pinToTemplate` in `shared/dungeonGenerator.ts`). The admin's open game tab moves in; clearing the room ends the run. Publish first: Play is off while the map has unpublished changes.
 
+### Templates and cross-room copy (#256)
+
+- A decor kind is the template; a placed decor is an instance. A map stores only `params` that differ from the kind's `defaults` (`decorOverrides`); `toRoomDefinition` merges them back (`decorParams`), so draws never merge per frame.
+- Changing a default in `shared/decor.ts` moves every instance that did not override it, in every room. The map check tests the merged params.
+- Inspector: a dot after a field name marks an override; clicking it restores the default.
+- Copy (Ctrl+C) keeps its objects across room switches in the editor tab; Ctrl+V in another room pastes them with fresh ids.
+
+### Spawn regions and seed stats (#256)
+
+- An `enemy-zone` is a painted spawn region. `weight` (default 1) is its share of a wave's spawns; `table` maps enemy ids to weights and replaces the roster pick for spawns of the same archetype in that zone. Packs still place their wave in their own zone.
+- Equal weights draw exactly like before (`pickWeighted` defers to `pickOne`), so maps without weights or tables keep every seed's spawns. Map lint flags unknown enemy ids in a table.
+- `npm run maps:stats [-- --runs 1000 --difficulty normal]`: fixed seeds, whole dungeons, every room's waves planned. Per arena template: share of runs it appears in, runs where it repeats, visits per run, mobs per visit, top enemies. About 2 s for 1000 runs per dungeon.
+
 ## 5. Phases
 
 1. #245 Maps to JSON with schema and stable ids; no behaviour change.

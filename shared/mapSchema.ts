@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { decorCollider, decorParamsIssue, isDecorKind } from './decor.js';
+import { decorCollider, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
 import type { ArenaLayout, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
@@ -36,7 +36,12 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
     tabletopGame: z.enum(['connect4', 'card-duel']).optional(),
   }).strict(),
   z.object({ id, kind: z.literal('player-spawn'), x: n, y: n }).strict(),
-  z.object({ id, kind: z.literal('enemy-zone'), ...rect }).strict(),
+  /** Spawn region (#256): `weight` = share of spawns placed here (default 1); `table` = weighted enemy ids that replace the roster pick for matching archetypes */
+  z.object({
+    id, kind: z.literal('enemy-zone'), ...rect,
+    weight: n.min(0.01).max(1000).optional(),
+    table: z.record(z.string().min(1).max(64), n.min(0.01).max(1000)).optional(),
+  }).strict(),
   z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
   z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj }).strict(),
   z.object({ id, kind: z.literal('light'), x: n, y: n }).strict(),
@@ -46,7 +51,7 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()) }).strict(),
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
-  // Decor (#253): params are checked per kind in MapFile (shared/decor.ts)
+  // Decor (#253): params hold overrides of the kind's defaults (#256), checked merged in MapFile (shared/decor.ts)
   z.object({ id, kind: z.literal('decor'), decorKind: z.string().min(1), x: n, y: n, params: z.record(z.union([n, z.string().max(64), z.boolean()])) }).strict(),
 ]);
 export type MapObject = z.infer<typeof MapObjectSchema>;
@@ -125,7 +130,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
         break;
       }
       case 'player-spawn': playerSpawns.push(pt(o)); break;
-      case 'enemy-zone': enemyZones.push(box(o)); break;
+      case 'enemy-zone': enemyZones.push({ ...box(o), ...(o.weight !== undefined ? { weight: o.weight } : {}), ...(o.table ? { table: o.table } : {}) }); break;
       case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
       case 'pack': packs.push({ zone: box(o.zone), trigger: box(o.trigger) }); break;
       case 'light': lights.push(pt(o)); break;
@@ -135,7 +140,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;
       case 'decor': {
         if (!isDecorKind(o.decorKind)) break;
-        decor.push({ id: o.id, kind: o.decorKind, x: o.x, y: o.y, params: o.params });
+        // Runtime decor carries full params: draws never merge defaults per frame
+        decor.push({ id: o.id, kind: o.decorKind, x: o.x, y: o.y, params: decorParams(o.decorKind, o.params) as typeof o.params });
         const c = decorCollider(o.decorKind, o.params);
         if (c?.kind === 'circle') obstacles.push({ kind: 'circle', id: o.id, x: o.x + c.dx, y: o.y + c.dy, radius: c.radius });
         else if (c) obstacles.push({ kind: 'rect', id: o.id, x: o.x + c.dx, y: o.y + c.dy, width: c.width, height: c.height });

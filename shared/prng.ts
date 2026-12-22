@@ -33,6 +33,23 @@ export function pickOne<T>(rng: () => number, items: readonly T[]): T {
 }
 
 /** Up to `count` distinct items, order drawn from rng (partial Fisher-Yates). */
+/**
+ * Pick by weight. Equal weights defer to pickOne, so adding all-default weights never shifts a seeded stream.
+ */
+export function pickWeighted<T>(rng: () => number, items: readonly T[], weightOf: (item: T) => number): T {
+  if (items.length === 0) throw new Error('pickWeighted: empty list');
+  const first = weightOf(items[0]!);
+  if (items.every((it) => weightOf(it) === first)) return pickOne(rng, items);
+  let total = 0;
+  for (const it of items) total += weightOf(it);
+  let r = rng() * total;
+  for (const it of items) {
+    r -= weightOf(it);
+    if (r < 0) return it;
+  }
+  return items[items.length - 1]!;
+}
+
 export function pickDistinct<T>(rng: () => number, items: readonly T[], count: number): T[] {
   const pool = items.slice();
   const n = Math.max(0, Math.min(Math.floor(count), pool.length));

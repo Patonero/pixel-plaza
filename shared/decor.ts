@@ -308,14 +308,28 @@ export type DecorParams<K extends DecorKind> = (typeof DECOR_KINDS)[K]['defaults
 export const DECOR_KIND_IDS = Object.keys(DECOR_KINDS) as DecorKind[];
 export const isDecorKind = (k: string): k is DecorKind => Object.hasOwn(DECOR_KINDS, k);
 
+/**
+ * Templates with overrides (#256): the kind is the template. A map stores only the params that differ from
+ * the kind's defaults, so changing a default in code moves every instance that did not override it.
+ */
+export function decorParams(kind: DecorKind, overrides: unknown): Record<string, unknown> {
+  return { ...DECOR_KINDS[kind].defaults, ...(overrides as Record<string, unknown>) };
+}
+
+/** The overrides of a full params object: keys whose value differs from the kind's default. */
+export function decorOverrides<P extends Record<string, unknown>>(kind: DecorKind, params: P): Partial<P> {
+  const d = DECOR_KINDS[kind].defaults as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(params).filter(([k, v]) => d[k] !== v)) as Partial<P>;
+}
+
 /** Params check for one decor object; the map schema runs it on every decor (unknown kind or bad params fail the file). */
 export function decorParamsIssue(kind: string, params: unknown): string | null {
   if (!isDecorKind(kind)) return `unknown decor kind ${kind}`;
-  const r = (DECOR_KINDS[kind].schema as z.ZodTypeAny).safeParse(params);
+  const r = (DECOR_KINDS[kind].schema as z.ZodTypeAny).safeParse(decorParams(kind, params));
   return r.success ? null : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
 }
 
 export function decorCollider(kind: DecorKind, params: unknown): DecorCollider | null {
   const s = DECOR_KINDS[kind] as DecorSpec<z.ZodRawShape>;
-  return s.collider ? s.collider(params as never) : null;
+  return s.collider ? s.collider(decorParams(kind, params) as never) : null;
 }

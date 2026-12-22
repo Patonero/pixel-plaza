@@ -90,12 +90,16 @@ const PASTE_OFFSET = 20;
 /** Arena order badge (#252): door i, wave i, enemy zone i */
 function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, color: string, px: number): void {
   const r = 8 * px;
+  ctx.font = `bold ${10 * px}px ui-sans-serif, system-ui`;
+  // Pill when the text outgrows the circle (weighted zone: "1 ×3")
+  const half = Math.max(0, ctx.measureText(text).width / 2 + 4 * px - r);
+  x += half; // grow rightwards so the badge keeps its anchor
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x - half, y, r, Math.PI / 2, Math.PI * 1.5);
+  ctx.arc(x + half, y, r, -Math.PI / 2, Math.PI / 2);
   ctx.fill();
   ctx.fillStyle = '#020617';
-  ctx.font = `bold ${10 * px}px ui-sans-serif, system-ui`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, x, y + 0.5 * px);
@@ -275,7 +279,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         ctx.strokeRect(o.x, o.y, o.width, o.height);
         // Door i leads to column i of the next map row; enemy zones feed seeded picks in order
         if (o.kind === 'exit-gate') drawBadge(ctx, o.x + o.width / 2, o.y + o.height / 2, String(++door), color, px);
-        if (o.kind === 'enemy-zone') drawBadge(ctx, o.x + 10 * px, o.y + 10 * px, String(++enemyZone), color, px);
+        if (o.kind === 'enemy-zone') drawBadge(ctx, o.x + 10 * px, o.y + 10 * px, o.weight !== undefined && o.weight !== 1 ? `${++enemyZone} ×${o.weight}` : String(++enemyZone), color, px);
         if (o.kind === 'cracked-wall') {
           // Loot point behind the wall
           ctx.lineWidth = px;

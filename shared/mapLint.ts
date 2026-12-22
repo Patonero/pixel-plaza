@@ -154,6 +154,7 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
   // Enemy zones need open floor to spawn on
   arena.enemyZones.forEach((z, i) => {
     if (!inBounds(def, z)) add(`enemy-zone-${i}`, 'enemy zone outside the room');
+    for (const enemyId of Object.keys(z.table ?? {})) if (!ENEMY_DEFS[enemyId]) add(`enemy-zone-${i}`, `unknown enemy ${enemyId}`);
     if (!reachesRect(open, reach(open, arena.playerSpawns[0] ?? def.defaultSpawn), z, 0)) add(`enemy-zone-${i}`, 'enemy zone has no reachable floor');
   });
   return issues;
