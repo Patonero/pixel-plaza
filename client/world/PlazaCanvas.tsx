@@ -116,6 +116,13 @@ import {
 } from './camera';
 import { buildLoftCandidate, findLoftItemAt, snapLoftCell, type LoftPlacing } from './loftEdit';
 
+
+// Dev frame-time readout (#311): `?perf` shows ms per frame (1 s average and worst). Read at load, before App rewrites the URL.
+const SHOW_PERF = (() => {
+  if (typeof window === 'undefined') return false;
+  if (new URLSearchParams(window.location.search).has('perf')) sessionStorage.setItem('pp_perf', '1');
+  return sessionStorage.getItem('pp_perf') === '1'; // survives reloads in this tab
+})();
 export { NPC_INTERACT_RANGE };
 // Reused per frame: flat [x, y, ...] light positions for the dungeon overlay
 const lightBuf: number[] = [];
@@ -2208,10 +2215,34 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
 
     // One throwing draw call must not kill the loop: schedule first, log at most every 5s
     let lastFrameErrorAt = Number.NEGATIVE_INFINITY;
+    let perfSum = 0;
+    let perfMax = 0;
+    let perfCount = 0;
+    let perfWindowAt = 0;
+    let perfLabel = '';
     const frame = (now: number) => {
       animId = requestAnimationFrame(frame);
       try {
+        const t0 = SHOW_PERF ? performance.now() : 0;
         renderFrame(now);
+        if (SHOW_PERF) {
+          const ms = performance.now() - t0;
+          perfSum += ms;
+          perfCount++;
+          if (ms > perfMax) perfMax = ms;
+          if (now - perfWindowAt >= 1000) {
+            perfLabel = `${(perfSum / perfCount).toFixed(2)} ms avg · ${perfMax.toFixed(2)} max`;
+            (window as unknown as { __plazaPerf?: unknown }).__plazaPerf = { avg: perfSum / perfCount, max: perfMax };
+            perfSum = perfMax = perfCount = 0;
+            perfWindowAt = now;
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.font = '12px monospace';
+          ctx.fillStyle = 'rgba(0,0,0,0.6)';
+          ctx.fillRect(8, viewH - 26, 190, 18);
+          ctx.fillStyle = '#a3e635';
+          ctx.fillText(perfLabel, 12, viewH - 13);
+        }
       } catch (err) {
         ctx.reset?.(); // drop the save() stack and state a throwing draw left behind
         if (now - lastFrameErrorAt > 5000) {
