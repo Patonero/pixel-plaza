@@ -180,6 +180,32 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   return waves;
 }
 
+/**
+ * Every elite's affixes (#241), rolled once from one stream over all elite nodes in map order,
+ * so the path walked never changes them. Per elite room: wave index, then spawn index; null for non-elites.
+ */
+export function planRunAffixes(generated: GeneratedDungeon): Map<string, (AffixId[] | null)[][]> {
+  const { spec } = generated;
+  const a = COMBAT_TUNING.dungeonRun.affixes;
+  const count = spec.difficulty === 'starlit-hard' ? a.countHard : a.countNormal;
+  const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, 'affixes');
+  const used = new Set<AffixId>();
+  const plan = new Map<string, (AffixId[] | null)[][]>();
+  for (const node of generated.nodes) {
+    if (node.kind !== 'elite') continue;
+    plan.set(
+      node.id,
+      planRoomWaves(generated, node).map((wave) =>
+        wave.map((s) => {
+          const def = ENEMY_DEFS[s.enemyId];
+          return def?.affixes && def.kind === 'miniboss' ? rollAffixes(rng, def.affixes, count, used, a.weights) : null;
+        })
+      )
+    );
+  }
+  return plan;
+}
+
 export class DungeonRun {
   readonly generated: GeneratedDungeon;
   lifecycle: DungeonLifecycle = 'INTRO';
@@ -208,7 +234,7 @@ export class DungeonRun {
   objectivePoints = 0;
   /** Affixes rolled this run: each adds par time (#222) */
   affixCount = 0;
-  private eliteSlot = 0;
+  private readonly affixPlan: Map<string, (AffixId[] | null)[][]>;
   /** Party Ember Shard pool (#128); never persisted. */
   emberShards = 0;
   /** Any admin god-mode command used (#132): the run is recorded unranked and pays nothing. */
@@ -253,6 +279,7 @@ export class DungeonRun {
     private readonly host: DungeonRunHost
   ) {
     this.generated = generateDungeon(spec);
+    this.affixPlan = planRunAffixes(this.generated);
     this.node = getNode(this.generated, this.generated.entryId);
     this.pathNodeIds.push(this.node.id);
     this.mapView = this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
@@ -605,7 +632,7 @@ export class DungeonRun {
       if (this.packSpawned[i]) continue;
       if (living.some((p) => inRect(p, packs[i]!.trigger))) {
         this.packSpawned[i] = true;
-        this.spawnWave(this.waves[i], now);
+        this.spawnWave(i, now);
       } else allOut = false;
     }
     if (allOut && this.host.aliveEnemyCount() === 0) this.clearRoom(now);
@@ -639,23 +666,18 @@ export class DungeonRun {
     return this.room.mutatorId === 'hasted-elites' ? COMBAT_TUNING.dungeonRun.hastedSpeedMult : 1;
   }
 
-  private spawnWave(wave: readonly PlannedSpawn[] | undefined, now: number): void {
+  private spawnWave(w: number, now: number): void {
     const speedMult = this.speedMult();
-    for (const spawn of wave ?? []) {
+    const affixes = this.affixPlan.get(this.room.id)?.[w];
+    (this.waves[w] ?? []).forEach((spawn, i) => {
       const id = this.host.spawnEnemy(spawn, speedMult, now);
-      if (id && this.room.kind === 'elite') this.rollEliteAffixes(id, spawn.enemyId, now);
-    }
+      const rolled = affixes?.[i];
+      if (id && rolled?.length) this.applyEliteAffixes(id, rolled, now);
+    });
   }
 
-  /** Elite rooms (#222): each elite rolls from its whitelist, seeded by run, room and slot. */
-  private rollEliteAffixes(id: string, enemyId: string, now: number): void {
-    const def = ENEMY_DEFS[enemyId];
-    if (!def?.affixes || def.kind !== 'miniboss') return;
-    const spec = this.generated.spec;
-    const a = COMBAT_TUNING.dungeonRun.affixes;
-    const count = spec.difficulty === 'starlit-hard' ? a.countHard : a.countNormal;
-    const affixes = rollAffixes(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, this.room.id, this.eliteSlot++, def.affixes, count);
-    if (affixes.length === 0) return;
+  /** Elite rooms (#222): affixes come from the run plan (#241) */
+  private applyEliteAffixes(id: string, affixes: AffixId[], now: number): void {
     this.affixCount += affixes.length;
     this.nodeContents[this.nodeContents.length - 1]?.affixes.push(...affixes);
     this.host.applyAffixes(id, affixes, now);
@@ -680,8 +702,7 @@ export class DungeonRun {
     this.nextWaveAt = null;
     this.waveIndex++;
     // Survive cycles its waves until the timer ends
-    const wave = this.room.roomEventId === 'survive' && this.waves.length > 0 ? this.waves[this.waveIndex % this.waves.length] : this.waves[this.waveIndex];
-    this.spawnWave(wave, now);
+    this.spawnWave(this.room.roomEventId === 'survive' && this.waves.length > 0 ? this.waveIndex % this.waves.length : this.waveIndex, now);
     if (this.room.roomEventId === 'priority-target' && this.waveIndex === 0) {
       const p = this.eventPoint();
       this.thiefId = this.host.spawnEnemy({ enemyId: PRIORITY_TARGET_ENEMY_ID, x: p.x, y: p.y }, this.speedMult(), now);

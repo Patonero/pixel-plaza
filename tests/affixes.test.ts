@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
+import { createStream } from '../shared/prng.js';
+import { generateDungeon, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
+import { planRunAffixes } from '../server/dungeonRun.js';
 import { AFFIX_BANNED_GROUPS, AFFIX_CAP, AFFIX_IDS, affixesClash, rollAffixes, type AffixId } from '../shared/affixes.js';
 import { ENEMY_DEFS, type DifficultyId } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
@@ -57,24 +60,61 @@ function eliteRoom(difficulty: DifficultyId = 'normal', seed = 'CRYPT-7K4M9P') {
 describe('affix rolls (#222)', () => {
   const pool = AFFIX_IDS;
 
+  const W = A.weights;
+  const roll = (seed: string, wl: readonly AffixId[], n: number, used = new Set<AffixId>(), w = W) => rollAffixes(createStream(seed, 'a'), wl, n, used, w);
+
   it('is seeded, capped and never pairs two of one banned group', () => {
-    expect(rollAffixes('S1', 'r', 0, pool, 2)).toEqual(rollAffixes('S1', 'r', 0, pool, 2));
+    expect(roll('S1', pool, 2)).toEqual(roll('S1', pool, 2));
     for (let i = 0; i < 300; i++) {
-      const got = rollAffixes(`S${i}`, 'r', i % 3, pool, 5);
+      const got = roll(`S${i}`, pool, 5);
       // The full pool always has a compatible second affix, so the cap is always met
       expect(got).toHaveLength(AFFIX_CAP);
       expect(affixesClash(got[0]!, got[1]!)).toBe(false);
       for (const a of got) expect(pool).toContain(a);
     }
-    for (const g of AFFIX_BANNED_GROUPS) expect(rollAffixes('S', 'r', 0, g, 2)).toHaveLength(1);
+    for (const g of AFFIX_BANNED_GROUPS) expect(roll('S', g, 2)).toHaveLength(1);
   });
 
-  it('a clash-heavy first pick still gets its second affix (SANCT-9QH2PY elite 2 rolled one)', () => {
+  it('a clash-heavy first pick still gets its second affix', () => {
     const wl = ENEMY_DEFS['eclipse-sentinel']!.affixes!;
-    const got = rollAffixes('SANCT-9QH2PY|v2|eclipse-sanctum|starlit-hard', '8.0', 1, wl, 2);
-    expect(got[0]).toBe('jailer');
-    expect(got).toHaveLength(2);
-    expect(affixesClash(got[0]!, got[1]!)).toBe(false);
+    for (let i = 0; i < 200; i++) {
+      const got = roll(`J${i}`, wl, 2, new Set(wl.filter((a) => a !== 'jailer')));
+      expect(got[0]).toBe('jailer');
+      expect(got).toHaveLength(2);
+      expect(affixesClash(got[0]!, got[1]!)).toBe(false);
+    }
+  });
+
+  it('weights bias picks; weight 0 never rolls (#241)', () => {
+    const w = { ...W, hasted: 9, molten: 0 };
+    const n: Record<string, number> = {};
+    for (let i = 0; i < 2000; i++) for (const a of roll(`W${i}`, ['hasted', 'molten', 'volatile'], 1, new Set(), w)) n[a] = (n[a] ?? 0) + 1;
+    expect(n.molten).toBeUndefined();
+    expect(n.hasted! / n.volatile!).toBeGreaterThan(6);
+    expect(roll('W', ['molten'], 1, new Set(), w)).toEqual([]);
+  });
+
+  it('the run bag skips used affixes until every compatible one is used, then refills (#241)', () => {
+    const used = new Set<AffixId>();
+    const seen = AFFIX_IDS.flatMap((_, i) => roll(`B${i}`, pool, 1, used));
+    expect(new Set(seen).size).toBe(AFFIX_IDS.length);
+    expect(roll('B9', pool, 1, used)).toHaveLength(1);
+    expect(used.size).toBe(1);
+  });
+
+  it('the run plan covers every elite node, ignores the path and is seeded (#241)', () => {
+    for (let i = 0; i < 20; i++) {
+      const g = generateDungeon({ seed: `PLAN-${i}`, generatorVersion: GENERATOR_VERSION, dungeonId: 'eclipse-sanctum', difficulty: 'starlit-hard' });
+      const plan = planRunAffixes(g);
+      expect(plan).toEqual(planRunAffixes(g));
+      const elites = g.nodes.filter((n) => n.kind === 'elite');
+      expect([...plan.keys()].sort()).toEqual(elites.map((n) => n.id).sort());
+      const rolls = [...plan.values()].flat(2).filter((r): r is AffixId[] => r !== null);
+      expect(rolls.length).toBeGreaterThan(0);
+      for (const r of rolls) expect(r).toHaveLength(Math.min(A.countHard, AFFIX_CAP));
+      // Two elites in one run share no affix while fresh ones remain
+      if (rolls.length === 2) expect(rolls[0]!.some((a) => rolls[1]!.includes(a))).toBe(false);
+    }
   });
 
   it('elite rooms roll the difficulty count on the elite only', () => {
