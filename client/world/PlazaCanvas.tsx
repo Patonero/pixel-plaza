@@ -2789,8 +2789,11 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         zoom += (zoomTarget - zoom) * (1 - Math.exp(-12 * dt));
         if (Math.abs(zoomTarget - zoom) < 0.002) zoom = zoomTarget;
       }
+      const isCombat = !previewMode && Boolean(getRoomDefinition(cur.roomId).combatEnabled);
+      const padTopPx = previewMode ? 0 : 56;
+      const padBottomPx = previewMode ? 0 : isCombat ? 165 : 72;
       camX = clampCameraAxis(camX, viewW, roomSize.width, zoom);
-      camY = clampCameraAxis(camY, viewH, roomSize.height, zoom);
+      camY = clampCameraAxis(camY, viewH, roomSize.height, zoom, padTopPx, padBottomPx);
 
       if (cameraSnapPending && (selfEntity || previewMode)) {
         cameraSnapPending = false;
