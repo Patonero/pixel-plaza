@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "id": "sanctum-twist",
+  "name": "Eclipse Well",
+  "tagline": "Eclipse Sanctum",
+  "backdropColor": "#130b24",
+  "accentColor": "#c084fc",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":160},
+    {"id":"eclipse-well","kind":"zone","label":"Eclipse Well","x":300,"y":270,"width":600,"height":350,"accent":"#facc15"},
+    {"id":"ewell-core","kind":"obstacle-circle","x":600,"y":460,"radius":64},
+    {"id":"ewell-n","kind":"obstacle-circle","x":600,"y":300,"radius":18},
+    {"id":"ewell-w","kind":"obstacle-circle","x":420,"y":460,"radius":18},
+    {"id":"ewell-e","kind":"obstacle-circle","x":780,"y":460,"radius":18},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"enemy-zone-0","kind":"enemy-zone","x":300,"y":530,"width":600,"height":70},
+    {"id":"enemy-zone-1","kind":"enemy-zone","x":300,"y":300,"width":180,"height":140},
+    {"id":"enemy-zone-2","kind":"enemy-zone","x":720,"y":300,"width":180,"height":140},
+    {"id":"sanctum-twist-exit-0","kind":"exit-gate","x":1124,"y":250,"width":40,"height":120},
+    {"id":"sanctum-twist-exit-1","kind":"exit-gate","x":1124,"y":450,"width":40,"height":120}
+  ]
+}

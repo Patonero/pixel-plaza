@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "id": "eclipse-sanctum",
+  "name": "Eclipse Sanctum",
+  "tagline": "Starlit Hard Mode gauntlet",
+  "backdropColor": "#130b24",
+  "accentColor": "#c084fc",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": true,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":155},
+    {"id":"eclipse-camp","kind":"zone","label":"Starlit Campfire","x":470,"y":88,"width":260,"height":118,"accent":"#facc15"},
+    {"id":"eclipse-arena","kind":"zone","label":"Eclipse Dais","x":290,"y":240,"width":620,"height":455,"accent":"#c084fc"},
+    {"id":"eclipse-obelisk-nw","kind":"obstacle-circle","x":365,"y":315,"radius":24},
+    {"id":"eclipse-obelisk-ne","kind":"obstacle-circle","x":835,"y":315,"radius":24},
+    {"id":"eclipse-obelisk-sw","kind":"obstacle-circle","x":365,"y":615,"radius":24},
+    {"id":"eclipse-obelisk-se","kind":"obstacle-circle","x":835,"y":615,"radius":24},
+    {"id":"eclipse-campfire","kind":"prop","propKind":"dungeon_campfire","label":"Starlit Fire","x":525,"y":145,"radius":66},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"enemy-zone-0","kind":"enemy-zone","x":290,"y":240,"width":620,"height":455},
+    {"id":"eclipse-exit-gate","kind":"exit-gate","x":1124,"y":360,"width":40,"height":120}
+  ]
+}

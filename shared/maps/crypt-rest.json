@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "id": "crypt-rest",
+  "name": "Lantern Shrine",
+  "tagline": "Sunken Lantern Crypt",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":160},
+    {"id":"shrine","kind":"zone","label":"Lantern Shrine","x":300,"y":260,"width":600,"height":360,"accent":"#f59e0b"},
+    {"id":"shrine-w","kind":"obstacle-circle","x":380,"y":470,"radius":22},
+    {"id":"shrine-e","kind":"obstacle-circle","x":820,"y":470,"radius":22},
+    {"id":"shrine-campfire","kind":"prop","propKind":"dungeon_campfire","label":"Shrine Fire","x":600,"y":330,"radius":66},
+    {"id":"shrine-merchant","kind":"prop","propKind":"dungeon_merchant","label":"Ember Merchant","x":420,"y":330,"radius":34},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"crypt-rest-exit-0","kind":"exit-gate","x":1124,"y":250,"width":40,"height":120},
+    {"id":"crypt-rest-exit-1","kind":"exit-gate","x":1124,"y":450,"width":40,"height":120},
+    {"id":"merchant","kind":"merchant","x":420,"y":330}
+  ]
+}
