@@ -31,7 +31,8 @@ describe('Crypt roster (#127)', () => {
   // Every run roster enemy, both zones (#133 adds the Sanctum)
   const ALL_ROSTER = [...new Set(Object.values(DUNGEON_ZONES).flatMap((z) => Object.values(z.roster).flat()))];
   it.each(ALL_ROSTER)('%s spawns, telegraphs an attack and dies', (enemyId) => {
-    const pos = { connectionId: 'c1', userId: 'u1', username: 'Hero', x: 600, y: 450, facing: 'down' as const };
+    // Clear of the crypt-hall-b gallery pillar at (600, 430): the sight gate (#317) needs a clear line
+    const pos = { connectionId: 'c1', userId: 'u1', username: 'Hero', x: 600, y: 500, facing: 'down' as const };
     const engine = new CombatEngine({
       roomId: KEY,
       dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: 'CRYPT-ROSTER' },

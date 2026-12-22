@@ -1,6 +1,6 @@
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
-import { computeVisibilityPolygon, getSightSegments, hasSightLine } from '@shared/los';
+import { computeVisibilityPolygon, getSightSegments, hasSightLine, isFogRoom } from '@shared/los';
 import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena } from '@shared/world';
 import { getFogStrength } from './fogSetting';
 
@@ -41,10 +41,7 @@ function cutLight(c: CanvasRenderingContext2D, x: number, y: number, r: number):
 }
 
 /** Fog of war is on in this room (#315): dungeon rooms with the tuning flag, never boss rooms. */
-export function isFogActive(roomId: string): boolean {
-  const slot = getDungeonArena(roomId);
-  return slot !== null && slot.kind !== 'boss' && COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons >= 1;
-}
+export const isFogActive = isFogRoom;
 
 /** Vision radius for living party members, after the Blackout mutator. */
 export function visionRadius(roomId: string): number {
