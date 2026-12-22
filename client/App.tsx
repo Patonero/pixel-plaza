@@ -1724,6 +1724,10 @@ export function App() {
           onStartRound={socket.startSketchRound}
           onStroke={socket.sendSketchStroke}
           onClear={socket.clearSketch}
+          guesses={socket.sketchGuesses.filter(
+            (g) => !mutedPlayers.ids.has(g.playerId) && !hiddenPlayers.ids.has(g.playerId)
+          )}
+          onGuess={socket.sendSketchGuess}
           onClose={() => {
             socket.leaveSketch(activeSketchProp.id);
             setActiveSketchProp(null);
