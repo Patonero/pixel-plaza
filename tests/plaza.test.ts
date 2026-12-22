@@ -16,7 +16,7 @@ import {
   findTriggeredPortal,
   getActiveSeason,
   getRoomDefinition,
-  hasLineOfSight,
+  hasWalkLine,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   resolveCollisions,
@@ -293,7 +293,7 @@ describe('shared world & avatars', () => {
     // Every segment of the smoothed path stays clear of obstacles
     let prev = start;
     for (const wp of around) {
-      expect(hasLineOfSight('sunbeam-plaza', prev, wp)).toBe(true);
+      expect(hasWalkLine('sunbeam-plaza', prev, wp)).toBe(true);
       prev = wp;
     }
 

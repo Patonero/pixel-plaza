@@ -7,7 +7,7 @@ import {
   findPath,
   getRoomDefinition,
   getRoomSize,
-  hasLineOfSight,
+  hasWalkLine,
   resolveCollisions,
 } from '../shared/world.js';
 
@@ -39,7 +39,7 @@ describe('per-room world sizes', () => {
     expect(path[path.length - 1]).toEqual(resolveCollisions(to.x, to.y, 16, 'lantern-grove'));
     let prev = from;
     for (const pt of path) {
-      expect(hasLineOfSight('lantern-grove', prev, pt)).toBe(true);
+      expect(hasWalkLine('lantern-grove', prev, pt)).toBe(true);
       prev = pt;
     }
   });
