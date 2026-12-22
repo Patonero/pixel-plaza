@@ -305,6 +305,7 @@ async function main() {
     await chatInput.press('Enter');
     await page.getByText('Hello from Brave Playwright E2E!').waitFor({ timeout: 5000 });
 
+    await page.getByRole('button', { name: /^Emotes$/i }).click();
     await page.locator('button[title^="Wave"]').click();
     await page.waitForTimeout(250);
     await saveShot(page, 'e2e-2-plaza-nearby.png');
