@@ -1,4 +1,5 @@
 import type { AffixId } from '../shared/affixes.js';
+import { canSee, isFogRoom } from '../shared/los.js';
 import {
   AXE_COMBO_STEPS,
   BLASTER_CONFIG,
@@ -322,6 +323,13 @@ interface CombatEnemyRuntime {
   lastHitAt: number;
   knockbackAngle: number;
   aggroUntil: number;
+  /** Sight gate (#317): last target seen, until when the enemy keeps chasing it, and where it was last seen */
+  chaseConn: string | null;
+  chaseUntil: number;
+  lastSeenX: number;
+  lastSeenY: number;
+  /** Shown through fog until this time: a wind-up is never hidden (#317) */
+  revealUntil: number;
   alive: boolean;
   respawnAt: number;
   /** Dungeon mutators (hasted-elites) scale chase speed */
@@ -622,6 +630,11 @@ export class CombatEngine {
       lastHitAt: 0,
       knockbackAngle: 0,
       aggroUntil: 0,
+      chaseConn: null,
+      chaseUntil: 0,
+      lastSeenX: 0,
+      lastSeenY: 0,
+      revealUntil: 0,
       alive: true,
       respawnAt: 0,
       speedMult: 1,
@@ -2647,6 +2660,7 @@ export class CombatEngine {
     const posByConn = new Map<string, HumanCombatPosition>(
       humans.map((h) => [h.connectionId, h])
     );
+    const sightGateRoom = this.run !== null && isFogRoom(this.roomId);
 
     for (const player of this.players.values()) {
       if (player.shield > 0 && player.shieldUntil <= now) {
@@ -3048,6 +3062,8 @@ export class CombatEngine {
           enemy.lastHitAt = 0;
           enemy.knockbackAngle = 0;
           enemy.aggroUntil = 0;
+          enemy.chaseConn = null;
+          enemy.chaseUntil = 0;
           enemy.nextCastAt = now + 800;
           enemy.respawnAt = 0;
           enemy.taggedUsers.clear();
@@ -3128,11 +3144,16 @@ export class CombatEngine {
         : enemy.def.leashRange;
 
       let target: { x: number; y: number; dist: number } | null = null;
+      // Sight gate (#317): in fog rooms, non-boss enemies acquire only what they can see; a hit (damage aggro) or a
+      // taunt tells them where you are. A lost target is chased to its last seen spot for chaseMemoryMs.
+      const sightGate = sightGateRoom && enemy.def.kind !== 'boss';
+      let canCastAtTarget = true;
       const enemyDistHome = Math.hypot(enemy.x - enemy.homeX, enemy.y - enemy.homeY);
       const taunter = enemy.tauntUntil > now && enemy.tauntedBy ? posByConn.get(enemy.tauntedBy) : undefined;
       if (taunter && enemyDistHome <= effectiveLeashRange && !this.players.get(taunter.connectionId)?.fainted) {
         target = { x: taunter.x, y: taunter.y, dist: Math.hypot(taunter.x - enemy.x, taunter.y - enemy.y) };
       } else if (enemyDistHome <= effectiveLeashRange) {
+        let targetConn: string | null = null;
         for (const h of humans) {
           const p = this.players.get(h.connectionId);
           if (!p || p.fainted) continue;
@@ -3140,8 +3161,25 @@ export class CombatEngine {
           const dToHome = Math.hypot(h.x - enemy.homeX, h.y - enemy.homeY);
           if (dToEnemy <= effectiveAggroRange && dToHome <= effectiveLeashRange) {
             if (!target || dToEnemy < target.dist) {
+              if (sightGate && !damageAggroActive && !canSee(this.roomId, enemy.x, enemy.y, h.x, h.y)) continue;
               target = { x: h.x, y: h.y, dist: dToEnemy };
+              targetConn = h.connectionId;
             }
+          }
+        }
+        if (sightGate) {
+          if (target && targetConn) {
+            enemy.chaseConn = targetConn;
+            enemy.chaseUntil = now + COMBAT_TUNING.dungeonRun.visibility.chaseMemoryMs;
+            enemy.lastSeenX = target.x;
+            enemy.lastSeenY = target.y;
+            canCastAtTarget = damageAggroActive ? canSee(this.roomId, enemy.x, enemy.y, target.x, target.y) : true;
+          } else if (enemy.chaseConn && enemy.chaseUntil > now && !this.players.get(enemy.chaseConn)?.fainted) {
+            // Lost sight: walk to where the target was last seen; no casting blind
+            target = { x: enemy.lastSeenX, y: enemy.lastSeenY, dist: Math.hypot(enemy.lastSeenX - enemy.x, enemy.lastSeenY - enemy.y) };
+            canCastAtTarget = false;
+          } else {
+            enemy.chaseConn = null;
           }
         }
       }
@@ -3152,13 +3190,14 @@ export class CombatEngine {
 
       if (target) {
         // Attempt telegraph cast if off cooldown and within ability reach
-        if (!hasActiveTelegraph && now >= enemy.nextCastAt && effectivePattern.length > 0) {
+        if (canCastAtTarget && !hasActiveTelegraph && now >= enemy.nextCastAt && effectivePattern.length > 0) {
           const abilityId = effectivePattern[enemy.patternIndex % effectivePattern.length]!;
           const ability = COMBAT_ABILITIES[abilityId];
           if (ability) {
             const castReach = ability.range + ability.radius + PLAYER_RADIUS + 8;
             if (target.dist <= castReach) {
               this.lockBossScaleIfNeeded(enemy);
+              enemy.revealUntil = now + COMBAT_TUNING.dungeonRun.visibility.attackRevealMs;
               const aimAngleRad = Math.atan2(target.y - enemy.y, target.x - enemy.x);
               const speedScale = (difficultyMod?.telegraphSpeedScale ?? 1) * this.affixTellMult(enemy);
               if (ability.sequence) {
@@ -3486,6 +3525,7 @@ export class CombatEngine {
         chill: Math.round(this.currentChill(e, now)) / 100,
         frozenUntil: e.frozenUntil,
         freezeImmuneUntil: e.freezeImmuneUntil,
+        ...(e.revealUntil > now ? { revealUntil: e.revealUntil } : {}),
         tauntedBy: e.tauntUntil > now ? e.tauntedBy : null,
         tauntUntil: e.tauntUntil,
         lastHitAt: e.lastHitAt,

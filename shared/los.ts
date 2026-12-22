@@ -1,3 +1,4 @@
+import { COMBAT_TUNING } from './combatTuning.js';
 import { DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle } from './world.js';
 
 /**
@@ -182,4 +183,10 @@ export function computeVisibilityPolygon(segs: Float64Array, ox: number, oy: num
     count++;
   }
   return count;
+}
+
+/** Fog of war and the sight gate apply here (#315, #317): dungeon rooms with the tuning flag, never boss rooms. */
+export function isFogRoom(roomId: string): boolean {
+  const slot = getDungeonArena(roomId);
+  return slot !== null && slot.kind !== 'boss' && COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons >= 1;
 }
