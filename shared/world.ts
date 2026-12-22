@@ -73,6 +73,8 @@ export interface CircleObstacle {
   x: number;
   y: number;
   radius: number;
+  /** false = low cover: blocks movement, not sight (#312). Absent = blocks sight. */
+  blocksLoS?: false;
 }
 
 export interface RectObstacle {
@@ -82,6 +84,8 @@ export interface RectObstacle {
   y: number;
   width: number;
   height: number;
+  /** false = low cover: blocks movement, not sight (#312). Absent = blocks sight. */
+  blocksLoS?: false;
 }
 
 export type Obstacle = CircleObstacle | RectObstacle;
@@ -151,7 +155,14 @@ export interface ArenaLayout {
    */
   packs?: readonly ArenaPack[];
   /** Lit landmarks: fixed light sources in dark rooms (#168). */
-  lights?: readonly WorldPoint[];
+  lights?: readonly ArenaLight[];
+}
+
+/** Map light (#312): `radiusPx` absent = the lighting preset's prop radius; `revealsFog: false` = decorative only. */
+export interface ArenaLight extends WorldPoint {
+  id: string;
+  radiusPx?: number;
+  revealsFog?: false;
 }
 
 export interface ArenaPack {
@@ -175,6 +186,8 @@ export interface RoomDefinition {
   defaultSpawn: { x: number; y: number };
   zones: readonly ZoneDefinition[];
   obstacles: readonly Obstacle[];
+  /** Invisible sight blockers that do not block movement (#312): obstacle objects with `blocksMove: false` */
+  sightBlockers?: readonly Obstacle[];
   portals: readonly PortalDefinition[];
   props: readonly InteractiveProp[];
   /** NPC posts and patrol routes (#267); behaviour stays in server/room.ts keyed by id */
