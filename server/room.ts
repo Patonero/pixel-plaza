@@ -1917,6 +1917,19 @@ export class PlazaRoom {
         this.minigames.clearSketch(connectionId, msg.propId);
         break;
       }
+      case 'sketch_guess': {
+        if (!this.allowChat(client, Date.now())) return;
+        const cleanText = sanitizeChatText(msg.text);
+        if (!cleanText) return;
+        this.minigames.handleSketchGuess(
+          connectionId,
+          client.user.id,
+          client.player.username,
+          msg.propId,
+          cleanText
+        );
+        break;
+      }
       case 'tile_flip_start': {
         this.minigames.startTileFlip(msg.propId);
         break;
