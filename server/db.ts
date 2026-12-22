@@ -34,6 +34,7 @@ import {
 import {
   LOFT_DOORS,
   parseLoftLayout,
+  validateGridLayout,
   type LoftDoor,
   type LoftLayoutItem,
 } from '../shared/lofts.js';
@@ -68,13 +69,17 @@ import {
   CLUB_NAME_MAX,
   CLUB_NAME_MIN,
   CLUB_TAG_REGEX,
+  ClubGridLayoutSchema,
   DEFAULT_CLUB_DECOR,
+  convertSlotDecorToGrid,
+  getClubGrid,
   getCurrentVibeWeekKey,
   getHearthVibeTier,
   isValidDecorForSlot,
   normalizeClubTag,
+  parseClubGridLayout,
   type ClubBadge,
-  type ClubDecorItemId,
+  type ClubGridItem,
   type ClubDetail,
   type ClubEmblemId,
   type ClubLoungeState,
@@ -286,6 +291,7 @@ interface ClubRow {
   is_public_room: number;
   members_can_decorate: number;
   decor_json: string;
+  decor_grid_json: string | null;
   vibe_points: number;
   vibe_week_key: string;
   created_at: number;
@@ -299,20 +305,23 @@ function sanitizeClubName(raw: string): string {
   return sanitizeChatText(raw).slice(0, CLUB_NAME_MAX).trim();
 }
 
-function parseClubDecor(raw: string | null): Record<string, ClubDecorItemId> {
+function parseClubDecor(raw: string | null): Record<string, string> {
   const parsed = parseJsonSafe(raw);
-  const decor: Record<string, ClubDecorItemId> = {};
+  const decor: Record<string, string> = {};
   if (!parsed || typeof parsed !== 'object') return decor;
   for (const [slotId, itemId] of Object.entries(parsed as Record<string, unknown>)) {
-    if (
-      typeof itemId === 'string' &&
-      itemId !== 'none' &&
-      isValidDecorForSlot(slotId, itemId as ClubDecorItemId)
-    ) {
-      decor[slotId] = itemId as ClubDecorItemId;
-    }
+    if (typeof itemId === 'string' && isValidDecorForSlot(slotId, itemId)) decor[slotId] = itemId;
   }
   return decor;
+}
+
+/** Grid layout; rows not yet migrated (#191) read their legacy slot decor */
+function parseClubLayout(row: Pick<ClubRow, 'decor_json' | 'decor_grid_json'>): ClubGridItem[] {
+  if (row.decor_grid_json !== null) {
+    const layout = parseClubGridLayout(parseJsonSafe(row.decor_grid_json));
+    if (layout) return layout;
+  }
+  return convertSlotDecorToGrid(parseClubDecor(row.decor_json));
 }
 
 const STARTER_COMBAT_GEAR_IDS: readonly string[] = COMBAT_GEAR.filter((g) => !g.bindOnPickup).map(
@@ -724,6 +733,12 @@ export class ProfileStore {
     } catch {
       // Column already exists
     }
+    try {
+      this.db.exec('ALTER TABLE clubs ADD COLUMN decor_grid_json TEXT;');
+    } catch {
+      // Column already exists
+    }
+    this.migrateClubSlotDecorToGrid();
 
     this.migrateUsernamesAndCreateIndex();
 
@@ -871,7 +886,7 @@ export class ProfileStore {
       WHERE cm.user_id = ?
     `);
     this.getClubByIdStmt = this.db.prepare(`
-      SELECT id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, vibe_points, vibe_week_key, created_at
+      SELECT id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, decor_grid_json, vibe_points, vibe_week_key, created_at
       FROM clubs
       WHERE id = ?
     `);
@@ -900,9 +915,9 @@ export class ProfileStore {
     `);
     this.insertClubStmt = this.db.prepare(`
       INSERT INTO clubs (
-        id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, vibe_points, vibe_week_key, created_at
+        id, name, tag, emblem_id, host_user_id, is_public_room, members_can_decorate, decor_json, decor_grid_json, vibe_points, vibe_week_key, created_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.insertClubMemberStmt = this.db.prepare(
       'INSERT INTO club_members (club_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)'
@@ -927,7 +942,7 @@ export class ProfileStore {
       'UPDATE clubs SET vibe_points = ?, vibe_week_key = ? WHERE id = ?'
     );
     this.updateClubDecorAndVibeStmt = this.db.prepare(
-      'UPDATE clubs SET decor_json = ?, vibe_points = ?, vibe_week_key = ? WHERE id = ?'
+      'UPDATE clubs SET decor_grid_json = ?, vibe_points = ?, vibe_week_key = ? WHERE id = ?'
     );
     this.getLoftStmt = this.db.prepare(`
       SELECT up.username, pr.layout_json, pr.door
@@ -2604,7 +2619,7 @@ export class ProfileStore {
       hostUserId: row.host_user_id,
       isPublicRoom: Boolean(row.is_public_room),
       membersCanDecorate: Boolean(row.members_can_decorate),
-      decor: parseClubDecor(row.decor_json),
+      layout: parseClubLayout(row),
       vibePoints,
       vibeWeekKey,
       members,
@@ -2696,6 +2711,7 @@ export class ProfileStore {
         input.isPublicRoom ? 1 : 0,
         input.membersCanDecorate ? 1 : 0,
         JSON.stringify(DEFAULT_CLUB_DECOR),
+        JSON.stringify(convertSlotDecorToGrid(DEFAULT_CLUB_DECOR)),
         0,
         weekKey,
         now
@@ -2917,24 +2933,22 @@ export class ProfileStore {
         membersCanDecorate: club.membersCanDecorate,
         canDecorate,
         isHost,
-        decor: club.decor,
+        layout: club.layout,
         vibePoints: club.vibePoints,
         vibeTier: getHearthVibeTier(club.vibePoints),
       },
     };
   }
 
-  setClubDecorSlot(
+  setClubLayout(
     userId: string,
     clubId: string,
-    slotId: string,
-    itemId: ClubDecorItemId
-  ):
-    | { ok: true; decor: Record<string, ClubDecorItemId>; vibePoints: number }
-    | { ok: false; error: string } {
-    if (!isValidDecorForSlot(slotId, itemId)) {
-      return { ok: false, error: 'Invalid decor for this slot' };
-    }
+    layout: ClubGridItem[]
+): { ok: true; layout: ClubGridItem[]; vibePoints: number } | { ok: false; error: string } {
+    const parsed = ClubGridLayoutSchema.safeParse(layout);
+    if (!parsed.success) return { ok: false, error: 'Invalid layout' };
+    const check = validateGridLayout(parsed.data, getClubGrid());
+    if (!check.ok) return { ok: false, error: check.error };
 
     return this.runImmediateTransaction(() => {
       const row = this.getClubByIdStmt.get(clubId) as ClubRow | undefined;
@@ -2954,24 +2968,30 @@ export class ProfileStore {
         return { ok: false, error: 'Only the host can decorate this lounge' };
       }
 
-      const decor = parseClubDecor(row.decor_json);
-      // Vibe only for placing a different item; clears and repeats pay nothing (#85)
+      // Vibe only for adding an item; moves, rotations and removals pay nothing (#85)
       const vibeGain =
-        itemId !== 'none' && decor[slotId] !== itemId ? COMBAT_TUNING.limits.clubDecorVibe : 0;
-      if (itemId === 'none') {
-        delete decor[slotId];
-      } else {
-        decor[slotId] = itemId;
-      }
+        parsed.data.length > parseClubLayout(row).length ? COMBAT_TUNING.limits.clubDecorVibe : 0;
 
       const currentWeekKey = getCurrentVibeWeekKey();
       const baseVibe =
         row.vibe_week_key === currentWeekKey ? Math.max(0, Number(row.vibe_points) || 0) : 0;
       const nextVibe = baseVibe + vibeGain;
 
-      this.updateClubDecorAndVibeStmt.run(JSON.stringify(decor), nextVibe, currentWeekKey, clubId);
-      return { ok: true, decor, vibePoints: nextVibe };
+      this.updateClubDecorAndVibeStmt.run(JSON.stringify(parsed.data), nextVibe, currentWeekKey, clubId);
+      return { ok: true, layout: parsed.data, vibePoints: nextVibe };
     });
+  }
+
+  /** One-time #191 conversion; decor_json stays as the untouched source */
+  private migrateClubSlotDecorToGrid(): void {
+    const rows = this.db
+      .prepare('SELECT id, decor_json FROM clubs WHERE decor_grid_json IS NULL')
+      .all() as Array<{ id: string; decor_json: string }>;
+    if (rows.length === 0) return;
+    const update = this.db.prepare('UPDATE clubs SET decor_grid_json = ? WHERE id = ? AND decor_grid_json IS NULL');
+    for (const row of rows) {
+      update.run(JSON.stringify(convertSlotDecorToGrid(parseClubDecor(row.decor_json))), row.id);
+    }
   }
 
   addClubVibe(clubId: string, delta: number): { ok: boolean; vibePoints: number } {

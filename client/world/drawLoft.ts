@@ -1,18 +1,20 @@
 import {
   LOFT_DOOR_TILE,
-  LOFT_GRID_COLS,
   LOFT_GRID_ROWS,
   LOFT_TILE,
   getLoftItemDef,
+  type DecorGrid,
+  type GridItemDef,
+  type GridLayoutItem,
   type LoftItemDef,
-  type LoftLayoutItem,
 } from '@shared/lofts';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '@shared/world';
 import { roundRectPath } from './canvasUtils';
 
 /** Mutable per-frame view the canvas fills in place (no per-frame allocation) */
 export interface LoftDrawView {
-  layout: readonly LoftLayoutItem[];
+  grid: DecorGrid;
+  layout: readonly GridLayoutItem[];
   editing: boolean;
   hoveredIndex: number;
   liftedIndex: number;
@@ -103,23 +105,26 @@ export function drawLoftStatic(ctx: CanvasRenderingContext2D): void {
   ctx.stroke();
 }
 
-function drawGrid(ctx: CanvasRenderingContext2D): void {
+export function drawDecorGrid(ctx: CanvasRenderingContext2D, grid: DecorGrid): void {
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 237, 213, 0.14)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let gx = 1; gx < LOFT_GRID_COLS; gx++) {
-    ctx.moveTo(gx * LOFT_TILE + 0.5, LOFT_TILE);
-    ctx.lineTo(gx * LOFT_TILE + 0.5, (LOFT_GRID_ROWS - 1) * LOFT_TILE);
+  for (let gx = 1; gx < grid.cols; gx++) {
+    ctx.moveTo(gx * LOFT_TILE + 0.5, 0);
+    ctx.lineTo(gx * LOFT_TILE + 0.5, grid.rows * LOFT_TILE);
   }
-  for (let gy = 1; gy < LOFT_GRID_ROWS; gy++) {
-    ctx.moveTo(LOFT_TILE, gy * LOFT_TILE + 0.5);
-    ctx.lineTo((LOFT_GRID_COLS - 1) * LOFT_TILE, gy * LOFT_TILE + 0.5);
+  for (let gy = 1; gy < grid.rows; gy++) {
+    ctx.moveTo(0, gy * LOFT_TILE + 0.5);
+    ctx.lineTo(grid.cols * LOFT_TILE, gy * LOFT_TILE + 0.5);
   }
   ctx.stroke();
-  // Door approach tile must stay clear
-  ctx.fillStyle = 'rgba(251, 113, 133, 0.16)';
-  ctx.fillRect(DOOR_X + LOFT_TILE, DOOR_Y, LOFT_TILE, LOFT_TILE);
+  // No item at all / no solid item
+  for (let i = 0; i < grid.blocked.length; i++) {
+    if (!grid.blocked[i] && !grid.keepClear[i]) continue;
+    ctx.fillStyle = grid.blocked[i] ? 'rgba(15, 9, 6, 0.32)' : 'rgba(251, 113, 133, 0.16)';
+    ctx.fillRect((i % grid.cols) * LOFT_TILE, Math.floor(i / grid.cols) * LOFT_TILE, LOFT_TILE, LOFT_TILE);
+  }
   ctx.restore();
 }
 
@@ -463,7 +468,7 @@ function drawItem(
 
 function footprintRect(
   ctx: CanvasRenderingContext2D,
-  def: LoftItemDef,
+  def: GridItemDef,
   gx: number,
   gy: number,
   rot: number
@@ -485,7 +490,7 @@ export function drawLoftFurniture(
   time: number
 ): void {
   const layout = view.layout;
-  if (view.editing) drawGrid(ctx);
+  if (view.editing) drawDecorGrid(ctx, view.grid);
 
   for (let layer = 0; layer < 3; layer++) {
     for (let gy = 0; gy < LOFT_GRID_ROWS; gy++) {
@@ -499,11 +504,32 @@ export function drawLoftFurniture(
     }
   }
 
+  drawGridEditOverlay(ctx, view, time, drawItem);
+}
+
+export type GridItemDrawer = (
+  ctx: CanvasRenderingContext2D,
+  itemId: string,
+  gx: number,
+  gy: number,
+  rot: number,
+  time: number,
+  seed: number
+) => GridItemDef | null | undefined;
+
+/** Edit mode only: hover outline and the held-item ghost */
+export function drawGridEditOverlay(
+  ctx: CanvasRenderingContext2D,
+  view: LoftDrawView,
+  time: number,
+  draw: GridItemDrawer
+): void {
   if (!view.editing) return;
+  const layout = view.layout;
 
   if (view.hoveredIndex >= 0 && view.hoveredIndex !== view.liftedIndex) {
     const item = layout[view.hoveredIndex];
-    const def = item ? getLoftItemDef(item.itemId) : undefined;
+    const def = item ? view.grid.getDef(item.itemId) : undefined;
     if (item && def) {
       ctx.save();
       ctx.strokeStyle = '#fef3c7';
@@ -518,7 +544,7 @@ export function drawLoftFurniture(
   if (view.ghostItemId) {
     ctx.save();
     ctx.globalAlpha = 0.7;
-    const def = drawItem(ctx, view.ghostItemId, view.ghostGx, view.ghostGy, view.ghostRot, time, 0);
+    const def = draw(ctx, view.ghostItemId, view.ghostGx, view.ghostGy, view.ghostRot, time, 0);
     ctx.globalAlpha = 1;
     if (def) {
       ctx.fillStyle = view.ghostValid ? 'rgba(52, 211, 153, 0.22)' : 'rgba(244, 63, 94, 0.3)';

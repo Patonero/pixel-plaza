@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import {
-  getClubDecorSlotDef,
+  getClubGrid,
   type ClubBadge,
   type ClubDetail,
   type ClubSummary,
@@ -23,7 +23,7 @@ import {
   type PocketItemId,
   type TreatKind,
 } from '@shared/economy';
-import { LOFT_TILE, validateLoftLayout } from '@shared/lofts';
+import { LOFT_GRID, LOFT_TILE, validateGridLayout, type DecorGrid, type GridLayoutItem } from '@shared/lofts';
 import type { ArcadeGameId } from '@shared/minigames';
 import {
   JUKEBOX_TRACKS,
@@ -47,7 +47,6 @@ import { ChatHud } from './components/ChatHud';
 import { CombatBar, type LocalCombatHudState } from './components/CombatBar';
 import { ArcadeModal } from './components/ArcadeModal';
 import { BrewOverlay } from './components/BrewOverlay';
-import { ClubDecorPopover } from './components/ClubDecorPopover';
 import { CombatTuningPanel } from './components/CombatTuningPanel';
 import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
@@ -64,7 +63,7 @@ import {
 } from './components/FishingOverlay';
 import { GuestbookModal } from './components/GuestbookModal';
 import { JamOverlay } from './components/JamOverlay';
-import { LoftHud } from './components/LoftHud';
+import { CLUB_CATALOG, LOFT_CATALOG, LoftHud, type GridCatalog } from './components/LoftHud';
 import { MuseumModal } from './components/MuseumModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { QuestJournalModal } from './components/QuestJournalModal';
@@ -73,6 +72,14 @@ import { StallModal } from './components/StallModal';
 import { TabletopModal } from './components/TabletopModal';
 import { TargetFrame } from './components/TargetFrame';
 import { TradeModal } from './components/TradeModal';
+
+interface GridEditTarget {
+  layout: readonly GridLayoutItem[];
+  grid: DecorGrid;
+  catalog: GridCatalog;
+  // Method syntax: each grid passes its own narrower item type
+  setLayout(layout: GridLayoutItem[]): void;
+}
 
 const AUTH_NOTICES: Record<string, string> = {
   discord_not_configured: 'Discord sign-in unavailable.',
@@ -150,7 +157,6 @@ export function App() {
   const [myClub, setMyClub] = useState<ClubDetail | null>(null);
   const [publicClubs, setPublicClubs] = useState<ClubSummary[]>([]);
   const [clubModalOpen, setClubModalOpen] = useState(false);
-  const [activeDecorSlotId, setActiveDecorSlotId] = useState<string | null>(null);
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [activeNpcDialogueId, setActiveNpcDialogueId] = useState<string | null>(null);
@@ -382,7 +388,6 @@ export function App() {
       setActiveJamProp(null);
       setActiveArcadeGame(null);
       setDungeonGateOpen(false);
-      setActiveDecorSlotId(null);
       if (activeTabletopProp) {
         socket.leaveTabletop(activeTabletopProp.id);
         setActiveTabletopProp(null);
@@ -482,7 +487,6 @@ export function App() {
       setMyClub(null);
       setPublicClubs([]);
       setClubModalOpen(false);
-      setActiveDecorSlotId(null);
       setActiveFishing(null);
       setActiveBrewProp(null);
       setActiveJamProp(null);
@@ -930,10 +934,6 @@ export function App() {
         restAtDungeonCampfire();
         soundEngine.playCombatHeal();
         showToast('🔥 Rested at Campfire');
-      } else if (prop.kind === 'club_decor_slot') {
-        if (socket.clubLounge?.canDecorate) {
-          setActiveDecorSlotId(prop.id);
-        }
       } else if (prop.kind === 'club_hearth') {
         setLoreBanner(prop.loreLine ?? 'A warm club hearth.');
       }
@@ -944,7 +944,6 @@ export function App() {
       socket.stalls,
       socket.liveCoordsRef,
       socket.selfId,
-      socket.clubLounge?.canDecorate,
       activeFishing,
       activeTabletopProp,
       activeSketchProp,
@@ -1003,12 +1002,6 @@ export function App() {
         leaveSketch(activeSketchProp.id);
         setActiveSketchProp(null);
       }
-      if (activeDecorSlotId) {
-        const slot = getClubDecorSlotDef(activeDecorSlotId);
-        if (slot && Math.hypot(x - slot.x, y - slot.y) > 115) {
-          setActiveDecorSlotId(null);
-        }
-      }
     },
     [
       sendMove,
@@ -1018,7 +1011,6 @@ export function App() {
       activeJamProp,
       activeTabletopProp,
       activeSketchProp,
-      activeDecorSlotId,
       leaveTabletop,
       leaveSketch,
     ]
@@ -1101,36 +1093,47 @@ export function App() {
     [socket, chatScope, mutedPlayers.ids, hiddenPlayers.ids]
   );
 
-  const canEditLoft = Boolean(socket.loft?.canEdit);
+  // One grid editor for Personal Lofts and Club Lounges (#191)
+  const { setLoftLayout, setClubLayout } = socket;
+  const gridEdit = useMemo((): GridEditTarget | null => {
+    if (socket.loft?.canEdit) {
+      return { layout: socket.loft.layout, grid: LOFT_GRID, catalog: LOFT_CATALOG, setLayout: setLoftLayout };
+    }
+    if (socket.clubLounge?.canDecorate) {
+      return {
+        layout: socket.clubLounge.layout,
+        grid: getClubGrid(),
+        catalog: CLUB_CATALOG,
+        setLayout: setClubLayout,
+      };
+    }
+    return null;
+  }, [socket.loft, socket.clubLounge, setLoftLayout, setClubLayout]);
+  const canEditLoft = Boolean(gridEdit);
   const loftEditActive = loftEditing && canEditLoft;
-  const setLoftLayout = socket.setLoftLayout;
   const handleLoftClick = useCallback(
     (x: number, y: number): boolean => {
-      const loft = socket.loft;
-      if (!loft?.canEdit) return false;
+      if (!gridEdit) return false;
+      const { layout, grid } = gridEdit;
       if (loftPlacing) {
-        const { gx, gy } = snapLoftCell(x, y, loftPlacing.itemId, loftPlacing.rot);
-        const next = buildLoftCandidate(loft.layout, loftPlacing, gx, gy);
-        const check = validateLoftLayout(next);
+        const { gx, gy } = snapLoftCell(x, y, loftPlacing.itemId, loftPlacing.rot, grid);
+        const next = buildLoftCandidate(layout, loftPlacing, gx, gy);
+        const check = validateGridLayout(next, grid);
         if (!check.ok) {
           showToast(check.error);
           return true;
         }
-        setLoftLayout(next);
+        gridEdit.setLayout(next);
         setLoftPlacing(null);
         return true;
       }
-      const index = findLoftItemAt(
-        loft.layout,
-        Math.floor(x / LOFT_TILE),
-        Math.floor(y / LOFT_TILE)
-      );
-      const item = loft.layout[index];
+      const index = findLoftItemAt(layout, Math.floor(x / LOFT_TILE), Math.floor(y / LOFT_TILE), grid);
+      const item = layout[index];
       if (!item) return false;
       setLoftPlacing({ itemId: item.itemId, rot: item.rot, fromIndex: index });
       return true;
     },
-    [socket.loft, loftPlacing, showToast, setLoftLayout]
+    [gridEdit, loftPlacing, showToast]
   );
 
   useEffect(() => {
@@ -1364,18 +1367,12 @@ export function App() {
     setActiveTabletopProp(null);
     setActiveSketchProp(null);
     setDungeonGateOpen(false);
-    setActiveDecorSlotId(null);
     setLocalCombatHud(null);
     setLoftEditing(false);
     setLoftPlacing(null);
     setCanvasContextMenu(null);
   }, [socket.roomId]);
 
-  useEffect(() => {
-    if (!socket.clubLounge?.canDecorate) {
-      setActiveDecorSlotId(null);
-    }
-  }, [socket.clubLounge?.canDecorate]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
@@ -1465,6 +1462,11 @@ export function App() {
           clubLounge={socket.clubLounge}
           onOpenClubModal={() => setClubModalOpen((prev) => !prev)}
           onLeaveClubLounge={socket.leaveClubLounge}
+          loungeEditing={loftEditActive}
+          onToggleLoungeEdit={() => {
+            setLoftEditing(!loftEditActive);
+            setLoftPlacing(null);
+          }}
           roomPlayers={socket.players}
           party={socket.party}
           pendingPartyInvite={socket.pendingPartyInvite}
@@ -1501,7 +1503,6 @@ export function App() {
             activeTabletopProp ||
             activeSketchProp ||
             activeArcadeGame ||
-            activeDecorSlotId ||
             loftEditActive ||
             (nearbyProp?.kind === 'dungeon_campfire' && !isCampfireLit(socket.roomId))
               ? null
@@ -1513,8 +1514,7 @@ export function App() {
             activeJamProp ||
             activeTabletopProp ||
             activeSketchProp ||
-            activeArcadeGame ||
-            activeDecorSlotId
+            activeArcadeGame
               ? null
               : nearbyNpc
           }
@@ -1556,9 +1556,11 @@ export function App() {
         />
       )}
 
-      {user && socket.loft?.canEdit && (
+      {user && gridEdit && (socket.loft || loftEditActive) && (
         <LoftHud
-          loft={socket.loft}
+          loft={socket.loft ?? undefined}
+          layout={gridEdit.layout}
+          catalog={gridEdit.catalog}
           editing={loftEditActive}
           placing={loftEditActive ? loftPlacing : null}
           onSetEditing={(next) => {
@@ -1566,7 +1568,7 @@ export function App() {
             if (!next) setLoftPlacing(null);
           }}
           onSetPlacing={setLoftPlacing}
-          onSetLayout={socket.setLoftLayout}
+          onSetLayout={gridEdit.setLayout}
           onSetDoor={socket.setLoftDoor}
           showToast={socket.showToast}
         />
@@ -1922,14 +1924,6 @@ export function App() {
         />
       )}
 
-      {user && activeDecorSlotId && socket.clubLounge?.canDecorate && (
-        <ClubDecorPopover
-          slotId={activeDecorSlotId}
-          currentItemId={socket.clubLounge.decor[activeDecorSlotId] ?? 'none'}
-          onSelectDecor={socket.setClubDecor}
-          onClose={() => setActiveDecorSlotId(null)}
-        />
-      )}
 
       {import.meta.env.DEV && user && (
         <CombatTuningPanel

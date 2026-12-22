@@ -9,7 +9,7 @@ import type {
   JamNoteEvent,
 } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
-import type { ClubDecorItemId, ClubLoungeState } from '@shared/clubs';
+import type { ClubGridItem, ClubLoungeState } from '@shared/clubs';
 import {
   compileLoftRoom,
   type LoftDoor,
@@ -264,7 +264,8 @@ export interface PlazaSocketState {
   selectCombatTitle: (title: string | null) => void;
   enterClubLounge: (clubId: string) => void;
   leaveClubLounge: () => void;
-  setClubDecor: (slotId: string, itemId: ClubDecorItemId) => void;
+  /** Optimistic; the next club_lounge_state (or an error) restores server truth */
+  setClubLayout: (layout: ClubGridItem[]) => void;
   enterLoft: (ownerId: string) => void;
   /** Optimistic; the next loft_state (or an error) restores server truth */
   setLoftLayout: (layout: LoftLayoutItem[]) => void;
@@ -315,7 +316,12 @@ export function usePlazaSocket(
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
   const [combatTuningRev, setCombatTuningRev] = useState(0);
-  const [clubLounge, setClubLounge] = useState<ClubLoungeState | null>(null);
+  const [clubLounge, setClubLoungeState] = useState<ClubLoungeState | null>(null);
+  const serverClubRef = useRef<ClubLoungeState | null>(null);
+  const setClubLounge = useCallback((next: ClubLoungeState | null) => {
+    serverClubRef.current = next;
+    setClubLoungeState(next);
+  }, []);
   const [loft, setLoftState] = useState<LoftState | null>(null);
   const [openLofts, setOpenLofts] = useState<OpenLoftEntry[]>([]);
   const serverLoftRef = useRef<LoftState | null>(null);
@@ -974,10 +980,11 @@ export function usePlazaSocket(
             showToast(msg.text.length > 80 ? `${msg.text.slice(0, 80)}…` : msg.text);
             break;
           case 'error':
-            // Roll back an optimistic loft edit the server refused
+            // Roll back an optimistic loft / lounge edit the server refused
             if (serverLoftRef.current && loftRoomRef.current) {
               applyLoft(loftRoomRef.current, serverLoftRef.current);
             }
+            setClubLoungeState(serverClubRef.current);
             showToast(msg.message);
             break;
         }
@@ -1018,7 +1025,7 @@ export function usePlazaSocket(
       wsRef.current = null;
       soundEngine.setJukeboxTrack('off');
     };
-  }, [user?.id, showToast, applyLoft]);
+  }, [user?.id, showToast, applyLoft, setClubLounge]);
 
   const actions = useMemo(() => {
     const send = (payload: ClientMessage) => {
@@ -1152,8 +1159,11 @@ export function usePlazaSocket(
       enterClubLounge: (clubId: string) =>
         send({ type: 'club_enter_lounge', clubId }),
       leaveClubLounge: () => send({ type: 'club_leave_lounge' }),
-      setClubDecor: (slotId: string, itemId: ClubDecorItemId) =>
-        send({ type: 'club_set_decor', slotId, itemId }),
+      setClubLayout: (layout: ClubGridItem[]) => {
+        const current = serverClubRef.current;
+        if (current) setClubLoungeState({ ...current, layout });
+        send({ type: 'club_set_layout', layout });
+      },
       enterLoft: (ownerId: string) => send({ type: 'loft_enter', ownerId }),
       setLoftLayout: (layout: LoftLayoutItem[]) => {
         const room = loftRoomRef.current;
