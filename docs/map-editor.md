@@ -77,6 +77,7 @@ Converted in #254 (one PR per room; screenshot diff of the ground layer before a
 - Whispering Meadow: `curve-path`, `picnic-blanket`, `pond`, `boulder`, `wildflower-scatter`, `wildflower-patch` (glow, fireflies), `willow` (swaying canopy); the planter reuses `cedar-planter`. Grass and border stay in the room routine.
 - Sunken Crypt hub and the 8 crypt arenas: `crypt-pillar` (cyan halo), `rune-well` (`spin` turns the violet arc), `rubble-block`, all with colliders. The arena drawer no longer guesses art from obstacle shape and size. Shell, floor markings and motes stay in the room routine.
 - Eclipse Sanctum hub and the 8 sanctum arenas: `obelisk` (pedestal cached, crystal floats per frame), `obsidian-slab`, and `rune-well` with `spin: false`. Shell, dais, rings and dust stay in the room routine.
+- Club Lounge: `club-side-table` (collider), `armchair`, `pouf`, `club-jukebox`. The wall shell (windows, plaques), the hearth and the centre rug stay in the room routine: the hearth fire and the rug follow club state and mark the decor slots.
 - A kind's `draw`/`animate` must leave `globalAlpha` at 1: the decor test checks every kind.
 
 ### Save and publish (admins, live)

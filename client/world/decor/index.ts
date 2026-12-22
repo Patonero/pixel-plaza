@@ -54,6 +54,10 @@ import { runeWell } from './runeWell';
 import { rubbleBlock } from './rubbleBlock';
 import { obelisk } from './obelisk';
 import { obsidianSlab } from './obsidianSlab';
+import { clubSideTable } from './clubSideTable';
+import { armchair } from './armchair';
+import { pouf } from './pouf';
+import { clubJukebox } from './clubJukebox';
 import type { DecorDraw } from './types';
 
 /** Decor registry (#253): one line per kind. The data half (params, collider) is in shared/decor.ts. */
@@ -112,6 +116,10 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'rubble-block': rubbleBlock,
   obelisk,
   'obsidian-slab': obsidianSlab,
+  'club-side-table': clubSideTable,
+  armchair,
+  pouf,
+  'club-jukebox': clubJukebox,
 };
 
 const drawOf = (kind: DecorKind) => DECOR_DRAW[kind] as unknown as DecorDraw;
