@@ -90,8 +90,8 @@ export const DECOR_KINDS = {
     defaults: { width: 310, height: 210, radius: 24, color: '#bbf7d0', alpha: 0.32 },
   }),
   'garden-bench': spec({
-    schema: z.object({ width: n.min(30).max(200) }).strict(),
-    defaults: { width: 76 },
+    schema: z.object({ width: n.min(30).max(200), color: colour, backColor: colour }).strict(),
+    defaults: { width: 76, color: '#92400e', backColor: '#b45309' },
   }),
   'petal-cluster': spec({
     schema: z.object({}).strict(),
@@ -183,6 +183,26 @@ export const DECOR_KINDS = {
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 124, height: 44 }),
+  }),
+  // Harbor Boardwalk (#254)
+  lighthouse: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 52 }),
+  }),
+  crates: spec({
+    schema: z.object({ width: n.min(20).max(400), height: n.min(20).max(200) }).strict(),
+    defaults: { width: 140, height: 48 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
+  'tide-bell': spec({
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 22 }),
+  }),
+  mooring: spec({
+    schema: z.object({}).strict(),
+    defaults: {},
   }),
 } as const;
 

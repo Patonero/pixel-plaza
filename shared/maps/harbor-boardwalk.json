@@ -12,15 +12,18 @@
     {"id":"lighthouse","kind":"zone","label":"Beacon Lighthouse","x":95,"y":80,"width":250,"height":200,"accent":"#facc15"},
     {"id":"fishing-pier","kind":"zone","label":"Sunset Pier","x":95,"y":480,"width":410,"height":200,"accent":"#38bdf8"},
     {"id":"dockside-deck","kind":"zone","label":"Boardwalk Promenade","x":520,"y":240,"width":480,"height":320,"accent":"#f59e0b"},
-    {"id":"lighthouse-tower","kind":"obstacle-circle","x":195,"y":165,"radius":52},
-    {"id":"harbor-crates","kind":"obstacle-rect","x":760,"y":120,"width":140,"height":48},
     {"id":"pier-water-south","kind":"obstacle-rect","x":60,"y":690,"width":780,"height":80},
-    {"id":"tide-bell-post","kind":"obstacle-circle","x":425,"y":555,"radius":22},
     {"id":"harbor-to-plaza","kind":"portal","label":"Sunbeam Plaza →","targetRoomId":"sunbeam-plaza","x":1148,"y":400,"width":44,"height":150,"spawnX":118,"spawnY":400,"accent":"#4ade80","edge":"right"},
     {"id":"harbor-pier-bench","kind":"prop","propKind":"seat","label":"Pier Bench","x":245,"y":555,"radius":68,"seatX":245,"seatY":550,"seatFacing":"down","seatOffsets":[-18,18]},
     {"id":"harbor-tide-bell","kind":"prop","propKind":"landmark","label":"Harbor Tide Bell","x":425,"y":555,"radius":72,"loreLine":"Rung at dusk for lucky silverfish."},
     {"id":"harbor-pier-fish-west","kind":"prop","propKind":"fishing_spot","label":"Sunset Pier","x":245,"y":650,"radius":72},
     {"id":"harbor-pier-fish-east","kind":"prop","propKind":"fishing_spot","label":"Pier Edge","x":560,"y":650,"radius":72},
-    {"id":"npc-reed","kind":"npc","x":340,"y":520,"facing":"down","waypoints":[{"x":340,"y":520},{"x":405,"y":505}]}
+    {"id":"npc-reed","kind":"npc","x":340,"y":520,"facing":"down","waypoints":[{"x":340,"y":520},{"x":405,"y":505}]},
+    {"id":"lighthouse-tower","kind":"decor","decorKind":"lighthouse","x":195,"y":165,"params":{}},
+    {"id":"harbor-crates","kind":"decor","decorKind":"crates","x":760,"y":120,"params":{"width":140,"height":48}},
+    {"id":"pier-bench-frame","kind":"decor","decorKind":"garden-bench","x":207,"y":545,"params":{"width":76,"color":"#78350f","backColor":"#a16207"}},
+    {"id":"tide-bell-post","kind":"decor","decorKind":"tide-bell","x":425,"y":555,"params":{}},
+    {"id":"mooring-west","kind":"decor","decorKind":"mooring","x":245,"y":660,"params":{}},
+    {"id":"mooring-east","kind":"decor","decorKind":"mooring","x":560,"y":660,"params":{}}
   ]
 }
