@@ -272,6 +272,17 @@ export const DECOR_KINDS = {
     defaults: { width: 120, height: 40 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
   }),
+  // Eclipse Sanctum hub and run arenas (#254)
+  obelisk: spec({
+    schema: z.object({ radius: n.min(10).max(49) }).strict(),
+    defaults: { radius: 24 },
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
+  }),
+  'obsidian-slab': spec({
+    schema: z.object({ width: n.min(4).max(1200), height: n.min(4).max(1200) }).strict(),
+    defaults: { width: 120, height: 40 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
 } as const;
 
 export type DecorKind = keyof typeof DECOR_KINDS;
