@@ -12,10 +12,6 @@
     {"id":"west-stalls","kind":"zone","label":"Artisan Stalls","x":110,"y":185,"width":320,"height":440,"accent":"#fb923c"},
     {"id":"market-square","kind":"zone","label":"Lantern Square","x":470,"y":270,"width":260,"height":260,"accent":"#facc15"},
     {"id":"east-stalls","kind":"zone","label":"Pop-Up Mats","x":770,"y":185,"width":320,"height":440,"accent":"#fb7185"},
-    {"id":"artisan-stall-1","kind":"obstacle-rect","x":145,"y":220,"width":150,"height":48},
-    {"id":"artisan-stall-2","kind":"obstacle-rect","x":145,"y":465,"width":150,"height":48},
-    {"id":"market-lantern-tree","kind":"obstacle-circle","x":600,"y":400,"radius":40},
-    {"id":"town-board","kind":"obstacle-rect","x":870,"y":115,"width":140,"height":38},
     {"id":"market-to-plaza","kind":"portal","label":"↑ Sunbeam Plaza","targetRoomId":"sunbeam-plaza","x":600,"y":66,"width":150,"height":44,"spawnX":600,"spawnY":645,"accent":"#4ade80","edge":"top"},
     {"id":"market-notice-board","kind":"prop","propKind":"landmark","label":"Town Notice Board","x":940,"y":165,"radius":72,"loreLine":"Open a Pop-Up Stall on any eastern mat · 5% stall fee."},
     {"id":"market-bench","kind":"prop","propKind":"seat","label":"Lantern Bench","x":600,"y":478,"radius":65,"seatX":600,"seatY":474,"seatFacing":"down","seatOffsets":[-18,18]},
@@ -25,6 +21,18 @@
     {"id":"market-mat-4","kind":"prop","propKind":"market_mat","label":"Market Mat 4","x":983,"y":381,"radius":58,"seatX":983,"seatY":377,"seatFacing":"down"},
     {"id":"market-mat-5","kind":"prop","propKind":"market_mat","label":"Market Mat 5","x":858,"y":501,"radius":58,"seatX":858,"seatY":497,"seatFacing":"down"},
     {"id":"market-mat-6","kind":"prop","propKind":"market_mat","label":"Market Mat 6","x":983,"y":501,"radius":58,"seatX":983,"seatY":497,"seatFacing":"down"},
-    {"id":"npc-sora","kind":"npc","x":520,"y":330,"facing":"down","waypoints":[]}
+    {"id":"npc-sora","kind":"npc","x":520,"y":330,"facing":"down","waypoints":[]},
+    {"id":"market-medallion","kind":"decor","decorKind":"tint-rect","x":465,"y":265,"params":{"width":270,"height":270,"radius":135,"color":"#ead5b7","alpha":1}},
+    {"id":"artisan-stall-1","kind":"decor","decorKind":"market-stall","x":145,"y":220,"params":{}},
+    {"id":"artisan-stall-2","kind":"decor","decorKind":"market-stall","x":145,"y":465,"params":{}},
+    {"id":"vend-mat-1","kind":"decor","decorKind":"vend-mat","x":810,"y":225,"params":{}},
+    {"id":"vend-mat-2","kind":"decor","decorKind":"vend-mat","x":935,"y":225,"params":{}},
+    {"id":"vend-mat-3","kind":"decor","decorKind":"vend-mat","x":810,"y":345,"params":{}},
+    {"id":"vend-mat-4","kind":"decor","decorKind":"vend-mat","x":935,"y":345,"params":{}},
+    {"id":"vend-mat-5","kind":"decor","decorKind":"vend-mat","x":810,"y":465,"params":{}},
+    {"id":"vend-mat-6","kind":"decor","decorKind":"vend-mat","x":935,"y":465,"params":{}},
+    {"id":"town-board","kind":"decor","decorKind":"notice-board","x":870,"y":115,"params":{}},
+    {"id":"market-lantern-tree","kind":"decor","decorKind":"lantern-tree","x":600,"y":400,"params":{}},
+    {"id":"lantern-tree-bench","kind":"decor","decorKind":"tint-rect","x":562,"y":470,"params":{"width":76,"height":16,"radius":5,"color":"#92400e","alpha":1}}
   ]
 }

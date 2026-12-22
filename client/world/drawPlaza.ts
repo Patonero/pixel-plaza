@@ -391,7 +391,6 @@ export function drawRoomGround(
   // Lightweight animated per-room details only
   if (tpl === 'rooftop-lounge') drawRooftopAnimated(ctx, time);
   else if (tpl === 'harbor-boardwalk') drawHarborAnimated(ctx, time);
-  else if (tpl === 'lantern-market') drawMarketAnimated(ctx, time);
   else if (tpl === 'whispering-meadow') drawMeadowAnimated(ctx, time);
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
@@ -821,73 +820,6 @@ function drawMarketStatic(ctx: CanvasRenderingContext2D): void {
   ctx.strokeStyle = '#7c2d12';
   ctx.lineWidth = 22;
   ctx.strokeRect(11, 11, WORLD_WIDTH - 22, WORLD_HEIGHT - 22);
-
-  // Central stone medallion
-  ctx.fillStyle = '#ead5b7';
-  ctx.beginPath();
-  ctx.arc(600, 400, 135, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Two Artisan Stalls (west)
-  for (const sy of [220, 465]) {
-    ctx.fillStyle = '#78350f';
-    roundRectPath(ctx, 145, sy, 150, 48, 8);
-    ctx.fill();
-    for (let i = 0; i < 6; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#ea580c' : '#ffedd5';
-      ctx.fillRect(145 + i * 25, sy, 25, 22);
-    }
-  }
-
-  // Six Pop-Up Vending Mats (east — RO street stall spots!)
-  ctx.fillStyle = 'rgba(251, 146, 60, 0.22)';
-  ctx.strokeStyle = 'rgba(154, 52, 18, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 5]);
-  for (let row = 0; row < 3; row++) {
-    for (let col = 0; col < 2; col++) {
-      roundRectPath(ctx, 810 + col * 125, 225 + row * 120, 96, 72, 12);
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-  ctx.setLineDash([]);
-
-  // Town Notice Board (top-right)
-  ctx.fillStyle = '#78350f';
-  roundRectPath(ctx, 870, 115, 140, 38, 6);
-  ctx.fill();
-  ctx.fillStyle = '#fef3c7';
-  ctx.fillRect(884, 122, 26, 20);
-  ctx.fillRect(920, 124, 30, 18);
-  ctx.fillRect(960, 121, 28, 22);
-
-  // Central Lantern Tree & Bench
-  ctx.fillStyle = '#713f12';
-  ctx.beginPath();
-  ctx.arc(600, 400, 38, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#92400e';
-  roundRectPath(ctx, 562, 470, 76, 16, 5);
-  ctx.fill();
-}
-
-function drawMarketAnimated(ctx: CanvasRenderingContext2D, time: number): void {
-  // Glowing floating lanterns around Lantern Tree
-  for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * Math.PI * 2 + time * 0.0004;
-    const lx = 600 + Math.cos(angle) * 44;
-    const ly = 400 + Math.sin(angle) * 44;
-    const glow = 0.72 + 0.28 * Math.sin(time * 0.005 + i);
-    ctx.fillStyle = `rgba(251, 146, 60, ${0.35 * glow})`;
-    ctx.beginPath();
-    ctx.arc(lx, ly, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fef08a';
-    ctx.beginPath();
-    ctx.arc(lx, ly, 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
 export function drawMarketStallCounter(
