@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixel Plaza — Combat HUD Mockup</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #0d1d18;
+      user-select: none;
+    }
+
+    /* Stylized Lantern Grove Playfield */
+    .grove-canvas {
+      background:
+        radial-gradient(circle at 50% 48%, rgba(34, 72, 54, 0.55) 0%, rgba(16, 36, 28, 0.92) 65%, #0a1612 100%);
+    }
+
+    /* Soft Lantern Light Pools */
+    .lantern-pool {
+      background: radial-gradient(circle, rgba(250, 204, 21, 0.28) 0%, rgba(234, 179, 8, 0.1) 42%, transparent 72%);
+      animation: lanternPulse 4.5s ease-in-out infinite;
+    }
+    @keyframes lanternPulse {
+      0%, 100% { opacity: 0.85; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.06); }
+    }
+
+    /* Subtle Drifting Fireflies */
+    @keyframes fireflyFloat {
+      0%, 100% { transform: translate(0, 0); opacity: 0.25; }
+      35% { transform: translate(12px, -16px); opacity: 0.95; }
+      70% { transform: translate(-10px, -6px); opacity: 0.5; }
+    }
+    .firefly {
+      animation: fireflyFloat var(--dur, 6s) ease-in-out infinite;
+      animation-delay: var(--delay, 0s);
+    }
+
+    /* Low HP & Urgent Effect Pulses */
+    @keyframes dangerPulse {
+      0%, 100% { box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.7), 0 0 14px rgba(239, 68, 68, 0.45); }
+      50% { box-shadow: 0 0 0 2px rgba(248, 113, 113, 1), 0 0 22px rgba(239, 68, 68, 0.85); }
+    }
+    .low-hp-pulse {
+      animation: dangerPulse 0.9s ease-in-out infinite;
+    }
+
+    @keyframes expiringPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.95); }
+    }
+    .effect-expiring {
+      animation: expiringPulse 0.55s ease-in-out infinite;
+    }
+
+    @keyframes readyFlash {
+      0% { box-shadow: 0 0 0 2px rgba(245, 197, 24, 0.95), 0 0 20px rgba(245, 197, 24, 0.7); }
+      100% { box-shadow: 0 0 0 0 rgba(245, 197, 24, 0), 0 0 0 rgba(245, 197, 24, 0); }
+    }
+    .ability-ready-flash {
+      animation: readyFlash 450ms ease-out;
+    }
+
+    /* Chat dock auto-fade when unfocused */
+    .chat-dock {
+      opacity: 0.52;
+      transition: opacity 180ms ease, background-color 180ms ease;
+    }
+    .chat-dock:hover,
+    .chat-dock:focus-within,
+    .chat-dock.chat-active {
+      opacity: 1;
+    }
+
+    /* Thin dark scrollbar */
+    .hud-scroll::-webkit-scrollbar { width: 5px; }
+    .hud-scroll::-webkit-scrollbar-track { background: transparent; }
+    .hud-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 9999px; }
+  </style>
+</head>
+<body class="font-sans antialiased text-slate-100 h-screen w-screen relative overflow-hidden">
+
+  <!-- ===================================================================== -->
+  <!-- 0. STYLIZED LANTERN GROVE PLAYFIELD (BACKGROUND)                      -->
+  <!-- ===================================================================== -->
+  <div id="playfield" class="fixed inset-0 grove-canvas overflow-hidden">
+    <!-- Ambient Foliage Vignette Blobs -->
+    <div class="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-emerald-950/60 blur-3xl pointer-events-none"></div>
+    <div class="absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-emerald-950/60 blur-3xl pointer-events-none"></div>
+    <div class="absolute top-1/3 left-1/4 w-64 h-64 rounded-full bg-teal-900/20 blur-2xl pointer-events-none"></div>
+
+    <!-- Stone Stepping Path -->
+    <div class="absolute left-1/2 -translate-x-1/2 top-[18%] flex flex-col items-center gap-4 opacity-35 pointer-events-none">
+      <div class="w-12 h-6 rounded-full bg-slate-400/40"></div>
+      <div class="w-14 h-7 rounded-full bg-slate-400/35 translate-x-2"></div>
+      <div class="w-12 h-6 rounded-full bg-slate-400/40 -translate-x-1"></div>
+      <div class="w-14 h-7 rounded-full bg-slate-400/35 translate-x-1"></div>
+      <div class="w-12 h-6 rounded-full bg-slate-400/30"></div>
+      <div class="w-14 h-7 rounded-full bg-slate-400/35 -translate-x-2"></div>
+      <div class="w-12 h-6 rounded-full bg-slate-400/30 translate-x-1"></div>
+      <div class="w-16 h-8 rounded-full bg-slate-400/25"></div>
+    </div>
+
+    <!-- Lantern Light Pools -->
+    <div class="lantern-pool absolute top-[32%] left-[31%] w-40 h-40 rounded-full flex items-center justify-center pointer-events-none">
+      <div class="w-5 h-5 rounded-full bg-amber-300 shadow-[0_0_24px_#fbbf24]"></div>
+    </div>
+    <div class="lantern-pool absolute top-[32%] right-[31%] w-40 h-40 rounded-full flex items-center justify-center pointer-events-none" style="animation-delay: 1.5s;">
+      <div class="w-5 h-5 rounded-full bg-amber-300 shadow-[0_0_24px_#fbbf24]"></div>
+    </div>
+    <div class="lantern-pool absolute bottom-[24%] left-[27%] w-36 h-36 rounded-full flex items-center justify-center pointer-events-none" style="animation-delay: 0.8s;">
+      <div class="w-4 h-4 rounded-full bg-amber-300 shadow-[0_0_20px_#fbbf24]"></div>
+    </div>
+    <div class="lantern-pool absolute bottom-[24%] right-[27%] w-36 h-36 rounded-full flex items-center justify-center pointer-events-none" style="animation-delay: 2.2s;">
+      <div class="w-4 h-4 rounded-full bg-amber-300 shadow-[0_0_20px_#fbbf24]"></div>
+    </div>
+
+    <!-- Subtle Fireflies -->
+    <div class="firefly absolute top-[24%] left-[20%] w-1.5 h-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_#fde68a]" style="--dur: 5.5s; --delay: 0s;"></div>
+    <div class="firefly absolute top-[45%] left-[16%] w-1.5 h-1.5 rounded-full bg-emerald-200 shadow-[0_0_8px_#a7f3d0]" style="--dur: 7s; --delay: 1s;"></div>
+    <div class="firefly absolute top-[28%] right-[22%] w-1.5 h-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_#fde68a]" style="--dur: 6.2s; --delay: 2s;"></div>
+    <div class="firefly absolute bottom-[38%] right-[19%] w-1.5 h-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_#fde68a]" style="--dur: 5.8s; --delay: 0.5s;"></div>
+    <div class="firefly absolute bottom-[42%] left-[38%] w-1 h-1 rounded-full bg-yellow-100 shadow-[0_0_6px_#fef08a]" style="--dur: 4.8s; --delay: 1.7s;"></div>
+
+    <!-- Left Spirit Slime (Blue) -->
+    <div class="absolute top-[42%] left-[23%] flex flex-col items-center pointer-events-none">
+      <div class="w-10 h-1.5 rounded-full bg-slate-900/80 border border-slate-700/80 overflow-hidden mb-1.5">
+        <div class="h-full w-4/5 bg-rose-500"></div>
+      </div>
+      <div class="w-10 h-9 rounded-full bg-sky-400/90 border-2 border-sky-200/80 shadow-[0_0_24px_rgba(56,189,248,0.45)] flex items-center justify-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+      </div>
+    </div>
+
+    <!-- Right Spirit Slime (Green) -->
+    <div class="absolute top-[43%] right-[24%] flex flex-col items-center pointer-events-none">
+      <div class="w-10 h-1.5 rounded-full bg-slate-900/80 border border-slate-700/80 overflow-hidden mb-1.5">
+        <div class="h-full w-full bg-rose-500"></div>
+      </div>
+      <div class="w-10 h-9 rounded-full bg-emerald-400/90 border-2 border-emerald-200/80 shadow-[0_0_24px_rgba(52,211,153,0.4)] flex items-center justify-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+      </div>
+    </div>
+
+    <!-- Central Player Character -->
+    <div class="absolute top-[41%] left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none">
+      <div id="player-sprite" class="relative w-12 h-12 rounded-full bg-amber-100 border-2 border-amber-300/80 shadow-[0_8px_20px_rgba(0,0,0,0.45)] flex items-center justify-center text-2xl transition-transform duration-150">
+        🏴‍☠️
+        <span id="player-weapon-badge" class="absolute -right-2 -bottom-1 text-base drop-shadow">🔨</span>
+      </div>
+      <div class="mt-1.5 px-2 py-0.5 rounded-md bg-[#131722]/85 border border-sky-400/40 text-[11px] font-semibold text-sky-200 shadow">
+        <span class="text-sky-400">[BRO]</span> · localhost
+      </div>
+    </div>
+
+    <!-- Lantern Stag Boss (South — showcasing reclaimed southern sightline!) -->
+    <div class="absolute bottom-[23%] left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none">
+      <!-- Boss Aura Ring -->
+      <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-44 h-44 rounded-full border border-dashed border-amber-300/25 bg-amber-500/[0.04]"></div>
+
+      <span class="text-xs font-bold text-amber-100 drop-shadow mb-1">Lantern Stag</span>
+      <!-- World-space HP bar -->
+      <div class="w-20 h-2 rounded-full bg-slate-950/90 border border-slate-700/80 overflow-hidden shadow">
+        <div id="world-boss-hp" class="h-full bg-rose-500 transition-all duration-300" style="width: 72%;"></div>
+      </div>
+      <!-- World-space Target Debuff Icons (Mirrors Top-Center Boss Bar) -->
+      <div id="world-boss-debuffs" class="flex items-center gap-1 mt-1 min-h-[18px]">
+        <!-- Populated by JS -->
+      </div>
+      <!-- Boss Sprite -->
+      <div class="mt-1 w-14 h-14 rounded-full bg-amber-700/90 border-2 border-amber-300/80 shadow-[0_0_28px_rgba(245,158,11,0.4)] flex items-center justify-center text-3xl">
+        🦌
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. TOP UTILITY BAR                                                    -->
+  <!-- ===================================================================== -->
+  <header class="fixed top-0 inset-x-0 z-30 h-11 px-3 bg-[#131722]/85 backdrop-blur-md border-b border-slate-700/40 flex items-center justify-between gap-2">
+    <!-- Left Controls -->
+    <div class="flex items-center gap-1.5 overflow-x-auto">
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1b2130]/90 border border-slate-700/50 text-xs font-semibold text-slate-100 shrink-0">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span>Lantern Grove</span>
+        <span class="text-slate-400 font-normal">· 1</span>
+      </div>
+      <button type="button" class="px-2.5 py-1 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-slate-700/40 text-xs font-medium text-slate-200 transition-colors shrink-0 cursor-pointer">
+        🗺️ Map
+      </button>
+      <button type="button" class="px-2.5 py-1 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-slate-700/40 text-xs font-medium text-slate-200 transition-colors shrink-0 cursor-pointer">
+        📜 Quests
+      </button>
+      <button type="button" class="px-2.5 py-1 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-sky-500/30 text-xs font-semibold text-sky-300 transition-colors shrink-0 cursor-pointer">
+        [BRO]
+      </button>
+      <button type="button" class="px-2.5 py-1 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-slate-700/40 text-xs font-medium text-slate-200 transition-colors shrink-0 cursor-pointer">
+        🔗 Invite
+      </button>
+    </div>
+
+    <!-- Right Controls -->
+    <div class="flex items-center gap-1.5 shrink-0 relative">
+      <div class="px-2.5 py-1 rounded-lg bg-[#1b2130]/90 border border-amber-400/25 text-xs font-bold text-amber-300 flex items-center gap-1.5">
+        <span>☀️</span>
+        <span>3288</span>
+      </div>
+      <button type="button" title="Notifications" class="w-7 h-7 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-slate-700/40 text-xs flex items-center justify-center text-slate-300 cursor-pointer">
+        🔔
+      </button>
+      <button type="button" title="Audio" class="w-7 h-7 rounded-lg bg-[#1b2130]/75 hover:bg-[#252d40] border border-slate-700/40 text-xs flex items-center justify-center text-slate-300 cursor-pointer">
+        🔊
+      </button>
+
+      <!-- Profile Chip (Relocated Title & PWR/HST/SPR Stats) -->
+      <button id="btn-profile" type="button"
+        class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1b2130]/90 hover:bg-[#252d40] border border-slate-600/50 text-xs font-semibold text-slate-100 transition-colors cursor-pointer">
+        <span class="w-4 h-4 rounded-full bg-amber-500/20 flex items-center justify-center text-[10px]">🏴‍☠️</span>
+        <span>localhost</span>
+        <span class="text-slate-400 text-[10px]">▾</span>
+      </button>
+
+      <!-- Profile Stats Popover -->
+      <div id="profile-popover" class="hidden absolute right-0 top-10 w-60 rounded-xl bg-[#131722]/95 backdrop-blur-md border border-slate-700/70 shadow-2xl p-3.5 z-50">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold text-white">localhost</span>
+          <span class="px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/40 text-[10px] font-semibold text-purple-200">
+            ✦ Eclipse Victor
+          </span>
+        </div>
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">Gear Stats</div>
+        <div class="grid grid-cols-3 gap-1.5 text-center">
+          <div class="rounded-lg bg-[#1b2130] border border-slate-700/50 py-1.5">
+            <div class="text-[10px] text-slate-400 font-semibold">PWR</div>
+            <div class="text-sm font-bold text-amber-300">25</div>
+          </div>
+          <div class="rounded-lg bg-[#1b2130] border border-slate-700/50 py-1.5">
+            <div class="text-[10px] text-slate-400 font-semibold">HST</div>
+            <div class="text-sm font-bold text-sky-300">14</div>
+          </div>
+          <div class="rounded-lg bg-[#1b2130] border border-slate-700/50 py-1.5">
+            <div class="text-[10px] text-slate-400 font-semibold">SPR</div>
+            <div class="text-sm font-bold text-emerald-300">18</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- 2. CONTEXTUAL TOP-CENTER BOSS & DUNGEON STRIP (Dungeon Mode Only)     -->
+  <!-- ===================================================================== -->
+  <section id="dungeon-boss-strip" class="fixed top-14 left-1/2 -translate-x-1/2 z-20 w-[340px] sm:w-[400px] pointer-events-none transition-all duration-200">
+    <!-- Slim Run Status Line -->
+    <div class="flex items-center justify-center gap-3 text-[11px] font-semibold text-slate-200 mb-1.5">
+      <span class="px-2 py-0.5 rounded-full bg-[#131722]/80 border border-slate-700/60">Room 3/6</span>
+      <span class="px-2 py-0.5 rounded-full bg-[#131722]/80 border border-rose-500/40 text-rose-300">❤️❤️❤️</span>
+      <span class="px-2 py-0.5 rounded-full bg-[#131722]/80 border border-slate-700/60 font-mono">06:42</span>
+    </div>
+    <!-- Boss HP + Poise Card -->
+    <div class="rounded-xl bg-[#131722]/85 backdrop-blur-md border border-slate-700/60 px-3.5 py-2 shadow-xl">
+      <div class="flex items-center justify-between text-xs mb-1">
+        <span class="font-bold text-amber-100">Lantern Stag, Grove Guardian</span>
+        <span id="boss-hp-text" class="font-mono text-[11px] text-slate-300">72%</span>
+      </div>
+      <!-- Boss HP Bar -->
+      <div class="w-full h-2.5 rounded-full bg-slate-900 border border-slate-700/70 overflow-hidden mb-1">
+        <div id="top-boss-hp" class="h-full bg-gradient-to-r from-rose-600 to-rose-400 transition-all duration-300" style="width: 72%;"></div>
+      </div>
+      <!-- Boss Poise / Stagger Bar -->
+      <div class="w-full h-1.5 rounded-full bg-slate-900/90 overflow-hidden">
+        <div class="h-full bg-amber-400/90 transition-all duration-300" style="width: 58%;"></div>
+      </div>
+      <!-- Mirrored Target Debuffs -->
+      <div id="top-boss-debuffs" class="flex items-center gap-1.5 mt-1.5 min-h-[20px]">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 3. CONTEXTUAL TOP-LEFT PARTY FRAMES (Dungeon Mode Only)               -->
+  <!-- ===================================================================== -->
+  <aside id="party-frames" class="fixed top-14 left-3 z-20 w-44 flex flex-col gap-1.5 transition-all duration-200">
+    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">Party (3/4)</div>
+    <div id="party-list" class="flex flex-col gap-1.5">
+      <!-- Populated by JS -->
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- 4. TOP-RIGHT PERSISTENT RUN BOONS SHELF (Dungeon Mode Only)           -->
+  <!-- ===================================================================== -->
+  <aside id="run-boons-shelf" class="fixed top-14 right-3 z-20 flex flex-col items-end gap-1 transition-all duration-200">
+    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 pr-0.5">Run Boons</div>
+    <div class="flex flex-row-reverse items-center gap-1.5">
+      <!-- Quick Hands x2 -->
+      <div class="group relative w-9 h-9 rounded-lg bg-[#131722]/85 border border-sky-400/45 flex items-center justify-center text-base shadow cursor-help">
+        ⚡
+        <span class="absolute -bottom-1 -right-1 px-1 rounded bg-[#131722] border border-sky-400/60 text-[9px] font-bold text-sky-300">×2</span>
+        <div class="hidden group-hover:block absolute right-0 top-11 w-44 rounded-lg bg-[#131722]/95 border border-slate-700 p-2 text-[11px] shadow-xl z-50 pointer-events-none">
+          <div class="font-bold text-sky-300">Quick Hands ×2</div>
+          <div class="text-slate-300">+30% Haste for this run</div>
+        </div>
+      </div>
+      <!-- Keen Edge x1 -->
+      <div class="group relative w-9 h-9 rounded-lg bg-[#131722]/85 border border-amber-400/45 flex items-center justify-center text-base shadow cursor-help">
+        🗡️
+        <span class="absolute -bottom-1 -right-1 px-1 rounded bg-[#131722] border border-amber-400/60 text-[9px] font-bold text-amber-300">×1</span>
+        <div class="hidden group-hover:block absolute right-0 top-11 w-44 rounded-lg bg-[#131722]/95 border border-slate-700 p-2 text-[11px] shadow-xl z-50 pointer-events-none">
+          <div class="font-bold text-amber-300">Keen Edge ×1</div>
+          <div class="text-slate-300">+12% Damage for this run</div>
+        </div>
+      </div>
+      <!-- Arcane Cadence x1 -->
+      <div class="group relative w-9 h-9 rounded-lg bg-[#131722]/85 border border-purple-400/45 flex items-center justify-center text-base shadow cursor-help">
+        ⏳
+        <span class="absolute -bottom-1 -right-1 px-1 rounded bg-[#131722] border border-purple-400/60 text-[9px] font-bold text-purple-300">×1</span>
+        <div class="hidden group-hover:block absolute right-0 top-11 w-44 rounded-lg bg-[#131722]/95 border border-slate-700 p-2 text-[11px] shadow-xl z-50 pointer-events-none">
+          <div class="font-bold text-purple-300">Arcane Cadence ×1</div>
+          <div class="text-slate-300">-15% Ability Cooldowns</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- 5. BOTTOM-LEFT UNIFIED CHAT & INPUT DOCK                              -->
+  <!-- ===================================================================== -->
+  <section id="chat-dock" class="chat-dock fixed bottom-3 left-3 z-20 w-[260px] sm:w-[290px] rounded-xl bg-[#131722]/90 backdrop-blur-md border border-slate-700/60 shadow-xl overflow-visible">
+    <!-- Chat Header -->
+    <div class="flex items-center justify-between px-3 py-1.5 border-b border-slate-700/40">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+        <span>💬</span> Chat
+      </span>
+      <button id="btn-toggle-chat" type="button" class="text-[11px] text-slate-400 hover:text-white cursor-pointer">
+        Hide
+      </button>
+    </div>
+
+    <!-- Collapsible Chat Body -->
+    <div id="chat-body">
+      <div id="chat-messages" class="px-3 py-2 h-24 overflow-y-auto hud-scroll flex flex-col gap-1.5 text-xs">
+        <div><span class="font-semibold text-amber-300">Rowan:</span> <span class="text-slate-200">Welcome to Lantern Grove! Step south when you are ready to spar with the spirits.</span></div>
+        <div><span class="font-semibold text-sky-300">Kim:</span> <span class="text-slate-200">Testing the new Hammer heat build 🔨</span></div>
+      </div>
+
+      <!-- Docked Input + Single Emote Popover Button -->
+      <form id="chat-form" class="p-1.5 border-t border-slate-700/40 flex items-center gap-1.5 relative">
+        <span class="px-1.5 py-1 rounded bg-[#1b2130] text-[10px] font-semibold text-slate-400 shrink-0">Room</span>
+        <input id="chat-input" type="text" placeholder="Message room..." autocomplete="off"
+          class="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none px-1" />
+        <button id="btn-emote" type="button" title="Emotes"
+          class="w-7 h-7 rounded-lg bg-[#1b2130] hover:bg-[#262f45] text-sm flex items-center justify-center shrink-0 cursor-pointer">
+          ☺
+        </button>
+
+        <!-- Emote Popover -->
+        <div id="emote-popover" class="hidden absolute bottom-11 right-1 rounded-xl bg-[#131722]/95 border border-slate-700/80 p-1.5 shadow-2xl flex items-center gap-1 z-50">
+          <button type="button" data-emote="👋" class="w-8 h-8 rounded-lg hover:bg-[#252d40] text-base cursor-pointer">👋</button>
+          <button type="button" data-emote="❤️" class="w-8 h-8 rounded-lg hover:bg-[#252d40] text-base cursor-pointer">❤️</button>
+          <button type="button" data-emote="😂" class="w-8 h-8 rounded-lg hover:bg-[#252d40] text-base cursor-pointer">😂</button>
+          <button type="button" data-emote="✨" class="w-8 h-8 rounded-lg hover:bg-[#252d40] text-base cursor-pointer">✨</button>
+          <button type="button" data-emote="🔥" class="w-8 h-8 rounded-lg hover:bg-[#252d40] text-base cursor-pointer">🔥</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 6. BOTTOM-CENTER FRAMELESS COMBAT ACTION CLUSTER                      -->
+  <!-- ===================================================================== -->
+  <section id="combat-cluster" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[370px] sm:w-[420px] flex flex-col gap-1.5 pointer-events-auto">
+
+    <!-- 6A. Timed Combat Effects Row (Collapses to 0px when empty) -->
+    <div id="timed-effects-row" class="flex items-center justify-between gap-2 transition-all duration-150 overflow-hidden">
+      <div id="buffs-tray" class="flex items-center gap-1.5"></div>
+      <div id="debuffs-tray" class="flex flex-row-reverse items-center gap-1.5"></div>
+    </div>
+
+    <!-- 6B. Floating Contextual Weapon Gauge (Hammer Furnace Maw Heat) -->
+    <div id="hammer-heat-gauge" class="flex items-center justify-center gap-2 py-0.5 transition-all duration-150">
+      <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#131722]/80 border border-slate-700/50">
+        <div id="heat-pips" class="flex items-center gap-1.5"></div>
+        <span id="heat-label" class="text-[11px] font-bold text-amber-300 ml-1">Heat 2/3</span>
+      </div>
+    </div>
+
+    <!-- 6C. Vitals Row (Wide HP ~65% + Stamina ~35%) -->
+    <div class="flex items-center gap-2">
+      <!-- HP Bar -->
+      <div id="hp-bar-wrap" class="relative flex-[65] h-6 rounded-lg bg-[#131722]/90 border border-emerald-500/50 overflow-hidden shadow-md transition-all">
+        <div id="hp-fill" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-200" style="width: 100%;"></div>
+        <div class="absolute inset-0 flex items-center justify-between px-2.5 text-[11px] font-bold text-white drop-shadow">
+          <span>HP</span>
+          <span id="hp-text" class="font-mono">126 / 126</span>
+        </div>
+      </div>
+      <!-- Stamina / Guard Bar -->
+      <div class="relative flex-[35] h-6 rounded-lg bg-[#131722]/90 border border-cyan-500/50 overflow-hidden shadow-md">
+        <div id="st-fill" class="h-full bg-gradient-to-r from-cyan-600 to-sky-400 transition-all duration-200" style="width: 100%;"></div>
+        <div class="absolute inset-0 flex items-center justify-between px-2 text-[11px] font-bold text-white drop-shadow">
+          <span>ST</span>
+          <span id="st-text" class="font-mono">134</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6D. Action Row (Asymmetric Weapons + Hero Q/R + Utility Chips) -->
+    <div class="flex items-end justify-between gap-2">
+      <!-- Asymmetric Weapon Switcher -->
+      <div class="flex items-end gap-1.5">
+        <!-- Active Weapon (Full Height 58px) -->
+        <button id="btn-weapon-active" type="button"
+          class="relative w-[78px] h-[58px] rounded-xl bg-[#1b2130]/95 border-2 border-[#f5c518] shadow-[0_0_16px_rgba(245,197,24,0.2)] flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95">
+          <span id="active-weapon-key" class="absolute top-1 left-1.5 text-[10px] font-extrabold text-[#f5c518]">2</span>
+          <span id="active-weapon-emoji" class="text-xl leading-none">🔨</span>
+          <span id="active-weapon-name" class="text-[11px] font-bold text-white mt-0.5">Hammer</span>
+        </button>
+
+        <!-- Inactive Offhand Weapon (Smaller & Dimmer 48px) -->
+        <button id="btn-weapon-offhand" type="button"
+          class="relative w-[62px] h-[48px] rounded-xl bg-[#131722]/85 hover:bg-[#1b2130] border border-slate-700/70 flex flex-col items-center justify-center opacity-75 hover:opacity-100 transition-all cursor-pointer active:scale-95">
+          <span id="offhand-weapon-key" class="absolute top-1 left-1.5 text-[10px] font-bold text-slate-400">1</span>
+          <span id="offhand-weapon-emoji" class="text-base leading-none">🌙</span>
+          <span id="offhand-weapon-name" class="text-[10px] font-semibold text-slate-300 mt-0.5">Glaive</span>
+        </button>
+      </div>
+
+      <!-- Hero Q & R Ability Tiles (58px x 58px) -->
+      <div class="flex items-center gap-2">
+        <button id="btn-ability-q" type="button"
+          class="relative w-[58px] h-[58px] rounded-xl bg-[#1b2130]/95 hover:bg-[#242c40] border-2 border-sky-400/70 shadow-lg flex flex-col items-center justify-center overflow-hidden transition-all cursor-pointer active:scale-95">
+          <span class="absolute top-0.5 left-1.5 text-[10px] font-extrabold text-sky-300 z-20">Q</span>
+          <span id="q-emoji" class="text-xl leading-none z-10">🔥</span>
+          <span id="q-name" class="text-[10px] font-semibold text-slate-100 mt-0.5 truncate max-w-[50px] z-10">Stoke</span>
+          <!-- Radial Cooldown Overlay -->
+          <div id="q-cd-sweep" class="hidden absolute inset-0 z-20 pointer-events-none"></div>
+          <span id="q-cd-text" class="hidden absolute inset-0 z-30 flex items-center justify-center text-base font-extrabold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"></span>
+        </button>
+
+        <button id="btn-ability-r" type="button"
+          class="relative w-[58px] h-[58px] rounded-xl bg-[#1b2130]/95 hover:bg-[#242c40] border-2 border-sky-400/70 shadow-lg flex flex-col items-center justify-center overflow-hidden transition-all cursor-pointer active:scale-95">
+          <span class="absolute top-0.5 left-1.5 text-[10px] font-extrabold text-sky-300 z-20">R</span>
+          <span id="r-emoji" class="text-xl leading-none z-10">🌋</span>
+          <span id="r-name" class="text-[10px] font-semibold text-slate-100 mt-0.5 truncate max-w-[50px] z-10">Crater</span>
+          <!-- Radial Cooldown Overlay -->
+          <div id="r-cd-sweep" class="hidden absolute inset-0 z-20 pointer-events-none"></div>
+          <span id="r-cd-text" class="hidden absolute inset-0 z-30 flex items-center justify-center text-base font-extrabold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"></span>
+        </button>
+      </div>
+
+      <!-- Compact Stacked Utility Cooldown Chips (RMB Shield & SPACE Dash) -->
+      <div class="flex flex-col gap-1.5 w-[76px]">
+        <button id="btn-shield" type="button"
+          class="relative h-[26px] rounded-lg bg-[#131722]/90 hover:bg-[#1b2130] border border-slate-700/70 px-2 flex items-center justify-between text-[11px] font-semibold text-slate-200 overflow-hidden cursor-pointer active:scale-95">
+          <span class="text-[9px] text-slate-400 font-bold z-10">RMB</span>
+          <span class="z-10">🛡️</span>
+          <div id="shield-cd-bar" class="hidden absolute inset-0 bg-sky-500/35 pointer-events-none"></div>
+        </button>
+        <button id="btn-dash" type="button"
+          class="relative h-[26px] rounded-lg bg-[#131722]/90 hover:bg-[#1b2130] border border-slate-700/70 px-2 flex items-center justify-between text-[11px] font-semibold text-slate-200 overflow-hidden cursor-pointer active:scale-95">
+          <span class="text-[9px] text-slate-400 font-bold z-10">SPC</span>
+          <span class="z-10">💨</span>
+          <div id="dash-cd-bar" class="hidden absolute inset-0 bg-amber-500/35 pointer-events-none"></div>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 7. BOTTOM-RIGHT CONTROLS (?) + COLLAPSIBLE HUD SIMULATOR DRAWER       -->
+  <!-- ===================================================================== -->
+  <div class="fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2">
+    <!-- Collapsible HUD Simulator Drawer -->
+    <div id="sim-drawer" class="hidden w-72 rounded-xl bg-[#131722]/95 backdrop-blur-md border border-slate-700/80 shadow-2xl p-3 text-xs">
+      <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-700/60">
+        <span class="font-bold text-amber-300 uppercase tracking-wider text-[11px]">HUD Simulator</span>
+        <button id="btn-close-sim" type="button" class="text-slate-400 hover:text-white cursor-pointer">×</button>
+      </div>
+
+      <!-- Mode Switch -->
+      <div class="mb-2.5">
+        <div class="text-[10px] text-slate-400 font-semibold uppercase mb-1">Zone Mode</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="sim-mode-solo" type="button" class="py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer">Solo Overworld</button>
+          <button id="sim-mode-dungeon" type="button" class="py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer">Dungeon + Boss</button>
+        </div>
+      </div>
+
+      <!-- Hammer Heat & Vitals -->
+      <div class="grid grid-cols-2 gap-1.5 mb-2.5">
+        <button id="sim-heat-add" type="button" class="py-1.5 px-2 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-amber-500/40 text-amber-200 font-semibold cursor-pointer">🔥 Heat +1</button>
+        <button id="sim-heat-spend" type="button" class="py-1.5 px-2 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-slate-700 text-slate-200 font-semibold cursor-pointer">💥 Spend Slam</button>
+        <button id="sim-dmg" type="button" class="py-1.5 px-2 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-rose-500/40 text-rose-300 font-semibold cursor-pointer">💔 Take -35 HP</button>
+        <button id="sim-heal" type="button" class="py-1.5 px-2 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-emerald-500/40 text-emerald-300 font-semibold cursor-pointer">💚 Full Heal</button>
+      </div>
+
+      <!-- Timed Buffs & Debuffs -->
+      <div class="mb-2.5">
+        <div class="text-[10px] text-slate-400 font-semibold uppercase mb-1">Timed Effects</div>
+        <div class="grid grid-cols-3 gap-1">
+          <button id="sim-add-buff" type="button" class="py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-semibold cursor-pointer">+ Buff</button>
+          <button id="sim-add-debuff" type="button" class="py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-semibold cursor-pointer">+ Debuff</button>
+          <button id="sim-clear-fx" type="button" class="py-1 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-slate-700 text-slate-300 font-semibold cursor-pointer">Clear</button>
+        </div>
+      </div>
+
+      <!-- Party & Boss Debuffs -->
+      <div class="space-y-1.5">
+        <button id="sim-toggle-downed" type="button" class="w-full py-1.5 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-rose-500/40 text-rose-200 font-semibold cursor-pointer">
+          🚑 Toggle Teammate Downed
+        </button>
+        <div class="grid grid-cols-3 gap-1">
+          <button data-boss-debuff="mark" type="button" class="py-1 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-amber-400/40 text-amber-200 font-semibold cursor-pointer">🪶 Mark</button>
+          <button data-boss-debuff="burn" type="button" class="py-1 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-rose-400/40 text-rose-200 font-semibold cursor-pointer">🔥 Burn</button>
+          <button data-boss-debuff="slow" type="button" class="py-1 rounded-lg bg-[#1b2130] hover:bg-[#252d40] border border-sky-400/40 text-sky-200 font-semibold cursor-pointer">❄️ Slow</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keybind Controls Popover -->
+    <div id="controls-popover" class="hidden w-56 rounded-xl bg-[#131722]/95 backdrop-blur-md border border-slate-700/80 shadow-2xl p-3 text-xs">
+      <div class="font-bold text-white mb-2">Combat Controls</div>
+      <div class="space-y-1.5 text-slate-300">
+        <div class="flex justify-between"><span>Attack / Hold Heavy</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">LMB</kbd></div>
+        <div class="flex justify-between"><span>Shield / Parry</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">RMB</kbd></div>
+        <div class="flex justify-between"><span>Dash / Dodge</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">SPACE</kbd></div>
+        <div class="flex justify-between"><span>Weapon Abilities</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">Q / R</kbd></div>
+        <div class="flex justify-between"><span>Swap Weapons</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">1 / 2</kbd></div>
+        <div class="flex justify-between"><span>Chat</span><kbd class="px-1.5 py-0.5 rounded bg-[#1b2130] text-slate-200 font-mono text-[10px]">ENTER</kbd></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Action Buttons -->
+    <div class="flex items-center gap-1.5">
+      <button id="btn-sim-toggle" type="button"
+        class="px-3 py-1.5 rounded-lg bg-[#131722]/90 hover:bg-[#1b2130] border border-amber-400/40 text-xs font-semibold text-amber-300 shadow-lg cursor-pointer">
+        ⚙️ Simulator
+      </button>
+      <button id="btn-controls" type="button"
+        class="px-3 py-1.5 rounded-lg bg-[#131722]/90 hover:bg-[#1b2130] border border-slate-700/70 text-xs font-semibold text-slate-300 hover:text-white shadow-lg cursor-pointer">
+        Controls (?)
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. DATA & STATE
+    // =========================================================================
+    const WEAPONS = {
+      glaive: {
+        id: 'glaive',
+        key: '1',
+        name: 'Glaive',
+        emoji: '🌙',
+        q: { id: 'raven_call', name: 'Raven', emoji: '🪶', cd: 10 },
+        r: { id: 'fortunes_roll', name: 'Fortune', emoji: '🎲', cd: 12 },
+      },
+      hammer: {
+        id: 'hammer',
+        key: '2',
+        name: 'Hammer',
+        emoji: '🔨',
+        q: { id: 'stoke', name: 'Stoke', emoji: '🔥', cd: 10 },
+        r: { id: 'crater', name: 'Crater', emoji: '🌋', cd: 14 },
+      },
+    };
+
+    const BUFF_POOL = [
+      { id: 'haste', label: 'Haste', emoji: '⚡', duration: 8, type: 'buff', color: '#10b981' },
+      { id: 'stoke_res', label: 'Stoke', emoji: '🔥', duration: 6, type: 'buff', color: '#f5c518' },
+      { id: 'fortune', label: 'Fortune ×3', emoji: '🎲', duration: 10, stacks: 3, type: 'buff', color: '#f5c518' },
+    ];
+
+    const DEBUFF_POOL = [
+      { id: 'snare', label: 'Snare', emoji: '🕸️', duration: 5, type: 'debuff', color: '#ef4444' },
+      { id: 'burn', label: 'Burn', emoji: '🔥', duration: 6, type: 'debuff', color: '#ef4444' },
+    ];
+
+    const state = {
+      mode: 'dungeon', // 'solo' | 'dungeon'
+      activeWeapon: 'hammer',
+      hp: 126,
+      maxHp: 126,
+      st: 134,
+      maxSt: 134,
+      heat: 2,
+      cooldowns: {
+        raven_call: 0,
+        fortunes_roll: 0,
+        stoke: 0,
+        crater: 0,
+        shield: 0,
+        dash: 0,
+      },
+      effects: [
+        { id: 'haste', label: 'Haste', emoji: '⚡', remaining: 6.4, duration: 8, type: 'buff', color: '#10b981' },
+        { id: 'fortune', label: 'Fortune', emoji: '🎲', remaining: 9.2, duration: 10, stacks: 3, type: 'buff', color: '#f5c518' },
+        { id: 'snare', label: 'Snare', emoji: '🕸️', remaining: 3.8, duration: 5, type: 'debuff', color: '#ef4444' },
+      ],
+      bossDebuffs: { mark: true, burn: true, slow: false },
+      party: [
+        { name: 'Kim', avatar: '🦊', hp: 92, maxHp: 120, downed: false },
+        { name: 'Milo', avatar: '🧙', hp: 58, maxHp: 100, downed: false },
+        { name: 'Sora', avatar: '🐱', hp: 110, maxHp: 110, downed: false },
+      ],
+    };
+
+    // =========================================================================
+    // 2. RENDERERS
+    // =========================================================================
+    function renderMode() {
+      const isDungeon = state.mode === 'dungeon';
+      document.getElementById('dungeon-boss-strip').classList.toggle('hidden', !isDungeon);
+      document.getElementById('party-frames').classList.toggle('hidden', !isDungeon);
+      document.getElementById('run-boons-shelf').classList.toggle('hidden', !isDungeon);
+
+      const soloBtn = document.getElementById('sim-mode-solo');
+      const dungBtn = document.getElementById('sim-mode-dungeon');
+      soloBtn.className = `py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+        !isDungeon ? 'bg-[#f5c518]/20 border-[#f5c518] text-[#f5c518]' : 'bg-[#1b2130] border-slate-700 text-slate-300'
+      }`;
+      dungBtn.className = `py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+        isDungeon ? 'bg-[#f5c518]/20 border-[#f5c518] text-[#f5c518]' : 'bg-[#1b2130] border-slate-700 text-slate-300'
+      }`;
+    }
+
+    function renderWeapons() {
+      const active = WEAPONS[state.activeWeapon];
+      const offhand = WEAPONS[state.activeWeapon === 'hammer' ? 'glaive' : 'hammer'];
+
+      document.getElementById('active-weapon-key').textContent = active.key;
+      document.getElementById('active-weapon-emoji').textContent = active.emoji;
+      document.getElementById('active-weapon-name').textContent = active.name;
+      document.getElementById('player-weapon-badge').textContent = active.emoji;
+
+      document.getElementById('offhand-weapon-key').textContent = offhand.key;
+      document.getElementById('offhand-weapon-emoji').textContent = offhand.emoji;
+      document.getElementById('offhand-weapon-name').textContent = offhand.name;
+
+      document.getElementById('q-emoji').textContent = active.q.emoji;
+      document.getElementById('q-name').textContent = active.q.name;
+      document.getElementById('r-emoji').textContent = active.r.emoji;
+      document.getElementById('r-name').textContent = active.r.name;
+
+      renderHammerHeat();
+      renderCooldowns();
+    }
+
+    function renderHammerHeat() {
+      const gauge = document.getElementById('hammer-heat-gauge');
+      const isHammer = state.activeWeapon === 'hammer';
+      gauge.classList.toggle('hidden', !isHammer);
+      if (!isHammer) return;
+
+      const pipsEl = document.getElementById('heat-pips');
+      pipsEl.innerHTML = '';
+      for (let i = 1; i <= 3; i++) {
+        const lit = i <= state.heat;
+        const max = state.heat === 3;
+        const pip = document.createElement('span');
+        pip.className = `w-2.5 h-2.5 rounded-full transition-all duration-150 ${
+          lit
+            ? max
+              ? 'bg-orange-500 shadow-[0_0_10px_#f97316] scale-110'
+              : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'
+            : 'bg-slate-700'
+        }`;
+        pipsEl.appendChild(pip);
+      }
+
+      const label = document.getElementById('heat-label');
+      label.textContent = state.heat === 3 ? 'MAX HEAT 3/3' : `Heat ${state.heat}/3`;
+      label.className = `text-[11px] font-bold ml-1 ${state.heat === 3 ? 'text-orange-400' : 'text-amber-300'}`;
+    }
+
+    function renderVitals() {
+      const hpPct = Math.max(0, Math.min(100, (state.hp / state.maxHp) * 100));
+      const stPct = Math.max(0, Math.min(100, (state.st / state.maxSt) * 100));
+
+      document.getElementById('hp-fill').style.width = `${hpPct}%`;
+      document.getElementById('hp-text').textContent = `${Math.round(state.hp)} / ${state.maxHp}`;
+
+      const hpWrap = document.getElementById('hp-bar-wrap');
+      const isLow = hpPct <= 30;
+      hpWrap.classList.toggle('low-hp-pulse', isLow);
+      hpWrap.classList.toggle('border-rose-500', isLow);
+      hpWrap.classList.toggle('border-emerald-500/50', !isLow);
+
+      document.getElementById('st-fill').style.width = `${stPct}%`;
+      document.getElementById('st-text').textContent = `${Math.round(state.st)}`;
+    }
+
+    function renderCooldowns() {
+      const active = WEAPONS[state.activeWeapon];
+      updateAbilityTile('q', active.q.id, active.q.cd);
+      updateAbilityTile('r', active.r.id, active.r.cd);
+
+      const shieldBar = document.getElementById('shield-cd-bar');
+      if (state.cooldowns.shield > 0) {
+        shieldBar.classList.remove('hidden');
+        shieldBar.style.width = `${(state.cooldowns.shield / 2.5) * 100}%`;
+      } else {
+        shieldBar.classList.add('hidden');
+      }
+
+      const dashBar = document.getElementById('dash-cd-bar');
+      if (state.cooldowns.dash > 0) {
+        dashBar.classList.remove('hidden');
+        dashBar.style.width = `${(state.cooldowns.dash / 1.8) * 100}%`;
+      } else {
+        dashBar.classList.add('hidden');
+      }
+    }
+
+    function updateAbilityTile(slotKey, abilityId, maxCd) {
+      const rem = state.cooldowns[abilityId] || 0;
+      const sweep = document.getElementById(`${slotKey}-cd-sweep`);
+      const text = document.getElementById(`${slotKey}-cd-text`);
+
+      if (rem > 0) {
+        const deg = (rem / maxCd) * 360;
+        sweep.classList.remove('hidden');
+        sweep.style.background = `conic-gradient(rgba(10, 14, 24, 0.82) ${deg}deg, transparent ${deg}deg)`;
+        text.classList.remove('hidden');
+        text.textContent = rem < 1 ? rem.toFixed(1) : Math.ceil(rem);
+      } else {
+        sweep.classList.add('hidden');
+        text.classList.add('hidden');
+      }
+    }
+
+    function renderEffects() {
+      const buffsTray = document.getElementById('buffs-tray');
+      const debuffsTray = document.getElementById('debuffs-tray');
+      const row = document.getElementById('timed-effects-row');
+
+      const buffs = state.effects.filter((e) => e.type === 'buff').sort((a, b) => a.remaining - b.remaining);
+      const debuffs = state.effects.filter((e) => e.type === 'debuff').sort((a, b) => a.remaining - b.remaining);
+
+      if (buffs.length === 0 && debuffs.length === 0) {
+        row.style.height = '0px';
+        row.style.marginBottom = '0px';
+        buffsTray.innerHTML = '';
+        debuffsTray.innerHTML = '';
+        return;
+      }
+
+      row.style.height = '32px';
+      row.style.marginBottom = '2px';
+
+      buffsTray.innerHTML = buffs.map(renderEffectChip).join('');
+      debuffsTray.innerHTML = debuffs.map(renderEffectChip).join('');
+    }
+
+    function renderEffectChip(e) {
+      const elapsedDeg = ((e.duration - e.remaining) / e.duration) * 360;
+      const expiring = e.remaining <= 2 ? 'effect-expiring' : '';
+      const badge = e.stacks ? `×${e.stacks}` : `${Math.ceil(e.remaining)}s`;
+      return `
+        <div title="${e.label} (${e.remaining.toFixed(1)}s)"
+          class="relative w-7 h-7 rounded-md bg-[#131722]/90 flex items-center justify-center text-xs overflow-hidden shadow ${expiring}"
+          style="border: 1.5px solid ${e.color};">
+          <span class="z-10">${e.emoji}</span>
+          <div class="absolute inset-0 pointer-events-none" style="background: conic-gradient(rgba(10,14,24,0.68) ${elapsedDeg}deg, transparent ${elapsedDeg}deg);"></div>
+          <span class="absolute bottom-0 right-0.5 text-[9px] font-extrabold text-white drop-shadow z-20">${badge}</span>
+        </div>
+      `;
+    }
+
+    function renderBossDebuffs() {
+      const chips = [];
+      if (state.bossDebuffs.mark) chips.push({ emoji: '🪶', label: 'Mark', cls: 'border-amber-400/70 bg-amber-500/20 text-amber-200' });
+      if (state.bossDebuffs.burn) chips.push({ emoji: '🔥', label: 'Burn', cls: 'border-rose-400/70 bg-rose-500/20 text-rose-200' });
+      if (state.bossDebuffs.slow) chips.push({ emoji: '❄️', label: 'Slow', cls: 'border-sky-400/70 bg-sky-500/20 text-sky-200' });
+
+      const topHtml = chips.map((c) => `<span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold flex items-center gap-1 ${c.cls}">${c.emoji} ${c.label}</span>`).join('');
+      const worldHtml = chips.map((c) => `<span class="w-4 h-4 rounded border text-[10px] flex items-center justify-center ${c.cls}">${c.emoji}</span>`).join('');
+
+      document.getElementById('top-boss-debuffs').innerHTML = topHtml;
+      document.getElementById('world-boss-debuffs').innerHTML = worldHtml;
+    }
+
+    function renderParty() {
+      const list = document.getElementById('party-list');
+      list.innerHTML = state.party.map((m) => {
+        const pct = m.downed ? 0 : (m.hp / m.maxHp) * 100;
+        const border = m.downed ? 'border-rose-500 low-hp-pulse bg-rose-950/60' : 'border-slate-700/60 bg-[#131722]/85';
+        return `
+          <div class="rounded-lg border px-2 py-1.5 backdrop-blur-md transition-all ${border}">
+            <div class="flex items-center justify-between text-[11px] mb-1">
+              <span class="font-semibold text-slate-100 flex items-center gap-1.5"><span>${m.avatar}</span>${m.name}</span>
+              <span class="text-[10px] font-bold ${m.downed ? 'text-rose-300' : 'text-slate-400'}">${m.downed ? 'DOWNED' : `${m.hp}/${m.maxHp}`}</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+              <div class="h-full ${m.downed ? 'bg-rose-500' : 'bg-emerald-400'} transition-all" style="width: ${pct}%;"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 3. ACTIONS & SIMULATION LOOP
+    // =========================================================================
+    function swapWeapon(targetId) {
+      if (targetId && state.activeWeapon === targetId) return;
+      state.activeWeapon = targetId || (state.activeWeapon === 'hammer' ? 'glaive' : 'hammer');
+      renderWeapons();
+    }
+
+    function triggerAbility(slotKey) {
+      const active = WEAPONS[state.activeWeapon];
+      const ab = active[slotKey];
+      if ((state.cooldowns[ab.id] || 0) > 0) return;
+
+      state.cooldowns[ab.id] = ab.cd;
+      if (ab.id === 'stoke') {
+        state.heat = 3;
+        addTimedEffect({ id: 'stoke_res', label: 'Stoke', emoji: '🔥', duration: 6, type: 'buff', color: '#f5c518' });
+        renderHammerHeat();
+      } else if (ab.id === 'crater') {
+        state.heat = 0;
+        state.bossDebuffs.burn = true;
+        state.bossDebuffs.slow = true;
+        renderHammerHeat();
+        renderBossDebuffs();
+      } else if (ab.id === 'raven_call') {
+        state.bossDebuffs.mark = true;
+        renderBossDebuffs();
+      } else if (ab.id === 'fortunes_roll') {
+        addTimedEffect({ id: 'fortune', label: 'Fortune ×3', emoji: '🎲', duration: 10, stacks: 3, type: 'buff', color: '#f5c518' });
+      }
+      renderCooldowns();
+    }
+
+    function triggerUtility(kind) {
+      if (kind === 'shield' && state.cooldowns.shield <= 0) {
+        state.cooldowns.shield = 2.5;
+        state.st = Math.max(0, state.st - 25);
+        renderVitals();
+        renderCooldowns();
+      } else if (kind === 'dash' && state.cooldowns.dash <= 0) {
+        state.cooldowns.dash = 1.8;
+        state.st = Math.max(0, state.st - 30);
+        const sprite = document.getElementById('player-sprite');
+        sprite.style.transform = 'translateY(-10px) scale(1.08)';
+        setTimeout(() => { sprite.style.transform = ''; }, 160);
+        renderVitals();
+        renderCooldowns();
+      }
+    }
+
+    function addTimedEffect(template) {
+      const existing = state.effects.find((e) => e.id === template.id);
+      if (existing) {
+        existing.remaining = template.duration;
+      } else {
+        state.effects.push({ ...template, remaining: template.duration });
+      }
+      renderEffects();
+    }
+
+    // 100ms tick for smooth cooldown sweeps, stamina regen, and timed effects
+    let lastTick = performance.now();
+    setInterval(() => {
+      const now = performance.now();
+      const dt = (now - lastTick) / 1000;
+      lastTick = now;
+
+      // Cooldowns + ready flash
+      const active = WEAPONS[state.activeWeapon];
+      Object.keys(state.cooldowns).forEach((k) => {
+        if (state.cooldowns[k] > 0) {
+          state.cooldowns[k] = Math.max(0, state.cooldowns[k] - dt);
+          if (state.cooldowns[k] === 0) {
+            if (active.q.id === k) flashTile('btn-ability-q');
+            if (active.r.id === k) flashTile('btn-ability-r');
+          }
+        }
+      });
+
+      // Stamina regen
+      if (state.st < state.maxSt) {
+        state.st = Math.min(state.maxSt, state.st + 18 * dt);
+        renderVitals();
+      }
+
+      // Timed effects countdown
+      if (state.effects.length > 0) {
+        state.effects.forEach((e) => { e.remaining -= dt; });
+        state.effects = state.effects.filter((e) => e.remaining > 0);
+        renderEffects();
+      }
+
+      renderCooldowns();
+    }, 100);
+
+    function flashTile(id) {
+      const el = document.getElementById(id);
+      el.classList.remove('ability-ready-flash');
+      void el.offsetWidth;
+      el.classList.add('ability-ready-flash');
+    }
+
+    // =========================================================================
+    // 4. EVENT LISTENERS
+    // =========================================================================
+    document.getElementById('btn-weapon-offhand').addEventListener('click', () => swapWeapon());
+    document.getElementById('btn-ability-q').addEventListener('click', () => triggerAbility('q'));
+    document.getElementById('btn-ability-r').addEventListener('click', () => triggerAbility('r'));
+    document.getElementById('btn-shield').addEventListener('click', () => triggerUtility('shield'));
+    document.getElementById('btn-dash').addEventListener('click', () => triggerUtility('dash'));
+
+    // Profile popover
+    document.getElementById('btn-profile').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('profile-popover').classList.toggle('hidden');
+    });
+
+    // Controls popover
+    document.getElementById('btn-controls').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('controls-popover').classList.toggle('hidden');
+    });
+
+    // Simulator drawer
+    document.getElementById('btn-sim-toggle').addEventListener('click', () => {
+      document.getElementById('sim-drawer').classList.toggle('hidden');
+    });
+    document.getElementById('btn-close-sim').addEventListener('click', () => {
+      document.getElementById('sim-drawer').classList.add('hidden');
+    });
+
+    document.getElementById('sim-mode-solo').addEventListener('click', () => { state.mode = 'solo'; renderMode(); });
+    document.getElementById('sim-mode-dungeon').addEventListener('click', () => { state.mode = 'dungeon'; renderMode(); });
+
+    document.getElementById('sim-heat-add').addEventListener('click', () => {
+      state.activeWeapon = 'hammer';
+      state.heat = Math.min(3, state.heat + 1);
+      renderWeapons();
+    });
+    document.getElementById('sim-heat-spend').addEventListener('click', () => {
+      state.heat = 0;
+      renderHammerHeat();
+    });
+
+    document.getElementById('sim-dmg').addEventListener('click', () => {
+      state.hp = Math.max(12, state.hp - 35);
+      renderVitals();
+    });
+    document.getElementById('sim-heal').addEventListener('click', () => {
+      state.hp = state.maxHp;
+      renderVitals();
+    });
+
+    let buffIdx = 0;
+    document.getElementById('sim-add-buff').addEventListener('click', () => {
+      addTimedEffect(BUFF_POOL[buffIdx % BUFF_POOL.length]);
+      buffIdx++;
+    });
+    let debuffIdx = 0;
+    document.getElementById('sim-add-debuff').addEventListener('click', () => {
+      addTimedEffect(DEBUFF_POOL[debuffIdx % DEBUFF_POOL.length]);
+      debuffIdx++;
+    });
+    document.getElementById('sim-clear-fx').addEventListener('click', () => {
+      state.effects = [];
+      renderEffects();
+    });
+
+    document.getElementById('sim-toggle-downed').addEventListener('click', () => {
+      state.party[1].downed = !state.party[1].downed;
+      renderParty();
+    });
+
+    document.querySelectorAll('[data-boss-debuff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.bossDebuff;
+        state.bossDebuffs[key] = !state.bossDebuffs[key];
+        renderBossDebuffs();
+      });
+    });
+
+    // Chat dock: Hide, send message, emotes
+    let chatHidden = false;
+    document.getElementById('btn-toggle-chat').addEventListener('click', (e) => {
+      chatHidden = !chatHidden;
+      document.getElementById('chat-body').classList.toggle('hidden', chatHidden);
+      e.currentTarget.textContent = chatHidden ? 'Show' : 'Hide';
+    });
+
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const msg = input.value.trim();
+      if (!msg) return;
+      appendChat('localhost', msg);
+      input.value = '';
+      input.blur();
+    });
+
+    document.getElementById('btn-emote').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('emote-popover').classList.toggle('hidden');
+    });
+
+    document.querySelectorAll('[data-emote]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        appendChat('localhost', btn.dataset.emote);
+        document.getElementById('emote-popover').classList.add('hidden');
+      });
+    });
+
+    function appendChat(author, text) {
+      const log = document.getElementById('chat-messages');
+      const line = document.createElement('div');
+      line.innerHTML = `<span class="font-semibold text-emerald-300">${author}:</span> <span class="text-slate-100"></span>`;
+      line.querySelector('span:last-child').textContent = text;
+      log.appendChild(line);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // Close popovers on outside click
+    document.addEventListener('click', () => {
+      document.getElementById('profile-popover').classList.add('hidden');
+      document.getElementById('controls-popover').classList.add('hidden');
+      document.getElementById('emote-popover').classList.add('hidden');
+    });
+
+    // Keyboard bindings (disabled while typing in chat)
+    document.addEventListener('keydown', (e) => {
+      const chatInput = document.getElementById('chat-input');
+      if (document.activeElement === chatInput) {
+        if (e.key === 'Escape') chatInput.blur();
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === '1') swapWeapon('glaive');
+      else if (key === '2') swapWeapon('hammer');
+      else if (key === 'q') triggerAbility('q');
+      else if (key === 'r') triggerAbility('r');
+      else if (e.code === 'Space') { e.preventDefault(); triggerUtility('dash'); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (chatHidden) {
+          chatHidden = false;
+          document.getElementById('chat-body').classList.remove('hidden');
+          document.getElementById('btn-toggle-chat').textContent = 'Hide';
+        }
+        chatInput.focus();
+      }
+    });
+
+    // Initial render
+    renderMode();
+    renderWeapons();
+    renderVitals();
+    renderEffects();
+    renderBossDebuffs();
+    renderParty();
+  </script>
+</body>
+</html>

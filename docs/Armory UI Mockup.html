@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Armory — Loadout Mockup</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            armory: {
+              bg: '#171a24',
+              card: '#1e2230',
+              cardHover: '#24293a',
+              border: '#2d3348',
+              gold: '#f5c518',
+              blue: '#60a5fa',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Subtle custom scrollbar for the weapon list rail */
+    .armory-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .armory-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .armory-scroll::-webkit-scrollbar-thumb {
+      background: #2d3348;
+      border-radius: 9999px;
+    }
+    .armory-scroll::-webkit-scrollbar-thumb:hover {
+      background: #3d4561;
+    }
+
+    /* Ambient blurred game-world backdrop */
+    .game-backdrop {
+      background:
+        radial-gradient(circle at 22% 28%, rgba(45, 95, 78, 0.28), transparent 45%),
+        radial-gradient(circle at 78% 70%, rgba(56, 78, 130, 0.25), transparent 48%),
+        radial-gradient(circle at 50% 50%, rgba(20, 24, 36, 0.85), rgba(10, 12, 18, 0.96));
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translate(-50%, 10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-anim {
+      animation: toastIn 180ms ease-out forwards;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased text-slate-100 bg-[#0b0d14] min-h-screen flex flex-col items-center justify-center p-3 sm:p-6 selection:bg-[#f5c518]/30">
+
+  <!-- Blurred Dark Game-World Backdrop -->
+  <div class="fixed inset-0 game-backdrop pointer-events-none"></div>
+  <!-- Subtle ambient grid to suggest top-down game world -->
+  <div class="fixed inset-0 opacity-[0.04] pointer-events-none" style="background-image: linear-gradient(#94a3b8 1px, transparent 1px), linear-gradient(90deg, #94a3b8 1px, transparent 1px); background-size: 48px 48px;"></div>
+
+  <!-- Main Stage Wrapper -->
+  <div class="relative z-10 w-full max-w-[740px] flex flex-col items-center gap-4">
+
+    <!-- Armory Modal -->
+    <div id="armory-modal" role="dialog" aria-modal="true" aria-labelledby="armory-title"
+      class="w-full bg-[#171a24]/95 backdrop-blur-md border border-[#2d3348] rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden transition-all duration-200">
+
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-[#2d3348]/80">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-[#1e2230] border border-[#2d3348] flex items-center justify-center text-lg shadow-inner">
+            ⚔️
+          </div>
+          <div>
+            <h1 id="armory-title" class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">Armory</h1>
+          </div>
+        </div>
+        <button id="btn-close" type="button" aria-label="Close Armory"
+          class="w-9 h-9 rounded-full bg-[#1e2230] hover:bg-[#282e42] border border-[#2d3348] text-slate-300 hover:text-white flex items-center justify-center text-lg transition-colors cursor-pointer">
+          ×
+        </button>
+      </div>
+
+      <!-- Loadout Header Strip (Always Visible) -->
+      <div class="px-5 pt-4 pb-4 bg-[#141720]/60 border-b border-[#2d3348]/80">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <!-- Slot 1 Card -->
+          <button id="slot-card-0" type="button"
+            class="flex-1 text-left rounded-xl p-3 border transition-all duration-150 cursor-pointer focus:outline-none">
+            <!-- Populated by JS -->
+          </button>
+
+          <!-- Center Swap Button -->
+          <button id="btn-swap-slots" type="button" title="Swap Slot 1 and Slot 2" aria-label="Swap Slot 1 and Slot 2"
+            class="self-center shrink-0 w-9 h-9 rounded-full bg-[#1e2230] hover:bg-[#2a3044] border border-[#2d3348] hover:border-[#f5c518]/60 text-slate-300 hover:text-[#f5c518] flex items-center justify-center text-base font-semibold transition-all cursor-pointer active:scale-95">
+            ⇄
+          </button>
+
+          <!-- Slot 2 Card -->
+          <button id="slot-card-1" type="button"
+            class="flex-1 text-left rounded-xl p-3 border transition-all duration-150 cursor-pointer focus:outline-none">
+            <!-- Populated by JS -->
+          </button>
+        </div>
+      </div>
+
+      <!-- Two-Column Workspace -->
+      <div class="flex flex-col md:flex-row min-h-[340px]">
+
+        <!-- Left Rail: Single Weapon List -->
+        <aside class="w-full md:w-[220px] shrink-0 border-b md:border-b-0 md:border-r border-[#2d3348]/80 p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-2.5 px-1">
+            <span id="rail-heading" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              EQUIP TO SLOT 1
+            </span>
+          </div>
+          <div id="weapon-list" class="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible md:overflow-y-auto md:max-h-[310px] armory-scroll pb-1 md:pb-0">
+            <!-- Populated by JS -->
+          </div>
+        </aside>
+
+        <!-- Right Panel: Selected Weapon Detail & Abilities -->
+        <main class="flex-1 p-5 flex flex-col justify-between bg-[#171a24]">
+          <div>
+            <!-- Weapon Header -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2.5">
+                <span id="detail-emoji" class="text-2xl leading-none">🌙</span>
+                <h2 id="detail-name" class="text-lg font-bold text-white tracking-tight">Glaive</h2>
+                <span id="detail-rank-pill" class="px-2 py-0.5 rounded-md text-xs font-semibold bg-[#1e2230] border border-[#2d3348] text-slate-200">
+                  Rank 54
+                </span>
+              </div>
+              <span id="detail-slot-tag" class="text-xs font-medium text-[#f5c518]/90">
+                Slot 1
+              </span>
+            </div>
+
+            <!-- Slim 3px XP Progress Bar -->
+            <div class="w-full h-[3px] bg-[#252a3b] rounded-full overflow-hidden mb-2.5">
+              <div id="detail-xp-bar" class="h-full bg-[#f5c518] rounded-full transition-all duration-300" style="width: 68%;"></div>
+            </div>
+
+            <!-- Weapon Role Subtitle -->
+            <p id="detail-role" class="text-xs sm:text-[13px] text-slate-400 mb-5">
+              Spacing polearm · Long sweeping arcs &amp; snap thrust finisher.
+            </p>
+
+            <!-- Abilities Section -->
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                ABILITIES · ASSIGN Q &amp; R
+              </span>
+            </div>
+
+            <div id="ability-list" class="flex flex-col gap-2.5">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-5 py-3.5 bg-[#141720]/80 border-t border-[#2d3348]/80 flex flex-wrap items-center justify-between gap-3">
+        <div id="footer-status" class="text-xs text-slate-400 flex items-center gap-2">
+          <!-- Populated by JS -->
+        </div>
+        <div class="flex items-center gap-2.5 ml-auto">
+          <button id="btn-reset" type="button"
+            class="hidden px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-[#1e2230] hover:bg-[#282e42] border border-[#2d3348] transition-colors cursor-pointer">
+            Reset
+          </button>
+          <button id="btn-save" type="button" disabled
+            class="relative px-5 py-2 rounded-xl text-sm font-bold transition-all duration-150 flex items-center gap-2">
+            <!-- Populated by JS -->
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Mock Controls Pill Bar -->
+    <div class="flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-full bg-[#171a24]/90 border border-[#2d3348] shadow-lg backdrop-blur-md">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 pl-1.5 pr-1">Mock Controls</span>
+      <button id="btn-toggle-locks" type="button"
+        class="px-3 py-1.5 rounded-full text-xs font-medium bg-[#1e2230] hover:bg-[#282e42] border border-[#2d3348] text-slate-200 transition-colors cursor-pointer">
+        Preview Low-Rank Locks (Staff R1 / Axe R3)
+      </button>
+      <button id="btn-reopen" type="button"
+        class="hidden px-3 py-1.5 rounded-full text-xs font-semibold bg-[#f5c518] hover:bg-[#fbd13b] text-[#11131a] transition-colors cursor-pointer">
+        Reopen Modal
+      </button>
+    </div>
+
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#1e2230] border border-[#f5c518]/60 text-slate-100 text-xs font-semibold shadow-2xl flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-[#f5c518]"></span>
+    <span id="toast-text">Loadout saved</span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. WEAPON & ABILITY DATA
+    // =========================================================================
+    const BASE_WEAPONS = [
+      {
+        id: 'sword',
+        name: 'Sword',
+        emoji: '⚔️',
+        rank: 29,
+        xpPercent: 44,
+        role: 'Agile generalist · Fast slashes, reliable mobility, and clean parries.',
+        abilities: [
+          { id: 'dash_slash', name: 'Dash Slash', emoji: '⚡', cd: '6s', unlockRank: 1, desc: 'Lunge forward with a crisp horizontal cut that passes through light foes.' },
+          { id: 'parry_riposte', name: 'Parry Riposte', emoji: '🛡️', cd: '9s', unlockRank: 2, desc: 'Raise a brief counter stance; blocking a hit triggers a heavy riposte.' },
+          { id: 'whirlwind', name: 'Whirlwind', emoji: '🌪️', cd: '12s', unlockRank: 4, desc: 'Spin through nearby enemies, dealing rapid AoE slashes around you.' },
+        ],
+      },
+      {
+        id: 'blaster',
+        name: 'Blaster',
+        emoji: '🏹',
+        rank: 12,
+        xpPercent: 72,
+        role: 'Ranged skirmisher · Kite threats and snipe priority targets from afar.',
+        abilities: [
+          { id: 'quick_roll', name: 'Quick Roll', emoji: '💨', cd: '6s', unlockRank: 1, desc: 'Tumble away from danger and instantly reload your next volley.' },
+          { id: 'piercing_shot', name: 'Piercing Shot', emoji: '🎯', cd: '9s', unlockRank: 2, desc: 'Fire a high-velocity bolt that pierces every enemy in a line.' },
+          { id: 'overcharge_salvo', name: 'Overcharge Salvo', emoji: '💥', cd: '13s', unlockRank: 4, desc: 'Unleash a rapid fan of charged bolts that shred shields.' },
+        ],
+      },
+      {
+        id: 'bomb',
+        name: 'Bomb',
+        emoji: '🧨',
+        rank: 16,
+        xpPercent: 31,
+        role: 'Area demolition · Control choke points with timed blasts and hazards.',
+        abilities: [
+          { id: 'smoke_toss', name: 'Smoke Toss', emoji: '🌫️', cd: '7s', unlockRank: 1, desc: 'Lob a blinding smoke bomb that slows and disrupts pursuing packs.' },
+          { id: 'cluster_fuse', name: 'Cluster Fuse', emoji: '🎇', cd: '10s', unlockRank: 2, desc: 'Toss a splitting charge that scatters three secondary mini-bombs.' },
+          { id: 'mega_keg', name: 'Mega Keg', emoji: '💣', cd: '14s', unlockRank: 4, desc: 'Drop a massive powder keg that detonates for huge AoE poise damage.' },
+        ],
+      },
+      {
+        id: 'staff',
+        name: 'Staff',
+        emoji: '🪄',
+        rank: 8,
+        xpPercent: 55,
+        role: 'Arcane controller · Zone crowds with elemental bursts and blinks.',
+        abilities: [
+          { id: 'arcane_blink', name: 'Arcane Blink', emoji: '✨', cd: '7s', unlockRank: 1, desc: 'Teleport a short distance toward your cursor, leaving an arcane spark.' },
+          { id: 'frost_nova', name: 'Frost Nova', emoji: '❄️', cd: '10s', unlockRank: 2, desc: 'Erupt in a ring of frost that chills and snares surrounding enemies.' },
+          { id: 'starfall_beam', name: 'Starfall Beam', emoji: '☄️', cd: '14s', unlockRank: 4, desc: 'Call down a focused celestial beam that scorches a target zone.' },
+        ],
+      },
+      {
+        id: 'axe',
+        name: 'Axe',
+        emoji: '🪓',
+        rank: 16,
+        xpPercent: 80,
+        role: 'Relentless bruiser · Wide cleaves and aggressive close-range pressure.',
+        abilities: [
+          { id: 'cleave_lunge', name: 'Cleave Lunge', emoji: '🪓', cd: '7s', unlockRank: 1, desc: 'Leap forward into a heavy downward chop that breaks guard.' },
+          { id: 'warcry', name: 'Warcry', emoji: '📣', cd: '11s', unlockRank: 2, desc: 'Roar to boost haste and stagger nearby foes for a short burst.' },
+          { id: 'execution_spin', name: 'Execution Spin', emoji: '🩸', cd: '13s', unlockRank: 4, desc: 'Channel a brutal spinning cleave dealing bonus damage to low-HP foes.' },
+        ],
+      },
+      {
+        id: 'glaive',
+        name: 'Glaive',
+        emoji: '🌙',
+        rank: 54,
+        xpPercent: 68,
+        role: 'Spacing polearm · Long sweeping arcs & snap thrust finisher.',
+        abilities: [
+          { id: 'pole_vault', name: 'Pole Vault', emoji: '🤸', cd: '7s', unlockRank: 1, desc: 'Vault toward the aim point, untouchable mid-air. Escape or re-space.' },
+          { id: 'raven_call', name: 'Raven Call', emoji: '🪶', cd: '10s', unlockRank: 2, desc: 'Ravens strike an area and mark enemies inside. Mark, then sweep them.' },
+          { id: 'fortunes_roll', name: "Fortune's Roll", emoji: '🎲', cd: '12s', unlockRank: 4, desc: 'Roll a die: your next 3 hits deal ×0.5 to ×2. Gamble before a big combo.' },
+        ],
+      },
+      {
+        id: 'hammer',
+        name: 'Hammer',
+        emoji: '🔨',
+        rank: 31,
+        xpPercent: 40,
+        role: 'Heavy siege warhammer · Core slams, shockwaves & Furnace Maw heat.',
+        abilities: [
+          { id: 'battering_charge', name: 'Battering Charge', emoji: '🐺', cd: '8s', unlockRank: 1, desc: 'Charge forward like a siege ram, shoving enemies in your path.' },
+          { id: 'stoke_furnace', name: 'Stoke the Furnace', emoji: '🔥', cd: '10s', unlockRank: 2, desc: 'Instantly ignite max Furnace Maw heat and brace against interruption.' },
+          { id: 'crater_of_doom', name: 'Crater of Doom', emoji: '🌋', cd: '14s', unlockRank: 4, desc: 'Smash the ground to leave a burning, slowing crater.' },
+        ],
+      },
+    ];
+
+    // Default per-weapon Q/R bindings
+    const INITIAL_BINDINGS = {
+      sword:   { q: 'dash_slash',       r: 'whirlwind' },
+      blaster: { q: 'quick_roll',       r: 'piercing_shot' },
+      bomb:    { q: 'cluster_fuse',     r: 'mega_keg' },
+      staff:   { q: 'arcane_blink',     r: 'frost_nova' },
+      axe:     { q: 'cleave_lunge',     r: 'execution_spin' },
+      glaive:  { q: 'raven_call',       r: 'fortunes_roll' },
+      hammer:  { q: 'stoke_furnace',    r: 'crater_of_doom' },
+    };
+
+    // =========================================================================
+    // 2. APPLICATION STATE
+    // =========================================================================
+    let savedState = {
+      slots: ['glaive', 'hammer'],
+      bindings: structuredClone(INITIAL_BINDINGS),
+    };
+
+    let draftState = structuredClone(savedState);
+    let activeSlot = 0; // 0 = Slot 1, 1 = Slot 2
+    let lowRankPreview = false;
+    let toastTimer = null;
+
+    // =========================================================================
+    // 3. HELPERS
+    // =========================================================================
+    function getWeapon(id) {
+      const base = BASE_WEAPONS.find((w) => w.id === id);
+      if (!lowRankPreview) return base;
+      if (id === 'staff') return { ...base, rank: 1, xpPercent: 35 };
+      if (id === 'axe') return { ...base, rank: 3, xpPercent: 60 };
+      return base;
+    }
+
+    function getValidBinding(weaponId) {
+      const weapon = getWeapon(weaponId);
+      const b = draftState.bindings[weaponId];
+      const qAb = weapon.abilities.find((a) => a.id === b.q && weapon.rank >= a.unlockRank) || weapon.abilities[0];
+      const rAb = weapon.abilities.find((a) => a.id === b.r && weapon.rank >= a.unlockRank && a.id !== qAb.id) || null;
+      return { q: qAb, r: rAb };
+    }
+
+    function isDirty() {
+      return JSON.stringify(draftState) !== JSON.stringify(savedState);
+    }
+
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      const text = document.getElementById('toast-text');
+      text.textContent = message;
+      toast.classList.remove('hidden', 'toast-anim');
+      void toast.offsetWidth; // trigger reflow for animation
+      toast.classList.add('toast-anim');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2200);
+    }
+
+    // =========================================================================
+    // 4. MUTATIONS
+    // =========================================================================
+    function selectSlot(slotIndex) {
+      activeSlot = slotIndex;
+      render();
+    }
+
+    function swapSlots() {
+      const [s0, s1] = draftState.slots;
+      draftState.slots = [s1, s0];
+      render();
+    }
+
+    function equipWeaponToActiveSlot(weaponId) {
+      const otherSlot = activeSlot === 0 ? 1 : 0;
+      if (draftState.slots[activeSlot] === weaponId) return;
+
+      // Zero dead clicks: clicking the weapon in the other slot cleanly swaps both slots
+      if (draftState.slots[otherSlot] === weaponId) {
+        swapSlots();
+        return;
+      }
+
+      draftState.slots[activeSlot] = weaponId;
+      render();
+    }
+
+    function assignAbility(weaponId, abilityId, key) {
+      const weapon = getWeapon(weaponId);
+      const ab = weapon.abilities.find((a) => a.id === abilityId);
+      if (!ab || weapon.rank < ab.unlockRank) return;
+
+      const current = draftState.bindings[weaponId];
+      const otherKey = key === 'q' ? 'r' : 'q';
+
+      if (current[key] === abilityId) return; // already bound here
+
+      // If already bound to the other key, cleanly swap Q and R
+      if (current[otherKey] === abilityId) {
+        current[otherKey] = current[key];
+        current[key] = abilityId;
+      } else {
+        current[key] = abilityId;
+      }
+
+      render();
+    }
+
+    function saveLoadout() {
+      if (!isDirty()) return;
+      savedState = structuredClone(draftState);
+      render();
+      showToast('Loadout saved');
+    }
+
+    function resetLoadout() {
+      draftState = structuredClone(savedState);
+      render();
+    }
+
+    function closeModal() {
+      document.getElementById('armory-modal').classList.add('hidden');
+      document.getElementById('btn-reopen').classList.remove('hidden');
+    }
+
+    function openModal() {
+      document.getElementById('armory-modal').classList.remove('hidden');
+      document.getElementById('btn-reopen').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 5. RENDER
+    // =========================================================================
+    function renderSlotCard(slotIndex) {
+      const el = document.getElementById(`slot-card-${slotIndex}`);
+      const weapon = getWeapon(draftState.slots[slotIndex]);
+      const { q, r } = getValidBinding(weapon.id);
+      const isEditing = activeSlot === slotIndex;
+
+      if (isEditing) {
+        el.className = 'flex-1 text-left rounded-xl p-3 border transition-all duration-150 cursor-pointer focus:outline-none bg-[#f5c518]/[0.08] border-[#f5c518]/80 shadow-[0_0_0_1px_rgba(245,197,24,0.2)]';
+      } else {
+        el.className = 'flex-1 text-left rounded-xl p-3 border transition-all duration-150 cursor-pointer focus:outline-none bg-[#1e2230]/80 hover:bg-[#24293a] border-[#2d3348]';
+      }
+
+      const badgeClass = slotIndex === 0
+        ? (isEditing ? 'bg-[#f5c518] text-[#11131a]' : 'bg-[#2a3044] text-slate-200')
+        : 'bg-[#60a5fa]/20 text-[#60a5fa] border border-[#60a5fa]/50';
+
+      const rSummary = r
+        ? `<span class="text-slate-500 mx-1.5">·</span><span class="text-[#f5c518]/90 font-semibold">R</span> <span class="text-slate-200">${r.emoji} ${r.name}</span>`
+        : `<span class="text-slate-500 mx-1.5">·</span><span class="text-slate-500">R Locked</span>`;
+
+      el.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-5 h-5 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 ${badgeClass}">
+              ${slotIndex + 1}
+            </span>
+            <span class="text-base leading-none">${weapon.emoji}</span>
+            <span class="font-bold text-sm text-white truncate">${weapon.name}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#141720] border border-[#2d3348] text-slate-300">R${weapon.rank}</span>
+            ${isEditing ? '<span class="text-[10px] font-semibold uppercase tracking-wider text-[#f5c518]">Editing</span>' : ''}
+          </div>
+        </div>
+        <div class="text-xs text-slate-300 truncate">
+          <span class="text-[#f5c518]/90 font-semibold">Q</span> <span class="text-slate-200">${q.emoji} ${q.name}</span>${rSummary}
+        </div>
+      `;
+    }
+
+    function renderWeaponList() {
+      const heading = document.getElementById('rail-heading');
+      heading.textContent = `EQUIP TO SLOT ${activeSlot + 1}`;
+
+      const list = document.getElementById('weapon-list');
+      list.innerHTML = '';
+
+      BASE_WEAPONS.forEach((baseW) => {
+        const w = getWeapon(baseW.id);
+        const inSlot0 = draftState.slots[0] === w.id;
+        const inSlot1 = draftState.slots[1] === w.id;
+        const isCurrent = draftState.slots[activeSlot] === w.id;
+        const isOther = draftState.slots[activeSlot === 0 ? 1 : 0] === w.id;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+
+        let rowClass = 'shrink-0 md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-all duration-150 cursor-pointer ';
+        if (isCurrent) {
+          rowClass += 'bg-[#f5c518]/[0.12] border-[#f5c518]/75 text-white';
+        } else if (isOther) {
+          rowClass += 'bg-[#60a5fa]/[0.07] border-[#60a5fa]/40 hover:bg-[#60a5fa]/[0.13] text-slate-100';
+        } else {
+          rowClass += 'bg-[#1e2230]/50 border-transparent hover:bg-[#24293a] hover:border-[#2d3348] text-slate-300 hover:text-white';
+        }
+        btn.className = rowClass;
+
+        let slotBadgeHtml = '';
+        if (inSlot0) {
+          const c = activeSlot === 0 ? 'bg-[#f5c518] text-[#11131a]' : 'bg-[#2a3044] text-slate-200';
+          slotBadgeHtml = `<span class="w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center ${c}">1</span>`;
+        } else if (inSlot1) {
+          slotBadgeHtml = `<span class="w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center bg-[#60a5fa]/20 text-[#60a5fa] border border-[#60a5fa]/50">2</span>`;
+        }
+
+        btn.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-sm leading-none">${w.emoji}</span>
+            <span class="text-xs sm:text-[13px] ${isCurrent ? 'font-bold' : 'font-medium'} truncate">${w.name}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${slotBadgeHtml}
+            <span class="text-[11px] font-medium ${isCurrent ? 'text-slate-200' : 'text-slate-500'}">R${w.rank}</span>
+          </div>
+        `;
+
+        btn.addEventListener('click', () => equipWeaponToActiveSlot(w.id));
+        list.appendChild(btn);
+      });
+    }
+
+    function renderWeaponDetail() {
+      const weapon = getWeapon(draftState.slots[activeSlot]);
+      const { q, r } = getValidBinding(weapon.id);
+
+      document.getElementById('detail-emoji').textContent = weapon.emoji;
+      document.getElementById('detail-name').textContent = weapon.name;
+      document.getElementById('detail-rank-pill').textContent = `Rank ${weapon.rank}`;
+      document.getElementById('detail-xp-bar').style.width = `${weapon.xpPercent}%`;
+      document.getElementById('detail-role').textContent = weapon.role;
+      document.getElementById('detail-slot-tag').textContent = `Slot ${activeSlot + 1}`;
+
+      const list = document.getElementById('ability-list');
+      list.innerHTML = '';
+
+      weapon.abilities.forEach((ab) => {
+        const locked = weapon.rank < ab.unlockRank;
+        const isQ = !locked && q && q.id === ab.id;
+        const isR = !locked && r && r.id === ab.id;
+        const isAssigned = isQ || isR;
+
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between gap-3 p-3 rounded-xl border transition-all duration-150 ${
+          locked
+            ? 'bg-[#1a1d28]/50 border-[#262b3d]/70 opacity-60'
+            : isAssigned
+              ? 'bg-[#f5c518]/[0.08] border-[#f5c518]/65'
+              : 'bg-[#1e2230]/80 border-[#2d3348]'
+        }`;
+
+        const controlsHtml = locked
+          ? `<div class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#141720] border border-[#2d3348] text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+               <span>🔒</span><span>Rank ${ab.unlockRank}</span>
+             </div>`
+          : `<div class="shrink-0 flex items-center gap-1.5">
+               <button type="button" data-ability="${ab.id}" data-key="q"
+                 class="w-10 h-9 rounded-lg text-xs font-bold border transition-all cursor-pointer active:scale-95 ${
+                   isQ
+                     ? 'bg-[#f5c518] border-[#f5c518] text-[#11131a] shadow-[0_0_12px_rgba(245,197,24,0.25)]'
+                     : 'bg-[#141720] hover:bg-[#282e42] border-[#2d3348] text-slate-300 hover:text-white'
+                 }">Q</button>
+               <button type="button" data-ability="${ab.id}" data-key="r"
+                 class="w-10 h-9 rounded-lg text-xs font-bold border transition-all cursor-pointer active:scale-95 ${
+                   isR
+                     ? 'bg-[#f5c518] border-[#f5c518] text-[#11131a] shadow-[0_0_12px_rgba(245,197,24,0.25)]'
+                     : 'bg-[#141720] hover:bg-[#282e42] border-[#2d3348] text-slate-300 hover:text-white'
+                 }">R</button>
+             </div>`;
+
+        row.innerHTML = `
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-lg bg-[#141720] border border-[#2d3348] flex items-center justify-center text-lg shrink-0 mt-0.5">
+              ${ab.emoji}
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 mb-0.5">
+                <span class="text-sm font-semibold text-white truncate">${ab.name}</span>
+                <span class="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#141720] border border-[#2d3348] text-slate-400 shrink-0">${ab.cd}</span>
+              </div>
+              <p class="text-xs text-slate-400 leading-snug">${ab.desc}</p>
+            </div>
+          </div>
+          ${controlsHtml}
+        `;
+
+        if (!locked) {
+          row.querySelectorAll('button[data-key]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              assignAbility(weapon.id, btn.dataset.ability, btn.dataset.key);
+            });
+          });
+        }
+
+        list.appendChild(row);
+      });
+    }
+
+    function renderFooter() {
+      const dirty = isDirty();
+      const statusEl = document.getElementById('footer-status');
+      const resetBtn = document.getElementById('btn-reset');
+      const saveBtn = document.getElementById('btn-save');
+
+      if (dirty) {
+        statusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-[#f5c518]"></span><span class="text-slate-200 font-medium">Unsaved changes</span>`;
+        resetBtn.classList.remove('hidden');
+        saveBtn.disabled = false;
+        saveBtn.className = 'relative px-5 py-2 rounded-xl text-sm font-bold bg-[#f5c518] hover:bg-[#fbd13b] text-[#11131a] shadow-[0_4px_16px_rgba(245,197,24,0.28)] transition-all duration-150 flex items-center gap-2 cursor-pointer active:scale-95';
+        saveBtn.innerHTML = `<span>Save</span><span class="w-1.5 h-1.5 rounded-full bg-[#11131a]"></span>`;
+      } else {
+        statusEl.innerHTML = `<span>Clicking the other slot's weapon swaps both slots</span>`;
+        resetBtn.classList.add('hidden');
+        saveBtn.disabled = true;
+        saveBtn.className = 'relative px-5 py-2 rounded-xl text-sm font-bold bg-[#1e2230] border border-[#2d3348] text-slate-500 cursor-not-allowed transition-all duration-150 flex items-center gap-2';
+        saveBtn.innerHTML = `<span>Save</span>`;
+      }
+    }
+
+    function render() {
+      renderSlotCard(0);
+      renderSlotCard(1);
+      renderWeaponList();
+      renderWeaponDetail();
+      renderFooter();
+    }
+
+    // =========================================================================
+    // 6. EVENT LISTENERS
+    // =========================================================================
+    document.getElementById('slot-card-0').addEventListener('click', () => selectSlot(0));
+    document.getElementById('slot-card-1').addEventListener('click', () => selectSlot(1));
+    document.getElementById('btn-swap-slots').addEventListener('click', swapSlots);
+    document.getElementById('btn-save').addEventListener('click', saveLoadout);
+    document.getElementById('btn-reset').addEventListener('click', resetLoadout);
+    document.getElementById('btn-close').addEventListener('click', closeModal);
+    document.getElementById('btn-reopen').addEventListener('click', openModal);
+
+    document.getElementById('btn-toggle-locks').addEventListener('click', (e) => {
+      lowRankPreview = !lowRankPreview;
+      e.currentTarget.classList.toggle('border-[#f5c518]', lowRankPreview);
+      e.currentTarget.classList.toggle('text-[#f5c518]', lowRankPreview);
+      // Auto-focus Staff so the designer immediately sees locked abilities when toggling on
+      if (lowRankPreview && !draftState.slots.includes('staff')) {
+        draftState.slots[activeSlot] = 'staff';
+      }
+      render();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const modal = document.getElementById('armory-modal');
+        if (!modal.classList.contains('hidden')) {
+          closeModal();
+        }
+      }
+    });
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
