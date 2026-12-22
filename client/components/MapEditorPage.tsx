@@ -1,10 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Maximize, Shield } from 'lucide-react';
+import { Eye, EyeOff, Lock, Magnet, Maximize, Redo2, Shield, Undo2, Unlock } from 'lucide-react';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MapFile, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_PADDING, applyRoomDefinition, getRoomSize } from '@shared/world';
 import { drawRoomGround, invalidateStaticRoom } from '../world/drawPlaza';
-import { LAYERS, fitRoom, hitTest, layerOf, objectBounds, toWorld, zoomAt, type Camera, type LayerId } from '../editor/mapGeometry';
+import { LAYERS, fitRoom, hitAll, layerOf, objectBounds, toWorld, zoomAt, type Box, type Camera, type LayerId } from '../editor/mapGeometry';
+import {
+  commit,
+  diffFrom,
+  emptyHistory,
+  handlePoint,
+  handlesFor,
+  intersects,
+  redo,
+  resize,
+  snapMove,
+  snapValue,
+  translate,
+  undo,
+  unionBounds,
+  type Grid,
+  type Guide,
+  type Handle,
+  type History,
+} from '../editor/mapEdit';
 
 interface RoomEntry {
   roomId: string;
@@ -20,12 +39,49 @@ const GROUPS: Array<{ label: string; test: (id: string) => boolean }> = [
 ];
 /** Labels appear once the map is zoomed in this far. */
 const LABEL_MIN_ZOOM = 1;
-/** Pointer travel (px) that turns a click into a pan. */
+/** Screen px: pointer travel that turns a click into a drag, handle size, click and guide tolerance. */
 const DRAG_PX = 4;
+const HANDLE_PX = 7;
+const HIT_PX = 4;
+const GUIDE_PX = 6;
+/** Grid lines are drawn once a cell is at least this many screen px. */
+const GRID_MIN_PX = 8;
+const DEFAULT_GRID: Grid = { step: 20, offset: 0 };
 
-function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, visible: ReadonlySet<LayerId>, selectedId: string | null, zoom: number): void {
+type Gesture =
+  | { mode: 'idle' }
+  | { mode: 'pointing'; sx: number; sy: number; wx: number; wy: number }
+  | { mode: 'translating'; wx: number; wy: number; marked: Map<string, MapObject> }
+  | { mode: 'resizing'; handle: Handle; marked: Map<string, MapObject> }
+  | { mode: 'marquee'; wx: number; wy: number; box: Box | null; additive: boolean }
+  | { mode: 'panning'; sx: number; sy: number; cam: Camera };
+
+interface OverlayState {
+  visible: ReadonlySet<LayerId>;
+  selection: ReadonlySet<string>;
+  guides: readonly Guide[];
+  marquee: Box | null;
+  grid: Grid | null;
+}
+
+function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlayState, zoom: number): void {
+  const { visible, selection } = st;
   const { width, height } = getRoomSize(map.id);
   const px = 1 / zoom;
+  if (st.grid && st.grid.step * zoom >= GRID_MIN_PX) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = px;
+    ctx.beginPath();
+    for (let x = st.grid.offset % st.grid.step; x <= width; x += st.grid.step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y = st.grid.offset % st.grid.step; y <= height; y += st.grid.step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+  }
   ctx.lineWidth = px;
   ctx.setLineDash([6 * px, 4 * px]);
   ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -56,7 +112,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, visible: Read
         ctx.arc(o.x, o.y, Math.max(o.radius, 3), 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        if (o.id === selectedId) {
+        if (selection.size === 1 && selection.has(o.id)) {
           // Interact reach, only for the selected prop to keep busy rooms readable
           ctx.setLineDash([4 * px, 4 * px]);
           ctx.lineWidth = px;
@@ -118,14 +174,46 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, visible: Read
     }
   }
 
-  const sel = selectedId ? map.objects.find((o) => o.id === selectedId) : null;
-  if (sel) {
-    const b = objectBounds(sel);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2 * px;
-    ctx.setLineDash([5 * px, 3 * px]);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2 * px;
+  ctx.setLineDash([5 * px, 3 * px]);
+  let single: MapObject | null = null;
+  for (const o of map.objects) {
+    if (!selection.has(o.id)) continue;
+    single = o;
+    const b = objectBounds(o);
     ctx.strokeRect(b.x - 3 * px, b.y - 3 * px, b.width + 6 * px, b.height + 6 * px);
-    ctx.setLineDash([]);
+  }
+  ctx.setLineDash([]);
+  if (single && selection.size === 1) {
+    const hs = HANDLE_PX * px;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#020617';
+    ctx.lineWidth = px;
+    for (const h of handlesFor(single)) {
+      const p = handlePoint(single, h);
+      ctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+      ctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+    }
+  }
+  ctx.strokeStyle = '#f472b6';
+  ctx.lineWidth = px;
+  for (const g of st.guides) {
+    ctx.beginPath();
+    if (g.axis === 'x') {
+      ctx.moveTo(g.at, 0);
+      ctx.lineTo(g.at, height);
+    } else {
+      ctx.moveTo(0, g.at);
+      ctx.lineTo(width, g.at);
+    }
+    ctx.stroke();
+  }
+  if (st.marquee) {
+    ctx.fillStyle = 'rgba(56,189,248,0.12)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.fillRect(st.marquee.x, st.marquee.y, st.marquee.width, st.marquee.height);
+    ctx.strokeRect(st.marquee.x, st.marquee.y, st.marquee.width, st.marquee.height);
   }
 }
 
@@ -158,13 +246,22 @@ export default function MapEditorPage() {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [map, setMap] = useState<MapFile | null>(null);
   const [visible, setVisible] = useState<Set<LayerId>>(() => new Set(LAYERS.map((l) => l.id)));
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [locked, setLocked] = useState<Set<LayerId>>(() => new Set());
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [hist, setHist] = useState<History>(emptyHistory);
+  const [grid, setGrid] = useState<Grid>(DEFAULT_GRID);
+  const [snapOn, setSnapOn] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const camRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
   const [zoomLabel, setZoomLabel] = useState(100);
-  // The frame loop reads the latest state through this ref instead of restarting
-  const live = useRef({ map, visible, selectedId });
-  live.current = { map, visible, selectedId };
+  const gesture = useRef<Gesture>({ mode: 'idle' });
+  const overlay = useRef<{ guides: Guide[]; marquee: Box | null }>({ guides: [], marquee: null });
+  const fitPending = useRef(false);
+  const altCycle = useRef<{ key: string; index: number }>({ key: '', index: 0 });
+  // Handlers and the frame loop read the latest state through this ref instead of re-binding
+  const live = useRef({ map, visible, locked, selection, hist, grid, snapOn });
+  live.current = { map, visible, locked, selection, hist, grid, snapOn };
+  const editable = (l: ReadonlySet<LayerId>, lk: ReadonlySet<LayerId>) => new Set([...l].filter((id) => !lk.has(id)));
 
   useEffect(() => {
     document.title = 'Maps · Pixel Plaza';
@@ -203,7 +300,10 @@ export default function MapEditorPage() {
         // The game renderer reads the shared registry, so the fetched (maybe published) map goes there
         applyRoomDefinition(toRoomDefinition(parsed));
         invalidateStaticRoom(parsed.id);
-        setSelectedId(null);
+        setSelection(new Set());
+        setHist(emptyHistory());
+        gesture.current = { mode: 'idle' };
+        fitPending.current = true;
         setMap(parsed);
       })
       .catch((err) => console.warn('map load failed', err));
@@ -212,8 +312,14 @@ export default function MapEditorPage() {
     };
   }, [roomId]);
 
+  // Fit once per loaded room; the game renderer follows every edit (props are drawn from the registry)
   useEffect(() => {
-    if (map) fit();
+    if (!map) return;
+    if (fitPending.current) {
+      fitPending.current = false;
+      fit();
+    }
+    applyRoomDefinition(toRoomDefinition(map));
   }, [map, fit]);
 
   // Frame loop: ground through the game renderer, then overlays
@@ -235,13 +341,13 @@ export default function MapEditorPage() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#020617';
       ctx.fillRect(0, 0, w, h);
-      const { map: m, visible: v, selectedId: sel } = live.current;
+      const { map: m, visible: v, selection: sel, grid: g, snapOn: snap } = live.current;
       if (!m) return;
       const cam = camRef.current;
       const s = cam.zoom * dpr;
       ctx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s);
       drawRoomGround(ctx, time, m.id);
-      drawOverlays(ctx, m, v, sel, cam.zoom);
+      drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null }, cam.zoom);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -261,42 +367,192 @@ export default function MapEditorPage() {
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [access]);
 
+  /** Live edit during a gesture: no history entry until the gesture ends. */
+  const setObjects = (next: ReadonlyMap<string, MapObject>) =>
+    setMap((m) => (m ? { ...m, objects: m.objects.map((o) => next.get(o.id) ?? o) } : m));
+
+  const endGesture = (cancel: boolean) => {
+    const g = gesture.current;
+    const m = live.current.map;
+    gesture.current = { mode: 'idle' };
+    overlay.current = { guides: [], marquee: null };
+    if (!m || (g.mode !== 'translating' && g.mode !== 'resizing')) return;
+    if (cancel) {
+      setObjects(g.marked);
+    } else {
+      const diff = diffFrom(g.marked, m);
+      setHist((h) => commit(h, diff));
+    }
+    invalidateStaticRoom(m.id);
+  };
+
+  const step = (dir: 'undo' | 'redo') => {
+    const { map: m, hist: h } = live.current;
+    if (!m || gesture.current.mode !== 'idle') return;
+    const r = dir === 'undo' ? undo(h, m) : redo(h, m);
+    if (!r) return;
+    setHist(r.history);
+    setMap(r.map);
+    invalidateStaticRoom(m.id);
+  };
+
+  const nudge = (dx: number, dy: number) => {
+    const { map: m, selection: sel } = live.current;
+    if (!m || !sel.size || gesture.current.mode !== 'idle') return;
+    const marked = new Map(m.objects.filter((o) => sel.has(o.id)).map((o) => [o.id, o] as const));
+    const next = new Map([...marked].map(([id, o]) => [id, translate(o, dx, dy)] as const));
+    const after = { ...m, objects: m.objects.map((o) => next.get(o.id) ?? o) };
+    setMap(after);
+    setHist((h) => commit(h, diffFrom(marked, after)));
+    invalidateStaticRoom(m.id);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      if (e.key === 'f' || e.key === 'F') fit();
+      const mod = e.ctrlKey || e.metaKey;
+      const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (mod && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        step(e.shiftKey ? 'redo' : 'undo');
+      } else if (mod && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault();
+        step('redo');
+      } else if (arrows[e.key]) {
+        e.preventDefault();
+        const [ax, ay] = arrows[e.key]!;
+        const d = e.shiftKey ? live.current.grid.step : 1;
+        nudge(ax * d, ay * d);
+      } else if (e.key === 'f' || e.key === 'F') fit();
       else if (e.key === '+' || e.key === '=' || e.key === '-') {
         camRef.current = zoomAt(camRef.current, canvas.clientWidth / 2, canvas.clientHeight / 2, e.key !== '-');
         setZoomLabel(Math.round(camRef.current.zoom * 100));
-      } else if (e.key === 'Escape') setSelectedId(null);
+      } else if (e.key === 'Escape') {
+        if (gesture.current.mode === 'idle') setSelection(new Set());
+        else endGesture(true);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // step, nudge and endGesture read state through `live`
   }, [fit]);
 
-  const drag = useRef<{ sx: number; sy: number; cam: Camera; moved: boolean } | null>(null);
-  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { sx: e.clientX, sy: e.clientY, cam: camRef.current, moved: false };
-  };
-  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    const dx = e.clientX - d.sx;
-    const dy = e.clientY - d.sy;
-    if (!d.moved && Math.hypot(dx, dy) < DRAG_PX) return;
-    d.moved = true;
-    camRef.current = { ...d.cam, x: d.cam.x - dx / d.cam.zoom, y: d.cam.y - dy / d.cam.zoom };
-  };
-  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const d = drag.current;
-    drag.current = null;
-    if (!d || d.moved || !map) return;
+  const screenPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const w = toWorld(camRef.current, e.clientX - r.left, e.clientY - r.top);
-    setSelectedId(hitTest(map.objects, w.x, w.y, visible)?.id ?? null);
+    return { sx: e.clientX - r.left, sy: e.clientY - r.top };
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { map: m, visible: v, locked: lk, selection: sel } = live.current;
+    if (!m || gesture.current.mode !== 'idle') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { sx, sy } = screenPoint(e);
+    const cam = camRef.current;
+    // Middle or right drag pans
+    if (e.button !== 0) {
+      gesture.current = { mode: 'panning', sx: e.clientX, sy: e.clientY, cam };
+      return;
+    }
+    const w = toWorld(cam, sx, sy);
+    const layers = editable(v, lk);
+    // A handle of the single selected object starts a resize
+    if (sel.size === 1) {
+      const only = m.objects.find((o) => sel.has(o.id));
+      if (only && layers.has(layerOf(only))) {
+        // Nearest handle wins: on thin objects several sit inside the tolerance
+        const tol = HANDLE_PX / cam.zoom;
+        let best: { h: Handle; d: number } | null = null;
+        for (const h of handlesFor(only)) {
+          const p = handlePoint(only, h);
+          const d = Math.max(Math.abs(p.x - w.x), Math.abs(p.y - w.y));
+          if (d <= tol && (!best || d < best.d)) best = { h, d };
+        }
+        if (best) {
+          gesture.current = { mode: 'resizing', handle: best.h, marked: new Map([[only.id, only]]) };
+          return;
+        }
+      }
+    }
+    const hits = hitAll(m.objects, w.x, w.y, layers, HIT_PX / cam.zoom);
+    if (!hits.length) {
+      gesture.current = { mode: 'marquee', wx: w.x, wy: w.y, box: null, additive: e.shiftKey };
+      return;
+    }
+    // Alt+click on the same stack steps to the next object under the cursor
+    const key = hits.map((o) => o.id).join('|');
+    let hit = hits[0]!;
+    if (e.altKey) {
+      altCycle.current = { key, index: altCycle.current.key === key ? (altCycle.current.index + 1) % hits.length : 1 % hits.length };
+      hit = hits[altCycle.current.index]!;
+    } else altCycle.current = { key: '', index: 0 };
+    if (e.shiftKey) {
+      const next = new Set(sel);
+      if (next.has(hit.id)) next.delete(hit.id);
+      else next.add(hit.id);
+      setSelection(next);
+    } else if (!sel.has(hit.id)) setSelection(new Set([hit.id]));
+    gesture.current = { mode: 'pointing', sx, sy, wx: w.x, wy: w.y };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const g = gesture.current;
+    const { map: m, visible: v, selection: sel, grid: gr, snapOn: snap } = live.current;
+    if (!m || g.mode === 'idle') return;
+    const cam = camRef.current;
+    if (g.mode === 'panning') {
+      camRef.current = { ...g.cam, x: g.cam.x - (e.clientX - g.sx) / g.cam.zoom, y: g.cam.y - (e.clientY - g.sy) / g.cam.zoom };
+      return;
+    }
+    const { sx, sy } = screenPoint(e);
+    const w = toWorld(cam, sx, sy);
+    const free = e.ctrlKey || e.metaKey || !snap;
+    if (g.mode === 'pointing') {
+      if (Math.hypot(sx - g.sx, sy - g.sy) < DRAG_PX || !sel.size) return;
+      gesture.current = {
+        mode: 'translating',
+        wx: g.wx,
+        wy: g.wy,
+        marked: new Map(m.objects.filter((o) => sel.has(o.id)).map((o) => [o.id, o] as const)),
+      };
+      return;
+    }
+    if (g.mode === 'translating') {
+      const dx = w.x - g.wx;
+      const dy = w.y - g.wy;
+      const start = unionBounds([...g.marked.values()].map(objectBounds));
+      const moved = { ...start, x: start.x + dx, y: start.y + dy };
+      const others = m.objects.filter((o) => !g.marked.has(o.id) && v.has(layerOf(o))).map(objectBounds);
+      const snapped = free ? { dx: 0, dy: 0, guides: [] } : snapMove(moved, others, gr, GUIDE_PX / cam.zoom);
+      overlay.current.guides = snapped.guides;
+      const tx = dx + snapped.dx;
+      const ty = dy + snapped.dy;
+      setObjects(new Map([...g.marked].map(([id, o]) => [id, translate(o, tx, ty)] as const)));
+      return;
+    }
+    if (g.mode === 'resizing') {
+      const [id, o] = [...g.marked][0]!;
+      const px = free ? w.x : snapValue(w.x, gr);
+      const py = free ? w.y : snapValue(w.y, gr);
+      setObjects(new Map([[id, resize(o, g.handle, px, py)]]));
+      return;
+    }
+    if (g.mode === 'marquee') {
+      g.box = { x: Math.min(g.wx, w.x), y: Math.min(g.wy, w.y), width: Math.abs(w.x - g.wx), height: Math.abs(w.y - g.wy) };
+      overlay.current.marquee = g.box;
+    }
+  };
+
+  const onPointerUp = () => {
+    const g = gesture.current;
+    const { map: m, visible: v, locked: lk, selection: sel } = live.current;
+    if (g.mode === 'marquee' && m) {
+      const layers = editable(v, lk);
+      const inside = g.box ? m.objects.filter((o) => layers.has(layerOf(o)) && intersects(objectBounds(o), g.box!)).map((o) => o.id) : [];
+      setSelection(new Set([...(g.additive ? sel : []), ...inside]));
+    }
+    endGesture(false);
   };
 
   if (access === 'loading') return <div className="h-screen bg-slate-950" />;
@@ -314,7 +570,7 @@ export default function MapEditorPage() {
     );
   }
 
-  const selected = map && selectedId ? (map.objects.find((o) => o.id === selectedId) ?? null) : null;
+  const selected = map && selection.size === 1 ? (map.objects.find((o) => selection.has(o.id)) ?? null) : null;
   return (
     <div className="flex h-screen w-full bg-slate-950 font-sans text-slate-100">
       <aside className="flex w-52 shrink-0 flex-col gap-4 overflow-y-auto border-r border-white/10 p-3">
@@ -351,33 +607,46 @@ export default function MapEditorPage() {
       <main className="relative flex-1">
         <canvas
           ref={canvasRef}
-          className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
+          className="block h-full w-full cursor-crosshair"
           aria-label="Map canvas"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={() => endGesture(true)}
+          onContextMenu={(e) => e.preventDefault()}
         />
         <div className="absolute left-3 top-3 flex items-center gap-1 rounded-xl bg-slate-900/85 p-1 text-xs">
           {LAYERS.map((l) => {
             const on = visible.has(l.id);
+            const isLocked = locked.has(l.id);
+            const toggle = (set: typeof setVisible, has: boolean) =>
+              set((prev) => {
+                const next = new Set(prev);
+                if (has) next.delete(l.id);
+                else next.add(l.id);
+                return next;
+              });
             return (
+              <span key={l.id} className="flex items-center">
               <button
-                key={l.id}
                 type="button"
                 aria-pressed={on}
-                onClick={() =>
-                  setVisible((prev) => {
-                    const next = new Set(prev);
-                    if (on) next.delete(l.id);
-                    else next.add(l.id);
-                    return next;
-                  })
-                }
-                className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${on ? 'text-white' : 'text-slate-500'}`}
+                onClick={() => toggle(setVisible, on)}
+                className={`flex cursor-pointer items-center gap-1 rounded-lg py-1 pl-2 pr-1 ${on ? 'text-white' : 'text-slate-500'}`}
               >
                 {on ? <Eye className="h-3 w-3" style={{ color: l.color }} /> : <EyeOff className="h-3 w-3" />}
                 {l.label}
               </button>
+              <button
+                type="button"
+                aria-pressed={isLocked}
+                aria-label={`Lock ${l.label}`}
+                onClick={() => toggle(setLocked, isLocked)}
+                className={`cursor-pointer rounded p-1 ${isLocked ? 'text-amber-300' : 'text-slate-600 hover:text-slate-300'}`}
+              >
+                {isLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+              </button>
+              </span>
             );
           })}
         </div>
@@ -386,11 +655,34 @@ export default function MapEditorPage() {
             <Maximize className="h-3 w-3" /> Fit
           </button>
           <span className="px-2 tabular-nums text-slate-400">{zoomLabel}%</span>
+          <span className="mx-1 h-4 w-px bg-white/10" />
+          <button type="button" onClick={() => step('undo')} disabled={!hist.past.length} aria-label="Undo" title="Undo (Ctrl+Z)" className="cursor-pointer rounded-lg p-1.5 hover:bg-white/10 disabled:cursor-default disabled:opacity-30">
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={() => step('redo')} disabled={!hist.future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)" className="cursor-pointer rounded-lg p-1.5 hover:bg-white/10 disabled:cursor-default disabled:opacity-30">
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <span className="mx-1 h-4 w-px bg-white/10" />
+          <button type="button" aria-pressed={snapOn} onClick={() => setSnapOn((v) => !v)} title="Snap (hold Ctrl for free)" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${snapOn ? 'text-pink-300' : 'text-slate-500'}`}>
+            <Magnet className="h-3 w-3" /> Snap
+          </button>
+          <label className="flex items-center gap-1 text-slate-400">
+            Grid
+            <input type="number" min={1} max={200} value={grid.step} aria-label="Grid step"
+              onChange={(e) => setGrid((g) => ({ ...g, step: Math.min(200, Math.max(1, Number(e.target.value) || 1)) }))}
+              className="w-12 rounded bg-black/40 px-1 py-0.5 text-slate-100" />
+          </label>
+          <label className="flex items-center gap-1 text-slate-400">
+            Offset
+            <input type="number" min={0} max={199} value={grid.offset} aria-label="Grid offset"
+              onChange={(e) => setGrid((g) => ({ ...g, offset: Math.max(0, Number(e.target.value) || 0) }))}
+              className="w-12 rounded bg-black/40 px-1 py-0.5 text-slate-100" />
+          </label>
         </div>
       </main>
 
       <aside className="w-64 shrink-0 overflow-y-auto border-l border-white/10 p-3">
-        <h2 className="mb-2 text-xs font-extrabold">{selected ? selected.kind : (map?.name ?? '')}</h2>
+        <h2 className="mb-2 text-xs font-extrabold">{selected ? selected.kind : selection.size > 1 ? `${selection.size} selected` : (map?.name ?? '')}</h2>
         {map && <Inspector map={map} selected={selected} />}
       </aside>
     </div>
