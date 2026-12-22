@@ -282,7 +282,6 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else drawEditorRoomStatic(octx, getRoomDefinition(tpl));
   drawDecor(octx, getRoomDefinition(tpl).decor, false, 0);
 
-  drawZonePlaques(octx, tpl);
   staticRoomCache.set(tpl, offscreen);
   return offscreen;
 }
@@ -513,28 +512,6 @@ export function drawRoomForegroundEffects(
   if (celebrating) {
     drawCelebrationOverlay(ctx, time);
   }
-}
-
-function drawZonePlaques(ctx: CanvasRenderingContext2D, roomId: string): void {
-  const roomDef = getRoomDefinition(roomId);
-  ctx.save();
-  ctx.font = '700 11px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const zone of roomDef.zones) {
-    const labelX = zone.x + zone.width / 2;
-    const labelY =
-      zone.id === 'fountain' || zone.id === 'stargaze-pool'
-        ? zone.y + zone.height + 16
-        : zone.y + zone.height - 14;
-    const w = ctx.measureText(zone.label).width + 20;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.48)';
-    roundRectPath(ctx, labelX - w / 2, labelY - 10, w, 20, 10);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.fillText(zone.label, labelX, labelY + 0.5);
-  }
-  ctx.restore();
 }
 
 function drawPortal(
@@ -1039,26 +1016,26 @@ function drawLanternGroveAnimated(ctx: CanvasRenderingContext2D, time: number): 
   // Drifting golden & emerald firefly glow motes (field repeats per 1200px)
   const roomW = getRoomSize('lantern-grove').width;
   for (let ox = 0; ox < roomW; ox += WORLD_WIDTH)
-  for (let i = 0; i < GROVE_FIREFLIES.length; i++) {
-    const f = GROVE_FIREFLIES[i]!;
-    const fx = ox + f.x + Math.sin(time * f.speed + f.phase) * f.driftX;
-    const fy = f.y + Math.cos(time * f.speed * 0.85 + f.phase) * f.driftY;
-    const glow = 0.3 + 0.7 * Math.abs(Math.sin(time * 0.0032 + f.phase));
+    for (let i = 0; i < GROVE_FIREFLIES.length; i++) {
+      const f = GROVE_FIREFLIES[i]!;
+      const fx = ox + f.x + Math.sin(time * f.speed + f.phase) * f.driftX;
+      const fy = f.y + Math.cos(time * f.speed * 0.85 + f.phase) * f.driftY;
+      const glow = 0.3 + 0.7 * Math.abs(Math.sin(time * 0.0032 + f.phase));
 
-    ctx.fillStyle = f.warm
-      ? `rgba(253, 224, 71, ${0.22 * glow})`
-      : `rgba(110, 231, 183, ${0.22 * glow})`;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 6.2, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = f.warm
+        ? `rgba(253, 224, 71, ${0.22 * glow})`
+        : `rgba(110, 231, 183, ${0.22 * glow})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 6.2, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.fillStyle = f.warm
-      ? `rgba(254, 249, 195, ${0.9 * glow})`
-      : `rgba(167, 243, 208, ${0.9 * glow})`;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
+      ctx.fillStyle = f.warm
+        ? `rgba(254, 249, 195, ${0.9 * glow})`
+        : `rgba(167, 243, 208, ${0.9 * glow})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
 }
 
 // === SUNKEN LANTERN CRYPT (TIER 2 INSTANCED DUNGEON) ===
@@ -1864,36 +1841,36 @@ function drawSeasonalOverlay(ctx: CanvasRenderingContext2D, time: number, roomWi
   ctx.save();
   // Particle field tiles every WORLD_WIDTH so wide rooms stay covered
   for (let ox = 0; ox < roomWidth; ox += WORLD_WIDTH)
-  for (const p of SEASONAL_PARTICLES) {
-    const px = ox + ((p.x + time * p.vx + Math.sin(time * 0.0015 + p.phase) * 18) % WORLD_WIDTH);
-    const py = (p.y + time * p.vy) % WORLD_HEIGHT;
-    if (season === 'winter') {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.beginPath();
-      ctx.arc(px, py, p.size, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (season === 'summer') {
-      const alpha = 0.25 + 0.65 * Math.abs(Math.sin(time * 0.003 + p.phase));
-      ctx.fillStyle = `rgba(254, 240, 138, ${alpha})`;
-      ctx.beginPath();
-      ctx.arc(px, py, p.size * 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (season === 'autumn') {
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(time * 0.002 + p.phase);
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, p.size * 1.4, p.size * 0.7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else {
-      ctx.fillStyle = 'rgba(251, 207, 232, 0.65)';
-      ctx.beginPath();
-      ctx.ellipse(px, py, p.size, p.size * 0.55, 0.4, 0, Math.PI * 2);
-      ctx.fill();
+    for (const p of SEASONAL_PARTICLES) {
+      const px = ox + ((p.x + time * p.vx + Math.sin(time * 0.0015 + p.phase) * 18) % WORLD_WIDTH);
+      const py = (p.y + time * p.vy) % WORLD_HEIGHT;
+      if (season === 'winter') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (season === 'summer') {
+        const alpha = 0.25 + 0.65 * Math.abs(Math.sin(time * 0.003 + p.phase));
+        ctx.fillStyle = `rgba(254, 240, 138, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.size * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (season === 'autumn') {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(time * 0.002 + p.phase);
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.size * 1.4, p.size * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = 'rgba(251, 207, 232, 0.65)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, p.size, p.size * 0.55, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-  }
   ctx.restore();
 }
 
