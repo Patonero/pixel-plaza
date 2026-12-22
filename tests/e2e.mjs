@@ -1859,6 +1859,10 @@ async function main() {
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join('; ')}`);
     assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] ALL BROWSER E2E CHECKS PASSED (0 console/page errors)!');
+  } catch (err) {
+    // One screenshot of the moment it broke, next to the step screenshots
+    await saveShot(page, 'e2e-failure.png').catch(() => {});
+    throw err;
   } finally {
     await peerContext.close();
     await context.close();
