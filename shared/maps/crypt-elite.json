@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "id": "crypt-elite",
+  "name": "Warden Antechamber",
+  "tagline": "Sunken Lantern Crypt",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":160},
+    {"id":"antechamber","kind":"zone","label":"Antechamber","x":330,"y":280,"width":540,"height":340,"accent":"#818cf8"},
+    {"id":"ante-nw","kind":"obstacle-circle","x":430,"y":330,"radius":24},
+    {"id":"ante-ne","kind":"obstacle-circle","x":770,"y":330,"radius":24},
+    {"id":"ante-sw","kind":"obstacle-circle","x":430,"y":600,"radius":24},
+    {"id":"ante-se","kind":"obstacle-circle","x":770,"y":600,"radius":24},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"enemy-zone-0","kind":"enemy-zone","x":470,"y":380,"width":260,"height":180},
+    {"id":"crypt-elite-exit-0","kind":"exit-gate","x":1124,"y":250,"width":40,"height":120},
+    {"id":"crypt-elite-exit-1","kind":"exit-gate","x":1124,"y":450,"width":40,"height":120}
+  ]
+}

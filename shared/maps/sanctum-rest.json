@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "id": "sanctum-rest",
+  "name": "Moonlit Cloister",
+  "tagline": "Eclipse Sanctum",
+  "backdropColor": "#130b24",
+  "accentColor": "#c084fc",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":160},
+    {"id":"cloister","kind":"zone","label":"Moonlit Cloister","x":300,"y":260,"width":600,"height":360,"accent":"#facc15"},
+    {"id":"cloister-w","kind":"obstacle-circle","x":380,"y":470,"radius":22},
+    {"id":"cloister-e","kind":"obstacle-circle","x":820,"y":470,"radius":22},
+    {"id":"cloister-campfire","kind":"prop","propKind":"dungeon_campfire","label":"Starlit Fire","x":600,"y":330,"radius":66},
+    {"id":"cloister-merchant","kind":"prop","propKind":"dungeon_merchant","label":"Ember Merchant","x":420,"y":330,"radius":34},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"sanctum-rest-exit-0","kind":"exit-gate","x":1124,"y":250,"width":40,"height":120},
+    {"id":"sanctum-rest-exit-1","kind":"exit-gate","x":1124,"y":450,"width":40,"height":120},
+    {"id":"merchant","kind":"merchant","x":420,"y":330}
+  ]
+}

@@ -1,0 +1,158 @@
+import { z } from 'zod';
+import type { ArenaLayout, InteractiveProp, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
+
+/** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
+export const MAP_FORMAT_VERSION = 1;
+
+export const PROP_KINDS = [
+  'seat', 'jukebox', 'arcade', 'landmark', 'guestbook', 'wish_fountain', 'market_mat', 'fishing_spot', 'forage_spot',
+  'planter_box', 'museum_case', 'brew_station', 'jam_circle', 'tabletop', 'sketch_easel', 'tile_flip', 'dungeon_gate',
+  'dungeon_campfire', 'dungeon_merchant', 'club_decor_slot', 'club_hearth', 'armory',
+] as const;
+
+const facing = z.enum(['up', 'down', 'left', 'right']);
+const id = z.string().min(1).max(64);
+const n = z.number().finite();
+const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
+const rectObj = z.object(rect).strict();
+
+const MapObject = z.discriminatedUnion('kind', [
+  z.object({ id, kind: z.literal('spawn'), x: n, y: n }).strict(),
+  z.object({ id, kind: z.literal('zone'), label: z.string(), ...rect, accent: z.string() }).strict(),
+  z.object({ id, kind: z.literal('obstacle-circle'), x: n, y: n, radius: n.positive() }).strict(),
+  z.object({ id, kind: z.literal('obstacle-rect'), ...rect }).strict(),
+  z.object({
+    id, kind: z.literal('portal'), label: z.string(), targetRoomId: z.string(), ...rect,
+    spawnX: n, spawnY: n, accent: z.string(), edge: z.enum(['top', 'bottom', 'left', 'right']),
+  }).strict(),
+  z.object({
+    id, kind: z.literal('prop'), propKind: z.enum(PROP_KINDS), label: z.string(), x: n, y: n, radius: n.nonnegative(),
+    seatX: n.optional(), seatY: n.optional(), seatFacing: facing.optional(), seatOffsets: z.array(n).optional(),
+    loreLine: z.string().optional(), arcadeGameId: z.enum(['star-catch', 'meteor-dodge', 'synth-tap']).optional(),
+    tabletopGame: z.enum(['connect4', 'card-duel']).optional(),
+  }).strict(),
+  z.object({ id, kind: z.literal('player-spawn'), x: n, y: n }).strict(),
+  z.object({ id, kind: z.literal('enemy-zone'), ...rect }).strict(),
+  z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
+  z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj }).strict(),
+  z.object({ id, kind: z.literal('light'), x: n, y: n }).strict(),
+  z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
+  z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
+]);
+export type MapObject = z.infer<typeof MapObject>;
+
+export const MapFile = z.object({
+  formatVersion: z.literal(MAP_FORMAT_VERSION),
+  id: z.string().min(1),
+  name: z.string(),
+  tagline: z.string(),
+  backdropColor: z.string(),
+  accentColor: z.string(),
+  mapPos: z.object({ col: z.number().int(), row: z.number().int() }).strict(),
+  outdoor: z.boolean().optional(),
+  combatEnabled: z.boolean().optional(),
+  instancedOnly: z.boolean().optional(),
+  width: n.positive().optional(),
+  height: n.positive().optional(),
+  /** Authored order is runtime order: exit gate i is door i, packs are waves, enemy zones feed seeded picks */
+  objects: z.array(MapObject),
+}).strict().superRefine((m, ctx) => {
+  const seen = new Set<string>();
+  for (const o of m.objects) {
+    if (seen.has(o.id)) ctx.addIssue({ code: 'custom', message: `duplicate object id ${o.id}` });
+    seen.add(o.id);
+  }
+  if (m.objects.filter((o) => o.kind === 'spawn').length !== 1) ctx.addIssue({ code: 'custom', message: 'needs exactly one spawn' });
+});
+export type MapFile = z.infer<typeof MapFile>;
+
+/** Fixed key order, one object per line: small, mergeable diffs. */
+export function stringifyMap(map: MapFile): string {
+  const { objects, ...head } = map;
+  const lines = Object.entries(head).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
+  const objs = objects.map((o, i) => `    ${JSON.stringify(o)}${i < objects.length - 1 ? ',' : ''}`);
+  return `{\n${lines.join('\n')}\n  "objects": [\n${objs.join('\n')}\n  ]\n}\n`;
+}
+
+const pt = (o: { x: number; y: number }): WorldPoint => ({ x: o.x, y: o.y });
+const box = (o: { x: number; y: number; width: number; height: number }) => ({ x: o.x, y: o.y, width: o.width, height: o.height });
+
+/** Builds the runtime room from a parsed map file. */
+export function toRoomDefinition(map: MapFile): RoomDefinition {
+  const zones: ZoneDefinition[] = [];
+  const obstacles: Obstacle[] = [];
+  const portals: PortalDefinition[] = [];
+  const props: InteractiveProp[] = [];
+  const playerSpawns: WorldPoint[] = [];
+  const enemyZones: ArenaLayout['enemyZones'][number][] = [];
+  const exitGates: ArenaLayout['exitGates'][number][] = [];
+  const packs: NonNullable<ArenaLayout['packs']>[number][] = [];
+  const lights: WorldPoint[] = [];
+  let spawn: WorldPoint = { x: 0, y: 0 };
+  let merchantSpot: WorldPoint | undefined;
+  let crackedWall: ArenaLayout['crackedWall'];
+  for (const o of map.objects) {
+    switch (o.kind) {
+      case 'spawn': spawn = pt(o); break;
+      case 'zone': zones.push({ id: o.id, label: o.label, ...box(o), accent: o.accent }); break;
+      case 'obstacle-circle': obstacles.push({ kind: 'circle', id: o.id, x: o.x, y: o.y, radius: o.radius }); break;
+      case 'obstacle-rect': obstacles.push({ kind: 'rect', id: o.id, ...box(o) }); break;
+      case 'portal': {
+        const { kind: _k, targetRoomId, ...rest } = o;
+        portals.push({ ...rest, targetRoomId: targetRoomId as RoomId });
+        break;
+      }
+      case 'prop': {
+        const { kind: _k, propKind, ...rest } = o;
+        props.push({ ...rest, kind: propKind });
+        break;
+      }
+      case 'player-spawn': playerSpawns.push(pt(o)); break;
+      case 'enemy-zone': enemyZones.push(box(o)); break;
+      case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
+      case 'pack': packs.push({ zone: box(o.zone), trigger: box(o.trigger) }); break;
+      case 'light': lights.push(pt(o)); break;
+      case 'merchant': merchantSpot = pt(o); break;
+      case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
+    }
+  }
+  const isArena = playerSpawns.length > 0 || enemyZones.length > 0 || exitGates.length > 0;
+  return {
+    id: map.id as RoomTemplateId,
+    name: map.name,
+    tagline: map.tagline,
+    backdropColor: map.backdropColor,
+    accentColor: map.accentColor,
+    mapPos: map.mapPos,
+    ...(map.outdoor !== undefined ? { outdoor: map.outdoor } : {}),
+    ...(map.combatEnabled !== undefined ? { combatEnabled: map.combatEnabled } : {}),
+    ...(map.instancedOnly !== undefined ? { instancedOnly: map.instancedOnly } : {}),
+    ...(map.width !== undefined ? { width: map.width } : {}),
+    ...(map.height !== undefined ? { height: map.height } : {}),
+    defaultSpawn: spawn,
+    zones,
+    obstacles,
+    portals,
+    props,
+    ...(isArena
+      ? {
+          arena: {
+            playerSpawns,
+            enemyZones,
+            exitGates,
+            ...(merchantSpot ? { merchantSpot } : {}),
+            ...(crackedWall ? { crackedWall } : {}),
+            ...(packs.length ? { packs } : {}),
+            ...(lights.length ? { lights } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Parses and builds one room; throws with the room id on a bad file. */
+export function loadMap(raw: unknown): RoomDefinition {
+  const parsed = MapFile.safeParse(raw);
+  if (!parsed.success) throw new Error(`map ${(raw as { id?: string })?.id ?? '?'}: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+  return toRoomDefinition(parsed.data);
+}

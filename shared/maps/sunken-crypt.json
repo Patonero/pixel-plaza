@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "sunken-crypt",
+  "name": "Sunken Lantern Crypt",
+  "tagline": "Tier 2 instanced dungeon",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":155},
+    {"id":"crypt-camp","kind":"zone","label":"Campfire Checkpoint","x":470,"y":88,"width":260,"height":120,"accent":"#f59e0b"},
+    {"id":"crypt-hall","kind":"zone","label":"Rune Hall","x":250,"y":245,"width":700,"height":225,"accent":"#38bdf8"},
+    {"id":"crypt-altar","kind":"zone","label":"Warden Sanctum","x":380,"y":475,"width":440,"height":230,"accent":"#818cf8"},
+    {"id":"crypt-pillar-1","kind":"obstacle-circle","x":460,"y":345,"radius":24},
+    {"id":"crypt-pillar-2","kind":"obstacle-circle","x":740,"y":345,"radius":24},
+    {"id":"crypt-pillar-3","kind":"obstacle-circle","x":420,"y":585,"radius":26},
+    {"id":"crypt-pillar-4","kind":"obstacle-circle","x":780,"y":585,"radius":26},
+    {"id":"crypt-exit","kind":"portal","label":"↑ Return to Lantern Grove","targetRoomId":"lantern-grove","x":600,"y":66,"width":175,"height":44,"spawnX":985,"spawnY":455,"accent":"#34d399","edge":"top"},
+    {"id":"crypt-campfire","kind":"prop","propKind":"dungeon_campfire","label":"Checkpoint Fire","x":525,"y":145,"radius":66},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"enemy-zone-0","kind":"enemy-zone","x":250,"y":245,"width":700,"height":225},
+    {"id":"crypt-exit-gate","kind":"exit-gate","x":1124,"y":360,"width":40,"height":120}
+  ]
+}

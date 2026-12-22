@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "sanctum-hall-a",
+  "name": "Orrery Walk",
+  "tagline": "Eclipse Sanctum",
+  "backdropColor": "#130b24",
+  "accentColor": "#c084fc",
+  "mapPos": {"col":3,"row":2},
+  "outdoor": false,
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":160},
+    {"id":"orrery","kind":"zone","label":"Orrery Walk","x":230,"y":250,"width":740,"height":370,"accent":"#c084fc"},
+    {"id":"orrery-1","kind":"obstacle-circle","x":360,"y":320,"radius":24},
+    {"id":"orrery-2","kind":"obstacle-circle","x":600,"y":290,"radius":24},
+    {"id":"orrery-3","kind":"obstacle-circle","x":840,"y":320,"radius":24},
+    {"id":"orrery-4","kind":"obstacle-circle","x":360,"y":550,"radius":24},
+    {"id":"orrery-5","kind":"obstacle-circle","x":600,"y":580,"radius":24},
+    {"id":"orrery-6","kind":"obstacle-circle","x":840,"y":550,"radius":24},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":160},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":160},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":205},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":205},
+    {"id":"enemy-zone-0","kind":"enemy-zone","x":280,"y":370,"width":640,"height":150},
+    {"id":"enemy-zone-1","kind":"enemy-zone","x":120,"y":300,"width":120,"height":280},
+    {"id":"sanctum-hall-a-exit-0","kind":"exit-gate","x":1124,"y":250,"width":40,"height":120},
+    {"id":"sanctum-hall-a-exit-1","kind":"exit-gate","x":1124,"y":450,"width":40,"height":120}
+  ]
+}

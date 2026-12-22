@@ -24,7 +24,7 @@ The server uses room data for collision, spawns, portals and dungeon runs. Any e
 ## 3. What the research agrees on
 
 - **Not Tiled or LDtk as the tool.** Neither can draw our canvas decor; designers would see grey boxes. Copy their data model instead.
-- **One JSON file per room**, `formatVersion`, stable string id on every object, objects sorted by id, fixed key order, defaults omitted. Small, mergeable diffs (LDtk separate level files, Godot `.tscn`, BeamNG, Unreal one file per actor).
+- **One JSON file per room**, `formatVersion`, stable string id on every object, fixed key order, defaults omitted. (Research says sort by id; our object order carries meaning, see section 4.) Small, mergeable diffs (LDtk separate level files, Godot `.tscn`, BeamNG, Unreal one file per actor).
 - **One zod schema per object kind** drives load validation, the inspector form and the TS types (Godot `@export`, GameMaker variable definitions, LDtk typed fields with ranges).
 - **References by id.** A portal stores `{targetRoom, targetSpawnId}`. The editor picks the target spawn by clicking on a preview of the target room (RPG Maker Transfer Player).
 - **Invariant checks, not coordinate tests:** spawns outside obstacles, portals and NPCs reachable from the entry, portal targets exist, ids unique, objects in bounds. Run in the editor (warning icons) and in `npm test` (Unreal data validation, Basement Renovator).
@@ -41,9 +41,12 @@ The server uses room data for collision, spawns, portals and dungeon runs. Any e
 ## 4. Design
 
 ### Data
-- `shared/maps/<roomId>.json`: `{ formatVersion, id, name, size, props..., objects[] }`. Objects: `{ id, kind, x, y, ... }` per kind schema.
-- `shared/mapSchema.ts`: zod schemas per kind, `migrate(fromVersion)` chain, canonical stringify.
-- Loader builds the same `RoomDefinition` objects the game uses now, so phase 1 changes no behaviour.
+- `shared/maps/<roomId>.json` (built in #245): room fields, then a flat `objects[]`, one object per line. Kinds: `spawn`, `zone`, `obstacle-circle`, `obstacle-rect`, `portal`, `prop`, `player-spawn`, `enemy-zone`, `exit-gate`, `pack`, `light`, `merchant`, `cracked-wall`.
+- Objects keep authored order, not id order: exit gate i is door i, packs are waves in order, enemy zones feed seeded picks. The editor must preserve order and expose it where it matters.
+- `shared/mapSchema.ts`: zod schema (strict, unique ids, one spawn), `stringifyMap` (canonical text, checked by a test), `toRoomDefinition`. A `migrate` chain comes with format version 2.
+- `shared/maps/index.ts` lists every file; a test fails if a file or a room id is missing.
+- Loader builds the same `RoomDefinition` objects as before, so #245 changes no behaviour.
+- Not yet: portals still store target spawn x/y; spawn references by id come with the portal picker (#251).
 
 ### Decor as data
 - `client/world/decor/`: one file per decor kind, `{ kind, schema, bounds(params), draw(ctx, x, y, params, time) }`, registered in one index. Adding a kind = one file + one registry line.

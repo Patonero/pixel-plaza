@@ -1,0 +1,26 @@
+{
+  "formatVersion": 1,
+  "id": "whispering-meadow",
+  "name": "Whispering Meadow",
+  "tagline": "Wildflowers & picnics",
+  "backdropColor": "#1e4620",
+  "accentColor": "#a3e635",
+  "mapPos": {"col":3,"row":1},
+  "outdoor": true,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":200,"y":400},
+    {"id":"picnic-knoll","kind":"zone","label":"Picnic Knoll","x":190,"y":140,"width":300,"height":230,"accent":"#fb7185"},
+    {"id":"ancient-willow","kind":"zone","label":"Ancient Willow","x":750,"y":120,"width":320,"height":240,"accent":"#a3e635"},
+    {"id":"firefly-hollow","kind":"zone","label":"Firefly Trailhead","x":520,"y":510,"width":360,"height":200,"accent":"#facc15"},
+    {"id":"willow-trunk","kind":"obstacle-circle","x":910,"y":220,"radius":44},
+    {"id":"meadow-pond","kind":"obstacle-circle","x":340,"y":580,"radius":56},
+    {"id":"meadow-boulder","kind":"obstacle-circle","x":1010,"y":560,"radius":34},
+    {"id":"meadow-to-library","kind":"portal","label":"← Cozy Library","targetRoomId":"cozy-library","x":52,"y":400,"width":44,"height":150,"spawnX":1082,"spawnY":400,"accent":"#f59e0b","edge":"left"},
+    {"id":"meadow-to-grove","kind":"portal","label":"↓ Lantern Grove ⚔️","targetRoomId":"lantern-grove","x":600,"y":716,"width":165,"height":44,"spawnX":600,"spawnY":132,"accent":"#34d399","edge":"bottom"},
+    {"id":"meadow-picnic-blanket","kind":"prop","propKind":"seat","label":"Picnic Blanket","x":340,"y":255,"radius":75,"seatX":340,"seatY":252,"seatFacing":"down"},
+    {"id":"meadow-willow-lore","kind":"prop","propKind":"landmark","label":"Ancient Willow","x":910,"y":280,"radius":72,"loreLine":"Lantern Grove lies past the southern ridge."},
+    {"id":"meadow-pond-fish","kind":"prop","propKind":"fishing_spot","label":"Meadow Pond","x":416,"y":580,"radius":70},
+    {"id":"meadow-firefly-forage","kind":"prop","propKind":"forage_spot","label":"Wildflower Patch","x":720,"y":565,"radius":64},
+    {"id":"meadow-planter","kind":"prop","propKind":"planter_box","label":"Meadow Planter","x":245,"y":185,"radius":62}
+  ]
+}
