@@ -48,8 +48,8 @@ export function JamOverlay({
   const [flashingPads, setFlashingPads] = useState<Record<number, number>>({});
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  // Pads flash only on local presses (#265); peer notes stay audible and show as jammer chips.
   const flashTimersRef = useRef<Map<number, number>>(new Map());
-  const seenNoteIdsRef = useRef<Set<string>>(new Set());
 
   const propIdRef = useRef(prop.id);
   propIdRef.current = prop.id;
@@ -101,23 +101,6 @@ export function JamOverlay({
     },
     [flashPad]
   );
-
-  // Flash pads when peers (or echoes) arrive in recentNotes
-  useEffect(() => {
-    const now = Date.now();
-    const seen = seenNoteIdsRef.current;
-    for (const evt of recentNotes) {
-      if (seen.has(evt.id)) continue;
-      seen.add(evt.id);
-      if (evt.propId === prop.id && now - evt.timestamp <= 600) {
-        flashPad(evt.noteIndex);
-      }
-    }
-    if (seen.size > 200) {
-      const keep = new Set(recentNotes.map((n) => n.id));
-      seenNoteIdsRef.current = keep;
-    }
-  }, [recentNotes, prop.id, flashPad]);
 
   // Global keyboard listener: A-K plays notes, Escape closes
   useEffect(() => {
