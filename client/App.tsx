@@ -1436,6 +1436,7 @@ export function App() {
           pendingPartyInvite={socket.pendingPartyInvite}
           pendingDungeonPrompt={socket.pendingDungeonPrompt}
           combatState={socket.combatState}
+          combatProgress={socket.combatProgress}
           onInviteToParty={socket.inviteToParty}
           onRespondPartyInvite={socket.respondPartyInvite}
           onJoinPartyDungeon={socket.joinPartyDungeon}

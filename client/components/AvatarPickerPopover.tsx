@@ -16,6 +16,7 @@ import {
   type AvatarId,
 } from '@shared/avatars';
 import { USERNAME_MAX, normalizeUsername, usernameError } from '@shared/names';
+import { computeCombatStats, type CombatProgressionState } from '@shared/combat';
 import type { AuthUser } from '@shared/protocol';
 import { Check, Dices, House, LogOut, RotateCcw } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
@@ -133,6 +134,7 @@ function OptionChipRow<T extends string>({
 
 interface AvatarPickerPopoverProps {
   user: AuthUser;
+  combatProgress?: CombatProgressionState | null;
   onSelectAvatar: (avatarId: AvatarId) => void;
   onUpdateProfile: (patch: {
     statusText?: string;
@@ -146,6 +148,7 @@ interface AvatarPickerPopoverProps {
 
 export function AvatarPickerPopover({
   user,
+  combatProgress,
   onSelectAvatar,
   onUpdateProfile,
   onRename,
@@ -203,12 +206,51 @@ export function AvatarPickerPopover({
     onUpdateProfile({ avatarCustom: sanitizeAvatarCustom({ ...user.avatarCustom, ...partial }) });
 
   const resolved = resolveAvatarAppearance(user.avatarId, user.avatarCustom);
+  const combatStats = combatProgress ? computeCombatStats(combatProgress.loadout) : null;
+  const activeTitle = combatProgress?.activeTitle ?? null;
 
   return (
     <div
       ref={containerRef}
-      className="flex max-h-[calc(100vh-9.5rem)] w-80 flex-col overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl"
+      className="flex max-h-[calc(100vh-9.5rem)] w-80 flex-col overflow-y-auto rounded-2xl border border-slate-700/70 bg-[#131722]/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
+      {combatStats && (
+        <div
+          id="profile-combat-stats"
+          className="mb-2.5 rounded-xl border border-slate-700/60 bg-[#1b2130]/75 p-2.5"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Gear Stats
+            </span>
+            {activeTitle && (
+              <span className="truncate rounded-md border border-purple-400/40 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200">
+                ✦ {activeTitle}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="rounded-lg border border-slate-700/50 bg-[#131722]/90 py-1">
+              <div className="text-[9px] font-bold uppercase text-slate-400">PWR</div>
+              <div className="text-xs font-extrabold tabular-nums text-amber-300">
+                {combatStats.power}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-700/50 bg-[#131722]/90 py-1">
+              <div className="text-[9px] font-bold uppercase text-slate-400">HST</div>
+              <div className="text-xs font-extrabold tabular-nums text-sky-300">
+                {combatStats.haste}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-700/50 bg-[#131722]/90 py-1">
+              <div className="text-[9px] font-bold uppercase text-slate-400">SPR</div>
+              <div className="text-xs font-extrabold tabular-nums text-emerald-300">
+                {combatStats.spirit}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-white/8 p-0.5 text-xs font-semibold">
           {(['presets', 'wardrobe'] as const).map((t) => (
