@@ -53,6 +53,10 @@ interface InternalSketch {
   playerUserIds: Map<string, string>;
   secretWord: string | null;
   lastWord: string | null;
+  /** Unused prompts for this session; refilled when empty (#192) */
+  wordBag: string[];
+  /** players[] index of the last drawer; -1 before the first round */
+  drawerIdx: number;
   roundTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -64,6 +68,25 @@ interface InternalTileFlip {
 }
 
 const MAX_SKETCH_STROKES = 400;
+
+/** Pops the next prompt from a per-session shuffle bag; no repeats until every prompt was used. */
+export function drawSketchWord(
+  bag: string[],
+  lastWord: string | null,
+  words: readonly string[] = SKETCH_WORDS,
+  rng: () => number = Math.random
+): string {
+  if (bag.length === 0) {
+    bag.push(...words);
+    for (let i = bag.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      [bag[i], bag[j]] = [bag[j]!, bag[i]!];
+    }
+    // Avoid a back-to-back repeat across the refill boundary
+    if (bag.length > 1 && bag[bag.length - 1] === lastWord) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1]!, bag[0]!];
+  }
+  return bag.pop()!;
+}
 const BOT_MOVE_DELAY_MS = 450;
 const TILE_FLIP_REFRESH_MS = 2400;
 const TILE_FLIP_HIT_RADIUS = TILE_FLIP_TILE_RADIUS + 14;
@@ -560,7 +583,7 @@ export class RoomMinigameController {
   }
 
   // ---------------------------------------------------------------------------
-  // Quick-Sketch Easel (2–4p, guesses via Plaza Chat)
+  // Quick-Sketch Easel (2–4p, guesses inline or via Plaza Chat)
   // ---------------------------------------------------------------------------
 
   joinSketch(connId: string, userId: string, username: string, propId: string): void {
@@ -586,6 +609,8 @@ export class RoomMinigameController {
         playerUserIds: new Map(),
         secretWord: null,
         lastWord: null,
+        wordBag: [],
+        drawerIdx: -1,
         roundTimer: null,
       };
     }
@@ -626,6 +651,8 @@ export class RoomMinigameController {
 
     this.sketch.state.players.splice(idx, 1);
     this.sketch.playerUserIds.delete(connId);
+    // Keep the rotation cursor on the same seat so the next player in line draws
+    if (idx <= this.sketch.drawerIdx) this.sketch.drawerIdx -= 1;
 
     if (
       this.sketch.state.status === 'drawing' &&
@@ -687,21 +714,26 @@ export class RoomMinigameController {
       this.sketch.roundTimer = null;
     }
 
-    const candidates = SKETCH_WORDS.filter((w) => w !== this.sketch?.lastWord);
-    const pool = candidates.length > 0 ? candidates : SKETCH_WORDS;
-    const word = pool[Math.floor(Math.random() * pool.length)]!;
+    const word = drawSketchWord(this.sketch.wordBag, this.sketch.lastWord);
+    const players = this.sketch.state.players;
+    // First round: the starter draws; later rounds rotate round-robin by join order (#192)
+    this.sketch.drawerIdx =
+      this.sketch.drawerIdx < 0
+        ? players.findIndex((p) => p.connectionId === connId)
+        : (this.sketch.drawerIdx + 1) % players.length;
+    const drawer = players[this.sketch.drawerIdx]!;
 
     this.sketch.secretWord = word;
     this.sketch.lastWord = word;
     this.sketch.state.status = 'drawing';
-    this.sketch.state.drawerConnectionId = connId;
-    this.sketch.state.drawerName = username;
+    this.sketch.state.drawerConnectionId = drawer.connectionId;
+    this.sketch.state.drawerName = drawer.username;
     this.sketch.state.wordHint = maskSketchWord(word);
     this.sketch.state.strokes = [];
     this.sketch.state.lastWinnerName = null;
     this.sketch.state.roundEndsAt = Date.now() + SKETCH_ROUND_MS;
 
-    this.sendToClient(connId, {
+    this.sendToClient(drawer.connectionId, {
       type: 'sketch_secret',
       propId,
       word,
@@ -775,6 +807,17 @@ export class RoomMinigameController {
     }
 
     return true;
+  }
+
+  /** Inline guess from the Sketch modal: correct ends the round, wrong goes to the easel feed only */
+  handleSketchGuess(connId: string, userId: string, username: string, propId: string, text: string): void {
+    if (!this.sketch || this.sketch.state.propId !== propId) return;
+    if (!this.sketch.state.players.some((p) => p.connectionId === connId)) return;
+    if (this.handleChatGuess(connId, userId, username, text)) return;
+    if (this.sketch.state.status !== 'drawing' || connId === this.sketch.state.drawerConnectionId) return;
+    for (const p of this.sketch.state.players) {
+      this.sendToClient(p.connectionId, { type: 'sketch_guess', propId, playerId: connId, username, text });
+    }
   }
 
   private handleSketchRoundTimeout(): void {

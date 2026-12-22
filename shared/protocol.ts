@@ -54,7 +54,7 @@ import {
   type DungeonRunState,
 } from './combat.js';
 import {
-  CLUB_DECOR_ITEM_IDS,
+  ClubGridLayoutSchema,
   type ClubBadge,
   type ClubLoungeState,
 } from './clubs.js';
@@ -617,6 +617,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     propId: z.string().trim().min(1).max(40),
   }),
   z.object({
+    type: z.literal('sketch_guess'),
+    propId: z.string().trim().min(1).max(40),
+    text: z.string().trim().min(1).max(40),
+  }),
+  z.object({
     type: z.literal('tile_flip_start'),
     propId: z.string().trim().min(1).max(40),
   }),
@@ -747,11 +752,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
       door: z.enum(LOFT_DOORS),
     })
     .strict(),
-  z.object({
-    type: z.literal('club_set_decor'),
-    slotId: z.string().trim().min(1).max(40),
-    itemId: z.enum(CLUB_DECOR_ITEM_IDS),
-  }),
+  z
+    .object({
+      type: z.literal('club_set_layout'),
+      layout: ClubGridLayoutSchema,
+    })
+    .strict(),
   // Dev-only combat tuning (server rejects in production)
   z.object({
     type: z.literal('dev_combat_tuning'),
@@ -940,6 +946,13 @@ export type ServerMessage =
     /** A club host invited you; answer with POST /api/clubs/:clubId/join or /decline */
     type: 'club_invite';
     invite: ClubInviteState;
+  }
+  | {
+    type: 'sketch_guess';
+    propId: string;
+    playerId: string;
+    username: string;
+    text: string;
   }
   | {
     type: 'sketch_secret';

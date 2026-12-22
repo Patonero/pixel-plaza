@@ -1,3 +1,15 @@
+import { z } from 'zod';
+import {
+  LOFT_GRID_COLS,
+  LOFT_GRID_ROWS,
+  LOFT_TILE,
+  snapGridCell,
+  validateGridLayout,
+  type DecorGrid,
+  type GridItemDef,
+} from './lofts.js';
+import { getRoomDefinition, type RoomDefinition } from './world.js';
+
 export const CLUB_EMBLEMS = [
   { id: 'sun', label: 'Sunburst', primary: '#fbbf24', secondary: '#fef08a', bg: '#78350f' },
   { id: 'moon', label: 'Crescent', primary: '#a5b4fc', secondary: '#e0e7ff', bg: '#312e81' },
@@ -51,11 +63,7 @@ export interface ClubDecorSlotDef {
   category: DecorSlotCategory;
 }
 
-/**
- * 10 safe Pin-and-Swap decor slots arranged around the perimeter walls, corners,
- * hearth tables, and center rug of the Club Lounge — zero collision overlap with
- * walkable paths so collision griefing is impossible.
- */
+/** Legacy Pin-and-Swap slots: read only to migrate old decor_json onto the grid (#191) */
 export const CLUB_DECOR_SLOTS: readonly ClubDecorSlotDef[] = [
   { id: 'wall-west', label: 'West Wall', x: 255, y: 112, category: 'wall' },
   { id: 'wall-east', label: 'East Wall', x: 945, y: 112, category: 'wall' },
@@ -69,26 +77,27 @@ export const CLUB_DECOR_SLOTS: readonly ClubDecorSlotDef[] = [
   { id: 'hearth-mantel', label: 'Hearth Mantel', x: 600, y: 112, category: 'wall' },
 ] as const;
 
-export const CLUB_DECOR_SLOT_IDS = CLUB_DECOR_SLOTS.map((s) => s.id) as [string, ...string[]];
-
+/**
+ * Club grid catalog. Club items never collide (no lounge collision griefing);
+ * `blocks` only marks upright pieces that may not overlap or crowd interactables.
+ */
 export const CLUB_DECOR_ITEMS = [
-  { id: 'none', label: 'Empty', emoji: '✕', categories: ['wall', 'corner', 'center', 'table'] as readonly DecorSlotCategory[] },
-  { id: 'banner-crest', label: 'Club Banner', emoji: '🚩', categories: ['wall'] as readonly DecorSlotCategory[] },
-  { id: 'hearth-wreath', label: 'Hearth Wreath', emoji: '🌿', categories: ['wall'] as readonly DecorSlotCategory[] },
-  { id: 'neon-vibe', label: 'Cozy Neon', emoji: '✨', categories: ['wall'] as readonly DecorSlotCategory[] },
-  { id: 'star-garland', label: 'Star Garland', emoji: '🌟', categories: ['wall'] as readonly DecorSlotCategory[] },
-  { id: 'potted-sakura', label: 'Potted Sakura', emoji: '🌸', categories: ['corner'] as readonly DecorSlotCategory[] },
-  { id: 'lantern-tree', label: 'Lantern Tree', emoji: '🏮', categories: ['corner'] as readonly DecorSlotCategory[] },
-  { id: 'cat-tower', label: 'Cat Tower', emoji: '🐾', categories: ['corner'] as readonly DecorSlotCategory[] },
-  { id: 'vinyl-rack', label: 'Vinyl Shelf', emoji: '💿', categories: ['corner'] as readonly DecorSlotCategory[] },
-  { id: 'tea-service', label: 'Tea Service', emoji: '🍵', categories: ['table'] as readonly DecorSlotCategory[] },
-  { id: 'mini-bonsai', label: 'Bonsai', emoji: '🪴', categories: ['table'] as readonly DecorSlotCategory[] },
-  { id: 'trophy-pedestal', label: 'Trophy Stand', emoji: '🏆', categories: ['table'] as readonly DecorSlotCategory[] },
-  { id: 'snack-platter', label: 'Pastry Tray', emoji: '🥐', categories: ['table'] as readonly DecorSlotCategory[] },
-  { id: 'rug-sunbeam', label: 'Sunbeam Rug', emoji: '🟠', categories: ['center'] as readonly DecorSlotCategory[] },
-  { id: 'rug-starlit', label: 'Starlit Rug', emoji: '🟣', categories: ['center'] as readonly DecorSlotCategory[] },
-  { id: 'rug-meadow', label: 'Meadow Rug', emoji: '🟢', categories: ['center'] as readonly DecorSlotCategory[] },
-] as const;
+  { id: 'banner-crest', label: 'Club Banner', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'hearth-wreath', label: 'Hearth Wreath', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'neon-vibe', label: 'Cozy Neon', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'star-garland', label: 'Star Garland', category: 'wall', w: 1, h: 1, blocks: false },
+  { id: 'potted-sakura', label: 'Potted Sakura', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'lantern-tree', label: 'Lantern Tree', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'cat-tower', label: 'Cat Tower', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'vinyl-rack', label: 'Vinyl Shelf', category: 'corner', w: 1, h: 1, blocks: true },
+  { id: 'tea-service', label: 'Tea Service', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'mini-bonsai', label: 'Bonsai', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'trophy-pedestal', label: 'Trophy Stand', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'snack-platter', label: 'Pastry Tray', category: 'table', w: 1, h: 1, blocks: false },
+  { id: 'rug-sunbeam', label: 'Sunbeam Rug', category: 'center', w: 7, h: 4, blocks: false },
+  { id: 'rug-starlit', label: 'Starlit Rug', category: 'center', w: 7, h: 4, blocks: false },
+  { id: 'rug-meadow', label: 'Meadow Rug', category: 'center', w: 7, h: 4, blocks: false },
+] as const satisfies readonly (GridItemDef & { id: string; label: string; category: DecorSlotCategory })[];
 
 export type ClubDecorItemId = (typeof CLUB_DECOR_ITEMS)[number]['id'];
 
@@ -97,6 +106,15 @@ export const CLUB_DECOR_ITEM_IDS = CLUB_DECOR_ITEMS.map((i) => i.id) as [
   ...ClubDecorItemId[],
 ];
 
+const CLUB_ITEMS_BY_ID = new Map<string, (typeof CLUB_DECOR_ITEMS)[number]>(
+  CLUB_DECOR_ITEMS.map((i) => [i.id, i])
+);
+
+export function getClubDecorItemDef(id: string): (typeof CLUB_DECOR_ITEMS)[number] | undefined {
+  return CLUB_ITEMS_BY_ID.get(id);
+}
+
+/** Starter slot decor for new clubs; converted to grid items like legacy rows */
 export const DEFAULT_CLUB_DECOR: Record<string, ClubDecorItemId> = {
   'hearth-mantel': 'hearth-wreath',
   'corner-nw': 'potted-sakura',
@@ -109,18 +127,115 @@ export function getClubDecorSlotDef(slotId: string): ClubDecorSlotDef | undefine
   return CLUB_DECOR_SLOTS.find((s) => s.id === slotId);
 }
 
-export function getClubDecorItemsForSlot(slotId: string) {
+export function isValidDecorForSlot(slotId: string, itemId: string): boolean {
   const slot = getClubDecorSlotDef(slotId);
-  if (!slot) return [];
-  return CLUB_DECOR_ITEMS.filter((item) => item.categories.includes(slot.category));
+  return Boolean(slot && getClubDecorItemDef(itemId)?.category === slot.category);
 }
 
-export function isValidDecorForSlot(slotId: string, itemId: ClubDecorItemId): boolean {
-  const slot = getClubDecorSlotDef(slotId);
-  if (!slot) return false;
-  const item = CLUB_DECOR_ITEMS.find((i) => i.id === itemId);
-  if (!item) return false;
-  return item.categories.includes(slot.category);
+export const CLUB_GRID_MAX_ITEMS = 40;
+
+export const ClubGridItemSchema = z
+  .object({
+    itemId: z.enum(CLUB_DECOR_ITEM_IDS),
+    gx: z.number().int().min(0).max(LOFT_GRID_COLS - 1),
+    gy: z.number().int().min(0).max(LOFT_GRID_ROWS - 1),
+    rot: z.number().int().min(0).max(3),
+  })
+  .strict();
+export const ClubGridLayoutSchema = z.array(ClubGridItemSchema).max(CLUB_GRID_MAX_ITEMS);
+export type ClubGridItem = z.infer<typeof ClubGridItemSchema>;
+
+let clubGridCache: { def: RoomDefinition; grid: DecorGrid } | null = null;
+
+/**
+ * Lounge grid rules, derived from the live lounge map: portals and interactable
+ * centers take no items; fixed obstacles, interactable reach and the spawn take no solid items.
+ */
+export function getClubGrid(): DecorGrid {
+  const def = getRoomDefinition('club-lounge');
+  if (clubGridCache?.def === def) return clubGridCache.grid;
+  const cols = LOFT_GRID_COLS;
+  const rows = LOFT_GRID_ROWS;
+  const blocked = new Uint8Array(cols * rows);
+  const keepClear = new Uint8Array(cols * rows);
+  const T = LOFT_TILE;
+  for (let gy = 0; gy < rows; gy++) {
+    for (let gx = 0; gx < cols; gx++) {
+      const idx = gy * cols + gx;
+      const x0 = gx * T;
+      const y0 = gy * T;
+      const cx = x0 + T / 2;
+      const cy = y0 + T / 2;
+      for (const p of def.portals) {
+        const px = p.x - p.width / 2;
+        const py = p.y - p.height / 2;
+        if (x0 < px + p.width && x0 + T > px && y0 < py + p.height && y0 + T > py) blocked[idx] = 1;
+      }
+      for (const o of def.obstacles) {
+        const hit =
+          o.kind === 'rect'
+            ? x0 < o.x + o.width && x0 + T > o.x && y0 < o.y + o.height && y0 + T > o.y
+            : Math.hypot(Math.max(x0, Math.min(o.x, x0 + T)) - o.x, Math.max(y0, Math.min(o.y, y0 + T)) - o.y) < o.radius;
+        if (hit) keepClear[idx] = 1;
+      }
+      for (const p of def.props) {
+        // Legacy slot props may linger in live map overrides; the grid replaces them
+        if (p.kind !== 'club_decor_slot' && Math.hypot(cx - p.x, cy - p.y) <= p.radius) keepClear[idx] = 1;
+      }
+    }
+  }
+  // No item, flat or not, may hide an interactable
+  for (const p of def.props) {
+    if (p.kind !== 'club_decor_slot') blocked[Math.floor(p.y / T) * cols + Math.floor(p.x / T)] = 1;
+  }
+  const spawn = def.defaultSpawn;
+  keepClear[Math.floor(spawn.y / T) * cols + Math.floor(spawn.x / T)] = 1;
+  const grid: DecorGrid = {
+    cols,
+    rows,
+    maxItems: CLUB_GRID_MAX_ITEMS,
+    getDef: getClubDecorItemDef,
+    blocked,
+    keepClear,
+    keepClearError: 'Spot blocked',
+  };
+  clubGridCache = { def, grid };
+  return grid;
+}
+
+/** Shape check only: stored layouts stay readable even if the lounge map changes later */
+export function parseClubGridLayout(value: unknown): ClubGridItem[] | null {
+  const parsed = ClubGridLayoutSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Legacy slot decor -> grid items at the slot position, or the nearest valid cell.
+ * Never drops an item while any valid cell remains.
+ */
+export function convertSlotDecorToGrid(decor: Record<string, string>, grid = getClubGrid()): ClubGridItem[] {
+  const layout: ClubGridItem[] = [];
+  for (const slot of CLUB_DECOR_SLOTS) {
+    const itemId = decor[slot.id];
+    if (!itemId || !isValidDecorForSlot(slot.id, itemId)) continue;
+    const def = getClubDecorItemDef(itemId)!;
+    const target = snapGridCell(slot.x, slot.y, def, 0, grid);
+    let best: ClubGridItem | null = null;
+    let bestDist = Infinity;
+    for (let gy = 0; gy < grid.rows; gy++) {
+      for (let gx = 0; gx < grid.cols; gx++) {
+        const dist = (gx - target.gx) ** 2 + (gy - target.gy) ** 2;
+        if (dist >= bestDist) continue;
+        const item: ClubGridItem = { itemId: def.id, gx, gy, rot: 0 };
+        if (validateGridLayout([...layout, item], grid).ok) {
+          best = item;
+          bestDist = dist;
+        }
+      }
+    }
+    if (best) layout.push(best);
+  }
+  return layout;
 }
 
 export type HearthVibeTierId = 'spark' | 'warm' | 'glowing' | 'radiant';
@@ -186,7 +301,7 @@ export interface ClubDetail {
   hostUserId: string;
   isPublicRoom: boolean;
   membersCanDecorate: boolean;
-  decor: Record<string, ClubDecorItemId>;
+  layout: ClubGridItem[];
   vibePoints: number;
   vibeWeekKey: string;
   members: ClubMemberEntry[];
@@ -202,7 +317,7 @@ export interface ClubLoungeState {
   membersCanDecorate: boolean;
   canDecorate: boolean;
   isHost: boolean;
-  decor: Record<string, ClubDecorItemId>;
+  layout: ClubGridItem[];
   vibePoints: number;
   vibeTier: HearthVibeTier;
 }

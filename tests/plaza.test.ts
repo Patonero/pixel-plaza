@@ -25,7 +25,6 @@ import {
   WORLD_WIDTH,
 } from '../shared/world.js';
 import {
-  CLUB_DECOR_SLOTS,
   CLUB_EMBLEMS,
   type ClubDetail,
   type ClubLoungeState,
@@ -6827,7 +6826,7 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(dump).not.toContain('111111111111111111');
   });
 
-  it('supports lazy club:<clubId> instantiation, Pin-and-Swap decor permissions, passive Hearth Vibe, SQLite persistence & zero collision griefing', async () => {
+  it('supports lazy club:<clubId> instantiation, grid decor permissions, passive Hearth Vibe, SQLite persistence & zero collision griefing', async () => {
     const { srv, dbFile } = bootClubServer();
     const guestA: AuthUser = {
       ...TEST_USER,
@@ -6900,26 +6899,39 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(welcomeB?.clubLounge?.canDecorate).toBe(true);
     expect(welcomeB?.clubLounge?.isHost).toBe(false);
 
-    // Guest B swaps center-rug -> rug-starlit; both receive club_lounge_state & vibePoints >= 2
+    // New clubs start with the starter decor converted onto the grid (#191)
+    const starter = welcomeA!.clubLounge!.layout;
+    expect(starter.map((i) => i.itemId).sort()).toEqual(
+      ['hearth-wreath', 'lantern-tree', 'potted-sakura', 'rug-sunbeam', 'tea-service'].sort()
+    );
+
+    // Guest B adds a Starlit Rug; both receive club_lounge_state & vibePoints >= 2
+    const starlit = { itemId: 'rug-starlit', gx: 9, gy: 7, rot: 1 } as const;
     inboxA.length = 0;
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-starlit' })
+      JSON.stringify({ type: 'club_set_layout', layout: [...starter, starlit] })
     );
 
     const stateAfterDecorA = latestClubLounge(inboxA);
     const stateAfterDecorB = latestClubLounge(inboxB);
-    expect(stateAfterDecorA?.decor['center-rug']).toBe('rug-starlit');
-    expect(stateAfterDecorB?.decor['center-rug']).toBe('rug-starlit');
+    expect(stateAfterDecorA?.layout).toContainEqual(starlit);
+    expect(stateAfterDecorB?.layout).toContainEqual(starlit);
     expect(stateAfterDecorA?.vibePoints).toBeGreaterThanOrEqual(2);
     expect(stateAfterDecorB?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
-    // #85: the same item again pays no vibe
+    // #85: moving or rotating an item pays no vibe
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-starlit' })
+      JSON.stringify({ type: 'club_set_layout', layout: [...starter, { ...starlit, rot: 0 }] })
     );
     expect(srv.profiles.getClubById(club.id)?.vibePoints).toBe(stateAfterDecorA?.vibePoints);
+    // Server rejects placements on portals and solid items on interactables (store level: no WS rate limit)
+    const moved = [...starter, { ...starlit, rot: 0 }];
+    expect(srv.profiles.setClubLayout(guestB.id, club.id, [...moved, { itemId: 'tea-service', gx: 12, gy: 15, rot: 0 }])).toEqual({ ok: false, error: 'Spot blocked' });
+    expect(srv.profiles.setClubLayout(guestB.id, club.id, [...moved, { itemId: 'cat-tower', gx: 12, gy: 3, rot: 0 }])).toEqual({ ok: false, error: 'Spot blocked' });
+    expect(srv.profiles.setClubLayout('guest-outsider', club.id, moved)).toEqual({ ok: false, error: 'Only club members can decorate' });
+    expect(srv.profiles.getClubById(club.id)?.layout).toEqual(moved);
 
     // Host flips membersCanDecorate: false -> Guest B gets updated state and next decor edit errors
     inboxB.length = 0;
@@ -6934,10 +6946,10 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     inboxB.length = 0;
     srv.roomManager.handleClientRawMessage(
       connB,
-      JSON.stringify({ type: 'club_set_decor', slotId: 'center-rug', itemId: 'rug-meadow' })
+      JSON.stringify({ type: 'club_set_layout', layout: [] })
     );
     expect(inboxB.some((m) => m.type === 'error')).toBe(true);
-    expect(srv.profiles.getClubById(club.id)?.decor['center-rug']).toBe('rug-starlit');
+    expect(srv.profiles.getClubById(club.id)?.layout).toEqual(moved);
 
     // Passive Weekly Hearth Vibe increments on member chat inside the lounge
     const vibeBeforeChat = srv.profiles.getClubById(club.id)!.vibePoints;
@@ -6953,17 +6965,14 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
     expect(stateAfterChatB?.vibePoints).toBe(vibeBeforeChat + 1);
     const expectedVibe = stateAfterChatA!.vibePoints;
 
-    // Zero collision griefing: swapping decor never mutates obstacles and all 10 slots remain reachable
-    expect(CLUB_DECOR_SLOTS).toHaveLength(10);
+    // Zero collision griefing: club decor never adds obstacles, so every interactable stays reachable
     expect(CLUB_LOUNGE_ROOM_DEFINITION.obstacles).toEqual(obstaclesBefore);
-    for (const slot of CLUB_DECOR_SLOTS) {
-      const prop = CLUB_LOUNGE_ROOM_DEFINITION.props.find((p) => p.id === slot.id);
-      expect(prop).toBeDefined();
-      const target = resolveCollisions(slot.x, slot.y, undefined, clubRoomKey);
+    for (const prop of CLUB_LOUNGE_ROOM_DEFINITION.props) {
+      const target = resolveCollisions(prop.x, prop.y, undefined, clubRoomKey);
       const pathPts = findPath(clubRoomKey, CLUB_LOUNGE_ROOM_DEFINITION.defaultSpawn, target);
       expect(pathPts.length).toBeGreaterThan(0);
       const endPt = pathPts[pathPts.length - 1]!;
-      expect(Math.hypot(endPt.x - slot.x, endPt.y - slot.y)).toBeLessThanOrEqual(prop!.radius);
+      expect(Math.hypot(endPt.x - prop.x, endPt.y - prop.y)).toBeLessThanOrEqual(prop.radius);
     }
 
     // Close server and reopen a fresh ProfileStore on the same SQLite file to verify persistence
@@ -6978,7 +6987,7 @@ describe('P3.3 Cozy Clubs & Instanced Club Lounges', () => {
       expect(persisted?.tag).toBe('LNTN');
       expect(persisted?.emblemId).toBe('lantern');
       expect(persisted?.membersCanDecorate).toBe(false);
-      expect(persisted?.decor['center-rug']).toBe('rug-starlit');
+      expect(persisted?.layout).toEqual(moved);
       expect(persisted?.vibePoints).toBe(expectedVibe);
       expect(persisted?.members.map((m) => [m.userId, m.role])).toEqual([
         [guestA.id, 'host'],

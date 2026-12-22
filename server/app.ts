@@ -332,8 +332,7 @@ export function createPlazaServer(
     getInitialClubBadge: (userId) => profiles.getClubBadge(userId),
     getClubLoungeSnapshot: (clubId, viewerUserId) =>
       profiles.getClubLoungeSnapshot(clubId, viewerUserId),
-    onClubSetDecor: (userId, clubId, slotId, itemId) =>
-      profiles.setClubDecorSlot(userId, clubId, slotId, itemId),
+    onClubSetLayout: (userId, clubId, layout) => profiles.setClubLayout(userId, clubId, layout),
     onClubVibePulse: (clubId, delta) => profiles.addClubVibe(clubId, delta),
     lofts: profiles,
     isUsernameTaken: (name, excludeId) => profiles.isUsernameTaken(name, excludeId),
