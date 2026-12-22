@@ -5,6 +5,7 @@ import { COMBAT_ABILITIES, type AbilityDef } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import type { ServerMessage } from '../shared/protocol.js';
 import { getRoomDefinition, resolveCollisions } from '../shared/world.js';
+import { openSpot } from './mapRefs.js';
 
 const ROOM = 'lantern-grove';
 const CLEAVE = COMBAT_ABILITIES['brute-cleave']!;
@@ -13,7 +14,8 @@ const PUSH = CLEAVE.knockback!;
 type Player = { hp: number; fainted: boolean; shieldActive: boolean; shieldHp: number; dodgeIframeUntil: number; pushImmuneUntil: number };
 
 function setup() {
-  const spawn = getRoomDefinition(ROOM).defaultSpawn;
+  // Open floor with room for the longest push in these tests
+  const spawn = openSpot(ROOM, 200);
   const pos = { connectionId: 'c1', userId: 'u1', username: 'P1', x: spawn.x, y: spawn.y, facing: 'down' as const };
   const pushes: Array<{ x: number; y: number; durMs: number }> = [];
   const engine = new CombatEngine({

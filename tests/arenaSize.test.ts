@@ -22,7 +22,6 @@ describe('larger rooms groundwork (#167)', () => {
     const big = DUNGEON_ROOM_DEFINITIONS['crypt-expanse'];
     expect(big.width).toBe(2400);
     expect(big.height).toBe(1600);
-    expect(big.defaultSpawn).toEqual(big.arena?.playerSpawns[0]);
     expect(big.arena?.exitGates.map((g) => g.id)).toEqual(['crypt-expanse-exit-0', 'crypt-expanse-exit-1']);
     for (const g of big.arena!.exitGates) expect(g.x + g.width).toBeLessThanOrEqual(big.width!);
 

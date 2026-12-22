@@ -596,7 +596,7 @@ function dynamicMask(roomKey: string): number {
   return mask;
 }
 
-function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: number): boolean {
+export function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: number): boolean {
   if (obs.kind === 'circle') {
     const dx = x - obs.x;
     const dy = y - obs.y;
