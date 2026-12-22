@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Settings, X } from 'lucide-react';
+import { getFogStrength, setFogStrength } from '../world/fogSetting';
 
 export interface SettingsModalProps {
   muted: boolean;
@@ -27,6 +28,28 @@ function Toggle({ label, on, onClick }: { label: string; on: boolean; onClick: (
         />
       </span>
     </button>
+  );
+}
+
+/** Fog darkness in dungeons (#315); enemies stay hidden at any value */
+function FogSlider() {
+  const [value, setValue] = useState(getFogStrength);
+  return (
+    <label className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-200">
+      Fog
+      <input
+        type="range"
+        min={0}
+        max={100}
+        value={Math.round(value * 100)}
+        onChange={(e) => {
+          const v = Number(e.target.value) / 100;
+          setFogStrength(v);
+          setValue(v);
+        }}
+        className="w-28 cursor-pointer accent-emerald-500"
+      />
+    </label>
   );
 }
 
@@ -88,6 +111,9 @@ export function SettingsModal({
         <div className="space-y-3">
           <Section title="Audio">
             <Toggle label="Sound" on={!muted} onClick={onToggleMute} />
+          </Section>
+          <Section title="Display">
+            <FogSlider />
           </Section>
           <Section title="Social">
             <Toggle label="Language Filter" on={languageFilter} onClick={onToggleLanguageFilter} />

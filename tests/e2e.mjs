@@ -1421,6 +1421,11 @@ async function main() {
     await saveShot(page, 'e2e-p32-crypt.png');
     // #311 frame-time baseline in a dungeon room (headless, so compare runs, not absolute numbers)
     console.log('perf crypt room 1:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
+    // #315 fog of war: stand just above the west pillar (420, 420); the floor behind it stays fogged
+    devSend({ type: 'dev_teleport', x: 420, y: 330 });
+    await page.waitForTimeout(1200);
+    await saveShot(page, 'e2e-los-fog.png');
+    console.log('perf crypt fog:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
     // #167 dev teleport next to the north door, then a short walk east through it
     devSend({ type: 'dev_teleport', x: 1080, y: 310 });
     await page.waitForTimeout(300);

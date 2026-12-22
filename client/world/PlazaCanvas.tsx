@@ -3040,7 +3040,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       lightBuf.length = 0;
       for (let i = 0; i < activePlayers.length; i++) {
         const ent = entities.get(activePlayers[i]!.id);
-        if (ent) lightBuf.push(ent.x, ent.y);
+        if (ent) lightBuf.push(ent.x, ent.y, combatPlayerMap.get(activePlayers[i]!.id)?.fainted ? 1 : 0);
       }
       // Darkness covers only the visible part of the room (#167): integer world rect, clamped to the room
       const lightX = Math.max(0, Math.floor(screenToWorldAxis(0, offsetX + shakeX, zoom)));

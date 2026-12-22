@@ -419,6 +419,8 @@ export const COMBAT_TUNING = {
       /** Blackout: darkness alpha (capped below 1 so telegraphs stay readable) and light radius scale */
       blackoutAlpha: 0.82,
       blackoutLightMult: 0.75,
+      /** Blackout also shrinks fog-of-war vision (#315) */
+      blackoutVisionMult: 0.65,
       /** Volatile: a hazard pool where an enemy dies */
       volatilePoolRadiusPx: 50,
       volatilePoolMs: 2_500,
@@ -495,6 +497,27 @@ export const COMBAT_TUNING = {
     hazards: { poolDamagePerTick: 8, poolTickMs: 500, poolSnareMs: 300 },
     /** Ember Shards per kill into the party pool (#128); each extra player adds perExtraPlayer of the base */
     emberShards: { critter: 3, miniboss: 20, boss: 0, perExtraPlayer: 0.75 },
+    /** Line of sight and fog of war (#319). Flags are 0/1 so the tuning file stays numbers only. */
+    visibility: {
+      /** Fog in dungeon rooms (boss rooms never) */
+      enabledInDungeons: 1,
+      /** Each living party member sees this far, blocked by walls */
+      playerVisionRadiusPx: 410,
+      /** Downed teammates glow this far, so they are easy to find */
+      downedRevealRadiusPx: 110,
+      /** Fog darkness outside vision */
+      fogAlpha: 0.78,
+      /** Lowest share of fogAlpha the Fog setting can reach; enemies stay hidden at any setting */
+      fogSettingFloor: 0.5,
+      /** An enemy that starts a wind-up shows this long (#317) */
+      attackRevealMs: 500,
+      /** Last-seen silhouette after an enemy leaves vision (#316) */
+      ghostMs: 2_000,
+      /** 1 = pickups show through fog; 0 = hidden like enemies (#316) */
+      pickupsVisible: 1,
+      /** An enemy keeps chasing a target it lost sight of this long (#317) */
+      chaseMemoryMs: 4_000,
+    },
     /** Client darkness overlay per act (#125): tint alpha and light pool radii */
     lighting: {
       act1: { alpha: 0.55, playerRadiusPx: 150, propRadiusPx: 190, gateRadiusPx: 120 },
@@ -754,9 +777,21 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('dungeon run', 'tuning.dungeonRun.mutators', [
     ['blackoutAlpha', 'Blackout alpha', 'x', 0.95],
     ['blackoutLightMult', 'Blackout light', 'x', 1],
+    ['blackoutVisionMult', 'Blackout vision', 'x', 1],
     ['volatilePoolRadiusPx', 'Volatile pool radius', 'px'],
     ['volatilePoolMs', 'Volatile pool time', 'ms'],
     ['frenzyWaveDelayMult', 'Frenzy wave delay', 'x', 1],
+  ]),
+  ...knobs('visibility', 'tuning.dungeonRun.visibility', [
+    ['enabledInDungeons', 'Fog in dungeons', undefined, 1],
+    ['playerVisionRadiusPx', 'Vision radius', 'px', 1200],
+    ['downedRevealRadiusPx', 'Downed glow', 'px', 400],
+    ['fogAlpha', 'Fog alpha', 'x', 0.95],
+    ['fogSettingFloor', 'Fog setting floor', 'x', 1],
+    ['attackRevealMs', 'Attack reveal', 'ms', 3000],
+    ['ghostMs', 'Ghost time', 'ms', 10000],
+    ['pickupsVisible', 'Pickups in fog', undefined, 1],
+    ['chaseMemoryMs', 'Chase memory', 'ms', 20000],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.roomEvents', [
     ['pulseIntervalMs', 'Rune pulse every', 'ms'],
