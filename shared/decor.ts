@@ -1,0 +1,64 @@
+import { z } from 'zod';
+
+/**
+ * Decor kinds (#253), the data half: params and the optional collider. The server and map lint need these;
+ * the draw half (label, bounds, draw) is one file per kind in client/world/decor/. Adding a kind: one entry here,
+ * one file there, one line in client/world/decor/index.ts.
+ */
+const n = z.number().finite();
+const colour = z.string().regex(/^#[0-9a-f]{6}$/i);
+
+/** Collider relative to the decor's (x, y); the map loader adds it to the room's obstacles under the decor's id. */
+export type DecorCollider = { kind: 'circle'; dx: number; dy: number; radius: number } | { kind: 'rect'; dx: number; dy: number; width: number; height: number };
+
+interface DecorSpec<S extends z.ZodRawShape> {
+  schema: z.ZodObject<S, 'strict'>;
+  defaults: z.infer<z.ZodObject<S, 'strict'>>;
+  collider?: (p: z.infer<z.ZodObject<S, 'strict'>>) => DecorCollider;
+}
+const spec = <S extends z.ZodRawShape>(s: DecorSpec<S>) => s;
+
+export const DECOR_KINDS = {
+  lantern: spec({
+    schema: z.object({ color: colour }).strict(),
+    defaults: { color: '#fbbf24' },
+    collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 6 }),
+  }),
+  tree: spec({
+    schema: z.object({ radius: n.min(12).max(120), color: colour }).strict(),
+    defaults: { radius: 34, color: '#16a34a' },
+    // Only the trunk blocks: players walk under the canopy
+    collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: Math.round(p.radius * 0.3) }),
+  }),
+  bench: spec({
+    schema: z.object({ width: n.min(24).max(200), vertical: z.boolean() }).strict(),
+    defaults: { width: 64, vertical: false },
+    collider: (p) => (p.vertical ? { kind: 'rect', dx: -9, dy: -p.width / 2, width: 18, height: p.width } : { kind: 'rect', dx: -p.width / 2, dy: -9, width: p.width, height: 18 }),
+  }),
+  'flower-bed': spec({
+    schema: z.object({ width: n.min(16).max(400), height: n.min(12).max(200), color: colour }).strict(),
+    defaults: { width: 80, height: 36, color: '#f472b6' },
+  }),
+  fence: spec({
+    schema: z.object({ length: n.min(20).max(800), vertical: z.boolean(), color: colour }).strict(),
+    defaults: { length: 120, vertical: false, color: '#a16207' },
+    collider: (p) => (p.vertical ? { kind: 'rect', dx: -5, dy: 0, width: 10, height: p.length } : { kind: 'rect', dx: 0, dy: -5, width: p.length, height: 10 }),
+  }),
+} as const;
+
+export type DecorKind = keyof typeof DECOR_KINDS;
+export type DecorParams<K extends DecorKind> = (typeof DECOR_KINDS)[K]['defaults'];
+export const DECOR_KIND_IDS = Object.keys(DECOR_KINDS) as DecorKind[];
+export const isDecorKind = (k: string): k is DecorKind => Object.hasOwn(DECOR_KINDS, k);
+
+/** Params check for one decor object; the map schema runs it on every decor (unknown kind or bad params fail the file). */
+export function decorParamsIssue(kind: string, params: unknown): string | null {
+  if (!isDecorKind(kind)) return `unknown decor kind ${kind}`;
+  const r = (DECOR_KINDS[kind].schema as z.ZodTypeAny).safeParse(params);
+  return r.success ? null : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+}
+
+export function decorCollider(kind: DecorKind, params: unknown): DecorCollider | null {
+  const s = DECOR_KINDS[kind] as DecorSpec<z.ZodRawShape>;
+  return s.collider ? s.collider(params as never) : null;
+}

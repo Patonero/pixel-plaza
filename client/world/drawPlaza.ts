@@ -1,3 +1,4 @@
+import { drawDecor } from './decor';
 import {
   JAM_STEP_MS,
   PENTATONIC_NOTES,
@@ -301,6 +302,7 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'home-loft') drawLoftStatic(octx);
   else if (tpl === 'sunbeam-plaza') drawPlazaStatic(octx);
   else drawEditorRoomStatic(octx, getRoomDefinition(tpl));
+  drawDecor(octx, getRoomDefinition(tpl).decor, false, 0);
 
   drawZonePlaques(octx, tpl);
   staticRoomCache.set(tpl, offscreen);
@@ -412,6 +414,7 @@ export function drawRoomGround(
     if (options?.loft) drawLoftFurniture(ctx, options.loft, time);
   }
   else if (tpl === 'sunbeam-plaza') drawPlazaAnimated(ctx, time);
+  drawDecor(ctx, getRoomDefinition(tpl).decor, true, time);
 
   const arena = getDungeonArena(roomId);
   if (arena) {
@@ -2506,7 +2509,10 @@ function drawEditorRoomStatic(ctx: CanvasRenderingContext2D, def: RoomDefinition
     ctx.globalAlpha = 1;
   }
   ctx.fillStyle = 'rgba(2, 6, 23, 0.6)';
+  // Decor draws its own body over its collider
+  const decorIds = new Set(def.decor?.map((d) => d.id));
   for (const o of def.obstacles) {
+    if (decorIds.has(o.id)) continue;
     if (o.kind === 'rect') roundRectPath(ctx, o.x, o.y, o.width, o.height, 6);
     else {
       ctx.beginPath();

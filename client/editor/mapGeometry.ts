@@ -1,4 +1,6 @@
+import { isDecorKind } from '@shared/decor';
 import type { MapObject } from '@shared/mapSchema';
+import { decorBounds } from '../world/decor';
 
 /** Overlay layers in the editor (#248); each map object kind belongs to one. */
 export const LAYERS = [
@@ -11,6 +13,7 @@ export const LAYERS = [
   { id: 'lights', label: 'Lights', color: '#fde68a' },
   { id: 'npcs', label: 'NPCs', color: '#f59e0b' },
   { id: 'mobs', label: 'Mobs', color: '#ef4444' },
+  { id: 'decor', label: 'Decor', color: '#4ade80' },
 ] as const;
 export type LayerId = (typeof LAYERS)[number]['id'];
 
@@ -30,6 +33,7 @@ const LAYER_OF: Record<MapObject['kind'], LayerId> = {
   light: 'lights',
   npc: 'npcs',
   'mob-spawn': 'mobs',
+  decor: 'decor',
 };
 export const layerOf = (o: MapObject): LayerId => LAYER_OF[o.kind];
 
@@ -57,6 +61,11 @@ export function objectBounds(o: MapObject): Box {
     case 'npc':
     case 'mob-spawn':
       return { x: o.x - POINT_HALF, y: o.y - POINT_HALF, width: POINT_HALF * 2, height: POINT_HALF * 2 };
+    case 'decor': {
+      if (!isDecorKind(o.decorKind)) return { x: o.x - POINT_HALF, y: o.y - POINT_HALF, width: POINT_HALF * 2, height: POINT_HALF * 2 };
+      const b = decorBounds(o.decorKind, o.params);
+      return { x: o.x + b.x, y: o.y + b.y, width: b.width, height: b.height };
+    }
     case 'pack': {
       const x = Math.min(o.zone.x, o.trigger.x);
       const y = Math.min(o.zone.y, o.trigger.y);

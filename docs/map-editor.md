@@ -53,6 +53,20 @@ The server uses room data for collision, spawns, portals and dungeon runs. Any e
 - Static decor draws into the existing cached static canvas; animated decor draws per frame. Draw code stays allocation-free.
 - Hand-drawn routines are split into decor kinds room by room. A screenshot diff per room checks the result matches before/after.
 
+Built in #253. Map object: `{ "id", "kind": "decor", "decorKind", "x", "y", "params": { ... } }`. The map schema checks `params` against the kind; an unknown kind fails the file.
+
+How to add a decor kind (example: `rock`):
+1. `shared/decor.ts`: add `rock: spec({ schema: z.object({ radius: n.min(8).max(80) }).strict(), defaults: { radius: 20 }, collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }) })`. Leave `collider` out for walkable decor. The server and lint read this half.
+2. `client/world/decor/rock.ts`: export `rock: DecorDraw<'rock'>` with `label`, `animated` (false: drawn once into the room's cached layer; true: every frame), `bounds(p)` relative to (x, y), and `draw(ctx, x, y, p, time)`. Draw must not allocate: no arrays, objects or template strings per call.
+3. `client/world/decor/index.ts`: add `rock,` to `DECOR_DRAW`.
+4. `npm test`: `tests/decor.test.ts` checks that every kind has a draw file, valid defaults, bounds and a collider inside them, and that it draws.
+
+The editor picks it up: Add menu thumbnail (the kind's own draw), params form from the schema, collider outline in the overlay.
+Notes:
+- Colliders join `obstacles` under the decor's id, so movement, walk grids and lint see them.
+- Decor draws in the ground layer, under avatars. Y-sorting is not built.
+- First kinds: lantern (animated), tree (trunk collider), bench (decor only; a sittable bench is a `seat` prop), flower bed, fence.
+
 ### Save and publish (admins, live)
 Built in #247 (`server/maps.ts`):
 - `PUT /api/admin/maps/:roomId` body `{ map, note? }`, max 512 KiB. Server: zod parse, id check, map lint on this room and every room with a portal into it, then a new row in `map_versions` (room id, version, json, base hash, author, note, created_at). Errors: 422 with the lint list; 409 for an arena with a run inside it.
