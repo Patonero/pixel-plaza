@@ -15,6 +15,8 @@ interface DecorSpec<S extends z.ZodRawShape> {
   schema: z.ZodObject<S, 'strict'>;
   defaults: z.infer<z.ZodObject<S, 'strict'>>;
   collider?: (p: z.infer<z.ZodObject<S, 'strict'>>) => DecorCollider;
+  /** Collider blocks line of sight (#312): tall pillars and walls. Absent = low cover; a placement can override. */
+  blocksLoS?: true;
 }
 const spec = <S extends z.ZodRawShape>(s: DecorSpec<S>) => s;
 
@@ -25,6 +27,7 @@ export const DECOR_KINDS = {
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 6 }),
   }),
   tree: spec({
+    blocksLoS: true,
     schema: z.object({ radius: n.min(12).max(120), color: colour }).strict(),
     defaults: { radius: 34, color: '#16a34a' },
     // Only the trunk blocks: players walk under the canopy
@@ -58,6 +61,7 @@ export const DECOR_KINDS = {
     defaults: { rx: 17, ry: 11, rotation: 0, light: false },
   }),
   'grove-pillar': spec({
+    blocksLoS: true,
     schema: z.object({ radius: n.min(10).max(80) }).strict(),
     defaults: { radius: 28 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
@@ -124,6 +128,7 @@ export const DECOR_KINDS = {
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 58 }),
   }),
   'sakura-tree': spec({
+    blocksLoS: true,
     schema: z.object({ radius: n.min(12).max(80), trunk: n.min(4).max(60) }).strict(),
     defaults: { radius: 34, trunk: 26 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.trunk }),
@@ -165,6 +170,7 @@ export const DECOR_KINDS = {
     collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 160, height: 48 }),
   }),
   bookshelf: spec({
+    blocksLoS: true,
     schema: z.object({ width: n.min(40).max(600), height: n.min(24).max(120) }).strict(),
     defaults: { width: 130, height: 42 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
@@ -186,6 +192,7 @@ export const DECOR_KINDS = {
   }),
   // Harbor Boardwalk (#254)
   lighthouse: spec({
+    blocksLoS: true,
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 52 }),
@@ -206,6 +213,7 @@ export const DECOR_KINDS = {
   }),
   // Lantern Market (#254)
   'market-stall': spec({
+    blocksLoS: true,
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 150, height: 48 }),
@@ -215,11 +223,13 @@ export const DECOR_KINDS = {
     defaults: {},
   }),
   'notice-board': spec({
+    blocksLoS: true,
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 140, height: 38 }),
   }),
   'lantern-tree': spec({
+    blocksLoS: true,
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 40 }),
@@ -252,12 +262,14 @@ export const DECOR_KINDS = {
     defaults: {},
   }),
   willow: spec({
+    blocksLoS: true,
     schema: z.object({}).strict(),
     defaults: {},
     collider: () => ({ kind: 'circle', dx: 0, dy: 0, radius: 44 }),
   }),
   // Sunken Crypt hub and run arenas (#254)
   'crypt-pillar': spec({
+    blocksLoS: true,
     schema: z.object({ radius: n.min(10).max(49) }).strict(),
     defaults: { radius: 24 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
@@ -268,17 +280,20 @@ export const DECOR_KINDS = {
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
   }),
   'rubble-block': spec({
+    blocksLoS: true,
     schema: z.object({ width: n.min(4).max(1200), height: n.min(4).max(1200) }).strict(),
     defaults: { width: 120, height: 40 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
   }),
   // Eclipse Sanctum hub and run arenas (#254)
   obelisk: spec({
+    blocksLoS: true,
     schema: z.object({ radius: n.min(10).max(49) }).strict(),
     defaults: { radius: 24 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
   }),
   'obsidian-slab': spec({
+    blocksLoS: true,
     schema: z.object({ width: n.min(4).max(1200), height: n.min(4).max(1200) }).strict(),
     defaults: { width: 120, height: 40 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
@@ -332,4 +347,10 @@ export function decorParamsIssue(kind: string, params: unknown): string | null {
 export function decorCollider(kind: DecorKind, params: unknown): DecorCollider | null {
   const s = DECOR_KINDS[kind] as DecorSpec<z.ZodRawShape>;
   return s.collider ? s.collider(decorParams(kind, params) as never) : null;
+}
+
+/** Does this placement's collider block sight (#312)? The placement override wins over the kind default. */
+export function decorBlocksLoS(kind: string, override: boolean | undefined): boolean {
+  if (override !== undefined) return override;
+  return isDecorKind(kind) && (DECOR_KINDS[kind] as { blocksLoS?: true }).blocksLoS === true;
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { decorCollider, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
-import type { ArenaLayout, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
+import { decorBlocksLoS, decorCollider, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
+import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
 export const MAP_FORMAT_VERSION = 1;
@@ -18,13 +18,16 @@ const id = z.string().min(1).max(64);
 const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
 const rectObj = z.object(rect).strict();
+// Line of sight (#312): absent = default (obstacles block sight and movement; decor follows its kind)
+const blocksLoS = z.boolean().optional();
+const blocksMove = z.boolean().optional();
 
 /** Exported for the editor inspector (#250), which builds its fields from these shapes */
 export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('spawn'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('zone'), label: z.string(), ...rect, accent: z.string() }).strict(),
-  z.object({ id, kind: z.literal('obstacle-circle'), x: n, y: n, radius: n.positive() }).strict(),
-  z.object({ id, kind: z.literal('obstacle-rect'), ...rect }).strict(),
+  z.object({ id, kind: z.literal('obstacle-circle'), x: n, y: n, radius: n.positive(), blocksLoS, blocksMove }).strict(),
+  z.object({ id, kind: z.literal('obstacle-rect'), ...rect, blocksLoS, blocksMove }).strict(),
   z.object({
     id, kind: z.literal('portal'), label: z.string(), targetRoomId: z.string(), ...rect,
     spawnX: n, spawnY: n, accent: z.string(), edge: z.enum(['top', 'bottom', 'left', 'right']),
@@ -44,7 +47,8 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
   z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj }).strict(),
-  z.object({ id, kind: z.literal('light'), x: n, y: n }).strict(),
+  /** `radiusPx` absent = the lighting preset's prop radius; `revealsFog: false` = decorative, no fog cut (#312) */
+  z.object({ id, kind: z.literal('light'), x: n, y: n, radiusPx: n.min(20).max(1200).optional(), revealsFog: z.boolean().optional() }).strict(),
   z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
   /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
@@ -52,7 +56,7 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
   // Decor (#253): params hold overrides of the kind's defaults (#256), checked merged in MapFile (shared/decor.ts)
-  z.object({ id, kind: z.literal('decor'), decorKind: z.string().min(1), x: n, y: n, params: z.record(z.union([n, z.string().max(64), z.boolean()])) }).strict(),
+  z.object({ id, kind: z.literal('decor'), decorKind: z.string().min(1), x: n, y: n, params: z.record(z.union([n, z.string().max(64), z.boolean()])), blocksLoS }).strict(),
 ]);
 export type MapObject = z.infer<typeof MapObjectSchema>;
 
@@ -106,7 +110,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
   const enemyZones: ArenaLayout['enemyZones'][number][] = [];
   const exitGates: ArenaLayout['exitGates'][number][] = [];
   const packs: NonNullable<ArenaLayout['packs']>[number][] = [];
-  const lights: WorldPoint[] = [];
+  const lights: ArenaLight[] = [];
+  const sightBlockers: Obstacle[] = [];
   let spawn: WorldPoint = { x: 0, y: 0 };
   let merchantSpot: WorldPoint | undefined;
   let crackedWall: ArenaLayout['crackedWall'];
@@ -117,8 +122,16 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
     switch (o.kind) {
       case 'spawn': spawn = pt(o); break;
       case 'zone': zones.push({ id: o.id, label: o.label, ...box(o), accent: o.accent }); break;
-      case 'obstacle-circle': obstacles.push({ kind: 'circle', id: o.id, x: o.x, y: o.y, radius: o.radius }); break;
-      case 'obstacle-rect': obstacles.push({ kind: 'rect', id: o.id, ...box(o) }); break;
+      case 'obstacle-circle': {
+        const ob: Obstacle = { kind: 'circle', id: o.id, x: o.x, y: o.y, radius: o.radius, ...(o.blocksLoS === false ? { blocksLoS: false as const } : {}) };
+        (o.blocksMove === false ? sightBlockers : obstacles).push(ob);
+        break;
+      }
+      case 'obstacle-rect': {
+        const ob: Obstacle = { kind: 'rect', id: o.id, ...box(o), ...(o.blocksLoS === false ? { blocksLoS: false as const } : {}) };
+        (o.blocksMove === false ? sightBlockers : obstacles).push(ob);
+        break;
+      }
       case 'portal': {
         const { kind: _k, targetRoomId, ...rest } = o;
         portals.push({ ...rest, targetRoomId: targetRoomId as RoomId });
@@ -133,7 +146,9 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'enemy-zone': enemyZones.push({ ...box(o), ...(o.weight !== undefined ? { weight: o.weight } : {}), ...(o.table ? { table: o.table } : {}) }); break;
       case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
       case 'pack': packs.push({ zone: box(o.zone), trigger: box(o.trigger) }); break;
-      case 'light': lights.push(pt(o)); break;
+      case 'light':
+        lights.push({ id: o.id, ...pt(o), ...(o.radiusPx !== undefined ? { radiusPx: o.radiusPx } : {}), ...(o.revealsFog === false ? { revealsFog: false as const } : {}) });
+        break;
       case 'merchant': merchantSpot = pt(o); break;
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
       case 'npc': npcs.push({ id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt) }); break;
@@ -143,8 +158,9 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
         // Runtime decor carries full params: draws never merge defaults per frame
         decor.push({ id: o.id, kind: o.decorKind, x: o.x, y: o.y, params: decorParams(o.decorKind, o.params) as typeof o.params });
         const c = decorCollider(o.decorKind, o.params);
-        if (c?.kind === 'circle') obstacles.push({ kind: 'circle', id: o.id, x: o.x + c.dx, y: o.y + c.dy, radius: c.radius });
-        else if (c) obstacles.push({ kind: 'rect', id: o.id, x: o.x + c.dx, y: o.y + c.dy, width: c.width, height: c.height });
+        const low = decorBlocksLoS(o.decorKind, o.blocksLoS) ? {} : { blocksLoS: false as const };
+        if (c?.kind === 'circle') obstacles.push({ kind: 'circle', id: o.id, x: o.x + c.dx, y: o.y + c.dy, radius: c.radius, ...low });
+        else if (c) obstacles.push({ kind: 'rect', id: o.id, x: o.x + c.dx, y: o.y + c.dy, width: c.width, height: c.height, ...low });
         break;
       }
     }
@@ -165,6 +181,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
     defaultSpawn: spawn,
     zones,
     obstacles,
+    ...(sightBlockers.length ? { sightBlockers } : {}),
     portals,
     props,
     ...(npcs.length ? { npcs } : {}),
