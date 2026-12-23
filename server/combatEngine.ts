@@ -55,6 +55,7 @@ import {
   type CombatZoneState,
   type WeaponAbilityDef,
   type EnemyAiState,
+  type EnemyArchetype,
 } from '../shared/combat.js';
 import {
   COMBAT_TUNING,
@@ -356,6 +357,10 @@ interface CombatEnemyRuntime {
   lastSeenDirX: number;
   lastSeenDirY: number;
   searchIdx: number;
+  /** Ranged reposition spot and when to re-pick it (0 = pick now, #334) */
+  repoX: number;
+  repoY: number;
+  repoAt: number;
   /** Shown through fog until this time: a wind-up is never hidden (#317) */
   revealUntil: number;
   alive: boolean;
@@ -498,9 +503,14 @@ export type CombatCarry = Pick<
   'hp' | 'fainted' | 'faintRecoverAt' | 'dodgeReadyAt' | 'abilityCooldownEndsAt'
 >;
 
+const isSpacedArchetype = (a: EnemyArchetype) => a === 'ranged' || a === 'disruptor';
+
 export class CombatEngine {
   /** A* searches left this tick (#331) */
   private repathBudget = 0;
+  /** spacingGoal output (#334) */
+  private spacedGoalX = 0;
+  private spacedGoalY = 0;
   /** Reused goal point for walk-line checks */
   private readonly steerGoal: WorldPoint = { x: 0, y: 0 };
   readonly roomId: string;
@@ -695,6 +705,9 @@ export class CombatEngine {
       lastSeenDirX: 0,
       lastSeenDirY: 0,
       searchIdx: 0,
+      repoX: 0,
+      repoY: 0,
+      repoAt: 0,
       revealUntil: 0,
       alive: true,
       respawnAt: 0,
@@ -3229,7 +3242,10 @@ export class CombatEngine {
       const wasChasing = enemy.aiState === 'chase';
       const target = thinkEnemy(enemy, brainWorld);
       if (!wasChasing && enemy.aiState === 'chase') this.alertPack(enemy, now);
-      const canCastAtTarget = target?.canCast ?? false;
+      // Ranged/disruptor (#334): cast only with sight, in every room with walls; keep a range band while chasing
+      const spaced = target !== null && enemy.aiState === 'chase' && isSpacedArchetype(enemy.def.archetype);
+      const sees = !spaced || canSee(this.roomId, enemy.x, enemy.y, target.x, target.y);
+      const canCastAtTarget = (target?.canCast ?? false) && sees;
 
       const hasActiveTelegraph = this.telegraphs.some(
         (t) => t.casterIsEnemy && t.casterId === enemy.id
@@ -3281,18 +3297,29 @@ export class CombatEngine {
           }
         }
 
-        // Gently pursue target when not mid-telegraph
-        const desiredStopDist = enemy.def.radius + PLAYER_RADIUS + 14;
-        if (!hasActiveTelegraph && target.dist > desiredStopDist) {
+        // Gently pursue target when not mid-telegraph (spaced enemies: toward their range-band goal)
+        let goalX = target.x;
+        let goalY = target.y;
+        let goalDist = target.dist;
+        let desiredStopDist = enemy.def.radius + PLAYER_RADIUS + 14;
+        if (spaced) {
+          if (this.spacingGoal(enemy, target, sees, now)) {
+            goalX = this.spacedGoalX;
+            goalY = this.spacedGoalY;
+            goalDist = Math.hypot(goalX - enemy.x, goalY - enemy.y);
+            desiredStopDist = 2;
+          } else goalDist = 0; // in the band with sight: hold
+        }
+        if (!hasActiveTelegraph && goalDist > desiredStopDist) {
           const phaseSpeedMult = activePhase.aggroSpeedMult ?? 1;
           const snareMult =
             enemy.snareUntil > now ? Math.max(0.15, 1 - enemy.snareAmount) : 1;
           const chillMult = 1 - (COMBAT_TUNING.enemy.chillMaxSlow * this.currentChill(enemy, now)) / 100;
           const maxStep = Math.min(
-            target.dist - desiredStopDist,
+            goalDist - desiredStopDist,
             enemy.def.moveSpeed * enemy.speedMult * phaseSpeedMult * snareMult * chillMult * dtSec
           );
-          if (maxStep > 0.1 && this.steerEnemy(enemy, target.x, target.y, maxStep, now)) {
+          if (maxStep > 0.1 && this.steerEnemy(enemy, goalX, goalY, maxStep, now)) {
             stateChanged = true;
           }
         }
@@ -5054,6 +5081,49 @@ export class CombatEngine {
       }
     }
     return Math.abs(enemy.x - prevX) > 0.05 || Math.abs(enemy.y - prevY) > 0.05;
+  }
+
+  /**
+   * Range-band goal for a ranged/disruptor chaser (#334), written to spacedGoalX/Y. With sight: a point at the
+   * middle of the band along the line from the target (backs off or closes in), or false when already in the band.
+   * Without sight: the nearest of repositionSamples band points around the target that sees it, re-picked every
+   * repositionMs; none found -> close in on the target.
+   */
+  private spacingGoal(enemy: CombatEnemyRuntime, target: { x: number; y: number; dist: number }, sees: boolean, now: number): boolean {
+    const tune = COMBAT_TUNING.enemy;
+    const band = (tune.rangedMinPx + tune.rangedMaxPx) / 2;
+    if (sees) {
+      enemy.repoAt = 0;
+      if (target.dist >= tune.rangedMinPx && target.dist <= tune.rangedMaxPx) return false;
+      const d = target.dist || 1;
+      this.spacedGoalX = target.x + ((enemy.x - target.x) / d) * band;
+      this.spacedGoalY = target.y + ((enemy.y - target.y) / d) * band;
+      return true;
+    }
+    if (now >= enemy.repoAt) {
+      enemy.repoAt = now + tune.repositionMs;
+      enemy.repoX = target.x;
+      enemy.repoY = target.y;
+      let best = Infinity;
+      const n = Math.max(1, Math.round(tune.repositionSamples));
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        const px = target.x + Math.cos(a) * band;
+        const py = target.y + Math.sin(a) * band;
+        const fit = resolveCollisions(px, py, enemy.def.radius, this.roomId);
+        if (Math.abs(fit.x - px) > 1 || Math.abs(fit.y - py) > 1) continue; // inside a wall or off the map
+        if (!canSee(this.roomId, px, py, target.x, target.y)) continue;
+        const dist = Math.hypot(px - enemy.x, py - enemy.y);
+        if (dist < best) {
+          best = dist;
+          enemy.repoX = px;
+          enemy.repoY = py;
+        }
+      }
+    }
+    this.spacedGoalX = enemy.repoX;
+    this.spacedGoalY = enemy.repoY;
+    return true;
   }
 
   /** An enemy entering chase alerts calm neighbours in a ripple (#332); each of them then alerts its own. */
