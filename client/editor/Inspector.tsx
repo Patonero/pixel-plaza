@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { z } from 'zod';
-import { Plus, X } from 'lucide-react';
+import { Plus, RotateCw, X } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { DECOR_KINDS, DECOR_KIND_IDS, decorBlocksLoS, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
 import { MapObjectSchema, type MapObject } from '@shared/mapSchema';
 import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
+import { canRotate } from './mapEdit';
 
 /**
  * Inspector fields from the zod shape of the selected kind (#250); a hand-written switch, no form library.
@@ -59,14 +60,32 @@ function Field({ label, children, revert }: { label: string; children: ReactNode
 /** Line-of-sight flags (#314): absent means the default; the checkbox shows the default and stores only overrides */
 const LOS_DEFAULTS = { blocksLoS: true, blocksMove: true, revealsFog: true } as const;
 
-export function Inspector({ object, onChange }: { object: MapObject; onChange: (next: MapObject) => void }) {
+export function Inspector({ object, onChange, onRotate }: { object: MapObject; onChange: (next: MapObject) => void; onRotate?: () => void }) {
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
-  if (object.kind !== 'decor') return <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} boolDefaults={LOS_DEFAULTS} />;
+  const rotateBtn = onRotate && canRotate(object) && (
+    <button
+      type="button"
+      onClick={onRotate}
+      title="Rotate (R)"
+      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white/10 px-2 py-1 text-xs font-bold text-slate-100 hover:bg-white/15"
+    >
+      <RotateCw className="h-3 w-3" /> Rotate (R)
+    </button>
+  );
+  if (object.kind !== 'decor') {
+    return (
+      <div className="flex flex-col gap-3">
+        {rotateBtn}
+        <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} boolDefaults={LOS_DEFAULTS} />
+      </div>
+    );
+  }
   // Decor (#253): the kind's own params form over its defaults; only overrides are stored (#256)
   const kind = isDecorKind(object.decorKind) ? object.decorKind : null;
   const params = kind ? (DECOR_KINDS[kind].schema as unknown as z.ZodObject<z.ZodRawShape>) : null;
   return (
     <div className="flex flex-col gap-3">
+      {rotateBtn}
       <FieldsForm
         value={object}
         shape={shape}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDiff, commit, diffFrom, emptyHistory, redo, resize, snapMove, translate, undo } from '../client/editor/mapEdit.js';
+import { applyDiff, canRotate, commit, diffFrom, emptyHistory, redo, resize, rotateObject, snapMove, translate, undo } from '../client/editor/mapEdit.js';
 import { MapFile, type MapObject } from '../shared/mapSchema.js';
 import { ROOM_MAPS } from '../shared/maps/index.js';
 
@@ -114,5 +114,65 @@ describe('local map check (#250)', async () => {
     const issues = checkMapLocally(moved).filter((i) => i.roomId === 'crypt-rest');
     expect(issues.map((i) => i.objectId)).toContain('entry-a');
     expect(issues.every((i) => !/player-spawn-0/.test(i.objectId + i.message))).toBe(true);
+  });
+});
+
+describe('object rotation', () => {
+  it('swaps width and height around center for crypt-ruined-wall', () => {
+    const wall: MapObject = { id: 'w1', kind: 'decor', decorKind: 'crypt-ruined-wall', x: 100, y: 100, params: {} };
+    expect(canRotate(wall)).toBe(true);
+    const r1 = rotateObject(wall, 20);
+    expect(r1).toMatchObject({ x: 140, y: 60, params: { width: 40, height: 120 } });
+    // Rotating back restores defaults (empty overrides) and original position
+    const r2 = rotateObject(r1, 20);
+    expect(r2).toMatchObject({ x: 100, y: 100, params: {} });
+  });
+
+  it('cycles 4 orientations for crypt-gatepost-arch', () => {
+    const arch: MapObject = { id: 'a1', kind: 'decor', decorKind: 'crypt-gatepost-arch', x: 100, y: 100, params: {} };
+    expect(canRotate(arch)).toBe(true);
+    const s1 = rotateObject(arch);
+    expect(s1).toMatchObject({ x: 70, y: 130, params: { vertical: false } });
+    const s2 = rotateObject(s1);
+    expect(s2).toMatchObject({ x: 100, y: 100, params: { flip: true } });
+    const s3 = rotateObject(s2);
+    expect(s3).toMatchObject({ x: 70, y: 130, params: { vertical: false, flip: true } });
+    const s4 = rotateObject(s3);
+    expect(s4).toMatchObject({ x: 100, y: 100, params: {} });
+  });
+
+  it('flips vertical and keeps center stable for crypt-sarcophagus', () => {
+    const sarc: MapObject = { id: 's1', kind: 'decor', decorKind: 'crypt-sarcophagus', x: 100, y: 100, params: {} };
+    expect(canRotate(sarc)).toBe(true);
+    const r1 = rotateObject(sarc, 20);
+    expect(r1).toMatchObject({ x: 80, y: 120, params: { vertical: false } });
+    const r2 = rotateObject(r1, 20);
+    expect(r2).toMatchObject({ x: 100, y: 100, params: {} });
+  });
+
+  it('rotates obstacle-rect and cycles npc facing', () => {
+    const rect: MapObject = { id: 'r1', kind: 'obstacle-rect', x: 100, y: 100, width: 120, height: 40 };
+    expect(canRotate(rect)).toBe(true);
+    expect(rotateObject(rect, 20)).toMatchObject({ x: 140, y: 60, width: 40, height: 120 });
+
+    let npc: MapObject = { id: 'n1', kind: 'npc', x: 10, y: 20, facing: 'up', waypoints: [] };
+    expect(canRotate(npc)).toBe(true);
+    npc = rotateObject(npc);
+    expect(npc).toMatchObject({ facing: 'right' });
+    npc = rotateObject(npc);
+    expect(npc).toMatchObject({ facing: 'down' });
+    npc = rotateObject(npc);
+    expect(npc).toMatchObject({ facing: 'left' });
+    npc = rotateObject(npc);
+    expect(npc).toMatchObject({ facing: 'up' });
+  });
+
+  it('reports non-rotatable objects cleanly', () => {
+    const spawn: MapObject = { id: 'spawn', kind: 'spawn', x: 50, y: 50 };
+    const post: MapObject = { id: 'p1', kind: 'decor', decorKind: 'crypt-wall-post', x: 100, y: 100, params: {} };
+    expect(canRotate(spawn)).toBe(false);
+    expect(canRotate(post)).toBe(false);
+    expect(rotateObject(spawn)).toEqual(spawn);
+    expect(rotateObject(post)).toEqual(post);
   });
 });

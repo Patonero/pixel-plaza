@@ -30,7 +30,7 @@ describe('Add dialog catalog (#337)', () => {
   });
 
   it('search ranks synonyms and prefixes first', () => {
-    expect(ids('wall', 5)).toEqual(expect.arrayContaining(['obstacle-rect', 'decor:obsidian-slab']));
+    expect(ids('wall', 10)).toEqual(expect.arrayContaining(['obstacle-rect', 'decor:obsidian-slab']));
     expect(ids('pillar', 4)).toEqual(expect.arrayContaining(['decor:crypt-pillar', 'decor:grove-pillar']));
     expect(ids('light', 3)).toContain('light');
     expect(ids('armory', 1)).toEqual(['prop:armory']);

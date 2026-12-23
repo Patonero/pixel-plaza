@@ -2538,6 +2538,8 @@ export interface CombatSnapshotState {
   bombs: CombatBombState[];
   zones: CombatZoneState[];
   pickups: CombatPickupState[];
+  /** Decor placement IDs broken in this room/instance (1-HP destructible clutter). */
+  brokenDecorIds?: string[];
 }
 
 /** Data-Driven Difficulty Modifier Table (Normal vs Starlit Hard Mode) */

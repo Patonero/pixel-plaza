@@ -1,4 +1,4 @@
-import { DECOR_KINDS, decorBlocksLoS, type DecorKind } from '@shared/decor';
+import { DECOR_KINDS, decorBlocksLoS, decorLight, isDestructibleDecor, type DecorKind } from '@shared/decor';
 import { PROP_KINDS, type MapFile, type MapObject } from '@shared/mapSchema';
 import { DECOR_DRAW, decorBounds } from '../world/decor';
 import { LAYERS, layerOf, type LayerId } from './mapGeometry';
@@ -77,6 +77,17 @@ const DECOR_META: { [K in DecorKind]: [DecorTheme, string?] } = {
   'notice-board': ['market', 'sign board'],
   'crypt-pillar': ['crypt', 'column'],
   'rubble-block': ['crypt', 'wall rock'],
+  'crypt-ruined-wall': ['crypt', 'wall low cover masonry'],
+  'crypt-gatepost-arch': ['crypt', 'gate arch iron choke wall sconce'],
+  'crypt-ossuary-wall': ['crypt', 'wall skull bones catacomb'],
+  'crypt-sunken-altar': ['crypt', 'altar centerpiece rune'],
+  'crypt-wall-sconce': ['crypt', 'light lantern lamp fog'],
+  'crypt-urn-cluster': ['crypt', 'urn pot crate breakable clutter'],
+  'crypt-wall-post': ['crypt', 'pillar corner buttress wall cap'],
+  'crypt-iron-grate': ['crypt', 'bars portcullis fence see-through'],
+  'crypt-sarcophagus': ['crypt', 'tomb coffin low cover'],
+  'crypt-brazier': ['crypt', 'fire light lantern fog'],
+  'crypt-rubble-pile': ['crypt', 'rock debris low cover'],
   'rune-well': ['sanctum', 'circle magic'],
   obelisk: ['sanctum', 'pillar column'],
   'obsidian-slab': ['sanctum', 'wall block'],
@@ -124,6 +135,8 @@ function decorBlurb(kind: DecorKind): string {
   const bits = [`${Math.round(b.width)}×${Math.round(b.height)}`];
   if ((DECOR_KINDS[kind] as { collider?: unknown }).collider) bits.push('collides');
   if (decorBlocksLoS(kind, undefined)) bits.push('blocks sight');
+  if (decorLight(kind, DECOR_KINDS[kind].defaults)) bits.push('lights');
+  if (isDestructibleDecor(kind)) bits.push('breakable');
   return bits.join(' · ');
 }
 

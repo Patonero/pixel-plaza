@@ -65,6 +65,7 @@ import type {
   TreatGiftEvent,
 } from '@shared/protocol';
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
+import { decorCollider } from '@shared/decor';
 import {
   PLAYER_RADIUS,
   NPC_INTERACT_RANGE,
@@ -78,6 +79,7 @@ import {
   getRoomSize,
   resolveCollisions,
   resolveRoomTemplateId,
+  setBrokenDecor,
   type InteractiveProp,
   type RoomId,
   type WorldPoint,
@@ -424,6 +426,60 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let ghostKeyLayout: readonly GridLayoutItem[] | null = null;
     const pressedKeys = new Set<string>();
     const ripples: ClickRipple[] = [];
+    // Allocation-free pottery/dust burst buffer for 1-HP destructible decor
+    const POTTERY_MAX = 48;
+    const POTTERY_SHARD_COLORS = ['#b45309', '#92400e', '#d97706', '#78350f'] as const;
+    const POTTERY_DUST_COLORS = ['#d6d3d1', '#a8a29e'] as const;
+    const ppX = new Float32Array(POTTERY_MAX);
+    const ppY = new Float32Array(POTTERY_MAX);
+    const ppVx = new Float32Array(POTTERY_MAX);
+    const ppVy = new Float32Array(POTTERY_MAX);
+    const ppAge = new Float32Array(POTTERY_MAX);
+    const ppLife = new Float32Array(POTTERY_MAX);
+    const ppSize = new Float32Array(POTTERY_MAX);
+    const ppKind = new Uint8Array(POTTERY_MAX); // 0 = clay shard, 1 = dust puff
+    const ppColor: string[] = new Array<string>(POTTERY_MAX).fill('#b45309');
+    let ppCursor = 0;
+    let ppActive = 0;
+    const seenBrokenDecor = new Set<string>();
+    const spawnPotteryBurst = (cx: number, cy: number) => {
+      for (let i = 0; i < 10; i++) {
+        const idx = ppCursor;
+        ppCursor = (idx + 1) % POTTERY_MAX;
+        if (ppLife[idx]! <= 0) ppActive++;
+        const a = (i / 10) * Math.PI * 2 + (i % 3) * 0.18;
+        const spd = 75 + (i % 4) * 32;
+        ppX[idx] = cx + Math.cos(a) * 6;
+        ppY[idx] = cy + Math.sin(a) * 6;
+        ppVx[idx] = Math.cos(a) * spd;
+        ppVy[idx] = Math.sin(a) * spd - 45;
+        ppAge[idx] = 0;
+        ppLife[idx] = 320 + (i % 3) * 80;
+        ppSize[idx] = 3.2 + (i % 3) * 1.2;
+        ppKind[idx] = 0;
+        ppColor[idx] = POTTERY_SHARD_COLORS[i % POTTERY_SHARD_COLORS.length]!;
+      }
+      for (let i = 0; i < 5; i++) {
+        const idx = ppCursor;
+        ppCursor = (idx + 1) % POTTERY_MAX;
+        if (ppLife[idx]! <= 0) ppActive++;
+        const a = (i / 5) * Math.PI * 2 + 0.3;
+        const spd = 28 + (i % 3) * 18;
+        ppX[idx] = cx + Math.cos(a) * 8;
+        ppY[idx] = cy + 4 + Math.sin(a) * 6;
+        ppVx[idx] = Math.cos(a) * spd;
+        ppVy[idx] = Math.sin(a) * spd - 14;
+        ppAge[idx] = 0;
+        ppLife[idx] = 360 + (i % 2) * 110;
+        ppSize[idx] = 5.5 + (i % 3) * 1.8;
+        ppKind[idx] = 1;
+        ppColor[idx] = POTTERY_DUST_COLORS[i % POTTERY_DUST_COLORS.length]!;
+      }
+    };
+    const clearPotteryBurst = () => {
+      ppLife.fill(0);
+      ppActive = 0;
+    };
     const camera = { x: 600, y: 400 };
     const juice: CombatJuiceController = createCombatJuice();
     const localVfx: CombatVfxEvent[] = [];
@@ -2272,6 +2328,8 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         cameraSnapPending = true;
         resetLocalCombat(false);
         juice.reset();
+        seenBrokenDecor.clear();
+        clearPotteryBurst();
       }
       // An arena swap keeps the room key but changes the layout under the player (#122)
       const templateId = resolveRoomTemplateId(cur.roomId);
@@ -2280,11 +2338,37 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         waypoints = [];
         pendingPropInteractId = null;
         cameraSnapPending = true;
+        seenBrokenDecor.clear();
+        clearPotteryBurst();
       }
 
       const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
       const combatState = inCombat ? getActiveCombatState(cur) : null;
       const serverVfx = inCombat ? getActiveCombatVfx(cur) : EMPTY_COMBAT_VFX;
+
+      // Sync broken destructible decor colliders & spawn pottery/dust bursts for newly broken props
+      const brokenIds = combatState?.brokenDecorIds;
+      setBrokenDecor(cur.roomId, brokenIds);
+      if (!brokenIds || brokenIds.length === 0) {
+        if (seenBrokenDecor.size > 0) seenBrokenDecor.clear();
+      } else {
+        const roomDecor = getRoomDefinition(cur.roomId).decor;
+        for (let i = 0; i < brokenIds.length; i++) {
+          const id = brokenIds[i]!;
+          if (seenBrokenDecor.has(id)) continue;
+          seenBrokenDecor.add(id);
+          if (!roomDecor) continue;
+          for (let j = 0; j < roomDecor.length; j++) {
+            const d = roomDecor[j]!;
+            if (d.id !== id) continue;
+            const c = decorCollider(d.kind, d.params);
+            const cx = c ? (c.kind === 'circle' ? d.x + c.dx : d.x + c.dx + c.width / 2) : d.x;
+            const cy = c ? (c.kind === 'circle' ? d.y + c.dy : d.y + c.dy + c.height / 2) : d.y;
+            spawnPotteryBurst(cx, cy);
+            break;
+          }
+        }
+      }
 
       combatPlayerMap.clear();
       if (combatState) {
@@ -3062,6 +3146,57 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       if (inCombat && combatState) {
         drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
         drawEnemyGhosts(ctx, wallNow);
+      }
+
+      // Pottery shards & dust puffs from broken destructible decor (allocation-free)
+      if (ppActive > 0) {
+        const shardDrag = Math.exp(-dt * 3.2);
+        const dustDrag = Math.exp(-dt * 4.8);
+        let alive = 0;
+        ctx.save();
+        for (let i = 0; i < POTTERY_MAX; i++) {
+          const life = ppLife[i]!;
+          if (life <= 0) continue;
+          const age = ppAge[i]! + dtMs;
+          if (age >= life) {
+            ppLife[i] = 0;
+            continue;
+          }
+          ppAge[i] = age;
+          alive++;
+          const isDust = ppKind[i] === 1;
+          let vx = ppVx[i]!;
+          let vy = ppVy[i]!;
+          if (isDust) {
+            vx *= dustDrag;
+            vy = vy * dustDrag - 12 * dt;
+          } else {
+            vx *= shardDrag;
+            vy = vy * shardDrag + 240 * dt;
+          }
+          ppVx[i] = vx;
+          ppVy[i] = vy;
+          const px = (ppX[i] = ppX[i]! + vx * dt);
+          const py = (ppY[i] = ppY[i]! + vy * dt);
+          const t = age / life;
+          ctx.globalAlpha = (1 - t) * (isDust ? 0.65 : 0.95);
+          ctx.fillStyle = ppColor[i]!;
+          if (isDust) {
+            ctx.beginPath();
+            ctx.arc(px, py, ppSize[i]! * (0.7 + t * 0.8), 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const sz = ppSize[i]!;
+            ctx.beginPath();
+            ctx.moveTo(px - sz, py - sz * 0.5);
+            ctx.lineTo(px + sz, py - sz * 0.2);
+            ctx.lineTo(px + sz * 0.2, py + sz);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+        ppActive = alive;
       }
 
       // Lantern Market pop-up stall counters (ground layer, beneath avatars)

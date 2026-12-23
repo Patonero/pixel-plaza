@@ -1,4 +1,5 @@
 import { drawDecor } from './decor';
+import { isDestructibleDecor } from '@shared/decor';
 import { drawFourPointStarPath, drawOctagonPath } from './canvasUtils';
 import {
   JAM_STEP_MS,
@@ -33,8 +34,10 @@ import {
   getRoomSize,
   resolveRoomTemplateId,
   getDungeonArena,
+  getBrokenDecor,
   isCampfireLit,
   DUNGEON_ROOM_DEFINITIONS,
+  type DecorPlacement,
   type InteractiveProp,
   type PortalDefinition,
   type RectObstacle,
@@ -253,6 +256,8 @@ const CELEBRATION_SPARKLES = Array.from({ length: 36 }, (_, i) => ({
 
 // Offscreen cache of static room floors/furniture/plaques, one per template; run arenas keep only the current one (#167)
 const staticRoomCache = new Map<string, HTMLCanvasElement>();
+// Scratch buffer for per-frame intact destructible decor (zero per-frame allocations)
+const dynamicDecorBuf: DecorPlacement[] = [];
 
 /** A live map publish (#247) changed this room: rebuild its static layer on the next frame. */
 export function invalidateStaticRoom(templateId: string): void {
@@ -287,7 +292,13 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'home-loft') drawLoftStatic(octx);
   else if (tpl === 'sunbeam-plaza') drawPlazaStatic(octx);
   else drawEditorRoomStatic(octx, getRoomDefinition(tpl));
-  drawDecor(octx, getRoomDefinition(tpl).decor, false, 0);
+  const staticDecor = getRoomDefinition(tpl).decor;
+  drawDecor(
+    octx,
+    staticDecor ? staticDecor.filter((d) => !isDestructibleDecor(d.kind)) : undefined,
+    false,
+    0
+  );
 
   staticRoomCache.set(tpl, offscreen);
   return offscreen;
@@ -390,7 +401,17 @@ export function drawRoomGround(
     clubGridEmblem = 'sun';
     if (options?.loft) drawLoftFurniture(ctx, options.loft, time, drawAnyDecorItem);
   }
-  drawDecor(ctx, getRoomDefinition(tpl).decor, true, time);
+  const roomDecor = getRoomDefinition(tpl).decor;
+  if (roomDecor && roomDecor.length > 0) {
+    const broken = getBrokenDecor(roomId);
+    dynamicDecorBuf.length = 0;
+    for (let i = 0; i < roomDecor.length; i++) {
+      const d = roomDecor[i]!;
+      if (isDestructibleDecor(d.kind) && !broken?.has(d.id)) dynamicDecorBuf.push(d);
+    }
+    if (dynamicDecorBuf.length > 0) drawDecor(ctx, dynamicDecorBuf, false, time);
+  }
+  drawDecor(ctx, roomDecor, true, time);
 
   const arena = getDungeonArena(roomId);
   if (arena) {

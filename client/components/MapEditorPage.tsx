@@ -19,6 +19,7 @@ import type { AddEntry } from '../editor/addCatalog';
 import { DECOR_DRAW, type DecorDraw } from '../world/decor';
 import {
   applyDiff,
+  canRotate,
   commit,
   diffFrom,
   emptyHistory,
@@ -27,6 +28,7 @@ import {
   intersects,
   redo,
   resize,
+  rotateObject,
   snapMove,
   snapValue,
   translate,
@@ -664,6 +666,19 @@ export default function MapEditorPage() {
     applyEdit(gone.map((o) => ({ id: o.id, before: o, after: null })), []);
   };
 
+  const rotateSelected = () => {
+    const { map: m, selection: sel, grid: g, snapOn: snap } = live.current;
+    if (!m || !sel.size || gesture.current.mode !== 'idle') return;
+    const stepPx = snap ? g.step : undefined;
+    const diff: Diff = [];
+    for (const o of m.objects) {
+      if (!sel.has(o.id) || !canRotate(o)) continue;
+      const after = rotateObject(o, stepPx);
+      if (JSON.stringify(o) !== JSON.stringify(after)) diff.push({ id: o.id, before: o, after });
+    }
+    applyEdit(diff);
+  };
+
   const paste = (objects: readonly MapObject[]) => {
     const m = live.current.map;
     if (!m || !objects.length) return;
@@ -765,7 +780,7 @@ export default function MapEditorPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const mod = e.ctrlKey || e.metaKey;
@@ -800,6 +815,9 @@ export default function MapEditorPage() {
         const [ax, ay] = arrows[e.key]!;
         const d = e.shiftKey ? live.current.grid.step : 1;
         nudge(ax * d, ay * d);
+      } else if (!mod && !e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        rotateSelected();
       } else if (e.shiftKey && !mod && (e.key === 'A' || e.key === 'a')) {
         e.preventDefault();
         setAddOpen(true);
@@ -1219,6 +1237,7 @@ export default function MapEditorPage() {
             key={selected.id}
             object={selected}
             onChange={(after) => applyEdit([{ id: selected.id, before: selected, after }], [after.id])}
+            onRotate={rotateSelected}
           />
         )}
         {selected?.kind === 'portal' && (

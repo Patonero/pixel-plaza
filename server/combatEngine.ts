@@ -88,15 +88,19 @@ import type { DungeonAdminCmd } from '../shared/protocol.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
   PLAYER_RADIUS,
+  clearBrokenDecor,
   getRoomDefinition,
   isCampfireLit,
   isValidRoomId,
   resolveCollisions,
+  setBrokenDecor,
   setDungeonArena,
   syncDungeonArena,
+  type DecorPlacement,
   type DungeonArenaId,
   type WorldPoint,
 } from '../shared/world.js';
+import { decorCollider, isDestructibleDecor } from '../shared/decor.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import { DungeonRun, shiftTimestamps, type DungeonRunHost, type PlayerRunStats, type RunEndOutcome } from './dungeonRun.js';
 import { anomalyFlags } from './dungeonScoring.js';
@@ -458,6 +462,17 @@ function isPointInArc(
   return Math.abs(diff) <= (halfAngleDeg * Math.PI) / 180;
 }
 
+function getDecorHitCircle(d: DecorPlacement): { x: number; y: number; radius: number } {
+  const c = decorCollider(d.kind, d.params);
+  if (!c) return { x: d.x, y: d.y, radius: 18 };
+  if (c.kind === 'circle') return { x: d.x + c.dx, y: d.y + c.dy, radius: c.radius };
+  return {
+    x: d.x + c.dx + c.width / 2,
+    y: d.y + c.dy + c.height / 2,
+    radius: Math.max(c.width, c.height) / 2,
+  };
+}
+
 export type CombatCarry = Pick<
   CombatPlayerRuntime,
   'hp' | 'fainted' | 'faintRecoverAt' | 'dodgeReadyAt' | 'abilityCooldownEndsAt'
@@ -487,6 +502,7 @@ export class CombatEngine {
   private bombs: InternalBomb[] = [];
   private zones: InternalZone[] = [];
   private pickups: InternalPickup[] = [];
+  private brokenDecorIds = new Set<string>();
   private pendingVfx: CombatVfxEvent[] = [];
   private lastBroadcastAt = 0;
   private vfxSeq = 0;
@@ -511,6 +527,7 @@ export class CombatEngine {
     this.onDungeonWiped = options.onDungeonWiped;
     this.onDungeonRunEnded = options.onDungeonRunEnded;
     this.random = options.random ?? Math.random;
+    this.resetBrokenDecor();
 
     if (this.dungeonConfig) {
       const cfg = this.dungeonConfig;
@@ -834,6 +851,7 @@ export class CombatEngine {
     this.bombs.length = 0;
     this.zones.length = 0;
     this.pickups.length = 0;
+    this.resetBrokenDecor();
     // New rooms start locked; the run's next state broadcast opens the gate when cleared
     setDungeonArena(this.roomId, arenaId, true);
     const def = getRoomDefinition(this.roomId);
@@ -1183,6 +1201,7 @@ export class CombatEngine {
         now
       );
       const dmg = scalePlayerDamage(g.dashDamage, stats.power);
+      this.breakDecorInArc(end.x, end.y, aimAngleRad, g.dashRadius, g.dashHalfAngleDeg);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         if (!isPointInArc(end.x, end.y, aimAngleRad, g.dashRadius, g.dashHalfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) {
@@ -1237,6 +1256,7 @@ export class CombatEngine {
         now
       );
       const path = { shape: 'line', range: 0, radius: Math.hypot(end.x - pos.x, end.y - pos.y) + 30, width: h.ramHalfWidth } as const;
+      this.breakDecorInShape(path, pos.x, pos.y, aimAngleRad);
       const dmg = scalePlayerDamage(h.ramDamage, stats.power);
       let landed = false;
       for (const enemy of this.enemies.values()) {
@@ -1289,6 +1309,8 @@ export class CombatEngine {
         const heated = slam && this.spendHeat(player, at);
         const dmg = scalePlayerDamage(stepDef.damage, stats.power);
         const ringDmg = scalePlayerDamage(h.ringDamage, stats.power);
+        if (!slam) this.breakDecorInArc(originX, originY, aimAngleRad, stepDef.radius, stepDef.halfAngleDeg);
+        else this.breakDecorInCircle(impactX, impactY, h.slamRingRadius);
         let landed = false;
         for (const enemy of this.enemies.values()) {
           if (!enemy.alive) continue;
@@ -1358,6 +1380,7 @@ export class CombatEngine {
         );
 
         const dmg = scalePlayerDamage(stepDef.damage, stats.power);
+        this.breakDecorInArc(originX, originY, aimAngleRad, stepDef.radius, stepDef.halfAngleDeg);
         const g = COMBAT_TUNING.glaive;
         // Glaive sweeps are dual-zone; Snap Thrust (no sweepDir) is always blade
         const dualZone = glaive && stepDef.sweepDir !== undefined;
@@ -1662,6 +1685,8 @@ export class CombatEngine {
       );
 
       const dmg = scalePlayerDamage(sw.chargeDamage, stats.power);
+      this.breakDecorInCircle(lungeX, lungeY, sw.chargeRadius);
+      this.breakDecorInCircle(waveX, waveY, waveRadius);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         const inVortex =
@@ -1806,6 +1831,7 @@ export class CombatEngine {
         now
       );
       const dmg = scalePlayerDamage(t.chargeDamage, stats.power);
+      this.breakDecorInArc(pos.x, pos.y, aimAngleRad, t.chargeRadius, t.chargeHalfAngleDeg);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
         if (
@@ -1860,6 +1886,7 @@ export class CombatEngine {
         now
       );
       const line = { shape: 'line', range: 0, radius: h.chargeRange, width } as const;
+      this.breakDecorInShape(line, pos.x, pos.y, aimAngleRad);
       const dmg = scalePlayerDamage(h.chargeDamage, stats.power);
       let landed = false;
       for (const enemy of this.enemies.values()) {
@@ -1909,6 +1936,7 @@ export class CombatEngine {
         now
       );
       const line = { shape: 'line', range: 0, radius: t.chargeRange, width: t.chargeWidth } as const;
+      this.breakDecorInShape(line, pos.x, pos.y, aimAngleRad);
       const dmg = scalePlayerDamage(t.chargeDamage, stats.power);
       for (const enemy of this.enemies.values()) {
         if (!enemy.alive) continue;
@@ -2137,6 +2165,7 @@ export class CombatEngine {
         const start = { x: pos.x, y: pos.y };
         const end = dash(ability.dashDistance ?? 0);
         const path = { shape: 'line', range: 0, radius: Math.hypot(end.x - start.x, end.y - start.y) + 30, width: ability.width } as const;
+        this.breakDecorInShape(path, start.x, start.y, aimAngleRad);
         const dmg = scalePlayerDamage(this.getEffectAmount(ability, 'damage'), stats.power);
         for (const enemy of this.enemies.values()) {
           if (!enemy.alive) continue;
@@ -2768,6 +2797,11 @@ export class CombatEngine {
       for (const proj of this.projectiles) {
         const nextX = proj.x + proj.vx * dtSec;
         const nextY = proj.y + proj.vy * dtSec;
+        let consumed = false;
+        if (!proj.ownerIsEnemy && this.breakDecorInCircle(nextX, nextY, proj.radius)) {
+          stateChanged = true;
+          if (!proj.piercing) consumed = true;
+        }
         const resolved = resolveCollisions(
           nextX,
           nextY,
@@ -2779,10 +2813,9 @@ export class CombatEngine {
         proj.y = resolved.y;
         stateChanged = true;
 
-        let consumed = false;
         const aimAngle = Math.atan2(proj.vy, proj.vx);
 
-        if (!proj.ownerIsEnemy) {
+        if (!proj.ownerIsEnemy && !consumed) {
           for (const enemy of this.enemies.values()) {
             if (!enemy.alive || proj.hitIds.has(enemy.id)) continue;
             const dist = Math.hypot(enemy.x - proj.x, enemy.y - proj.y);
@@ -3570,6 +3603,7 @@ export class CombatEngine {
       bombs,
       zones,
       pickups,
+      ...(this.brokenDecorIds.size > 0 ? { brokenDecorIds: Array.from(this.brokenDecorIds) } : {}),
     };
   }
 
@@ -3636,6 +3670,7 @@ export class CombatEngine {
       now
     );
     const dmg = scalePlayerDamage(h.breathDamage, power);
+    this.breakDecorInArc(x, y, aimAngleRad, h.breathRange, h.breathHalfAngleDeg);
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
       if (!isPointInArc(x, y, aimAngleRad, h.breathRange, h.breathHalfAngleDeg, enemy.x, enemy.y, enemy.def.radius)) continue;
@@ -3925,6 +3960,7 @@ export class CombatEngine {
       now
     );
 
+    this.breakDecorInCircle(proj.x, proj.y, proj.blastRadius);
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - proj.x, enemy.y - proj.y) <= proj.blastRadius + enemy.def.radius) {
@@ -3970,6 +4006,7 @@ export class CombatEngine {
       now
     );
 
+    this.breakDecorInCircle(bomb.x, bomb.y, bomb.radius);
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - bomb.x, enemy.y - bomb.y) <= bomb.radius + enemy.def.radius) {
@@ -4342,7 +4379,49 @@ export class CombatEngine {
 
   /** The instance is being deleted before the run ended (#130 ABANDONED record). */
   abandonRun(): void {
+    this.resetBrokenDecor();
     this.run?.abandon();
+  }
+
+  private resetBrokenDecor(): void {
+    this.brokenDecorIds.clear();
+    clearBrokenDecor(this.roomId);
+  }
+
+  private breakDecorBy(pred: (cx: number, cy: number, r: number) => boolean): boolean {
+    const decor = getRoomDefinition(this.roomId).decor;
+    if (!decor || decor.length === 0) return false;
+    let broke = false;
+    for (let i = 0; i < decor.length; i++) {
+      const d = decor[i]!;
+      if (!isDestructibleDecor(d.kind) || this.brokenDecorIds.has(d.id)) continue;
+      const hit = getDecorHitCircle(d);
+      if (pred(hit.x, hit.y, hit.radius)) {
+        this.brokenDecorIds.add(d.id);
+        broke = true;
+      }
+    }
+    if (broke) {
+      setBrokenDecor(this.roomId, this.brokenDecorIds);
+    }
+    return broke;
+  }
+
+  private breakDecorInArc(ox: number, oy: number, aimAngleRad: number, radius: number, halfAngleDeg: number): boolean {
+    return this.breakDecorBy((x, y, r) => isPointInArc(ox, oy, aimAngleRad, radius, halfAngleDeg, x, y, r));
+  }
+
+  private breakDecorInCircle(cx: number, cy: number, radius: number): boolean {
+    return this.breakDecorBy((x, y, r) => Math.hypot(x - cx, y - cy) <= radius + r);
+  }
+
+  private breakDecorInShape(
+    shape: Pick<AbilityDef, 'shape' | 'range' | 'radius' | 'innerRadius' | 'width'>,
+    originX: number,
+    originY: number,
+    aimAngleRad: number
+  ): boolean {
+    return this.breakDecorBy((x, y, r) => isPointInAbilityShape(shape, originX, originY, aimAngleRad, x, y, r));
   }
 
   private emitRunResult(outcome: RunEndOutcome): void {
@@ -4610,6 +4689,7 @@ export class CombatEngine {
       switch (effect.kind) {
         case 'damage': {
           if (!casterIsEnemy && casterPlayer && casterStats) {
+            this.breakDecorInShape(ability, originX, originY, aimAngleRad);
             const dmg = scalePlayerDamage(effect.amount, casterStats.power) * damageMult;
             const shatterMult = WEAPON_ABILITIES[ability.id]?.shatterMult ?? 1;
             for (const enemy of getTargetedEnemies(effect.target)) {
