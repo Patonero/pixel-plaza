@@ -2353,8 +2353,14 @@ export interface CombatPlayerState {
   lastCombatAt: number;
 }
 
+/** Enemy AI state (#330). alerted/search are reserved for #332/#333. */
+export type EnemyAiState = 'idle' | 'alerted' | 'chase' | 'search' | 'return';
+
 export interface CombatEnemyState {
   id: string;
+  aiState: EnemyAiState;
+  /** Server time the enemy entered aiState */
+  stateAt: number;
   /** Fog of war (#317): shown through fog until this server time (wind-up reveal) */
   revealUntil?: number;
   enemyId: string;
