@@ -132,7 +132,6 @@ import {
   AXE_COMBO_STEPS,
   BLASTER_CONFIG,
   BOMB_CONFIG,
-  CHEER_REVIVE_RANGE,
   COMBAT_ABILITIES,
   COMBAT_STANCES,
   DEFAULT_COMBAT_LOADOUT,
@@ -4328,9 +4327,9 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(faintedA.fainted).toBe(true);
     expect(faintedA.hp).toBe(0);
 
-    // connB enters within CHEER_REVIVE_RANGE (dist 50 <= 96) and cheers connA back up
+    // connB enters within the revive radius and cheers connA back up: a channel of reviveChannelMs (#189)
     const posA = grove.getClient(connA)!.player;
-    const cheerSpawnY = posA.y - Math.min(50, CHEER_REVIVE_RANGE - 10);
+    const cheerSpawnY = posA.y - Math.min(50, COMBAT_TUNING.dungeonRun.reviveRadiusPx - 10);
     srv.roomManager.handleClientRawMessage(
       connB,
       JSON.stringify({
@@ -4347,6 +4346,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       connB,
       JSON.stringify({ type: 'combat_cheer_revive', targetId: connA })
     );
+    vi.advanceTimersByTime(COMBAT_TUNING.dungeonRun.reviveChannelMs);
+    grove.tickCombat(16, Date.now());
 
     const revivedA = latestCombatState(inboxA)!.players.find((p) => p.connectionId === connA)!;
     expect(revivedA.fainted).toBe(false);

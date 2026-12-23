@@ -1958,7 +1958,8 @@ export class PlazaRoom {
         break;
       }
       case 'combat_cheer_revive': {
-        this.combat?.cheerRevive(connectionId, msg.targetId);
+        // A cheer is a revive channel now, like in runs (#189)
+        this.combat?.setReviveChannel(connectionId, msg.targetId);
         break;
       }
       case 'combat_ability': {

@@ -65,6 +65,8 @@ export interface DrawAvatarOptions {
   weaponTrailColor?: string | null;
   clubBadge?: ClubBadge | null;
   combatAnim?: AvatarCombatAnim | null;
+  /** Downed/dizzy (#189): the body lies on its side */
+  fallen?: boolean;
 }
 
 /**
@@ -373,7 +375,7 @@ export function drawAvatarSprite(
   const combatAnim = opts.combatAnim ?? null;
   const idleBob = Math.sin(opts.time * 0.004 + opts.x * 0.05) * (opts.seated ? 0.6 : 1.2);
   const walkBob = opts.isMoving && !opts.seated ? Math.abs(Math.sin(opts.walkPhase)) * 3.5 : 0;
-  const bob = idleBob - walkBob + (opts.seated ? 4 : 0);
+  const bob = opts.fallen ? 2 : idleBob - walkBob + (opts.seated ? 4 : 0);
   const footSwing = opts.isMoving && !opts.seated ? Math.sin(opts.walkPhase) * 3.8 : 0;
 
   // Combat lunge, charge crouch/vibration & shield stance (0 / identity in peaceful rooms)
@@ -419,6 +421,8 @@ export function drawAvatarSprite(
   }
 
   const isNpc = opts.provider === 'npc';
+  // Fallen: tip the body over around the feet, away from where it faced
+  if (opts.fallen) bodyLean = opts.facing === 'left' ? -1.4 : 1.4;
 
   ctx.save();
   ctx.translate(opts.x, opts.y);

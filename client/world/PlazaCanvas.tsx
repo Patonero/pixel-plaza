@@ -196,6 +196,8 @@ interface PlazaCanvasProps {
   onPropInteract?: (prop: InteractiveProp) => void;
   onFirstMove?: () => void;
   onCombatDodge?: (dirX: number, dirY: number) => void;
+  /** Hold E on a downed ally to channel a revive; null stops (#189) */
+  onReviveChannel?: (targetId: string | null) => void;
   onCombatAttack?: (aimX: number, aimY: number, castNonce?: string) => void;
   onCombatChargeStart?: (aimX: number, aimY: number) => void;
   onCombatChargeRelease?: (aimX: number, aimY: number, castNonce?: string) => void;
@@ -669,6 +671,32 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       },
     };
 
+    let reviveHeldTarget: string | null = null;
+    const stopReviveHold = () => {
+      if (!reviveHeldTarget) return;
+      reviveHeldTarget = null;
+      propsRef.current.onReviveChannel?.(null);
+    };
+    /** Nearest downed ally within the revive radius, or null (#189) */
+    const findDownedAllyInReach = (cur: PlazaCanvasProps): string | null => {
+      const combat = getActiveCombatState(cur);
+      const selfEnt = cur.selfId ? entities.get(cur.selfId) : null;
+      if (!combat || !selfEnt) return null;
+      if (combat.players.find((p) => p.connectionId === cur.selfId)?.fainted) return null;
+      let best: string | null = null;
+      let bestSq = COMBAT_TUNING.dungeonRun.reviveRadiusPx ** 2;
+      for (const cp of combat.players) {
+        if (!cp.fainted || cp.connectionId === cur.selfId) continue;
+        const ent = entities.get(cp.connectionId);
+        if (!ent) continue;
+        const d = (ent.x - selfEnt.x) ** 2 + (ent.y - selfEnt.y) ** 2;
+        if (d <= bestSq) {
+          bestSq = d;
+          best = cp.connectionId;
+        }
+      }
+      return best;
+    };
     const getActiveCombatState = (cur: PlazaCanvasProps): CombatSnapshotState | null =>
       cur.combatStateRef ? cur.combatStateRef.current : (cur.combatState ?? null);
 
@@ -1976,6 +2004,14 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       }
 
       if (key === 'e' && !e.repeat) {
+        // Hold E next to a downed ally: revive channel, ahead of prop/NPC interact (#189)
+        const reviveTarget = findDownedAllyInReach(cur);
+        if (reviveTarget && cur.onReviveChannel) {
+          e.preventDefault();
+          reviveHeldTarget = reviveTarget;
+          cur.onReviveChannel(reviveTarget);
+          return;
+        }
         const {
           selfId,
           roomId,
@@ -2025,6 +2061,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'e') stopReviveHold();
       if (e.key === 'Shift') {
         localCombat.shiftHeld = false;
         maybeLowerLocalShield(performance.now());
@@ -2033,6 +2070,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     };
 
     const handleBlur = () => {
+      stopReviveHold();
       pressedKeys.clear();
       resetLocalCombat(true);
     };
@@ -3461,6 +3499,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           dodgeGlow,
           clubBadge: p.clubBadge ?? null,
           combatAnim,
+          fallen: combatPlayer?.fainted ?? false,
         });
       }
 
