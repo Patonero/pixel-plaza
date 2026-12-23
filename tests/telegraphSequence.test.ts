@@ -8,7 +8,7 @@ import { clearDungeonArena } from '../shared/world.js';
 const KEY = 'dungeon:sunken-crypt:sequence-test';
 afterEach(() => clearDungeonArena(KEY));
 
-type Enemy = { alive: boolean; x: number; y: number; hp: number; maxHp: number; patternIndex: number; nextCastAt: number; phaseIndex: number };
+type Enemy = { alive: boolean; x: number; y: number; hp: number; maxHp: number; patternIndex: number; nextCastAt: number; phaseIndex: number; aiState: string };
 interface Internals {
   enemies: Map<string, Enemy>;
   telegraphs: ActiveTelegraphState[];
@@ -41,6 +41,7 @@ function castOnce(enemyId: string, abilityId: string, now: number) {
   enemy.hp = Math.floor(enemy.maxHp * ENEMY_DEFS[enemyId]!.phases[phase]!.hpPercentThreshold);
   enemy.patternIndex = ENEMY_DEFS[enemyId]!.phases[phase]!.pattern.indexOf(abilityId);
   enemy.nextCastAt = 0;
+  enemy.aiState = 'chase'; // already engaged: no alerted pause (#332)
   engine.tick(33, now);
   return { engine, internals, enemy, mine: () => internals.telegraphs.filter((t) => t.casterId === 'probe') };
 }
