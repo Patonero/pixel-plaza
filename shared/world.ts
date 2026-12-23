@@ -690,7 +690,7 @@ export interface WorldPoint {
   y: number;
 }
 
-const NAV_CELL = 20;
+export const NAV_CELL = 20;
 const NAV_DIRS: readonly [number, number, number][] = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -702,11 +702,15 @@ const NAV_DIRS: readonly [number, number, number][] = [
   [-1, -1, Math.SQRT2],
 ];
 
+/** Per cell: distance from the cell centre to the nearest collider (0 outside the walk bounds). */
 interface WalkGrid {
-  cells: Uint8Array;
+  clearance: Float64Array;
   cols: number;
   rows: number;
 }
+
+/** Player walk grid clearance; a cell is walkable for radius r when clearance >= r + 2 (#331). */
+const PLAYER_CLEARANCE = PLAYER_RADIUS + 2;
 
 const walkGridCache = new Map<string, WalkGrid>();
 
@@ -757,11 +761,19 @@ export function obstacleBlocks(obs: Obstacle, x: number, y: number, radius: numb
   return dx * dx + dy * dy < radius * radius;
 }
 
-/** Walkable straight line: samples against obstacles grown by the player radius. Sight is shared/los.ts (#313). */
+function obstacleDistance(obs: Obstacle, x: number, y: number): number {
+  if (obs.kind === 'circle') return Math.hypot(x - obs.x, y - obs.y) - obs.radius;
+  const cx = Math.max(obs.x, Math.min(x, obs.x + obs.width));
+  const cy = Math.max(obs.y, Math.min(y, obs.y + obs.height));
+  return Math.hypot(x - cx, y - cy);
+}
+
+/** Walkable straight line at a body radius (default: the player's). Sight is shared/los.ts (#313). */
 export function hasWalkLine(
   roomId: string,
   from: WorldPoint,
-  to: WorldPoint
+  to: WorldPoint,
+  radius: number = PLAYER_RADIUS
 ): boolean {
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
   const steps = Math.max(1, Math.ceil(dist / 10));
@@ -772,7 +784,7 @@ export function hasWalkLine(
         from.x + (to.x - from.x) * t,
         from.y + (to.y - from.y) * t,
         roomId,
-        PLAYER_RADIUS + 1
+        radius + 1
       )
     ) {
       return false;
@@ -796,55 +808,102 @@ function getWalkGrid(roomId: string): WalkGrid {
   const { width, height } = getRoomSize(roomId);
   const cols = Math.floor(width / NAV_CELL);
   const rows = Math.floor(height / NAV_CELL);
-  const cells = new Uint8Array(cols * rows);
+  const clearance = new Float64Array(cols * rows);
+  const obstacles = getRoomDefinition(roomId).obstacles;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      cells[r * cols + c] = isPointBlocked(
-        c * NAV_CELL + NAV_CELL / 2,
-        r * NAV_CELL + NAV_CELL / 2,
-        roomId
-      )
-        ? 1
-        : 0;
+      const x = c * NAV_CELL + NAV_CELL / 2;
+      const y = r * NAV_CELL + NAV_CELL / 2;
+      let d = Infinity;
+      if (x < WORLD_PADDING || x > width - WORLD_PADDING || y < WORLD_PADDING || y > height - WORLD_PADDING) d = 0;
+      else {
+        for (const obs of obstacles) if (!broken?.has(obs.id)) d = Math.min(d, obstacleDistance(obs, x, y));
+        for (let i = 0; i < DYNAMIC_SLOTS; i++) {
+          const obs = dynamicObstacle(roomId, i);
+          if (obs) d = Math.min(d, obstacleDistance(obs, x, y));
+        }
+      }
+      clearance[r * cols + c] = Math.max(0, d);
     }
   }
-  const grid = { cells, cols, rows };
+  const grid = { clearance, cols, rows };
   walkGridCache.set(key, grid);
   return grid;
 }
 
-function snapWalkable(walk: WalkGrid, col: number, row: number): [number, number] | null {
-  const { cells: grid, cols: NAV_COLS, rows: NAV_ROWS } = walk;
-  const cc = Math.max(0, Math.min(NAV_COLS - 1, col));
-  const cr = Math.max(0, Math.min(NAV_ROWS - 1, row));
-  if (grid[cr * NAV_COLS + cc] === 0) return [cc, cr];
+// Reused A* scratch (#331): enemies path every few hundred ms, so the search allocates nothing per call.
+// A cell's g/f/cameFrom are valid only when its stamp equals the current generation.
+let navCap = 0;
+let navGen = 0;
+let navStamp = new Uint32Array(0);
+let navClosed = new Uint32Array(0);
+let navG = new Float32Array(0);
+let navF = new Float32Array(0);
+let navFrom = new Int32Array(0);
+let navHeap = new Int32Array(0);
+
+function navScratch(total: number): void {
+  if (total > navCap) {
+    navCap = total;
+    navStamp = new Uint32Array(total);
+    navClosed = new Uint32Array(total);
+    navG = new Float32Array(total);
+    navF = new Float32Array(total);
+    navFrom = new Int32Array(total);
+    navHeap = new Int32Array(total * 8);
+    navGen = 0;
+  }
+  navGen++;
+  if (navGen === 0xffffffff) {
+    navStamp.fill(0);
+    navClosed.fill(0);
+    navGen = 1;
+  }
+}
+
+/** Nearest cell (within 5 rings) whose clearance fits; -1 if none. */
+function snapWalkable(walk: WalkGrid, col: number, row: number, need: number): number {
+  const { clearance, cols, rows } = walk;
+  const cc = Math.max(0, Math.min(cols - 1, col));
+  const cr = Math.max(0, Math.min(rows - 1, row));
+  if (clearance[cr * cols + cc]! >= need) return cr * cols + cc;
   for (let rad = 1; rad <= 5; rad++) {
-    let best: [number, number] | null = null;
+    let best = -1;
     let bestD = Infinity;
     for (let dr = -rad; dr <= rad; dr++) {
       for (let dc = -rad; dc <= rad; dc++) {
         if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
         const nc = cc + dc;
         const nr = cr + dr;
-        if (nc < 0 || nc >= NAV_COLS || nr < 0 || nr >= NAV_ROWS) continue;
-        if (grid[nr * NAV_COLS + nc] === 0) {
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+        if (clearance[nr * cols + nc]! >= need) {
           const d = dc * dc + dr * dr;
           if (d < bestD) {
             bestD = d;
-            best = [nc, nr];
+            best = nr * cols + nc;
           }
         }
       }
     }
-    if (best) return best;
+    if (best >= 0) return best;
   }
-  return null;
+  return -1;
+}
+
+/** Centre of the nearest walk-grid cell a body of this radius fits in, or null (stuck recovery, #331). */
+export function nearestFreePoint(roomId: string, x: number, y: number, radius: number): WorldPoint | null {
+  const walk = getWalkGrid(roomId);
+  const idx = snapWalkable(walk, Math.floor(x / NAV_CELL), Math.floor(y / NAV_CELL), radius + 2);
+  if (idx < 0) return null;
+  const c = idx % walk.cols;
+  return { x: c * NAV_CELL + NAV_CELL / 2, y: ((idx - c) / walk.cols) * NAV_CELL + NAV_CELL / 2 };
 }
 
 function smoothWaypoints(
   roomId: string,
   start: WorldPoint,
-  points: WorldPoint[]
+  points: WorldPoint[],
+  radius: number
 ): WorldPoint[] {
   if (points.length <= 1) return points;
   const out: WorldPoint[] = [];
@@ -853,7 +912,7 @@ function smoothWaypoints(
   while (i < points.length) {
     let furthest = i;
     for (let j = points.length - 1; j > i; j--) {
-      if (hasWalkLine(roomId, anchor, points[j]!)) {
+      if (hasWalkLine(roomId, anchor, points[j]!, radius)) {
         furthest = j;
         break;
       }
@@ -869,14 +928,13 @@ function smoothWaypoints(
 /** True when the nav grid connects the two points (flood fill); used by arena layout tests. */
 export function navReachable(roomId: string, from: WorldPoint, to: WorldPoint): boolean {
   const walk = getWalkGrid(roomId);
-  const start = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
-  const goal = snapWalkable(walk, Math.floor(to.x / NAV_CELL), Math.floor(to.y / NAV_CELL));
-  if (!start || !goal) return false;
-  const { cells, cols, rows } = walk;
+  const start = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL), PLAYER_CLEARANCE);
+  const goalIdx = snapWalkable(walk, Math.floor(to.x / NAV_CELL), Math.floor(to.y / NAV_CELL), PLAYER_CLEARANCE);
+  if (start < 0 || goalIdx < 0) return false;
+  const { clearance, cols, rows } = walk;
   const seen = new Uint8Array(cols * rows);
-  const queue = [start[1] * cols + start[0]];
-  const goalIdx = goal[1] * cols + goal[0];
-  seen[queue[0]!] = 1;
+  const queue = [start];
+  seen[start] = 1;
   for (let qi = 0; qi < queue.length; qi++) {
     const idx = queue[qi]!;
     if (idx === goalIdx) return true;
@@ -887,7 +945,7 @@ export function navReachable(roomId: string, from: WorldPoint, to: WorldPoint): 
       const nr = r + dr;
       if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
       const n = nr * cols + nc;
-      if (!seen[n] && !cells[n]) {
+      if (!seen[n] && clearance[n]! >= PLAYER_CLEARANCE) {
         seen[n] = 1;
         queue.push(n);
       }
@@ -896,121 +954,122 @@ export function navReachable(roomId: string, from: WorldPoint, to: WorldPoint): 
   return false;
 }
 
+/** Player click-to-walk path. Unreachable goals fall back to the bare goal. */
 export function findPath(
   roomId: string,
   from: WorldPoint,
   to: WorldPoint
 ): WorldPoint[] {
   const goal = resolveCollisions(to.x, to.y, PLAYER_RADIUS, roomId);
+  return searchPath(roomId, from, goal, PLAYER_RADIUS) ?? [goal];
+}
+
+/** Path for a body of this radius (enemies, #331), or null when no route fits. */
+export function findBodyPath(roomId: string, from: WorldPoint, to: WorldPoint, radius: number): WorldPoint[] | null {
+  return searchPath(roomId, from, resolveCollisions(to.x, to.y, radius, roomId), radius);
+}
+
+function searchPath(roomId: string, from: WorldPoint, goal: WorldPoint, radius: number): WorldPoint[] | null {
   if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return [];
-  if (hasWalkLine(roomId, from, goal)) return [goal];
+  if (hasWalkLine(roomId, from, goal, radius)) return [goal];
 
   const walk = getWalkGrid(roomId);
-  const { cells: grid, cols: NAV_COLS, rows: NAV_ROWS } = walk;
-  const startCell = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL));
-  const goalCell = snapWalkable(walk, Math.floor(goal.x / NAV_CELL), Math.floor(goal.y / NAV_CELL));
-  if (!startCell || !goalCell) return [goal];
-
-  const total = NAV_COLS * NAV_ROWS;
-  const startIdx = startCell[1] * NAV_COLS + startCell[0];
-  const goalIdx = goalCell[1] * NAV_COLS + goalCell[0];
+  const { clearance, cols, rows } = walk;
+  const need = radius + 2;
+  const startIdx = snapWalkable(walk, Math.floor(from.x / NAV_CELL), Math.floor(from.y / NAV_CELL), need);
+  const goalIdx = snapWalkable(walk, Math.floor(goal.x / NAV_CELL), Math.floor(goal.y / NAV_CELL), need);
+  if (startIdx < 0 || goalIdx < 0) return null;
   if (startIdx === goalIdx) return [goal];
 
-  const gScore = new Float32Array(total).fill(Infinity);
-  const fScore = new Float32Array(total).fill(Infinity);
-  const cameFrom = new Int32Array(total).fill(-1);
-  const closed = new Uint8Array(total);
-  const heap: number[] = [startIdx];
-
-  const heuristic = (c: number, r: number) =>
-    Math.hypot(goalCell[0] - c, goalCell[1] - r);
-
-  gScore[startIdx] = 0;
-  fScore[startIdx] = heuristic(startCell[0], startCell[1]);
-
+  navScratch(cols * rows);
+  const gen = navGen;
+  const gc = goalIdx % cols;
+  const gr = (goalIdx - gc) / cols;
+  const sc = startIdx % cols;
+  let heapLen = 0;
   const heapPush = (idx: number) => {
-    heap.push(idx);
-    let i = heap.length - 1;
+    let i = heapLen++;
+    navHeap[i] = idx;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (fScore[heap[p]!]! <= fScore[heap[i]!]!) break;
-      const tmp = heap[p]!;
-      heap[p] = heap[i]!;
-      heap[i] = tmp;
+      if (navF[navHeap[p]!]! <= navF[navHeap[i]!]!) break;
+      const tmp = navHeap[p]!;
+      navHeap[p] = navHeap[i]!;
+      navHeap[i] = tmp;
       i = p;
     }
   };
-
   const heapPop = (): number => {
-    const top = heap[0]!;
-    const last = heap.pop()!;
-    if (heap.length > 0) {
-      heap[0] = last;
+    const top = navHeap[0]!;
+    const last = navHeap[--heapLen]!;
+    if (heapLen > 0) {
+      navHeap[0] = last;
       let i = 0;
-      const n = heap.length;
       while (true) {
         let best = i;
         const l = i * 2 + 1;
         const r = l + 1;
-        if (l < n && fScore[heap[l]!]! < fScore[heap[best]!]!) best = l;
-        if (r < n && fScore[heap[r]!]! < fScore[heap[best]!]!) best = r;
+        if (l < heapLen && navF[navHeap[l]!]! < navF[navHeap[best]!]!) best = l;
+        if (r < heapLen && navF[navHeap[r]!]! < navF[navHeap[best]!]!) best = r;
         if (best === i) break;
-        const tmp = heap[i]!;
-        heap[i] = heap[best]!;
-        heap[best] = tmp;
+        const tmp = navHeap[i]!;
+        navHeap[i] = navHeap[best]!;
+        navHeap[best] = tmp;
         i = best;
       }
     }
     return top;
   };
 
+  navStamp[startIdx] = gen;
+  navG[startIdx] = 0;
+  navF[startIdx] = Math.hypot(gc - sc, gr - (startIdx - sc) / cols);
+  navFrom[startIdx] = -1;
+  heapPush(startIdx);
+
   let found = false;
-  while (heap.length > 0) {
+  while (heapLen > 0) {
     const cur = heapPop();
-    if (closed[cur]) continue;
+    if (navClosed[cur] === gen) continue;
     if (cur === goalIdx) {
       found = true;
       break;
     }
-    closed[cur] = 1;
-
-    const cc = cur % NAV_COLS;
-    const cr = (cur - cc) / NAV_COLS;
-    const curG = gScore[cur]!;
-
+    navClosed[cur] = gen;
+    const cc = cur % cols;
+    const cr = (cur - cc) / cols;
+    const curG = navG[cur]!;
     for (const [dc, dr, cost] of NAV_DIRS) {
       const nc = cc + dc;
       const nr = cr + dr;
-      if (nc < 0 || nc >= NAV_COLS || nr < 0 || nr >= NAV_ROWS) continue;
-      const nIdx = nr * NAV_COLS + nc;
-      if (closed[nIdx] || grid[nIdx]) continue;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+      const nIdx = nr * cols + nc;
+      if (navClosed[nIdx] === gen || clearance[nIdx]! < need) continue;
       // Prevent corner-cutting diagonally past blocked orthogonal cells
-      if (dc !== 0 && dr !== 0 && (grid[cr * NAV_COLS + nc] || grid[nr * NAV_COLS + cc])) {
-        continue;
-      }
-
+      if (dc !== 0 && dr !== 0 && (clearance[cr * cols + nc]! < need || clearance[nr * cols + cc]! < need)) continue;
       const nextG = curG + cost;
-      if (nextG < gScore[nIdx]!) {
-        cameFrom[nIdx] = cur;
-        gScore[nIdx] = nextG;
-        fScore[nIdx] = nextG + heuristic(nc, nr);
-        heapPush(nIdx);
+      if (navStamp[nIdx] !== gen || nextG < navG[nIdx]!) {
+        navStamp[nIdx] = gen;
+        navFrom[nIdx] = cur;
+        navG[nIdx] = nextG;
+        navF[nIdx] = nextG + Math.hypot(gc - nc, gr - nr);
+        if (heapLen < navHeap.length) heapPush(nIdx);
       }
     }
   }
 
-  if (!found) return [goal];
+  if (!found) return null;
 
   const rawPoints: WorldPoint[] = [];
   let trace = goalIdx;
   while (trace !== -1 && trace !== startIdx) {
-    const c = trace % NAV_COLS;
-    const r = (trace - c) / NAV_COLS;
+    const c = trace % cols;
+    const r = (trace - c) / cols;
     rawPoints.push({ x: c * NAV_CELL + NAV_CELL / 2, y: r * NAV_CELL + NAV_CELL / 2 });
-    trace = cameFrom[trace]!;
+    trace = navFrom[trace]!;
   }
   rawPoints.reverse();
   rawPoints[rawPoints.length - 1] = goal;
 
-  return smoothWaypoints(roomId, from, rawPoints);
+  return smoothWaypoints(roomId, from, rawPoints, radius);
 }

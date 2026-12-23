@@ -228,6 +228,13 @@ export const COMBAT_TUNING = {
     freezeMs: 1200,
     freezeImmuneMs: 5000,
     bossChillSlow: 0.5,
+    // Pathing (#331): straight when the walk line is clear, else A* at the enemy's radius
+    repathMs: 400,
+    repathsPerTick: 4,
+    // Stuck: under stuckPx of progress for stuckMs -> repath + side step; for stuckSnapMs -> snap to a free cell
+    stuckPx: 8,
+    stuckMs: 1000,
+    stuckSnapMs: 3000,
   },
   abilities: {
     // Q/E lock and cooldown never drop below this, whatever the haste
@@ -1150,6 +1157,11 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['freezeMs', 'Freeze time', 'ms'],
     ['freezeImmuneMs', 'Freeze immune', 'ms'],
     ['bossChillSlow', 'Boss chill slow', 'x', 0.9],
+    ['repathMs', 'Repath every', 'ms'],
+    ['repathsPerTick', 'Repaths per tick', undefined, 20],
+    ['stuckPx', 'Stuck distance', 'px'],
+    ['stuckMs', 'Stuck side step', 'ms'],
+    ['stuckSnapMs', 'Stuck snap', 'ms'],
   ]),
   ...Object.values(ENEMY_DEFS).flatMap((def) =>
     knobs('enemy', `enemy.${def.id}`, [
