@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { isFogActive, isPointVisible, visionRadius } from '../client/world/drawLighting.js';
 import { COMBAT_TUNING, applyTuningOverrides } from '../shared/combatTuning.js';
 import { clearDungeonArena, syncDungeonArena } from '../shared/world.js';
+import { mapPoint } from './mapPoint.js';
 
 // #315 fog of war: which rooms, and what the party sees
 const KEY = 'dungeon:sunken-crypt:fog-test';
@@ -23,19 +24,22 @@ describe('fog of war (#315)', () => {
   });
 
   it('a pillar hides what is behind it; range limits vision', () => {
-    room('crypt-intro'); // crypt-pillar at (420, 420)
+    room('crypt-hall-b');
+    const p = mapPoint('crypt-hall-b', 'gallery-pillar');
     const r = COMBAT_TUNING.dungeonRun.visibility.playerVisionRadiusPx;
-    const viewer = [420, 300, 0];
-    expect(isPointVisible(KEY, 420, 520, viewer)).toBe(false);
-    expect(isPointVisible(KEY, 520, 420, viewer)).toBe(true);
-    expect(isPointVisible(KEY, 420 + r + 20, 300, viewer)).toBe(false);
+    const viewer = [p.x, p.y - 120, 0];
+    expect(isPointVisible(KEY, p.x, p.y + 100, viewer)).toBe(false);
+    expect(isPointVisible(KEY, p.x + 100, p.y, viewer)).toBe(true);
+    expect(isPointVisible(KEY, p.x + r + 20, p.y - 120, viewer)).toBe(false);
   });
 
   it('downed viewers light only a small circle, through walls', () => {
-    room('crypt-intro');
+    room('crypt-hall-b');
+    const p = mapPoint('crypt-hall-b', 'gallery-pillar');
     const d = COMBAT_TUNING.dungeonRun.visibility.downedRevealRadiusPx;
-    expect(isPointVisible(KEY, 420, 300 + d - 5, [420, 300, 1])).toBe(true);
-    expect(isPointVisible(KEY, 420, 300 + d + 20, [420, 300, 1])).toBe(false);
+    const v = [p.x, p.y - 120, 1];
+    expect(isPointVisible(KEY, p.x, p.y - 120 + d - 5, v)).toBe(true);
+    expect(isPointVisible(KEY, p.x, p.y - 120 + d + 20, v)).toBe(false);
   });
 
   it('map lights reveal along sight lines', () => {

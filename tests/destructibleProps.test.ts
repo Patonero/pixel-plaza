@@ -29,7 +29,6 @@ function installTestArena(): void {
       { id: URN_BOMB.id, kind: 'crypt-urn-cluster', x: URN_BOMB.x, y: URN_BOMB.y, params: {} },
     ],
     obstacles: [
-      ...base.obstacles,
       { kind: 'rect', id: URN_MELEE.id, x: URN_MELEE.x, y: URN_MELEE.y, width: 40, height: 40, blocksLoS: false },
       { kind: 'rect', id: URN_PROJ.id, x: URN_PROJ.x, y: URN_PROJ.y, width: 40, height: 40, blocksLoS: false },
       { kind: 'rect', id: URN_BOMB.id, x: URN_BOMB.x, y: URN_BOMB.y, width: 40, height: 40, blocksLoS: false },

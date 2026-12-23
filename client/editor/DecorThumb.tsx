@@ -2,10 +2,8 @@ import { useEffect, useRef } from 'react';
 import { DECOR_KINDS, type DecorKind } from '@shared/decor';
 import { DECOR_DRAW, decorBounds, type DecorDraw } from '../world/decor';
 
-const SIZE = 32;
-
 /** Add-menu thumbnail (#253): the kind's own draw, default params, scaled into a square. */
-export function DecorThumb({ kind }: { kind: DecorKind }) {
+export function DecorThumb({ kind, size: SIZE = 32 }: { kind: DecorKind; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
@@ -18,7 +16,7 @@ export function DecorThumb({ kind }: { kind: DecorKind }) {
     const k = DECOR_DRAW[kind] as unknown as DecorDraw;
     k.draw(ctx, 0, 0, params as never);
     k.animate?.(ctx, 0, 0, params as never, 0);
-  }, [kind]);
+  }, [kind, SIZE]);
   const px = Math.round(SIZE * (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1));
   return <canvas ref={ref} width={px} height={px} style={{ width: SIZE, height: SIZE }} className="shrink-0 rounded bg-black/30" aria-hidden />;
 }
