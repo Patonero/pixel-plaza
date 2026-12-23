@@ -3498,7 +3498,7 @@ function drawPlayerCombatOverlay(
 
   // Fainted swirling dizzy stars (★) + Dizzy micro-tag
   if (player.fainted) {
-    const orbitY = -31;
+    const orbitY = -14; // over the head of the fallen pose (#189)
     ctx.font = '800 11px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

@@ -12,7 +12,7 @@ import {
   type SpeciesDef,
   type SpeciesId,
 } from '@shared/codex';
-import { CHEER_REVIVE_RANGE, type CombatVfxEvent } from '@shared/combat';
+import type { CombatVfxEvent } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { isMerchantKind } from '@shared/dungeons';
 import {
@@ -1280,7 +1280,7 @@ export function App() {
     let closest: { connectionId: string; username: string } | null = null;
     // Runs revive by channel within reviveRadiusPx and only while the lives pool has a life (#129)
     if (socket.dungeon && socket.dungeon.livesRemaining <= 0) return null;
-    const range = socket.dungeon ? COMBAT_TUNING.dungeonRun.reviveRadiusPx : CHEER_REVIVE_RANGE;
+    const range = COMBAT_TUNING.dungeonRun.reviveRadiusPx;
     let bestDistSq = range * range;
     for (const cp of socket.combatState.players) {
       if (!cp.fainted || cp.connectionId === socket.selfId) continue;
@@ -1423,6 +1423,7 @@ export function App() {
         combatBuild={socket.combatProgress?.loadout.build ?? null}
         onCombatCastAbility={socket.castWeaponAbility}
         onCombatDodge={socket.dodgeRoll}
+        onReviveChannel={socket.reviveChannel}
         onLocalCombatHudUpdate={setLocalCombatHud}
       />
 
@@ -1581,7 +1582,7 @@ export function App() {
           onCastAbility={(slot) =>
             socket.castWeaponAbility(slot, aimWorldRef.current.x, aimWorldRef.current.y)
           }
-          onCheerRevive={socket.dungeon ? socket.reviveChannel : socket.cheerRevive}
+          onCheerRevive={socket.reviveChannel}
           reviveLabel={socket.dungeon ? 'Revive' : 'Cheer'}
         />
       )}

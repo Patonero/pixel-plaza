@@ -229,6 +229,25 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
     expect(player('c2').invulnUntil).toBe(300);
   });
 
+  it('overworld: a revive channel (hold E) completes at reviveChannelMs and costs no life; same account refused (#189)', () => {
+    const { engine, player, down, positions } = setup(2, { dungeon: false });
+    down('c2', 100);
+    expect(engine.setReviveChannel('c1', 'c2', 200)).toBe(true);
+    engine.tick(16, 200 + T.reviveChannelMs - 1);
+    expect(player('c2').fainted).toBe(true);
+    expect(engine.getSnapshot(300).players.find((p) => p.connectionId === 'c1')!.reviveTargetId).toBe('c2');
+    engine.tick(16, 200 + T.reviveChannelMs);
+    expect(player('c2').fainted).toBe(false);
+    // Out of range breaks it
+    down('c1', 9_000);
+    positions[1]!.x = positions[0]!.x + T.reviveRadiusPx + 50;
+    expect(engine.setReviveChannel('c2', 'c1', 9_100)).toBe(false);
+    // A second tab of the same account cannot revive you
+    (player('c2') as unknown as { userId: string }).userId = 'u1';
+    positions[1]!.x = positions[0]!.x + 10;
+    expect(engine.setReviveChannel('c2', 'c1', 9_200)).toBe(false);
+  });
+
   it('cheer revive is refused inside a run', () => {
     const { engine, down, run } = setup(2);
     run!.jumpToRoom(REST_ROOM, 0);

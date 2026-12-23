@@ -2744,6 +2744,7 @@ export class CombatEngine {
 
     // 1. Player upkeep: run survival (revive channels, bleedout, wipe), buffs, shield regen, reloads, charge ready
     if (this.run && this.players.size > 0 && this.tickRunSurvival(now)) stateChanged = true;
+    else if (!this.run && this.tickReviveChannels(now)) stateChanged = true;
 
     const humans = this.getHumanPositions();
     const posByConn = new Map<string, HumanCombatPosition>(
@@ -4543,15 +4544,18 @@ export class CombatEngine {
   }
 
   /** Starts (targetId) or stops (null) a revive channel on a downed ally in a run. */
+  /** Starts (or with null stops) a revive channel on a downed ally, in runs and in the overworld (#189). */
   setReviveChannel(connId: string, targetId: string | null, now: number = Date.now()): boolean {
     const caster = this.players.get(connId);
-    if (!this.run || !caster) return false;
+    if (!caster) return false;
     if (targetId === null) {
       caster.reviveTargetId = null;
       return true;
     }
     const target = this.players.get(targetId);
-    if (caster.fainted || !target?.fainted || targetId === connId || this.run.livesRemaining <= 0) return false;
+    if (caster.fainted || !target?.fainted || targetId === connId) return false;
+    // Another tab of the same account cannot revive you (#80)
+    if (target.userId === caster.userId || (this.run && this.run.livesRemaining <= 0)) return false;
     if (!this.inReviveRange(connId, targetId)) return false;
     caster.reviveTargetId = targetId;
     caster.reviveStartedAt = now;
@@ -4566,9 +4570,12 @@ export class CombatEngine {
     return Boolean(a && b && Math.hypot(a.x - b.x, a.y - b.y) <= COMBAT_TUNING.dungeonRun.reviveRadiusPx);
   }
 
-  /** Channels, bleedouts and the wipe check for a run; replaces the overworld faint recovery. */
-  private tickRunSurvival(now: number): boolean {
-    const run = this.run!;
+  /**
+   * Revive channels (#129, overworld #189): a channel completes after reviveChannelMs in range. In a run it spends
+   * a life; in the overworld it is a cheer revive.
+   */
+  private tickReviveChannels(now: number): boolean {
+    const run = this.run;
     const t = COMBAT_TUNING.dungeonRun;
     let changed = false;
     for (const caster of this.players.values()) {
@@ -4582,12 +4589,24 @@ export class CombatEngine {
       if (now - caster.reviveStartedAt < t.reviveChannelMs) continue;
       caster.reviveTargetId = null;
       changed = true;
+      if (!run) {
+        this.cheerRevive(caster.connectionId, target.connectionId, now);
+        continue;
+      }
       if (!run.spendLife()) continue;
       const pos = this.getHumanPositions().find((h) => h.connectionId === target.connectionId);
       if (pos) this.reviveInRun(target, t.reviveHpRatio, null, 'REVIVED!', now, pos);
       const snap = run.players.get(caster.userId);
       if (snap) snap.stats.revives++;
     }
+    return changed;
+  }
+
+  /** Channels, bleedouts and the wipe check for a run; replaces the overworld faint recovery. */
+  private tickRunSurvival(now: number): boolean {
+    const run = this.run!;
+    const t = COMBAT_TUNING.dungeonRun;
+    let changed = this.tickReviveChannels(now);
     for (const player of this.players.values()) {
       if (!player.fainted || player.faintRecoverAt <= 0 || now < player.faintRecoverAt) continue;
       // Bleedout: back at the nearest reached checkpoint for a life (#168), or out for the room when the pool is empty
