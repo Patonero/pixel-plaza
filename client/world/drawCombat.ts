@@ -13,6 +13,7 @@ import type {
 import { COMBAT_ABILITIES, GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { AFFIX_ICONS } from '@shared/affixes';
+import { soundEngine } from '../audio/chimes';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
 import { hiddenEnemies, hiddenPickups } from './enemyVisibility';
@@ -1195,6 +1196,61 @@ function drawEnemyBodyById(
   }
 }
 
+// Alert cue (#332): "!" when an enemy notices you, "?" when it loses you during the pause.
+// One entry per enemy id, mutated in place; drawEnemy runs only for enemies the party can see.
+interface AlertCue {
+  state: CombatEnemyState['aiState'];
+  glyph: '!' | '?';
+  at: number;
+}
+const alertCues = new Map<string, AlertCue>();
+const ALERT_HOP_MS = 200;
+const ALERT_POP_MS = 120;
+const ALERT_FADE_MS = 200;
+
+/** Tracks state changes; returns the cue age in ms, or -1 when no cue shows. */
+function updateAlertCue(enemy: CombatEnemyState, wallNow: number): number {
+  const cueMs = COMBAT_TUNING.enemy.alertCueMs;
+  let cue = alertCues.get(enemy.id);
+  if (!cue) {
+    cue = { state: enemy.aiState, glyph: '!', at: -Infinity };
+    alertCues.set(enemy.id, cue);
+    if (enemy.aiState === 'alerted') cue.at = enemy.stateAt;
+  } else if (cue.state !== enemy.aiState) {
+    if (enemy.aiState === 'alerted') {
+      cue.glyph = '!';
+      cue.at = enemy.stateAt;
+      if (wallNow - enemy.stateAt < cueMs) soundEngine.playEnemyAlert(enemy.radius);
+    } else if (cue.state === 'alerted' && enemy.aiState !== 'chase') {
+      cue.glyph = '?';
+      cue.at = wallNow;
+    }
+    cue.state = enemy.aiState;
+  }
+  const age = wallNow - cue.at;
+  return age >= 0 && age < cueMs ? age : -1;
+}
+
+function drawAlertGlyph(ctx: CanvasRenderingContext2D, glyph: '!' | '?', age: number, y: number): void {
+  const cueMs = COMBAT_TUNING.enemy.alertCueMs;
+  const pop = age < ALERT_POP_MS ? 0.4 + 0.8 * (age / ALERT_POP_MS) : 1.2 - 0.2 * Math.min(1, (age - ALERT_POP_MS) / ALERT_POP_MS);
+  const alpha = Math.min(1, (cueMs - age) / ALERT_FADE_MS);
+  ctx.save();
+  ctx.translate(0, y);
+  ctx.scale(pop, pop);
+  ctx.globalAlpha = alpha;
+  ctx.font = '900 20px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeText(glyph, 0, 0);
+  ctx.fillStyle = glyph === '!' ? '#fbbf24' : '#cbd5e1';
+  ctx.fillText(glyph, 0, 0);
+  ctx.restore();
+}
+
 function drawEnemy(
   ctx: CanvasRenderingContext2D,
   enemy: CombatEnemyState,
@@ -1218,9 +1274,13 @@ function drawEnemy(
   const scaleX = vis ? vis.scaleX : 1;
   const scaleY = vis ? vis.scaleY : 1;
 
-  const bob = isStunned
-    ? Math.sin(time * 0.028) * 1.4
-    : Math.sin(time * 0.0048 + ex * 0.03) * (isBoss ? 2.4 : 2.1);
+  const cueAge = updateAlertCue(enemy, wallNow);
+  const cue = cueAge >= 0 ? alertCues.get(enemy.id)! : null;
+  // A small hop as it notices you
+  const hop = cue?.glyph === '!' && cueAge < ALERT_HOP_MS ? -Math.sin((cueAge / ALERT_HOP_MS) * Math.PI) * 5 : 0;
+  const bob =
+    hop +
+    (isStunned ? Math.sin(time * 0.028) * 1.4 : Math.sin(time * 0.0048 + ex * 0.03) * (isBoss ? 2.4 : 2.1));
 
   ctx.save();
   ctx.translate(ex, ey);
@@ -1633,6 +1693,8 @@ function drawEnemy(
       ctx.fillText(WORLD_DEBUFF_GLYPHS[code], cx + chipSize / 2, chipY + chipSize / 2 + 0.5);
     }
   }
+
+  if (cue) drawAlertGlyph(ctx, cue.glyph, cueAge, barY - 4);
 
   ctx.restore();
 }

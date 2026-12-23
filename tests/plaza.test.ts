@@ -51,6 +51,8 @@ import type { RoomKind } from '../shared/dungeons.js';
 
 // Grove mobs by map id (#267): combat tests stand next to them wherever the map puts them
 const WISP = mapMob('lantern-grove', 'grove-wisp-west');
+// An enemy that notices you pauses this long before it acts (#332)
+const alertMsOf = (enemyId: string) => COMBAT_TUNING.enemy.alertMs[ENEMY_DEFS[enemyId]!.archetype];
 const STAG = mapMob('lantern-grove', 'grove-stag-boss');
 const BRAMBLE = mapMob('lantern-grove', 'grove-bramble-east');
 
@@ -4228,7 +4230,9 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     const grove = srv.roomManager.getRoom('lantern-grove');
     const startMaxHp = latestCombatState(inbox)!.players.find((p) => p.connectionId === conn)!.maxHp;
 
-    // Tick until grove-wisp spawns a telegraphed wisp-bolt
+    // Tick until grove-wisp spawns a telegraphed wisp-bolt (it first pauses, alerted: #332)
+    grove.tickCombat(100, Date.now());
+    vi.advanceTimersByTime(alertMsOf('grove-wisp'));
     inbox.length = 0;
     grove.tickCombat(100, Date.now());
     const afterTelegraph = latestCombatState(inbox)!;
@@ -4537,6 +4541,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: WISP.x - 55, spawnY: WISP.y });
     vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs + COMBAT_TUNING.shield.perfectGuardRearmMs);
     grove.tickCombat(100, Date.now());
+    vi.advanceTimersByTime(alertMsOf('grove-wisp'));
+    grove.tickCombat(100, Date.now());
     const wispTell = () =>
       latestCombatState(inbox)!.telegraphs.find((t) => t.casterId === 'grove-wisp-west');
     expect(wispTell()).toBeDefined();
@@ -4565,6 +4571,8 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
       send({ type: 'switch_room', roomId: 'sunbeam-plaza', spawnX: 600, spawnY: 500 });
       send({ type: 'switch_room', roomId: 'lantern-grove', spawnX: STAG.x - 40, spawnY: STAG.y });
       vi.advanceTimersByTime(SHIELD_CONFIG.bumpCooldownMs);
+      grove.tickCombat(100, Date.now());
+      vi.advanceTimersByTime(alertMsOf('lantern-stag'));
       grove.tickCombat(100, Date.now());
       const stagTell = () =>
         latestCombatState(inbox)!.telegraphs.find((t) => t.casterId === 'grove-stag-boss');

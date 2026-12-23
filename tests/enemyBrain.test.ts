@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { HOME_EPSILON, thinkEnemy, type BrainEnemy, type BrainWorld } from '../server/enemyBrain.js';
 
-// #330 enemy AI state machine: transition table and overrides
+// #330 enemy AI state machine: transition table and overrides; #332 alerted pause and pack alert
+const ALERT = 300;
 function brain(over: Partial<BrainEnemy> = {}): BrainEnemy {
   return {
     x: 0, y: 0, homeX: 0, homeY: 0,
-    def: { kind: 'normal', aggroRange: 200, leashRange: 400 },
-    aggroUntil: 0, tauntUntil: 0, tauntedBy: null,
+    def: { kind: 'critter', archetype: 'elite', aggroRange: 200, leashRange: 400 },
+    aggroUntil: 0, lastHitAt: 0, tauntUntil: 0, tauntedBy: null,
     chaseConn: null, chaseUntil: 0, lastSeenX: 0, lastSeenY: 0,
-    aiState: 'idle', stateAt: 0,
+    aiState: 'idle', stateAt: 0, calmAt: -10_000, pendingAlertAt: 0,
     ...over,
   };
 }
@@ -24,24 +26,76 @@ function world(hx: number, hy: number, over: Partial<BrainWorld> = {}): BrainWor
     sightGateRoom: false,
     canSee: () => true,
     chaseMemoryMs: 2_000,
+    tune: { alertMs: { swarmer: ALERT, bruiser: ALERT, ranged: ALERT, disruptor: ALERT, elite: ALERT }, realertCooldownMs: 3_000 },
     hero,
     ...over,
   };
 }
 
 describe('enemy brain (#330)', () => {
-  it('idle -> chase when a player enters aggro range; stateAt marks the entry', () => {
+  it('idle -> alerted (no target for alertMs) -> chase when a player enters aggro range; stateAt marks each entry', () => {
     const e = brain();
     const w = world(300, 0);
     expect(thinkEnemy(e, w)).toBeNull();
     expect(e.aiState).toBe('idle');
     w.hero.x = 150;
     w.now = 1_500;
+    expect(thinkEnemy(e, w)).toBeNull();
+    expect(e).toMatchObject({ aiState: 'alerted', stateAt: 1_500 });
+    w.now = 1_500 + ALERT - 1;
+    expect(thinkEnemy(e, w)).toBeNull();
+    w.now = 1_500 + ALERT;
     expect(thinkEnemy(e, w)).toMatchObject({ x: 150, y: 0, dist: 150, canCast: true });
-    expect(e).toMatchObject({ aiState: 'chase', stateAt: 1_500 });
-    w.now = 1_600;
+    expect(e).toMatchObject({ aiState: 'chase', stateAt: 1_500 + ALERT });
+    w.now += 100;
     thinkEnemy(e, w);
-    expect(e.stateAt).toBe(1_500);
+    expect(e.stateAt).toBe(1_500 + ALERT);
+  });
+
+  it('alerted -> idle when the target is gone by the end of the pause', () => {
+    const e = brain();
+    const w = world(150, 0);
+    thinkEnemy(e, w);
+    expect(e.aiState).toBe('alerted');
+    w.hero.x = 900;
+    w.now += ALERT;
+    expect(thinkEnemy(e, w)).toBeNull();
+    expect(e.aiState).toBe('idle');
+  });
+
+  it('a hit or a taunt skips or cuts the pause; bosses and a re-notice inside the cooldown never pause', () => {
+    const w = world(150, 0);
+    const hit = brain();
+    thinkEnemy(hit, w);
+    hit.lastHitAt = w.now + 10;
+    hit.aggroUntil = w.now + 5_000;
+    w.now += 50;
+    expect(thinkEnemy(hit, w)).not.toBeNull();
+    expect(hit.aiState).toBe('chase');
+    expect(thinkEnemy(brain({ aggroUntil: w.now + 5_000 }), w)).not.toBeNull();
+    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
+    expect(thinkEnemy(brain({ calmAt: w.now - 1_000 }), w)).not.toBeNull();
+    // Chase -> calm stamps calmAt, so stepping back into range at once does not flash "!" again
+    const leash = brain({ aiState: 'chase' });
+    w.hero.x = 900;
+    thinkEnemy(leash, w);
+    expect(leash.calmAt).toBe(w.now);
+    w.hero.x = 150;
+    w.now += 500;
+    expect(thinkEnemy(leash, w)).not.toBeNull();
+  });
+
+  it('a pack alert lands at pendingAlertAt: pause, then chase without needing sight', () => {
+    const e = brain({ pendingAlertAt: 1_200 });
+    const w = world(350, 0, { sightGateRoom: true, canSee: () => false });
+    expect(thinkEnemy(e, w)).toBeNull();
+    expect(e.aiState).toBe('idle');
+    w.now = 1_200;
+    expect(thinkEnemy(e, w)).toBeNull();
+    expect(e).toMatchObject({ aiState: 'alerted', pendingAlertAt: 0 });
+    w.now = 1_200 + ALERT;
+    expect(thinkEnemy(e, w)).toMatchObject({ dist: 350 });
+    expect(e.aiState).toBe('chase');
   });
 
   it('chase -> return past the leash -> idle at home', () => {
@@ -68,6 +122,8 @@ describe('enemy brain (#330)', () => {
     expect(thinkEnemy(e, w)).toBeNull();
     visible = true;
     thinkEnemy(e, w);
+    w.now += ALERT;
+    thinkEnemy(e, w);
     expect(e).toMatchObject({ aiState: 'chase', chaseConn: 'c1', lastSeenX: 100 });
     visible = false;
     w.hero.x = 120;
@@ -80,7 +136,7 @@ describe('enemy brain (#330)', () => {
 
   it('bosses ignore the sight gate; a taunt forces the target', () => {
     const w = world(100, 0, { sightGateRoom: true, canSee: () => false });
-    expect(thinkEnemy(brain({ def: { kind: 'boss', aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
+    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
     const far = { connectionId: 'c2', x: 0, y: 380 };
     w.posByConn = new Map([['c2', far]]);
     w.players = new Map([['c1', { fainted: false }], ['c2', { fainted: false }]]);
@@ -102,14 +158,54 @@ describe('enemy brain (#330)', () => {
     pos.x = enemy.x + 60;
     pos.y = enemy.y;
     engine.tick(33, 1_000);
+    expect(enemy.aiState).toBe('alerted');
+    const chaseAt = 1_000 + COMBAT_TUNING.enemy.alertMs.elite + 500;
+    engine.tick(33, chaseAt);
     expect(enemy.aiState).toBe('chase');
     enemy.stunUntil = 3_000;
     enemy.x += 50;
     pos.x = enemy.x + 5_000;
-    engine.tick(33, 1_100);
-    expect(enemy).toMatchObject({ aiState: 'chase', stateAt: 1_000 });
-    expect(engine.getSnapshot().enemies.find((s) => s.id === enemy.id)).toMatchObject({ aiState: 'chase', stateAt: 1_000 });
+    engine.tick(33, chaseAt + 100);
+    expect(enemy).toMatchObject({ aiState: 'chase', stateAt: chaseAt });
+    expect(engine.getSnapshot().enemies.find((s) => s.id === enemy.id)).toMatchObject({ aiState: 'chase', stateAt: chaseAt });
     engine.tick(33, 3_100);
     expect(enemy.aiState).toBe('return');
+  });
+
+  it('engine: nothing moves or casts during the pause; chase alerts calm neighbours in a stagger', () => {
+    const pos = { connectionId: 'c1', userId: 'u1', username: 'Hero', x: 0, y: 0, facing: 'down' as const };
+    const engine = new CombatEngine({
+      roomId: 'lantern-grove',
+      getHumanPositions: () => [pos],
+      moveHuman: () => {},
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+    });
+    engine.addPlayer('c1', 'u1');
+    type E = BrainEnemy & { id: string; def: BrainEnemy['def'] };
+    const internals = engine as unknown as { enemies: Map<string, E> };
+    const [a, b, c] = [...internals.enemies.values()] as [E, E, E];
+    // b and c stand next to a, out of the player's range
+    b.x = b.homeX = a.x + 70;
+    b.y = b.homeY = a.y;
+    c.x = c.homeX = a.x - 70;
+    c.y = c.homeY = a.y;
+    for (const e of internals.enemies.values()) if (e !== a && e !== b && e !== c) internals.enemies.delete(e.id);
+    pos.x = a.x;
+    pos.y = a.y + a.def.aggroRange - 10;
+    b.def = { ...b.def, aggroRange: 1 };
+    c.def = { ...c.def, aggroRange: 1 };
+    engine.tick(33, 1_000);
+    expect(a.aiState).toBe('alerted');
+    const ax = a.x;
+    const alertMs = COMBAT_TUNING.enemy.alertMs[a.def.archetype];
+    for (let now = 1_033; now < 1_000 + alertMs; now += 33) engine.tick(33, now);
+    expect(a.x).toBe(ax);
+    expect(engine.getSnapshot().telegraphs.some((t) => t.casterId === a.id)).toBe(false);
+    engine.tick(33, 1_000 + alertMs);
+    expect(a.aiState).toBe('chase');
+    const { packAlertDelayMs, packAlertStaggerMs } = COMBAT_TUNING.enemy;
+    const due = [b.pendingAlertAt, c.pendingAlertAt].sort((x, y) => x - y);
+    expect(due).toEqual([1_000 + alertMs + packAlertDelayMs, 1_000 + alertMs + packAlertDelayMs + packAlertStaggerMs]);
   });
 });

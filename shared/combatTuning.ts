@@ -235,6 +235,16 @@ export const COMBAT_TUNING = {
     stuckPx: 8,
     stuckMs: 1000,
     stuckSnapMs: 3000,
+    // Alerted (#332): an enemy that first notices a player pauses this long ("!") before it chases
+    alertMs: { swarmer: 250, bruiser: 450, ranged: 350, disruptor: 350, elite: 300 },
+    // An enemy entering chase alerts idle neighbours within this radius, in a ripple
+    packAlertRadiusPx: 120,
+    packAlertDelayMs: 200,
+    packAlertStaggerMs: 60,
+    /** After a chase ends, re-noticing within this window skips the pause */
+    realertCooldownMs: 3000,
+    /** "!" and "?" cue length on the client */
+    alertCueMs: 600,
   },
   abilities: {
     // Q/E lock and cooldown never drop below this, whatever the haste
@@ -1162,6 +1172,18 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['stuckPx', 'Stuck distance', 'px'],
     ['stuckMs', 'Stuck side step', 'ms'],
     ['stuckSnapMs', 'Stuck snap', 'ms'],
+    ['packAlertRadiusPx', 'Pack alert radius', 'px'],
+    ['packAlertDelayMs', 'Pack alert delay', 'ms'],
+    ['packAlertStaggerMs', 'Pack alert stagger', 'ms'],
+    ['realertCooldownMs', 'Re-alert cooldown', 'ms'],
+    ['alertCueMs', 'Alert cue', 'ms'],
+  ]),
+  ...knobs('enemy', 'tuning.enemy.alertMs', [
+    ['swarmer', 'Alert swarmer', 'ms'],
+    ['bruiser', 'Alert bruiser', 'ms'],
+    ['ranged', 'Alert ranged', 'ms'],
+    ['disruptor', 'Alert disruptor', 'ms'],
+    ['elite', 'Alert elite', 'ms'],
   ]),
   ...Object.values(ENEMY_DEFS).flatMap((def) =>
     knobs('enemy', `enemy.${def.id}`, [

@@ -336,6 +336,8 @@ interface CombatEnemyRuntime {
   /** Sight gate (#317): last target seen, until when the enemy keeps chasing it, and where it was last seen */
   aiState: EnemyAiState;
   stateAt: number;
+  calmAt: number;
+  pendingAlertAt: number;
   /** A* waypoints (#331); empty when steering straight */
   path: WorldPoint[];
   pathIdx: number;
@@ -672,6 +674,8 @@ export class CombatEngine {
       aggroUntil: 0,
       aiState: 'idle',
       stateAt: 0,
+      calmAt: -Infinity,
+      pendingAlertAt: 0,
       path: [],
       pathIdx: 0,
       repathAt: 0,
@@ -3108,6 +3112,7 @@ export class CombatEngine {
       sightGateRoom,
       canSee: (ax, ay, bx, by) => canSee(this.roomId, ax, ay, bx, by),
       chaseMemoryMs: COMBAT_TUNING.dungeonRun.visibility.chaseMemoryMs,
+      tune: COMBAT_TUNING.enemy,
     };
     const difficultyMod = this.dungeonConfig
       ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty]
@@ -3141,6 +3146,8 @@ export class CombatEngine {
           enemy.aggroUntil = 0;
           setAiState(enemy, 'idle', now);
           enemy.path = [];
+          enemy.calmAt = -Infinity;
+          enemy.pendingAlertAt = 0;
           enemy.chaseConn = null;
           enemy.chaseUntil = 0;
           enemy.nextCastAt = now + 800;
@@ -3214,7 +3221,9 @@ export class CombatEngine {
       const effectivePattern = this.getEffectiveEnemyPattern(enemy);
 
       brainWorld.now = now;
+      const wasChasing = enemy.aiState === 'chase';
       const target = thinkEnemy(enemy, brainWorld);
+      if (!wasChasing && enemy.aiState === 'chase') this.alertPack(enemy, now);
       const canCastAtTarget = target?.canCast ?? false;
 
       const hasActiveTelegraph = this.telegraphs.some(
@@ -3282,7 +3291,7 @@ export class CombatEngine {
             stateChanged = true;
           }
         }
-      } else if (!hasActiveTelegraph) {
+      } else if (!hasActiveTelegraph && enemy.aiState !== 'alerted') {
         // Gently return to home position and recover HP once idle at home
         const dxHome = enemy.homeX - enemy.x;
         const dyHome = enemy.homeY - enemy.y;
@@ -5040,6 +5049,19 @@ export class CombatEngine {
       }
     }
     return Math.abs(enemy.x - prevX) > 0.05 || Math.abs(enemy.y - prevY) > 0.05;
+  }
+
+  /** An enemy entering chase alerts calm neighbours in a ripple (#332); each of them then alerts its own. */
+  private alertPack(source: CombatEnemyRuntime, now: number): void {
+    const tune = COMBAT_TUNING.enemy;
+    let n = 0;
+    for (const other of this.enemies.values()) {
+      if (other === source || !other.alive || other.pendingAlertAt > 0) continue;
+      if (other.aiState !== 'idle' && other.aiState !== 'return') continue;
+      if (Math.hypot(other.x - source.x, other.y - source.y) > tune.packAlertRadiusPx) continue;
+      other.pendingAlertAt = now + tune.packAlertDelayMs + tune.packAlertStaggerMs * n;
+      n += 1;
+    }
   }
 
   private resetProgress(enemy: CombatEnemyRuntime, now: number): void {

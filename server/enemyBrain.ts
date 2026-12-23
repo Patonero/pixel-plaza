@@ -1,6 +1,6 @@
 // Enemy AI state machine (#330). Picks the target and records the AI state; movement and casting read the result.
 // Overrides (stun/freeze, surge, knockback) skip this call, so they pause the brain without resetting it.
-import type { EnemyAiState } from '../shared/combat.js';
+import type { EnemyAiState, EnemyArchetype } from '../shared/combat.js';
 
 /** Within this distance of home an enemy without a target counts as idle (regen, rescale). */
 export const HOME_EPSILON = 4;
@@ -10,8 +10,9 @@ export interface BrainEnemy {
   y: number;
   homeX: number;
   homeY: number;
-  def: { kind: string; aggroRange: number; leashRange: number };
+  def: { kind: string; archetype: EnemyArchetype; aggroRange: number; leashRange: number };
   aggroUntil: number;
+  lastHitAt: number;
   tauntUntil: number;
   tauntedBy: string | null;
   /** Chase state data: target connection, memory expiry, last seen spot (#317) */
@@ -21,6 +22,10 @@ export interface BrainEnemy {
   lastSeenY: number;
   aiState: EnemyAiState;
   stateAt: number;
+  /** When the last chase ended (re-alert cooldown, #332) */
+  calmAt: number;
+  /** A pack mate's alert lands at this time (0 = none, #332) */
+  pendingAlertAt: number;
 }
 
 export interface BrainHuman {
@@ -38,6 +43,7 @@ export interface BrainWorld {
   sightGateRoom: boolean;
   canSee: (ax: number, ay: number, bx: number, by: number) => boolean;
   chaseMemoryMs: number;
+  tune: { alertMs: Readonly<Record<EnemyArchetype, number>>; realertCooldownMs: number };
 }
 
 export interface BrainTarget {
@@ -57,13 +63,45 @@ export function setAiState(e: BrainEnemy, state: EnemyAiState, now: number): voi
   e.stateAt = now;
 }
 
-/** Updates the enemy's AI state and returns its target (a shared object), or null. */
+/**
+ * Updates the enemy's AI state and returns its target (a shared object), or null.
+ * idle/return -> alerted when it first notices a player (#332): it stands still for alertMs, then chases if the
+ * target is still there. A hit, a taunt, a boss, or a re-notice inside realertCooldownMs skips the pause.
+ */
 export function thinkEnemy(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
+  const { now } = w;
+  const alertMs = w.tune.alertMs[e.def.archetype];
+  if (e.pendingAlertAt > 0 && now >= e.pendingAlertAt) {
+    e.pendingAlertAt = 0;
+    if (e.aiState === 'idle' || e.aiState === 'return') {
+      // A pack mate told it where you are: like a hit, it needs no sight for a while
+      e.aggroUntil = Math.max(e.aggroUntil, now + alertMs + w.chaseMemoryMs);
+      setAiState(e, 'alerted', now);
+    }
+  }
   const t = pickTarget(e, w);
-  if (t) setAiState(e, 'chase', w.now);
-  else setAiState(e, Math.hypot(e.x - e.homeX, e.y - e.homeY) > HOME_EPSILON ? 'return' : 'idle', w.now);
-  return t;
+  if (e.aiState === 'alerted') {
+    const interrupted = e.lastHitAt > e.stateAt || e.tauntUntil > now;
+    if (!interrupted && now - e.stateAt < alertMs) return null;
+    if (t) {
+      setAiState(e, 'chase', now);
+      return t;
+    }
+  } else if (t) {
+    if (e.aiState !== 'chase' && reason === 'noticed' && now - e.calmAt >= w.tune.realertCooldownMs) {
+      setAiState(e, 'alerted', now);
+      return null;
+    }
+    setAiState(e, 'chase', now);
+    return t;
+  }
+  if (e.aiState === 'chase') e.calmAt = now;
+  setAiState(e, Math.hypot(e.x - e.homeX, e.y - e.homeY) > HOME_EPSILON ? 'return' : 'idle', now);
+  return null;
 }
+
+/** Why pickTarget chose its target: noticed (may alert) or forced (taunt, hit, boss, memory: never alerts) */
+let reason: 'noticed' | 'forced' = 'forced';
 
 function setTarget(x: number, y: number, dist: number, canCast: boolean): BrainTarget {
   target.x = x;
@@ -83,6 +121,7 @@ function pickTarget(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
   if (distHome > leashRange) return null;
 
   const taunter = e.tauntUntil > now && e.tauntedBy ? w.posByConn.get(e.tauntedBy) : undefined;
+  reason = 'forced';
   if (taunter && !w.players.get(taunter.connectionId)?.fainted) {
     return setTarget(taunter.x, taunter.y, Math.hypot(taunter.x - e.x, taunter.y - e.y), true);
   }
@@ -103,6 +142,7 @@ function pickTarget(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
       bestDist = dToEnemy;
     }
   }
+  if (best && !damageAggroActive && e.def.kind !== 'boss') reason = 'noticed';
   if (!sightGate) return best ? setTarget(best.x, best.y, bestDist, true) : null;
 
   if (best) {

@@ -249,6 +249,16 @@ class SoundEngine {
     this.filteredNoise(ctx, now, 0.075, 'highpass', 3000, 4800, 1.4, 0.068);
   }
 
+  /** Enemy noticed you (#332): a quick rising blip, lower for bigger enemies */
+  playEnemyAlert(radius: number): void {
+    const ctx = this.readyContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const base = 7200 / Math.max(10, radius);
+    this.tone(ctx, base, now, 0.06, 0.04, 'triangle');
+    this.tone(ctx, base * 1.5, now + 0.05, 0.09, 0.045, 'triangle');
+  }
+
   playDodgeWhoosh(): void {
     const ctx = this.readyContext();
     if (!ctx) return;
