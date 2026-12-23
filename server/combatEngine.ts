@@ -353,6 +353,9 @@ interface CombatEnemyRuntime {
   chaseUntil: number;
   lastSeenX: number;
   lastSeenY: number;
+  lastSeenDirX: number;
+  lastSeenDirY: number;
+  searchIdx: number;
   /** Shown through fog until this time: a wind-up is never hidden (#317) */
   revealUntil: number;
   alive: boolean;
@@ -689,6 +692,9 @@ export class CombatEngine {
       chaseUntil: 0,
       lastSeenX: 0,
       lastSeenY: 0,
+      lastSeenDirX: 0,
+      lastSeenDirY: 0,
+      searchIdx: 0,
       revealUntil: 0,
       alive: true,
       respawnAt: 0,
@@ -3111,7 +3117,6 @@ export class CombatEngine {
       players: this.players,
       sightGateRoom,
       canSee: (ax, ay, bx, by) => canSee(this.roomId, ax, ay, bx, by),
-      chaseMemoryMs: COMBAT_TUNING.dungeonRun.visibility.chaseMemoryMs,
       tune: COMBAT_TUNING.enemy,
     };
     const difficultyMod = this.dungeonConfig

@@ -9,7 +9,7 @@ import { jumpToKind } from './runHelpers.js';
 const KEY = 'dungeon:sunken-crypt:sight-test';
 afterEach(() => clearDungeonArena(KEY));
 
-interface Enemy { id: string; x: number; y: number; aggroUntil: number; chaseConn: string | null; revealUntil: number }
+interface Enemy { id: string; x: number; y: number; aggroUntil: number; chaseConn: string | null; revealUntil: number; aiState: string }
 interface Internals {
   enemies: Map<string, Enemy>;
   spawnEnemy(spawn: { spawnId: string; enemyId: string; x: number; y: number }, now: number): void;
@@ -61,7 +61,7 @@ describe('sight gate (#317)', () => {
     expect(Math.hypot(enemy.x - 600, enemy.y - 350)).toBeGreaterThan(5);
   });
 
-  it('a lost target is chased to its last seen spot, then dropped after chaseMemoryMs', () => {
+  it('a lost target is chased to its last seen spot, then searched for, then the enemy goes home (#333)', () => {
     const { engine, pos, enemy } = setup(680, 420);
     run(engine, 1_033, 1_500);
     expect(enemy.chaseConn).toBe('c1');
@@ -71,8 +71,11 @@ describe('sight gate (#317)', () => {
     const hiddenAt = 1_500;
     run(engine, hiddenAt, hiddenAt + 300);
     if (!canSee(KEY, enemy.x, enemy.y, pos.x, pos.y)) expect(enemy.chaseConn).toBe('c1');
-    run(engine, hiddenAt + 300, hiddenAt + COMBAT_TUNING.dungeonRun.visibility.chaseMemoryMs + 2_000);
-    if (!canSee(KEY, enemy.x, enemy.y, pos.x, pos.y)) expect(enemy.chaseConn).toBeNull();
+    const { chaseLostGraceMs, searchMs } = COMBAT_TUNING.enemy;
+    run(engine, hiddenAt + 300, hiddenAt + chaseLostGraceMs + 500);
+    if (!canSee(KEY, enemy.x, enemy.y, pos.x, pos.y)) expect(enemy).toMatchObject({ chaseConn: null, aiState: 'search' });
+    run(engine, hiddenAt + chaseLostGraceMs + 500, hiddenAt + chaseLostGraceMs + searchMs + 1_000);
+    if (!canSee(KEY, enemy.x, enemy.y, pos.x, pos.y)) expect(['return', 'idle']).toContain(enemy.aiState);
   });
 
   it('a hit tells the enemy where you are: damage aggro acquires through walls', () => {
