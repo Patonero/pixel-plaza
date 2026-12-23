@@ -1,6 +1,6 @@
 import type { AffixId } from '../shared/affixes.js';
 import { canSee, isFogRoom } from '../shared/los.js';
-import { setAiState, thinkEnemy, type BrainWorld } from './enemyBrain.js';
+import { HOME_EPSILON, setAiState, thinkEnemy, type BrainWorld } from './enemyBrain.js';
 import {
   AXE_COMBO_STEPS,
   BLASTER_CONFIG,
@@ -99,6 +99,10 @@ import {
   type DecorPlacement,
   type DungeonArenaId,
   type WorldPoint,
+  findBodyPath,
+  hasWalkLine,
+  nearestFreePoint,
+  NAV_CELL,
 } from '../shared/world.js';
 import { decorCollider, isDestructibleDecor } from '../shared/decor.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
@@ -332,6 +336,17 @@ interface CombatEnemyRuntime {
   /** Sight gate (#317): last target seen, until when the enemy keeps chasing it, and where it was last seen */
   aiState: EnemyAiState;
   stateAt: number;
+  /** A* waypoints (#331); empty when steering straight */
+  path: WorldPoint[];
+  pathIdx: number;
+  repathAt: number;
+  /** Stuck check: position and time of the last real progress, distance the enemy tried to move since */
+  progX: number;
+  progY: number;
+  progAt: number;
+  progTried: number;
+  stuckNudged: boolean;
+  lastSteerAt: number;
   chaseConn: string | null;
   chaseUntil: number;
   lastSeenX: number;
@@ -479,6 +494,10 @@ export type CombatCarry = Pick<
 >;
 
 export class CombatEngine {
+  /** A* searches left this tick (#331) */
+  private repathBudget = 0;
+  /** Reused goal point for walk-line checks */
+  private readonly steerGoal: WorldPoint = { x: 0, y: 0 };
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
   private run: DungeonRun | null = null;
@@ -653,6 +672,15 @@ export class CombatEngine {
       aggroUntil: 0,
       aiState: 'idle',
       stateAt: 0,
+      path: [],
+      pathIdx: 0,
+      repathAt: 0,
+      progX: 0,
+      progY: 0,
+      progAt: 0,
+      progTried: 0,
+      stuckNudged: false,
+      lastSteerAt: 0,
       chaseConn: null,
       chaseUntil: 0,
       lastSeenX: 0,
@@ -3071,6 +3099,7 @@ export class CombatEngine {
     }
 
     // 3. Step each data-driven enemy
+    this.repathBudget = COMBAT_TUNING.enemy.repathsPerTick;
     const brainWorld: BrainWorld = {
       now,
       humans,
@@ -3111,6 +3140,7 @@ export class CombatEngine {
           enemy.knockbackAngle = 0;
           enemy.aggroUntil = 0;
           setAiState(enemy, 'idle', now);
+          enemy.path = [];
           enemy.chaseConn = null;
           enemy.chaseUntil = 0;
           enemy.nextCastAt = now + 800;
@@ -3248,22 +3278,8 @@ export class CombatEngine {
             target.dist - desiredStopDist,
             enemy.def.moveSpeed * enemy.speedMult * phaseSpeedMult * snareMult * chillMult * dtSec
           );
-          if (maxStep > 0.1) {
-            const prevX = enemy.x;
-            const prevY = enemy.y;
-            const dirX = (target.x - enemy.x) / target.dist;
-            const dirY = (target.y - enemy.y) / target.dist;
-            const resolved = resolveCollisions(
-              enemy.x + dirX * maxStep,
-              enemy.y + dirY * maxStep,
-              enemy.def.radius,
-              this.roomId
-            );
-            enemy.x = resolved.x;
-            enemy.y = resolved.y;
-            if (Math.abs(enemy.x - prevX) > 0.05 || Math.abs(enemy.y - prevY) > 0.05) {
-              stateChanged = true;
-            }
+          if (maxStep > 0.1 && this.steerEnemy(enemy, target.x, target.y, maxStep, now)) {
+            stateChanged = true;
           }
         }
       } else if (!hasActiveTelegraph) {
@@ -3271,21 +3287,9 @@ export class CombatEngine {
         const dxHome = enemy.homeX - enemy.x;
         const dyHome = enemy.homeY - enemy.y;
         const distHome = Math.hypot(dxHome, dyHome);
-        if (distHome > 4) {
-          const prevX = enemy.x;
-          const prevY = enemy.y;
+        if (distHome > HOME_EPSILON) {
           const step = Math.min(distHome, enemy.def.moveSpeed * 0.85 * dtSec);
-          const resolved = resolveCollisions(
-            enemy.x + (dxHome / distHome) * step,
-            enemy.y + (dyHome / distHome) * step,
-            enemy.def.radius,
-            this.roomId
-          );
-          enemy.x = resolved.x;
-          enemy.y = resolved.y;
-          if (Math.abs(enemy.x - prevX) > 0.05 || Math.abs(enemy.y - prevY) > 0.05) {
-            stateChanged = true;
-          }
+          if (this.steerEnemy(enemy, enemy.homeX, enemy.homeY, step, now)) stateChanged = true;
         } else if (enemy.hp < enemy.maxHp && now - enemy.lastRegenAt >= 1000) {
           enemy.lastRegenAt = now;
           enemy.hp = Math.min(
@@ -4952,6 +4956,100 @@ export class CombatEngine {
   }
 
   /** Casts due beats; when the last beat is gone, rewards clean dodgers. Returns true if state changed. */
+  /**
+   * Moves an enemy up to maxStep toward (gx, gy) (#331): straight when the walk line at its radius is clear,
+   * else along an A* path, repathed every repathMs or when the goal moves off the path end. No route that fits:
+   * it holds. No progress: repath and side step after stuckMs, snap to a free cell after stuckSnapMs.
+   * Returns true when the enemy moved.
+   */
+  private steerEnemy(enemy: CombatEnemyRuntime, gx: number, gy: number, maxStep: number, now: number): boolean {
+    const tune = COMBAT_TUNING.enemy;
+    const radius = enemy.def.radius;
+    if (now - enemy.lastSteerAt > 250) this.resetProgress(enemy, now);
+    enemy.lastSteerAt = now;
+    const goal = this.steerGoal;
+    goal.x = gx;
+    goal.y = gy;
+
+    let tx = gx;
+    let ty = gy;
+    if (hasWalkLine(this.roomId, enemy, goal, radius)) {
+      if (enemy.path.length > 0) enemy.path = [];
+    } else {
+      const end = enemy.path[enemy.path.length - 1];
+      const goalMoved = !end || Math.hypot(end.x - gx, end.y - gy) > NAV_CELL * 2;
+      if ((goalMoved || now >= enemy.repathAt) && this.repathBudget > 0) {
+        this.repathBudget -= 1;
+        enemy.path = findBodyPath(this.roomId, enemy, goal, radius) ?? [];
+        enemy.pathIdx = 0;
+        // Random spread keeps a pack from repathing on the same tick
+        enemy.repathAt = now + tune.repathMs * (0.75 + Math.random() * 0.5);
+      }
+      const path = enemy.path;
+      // No route fits: a chaser holds rather than wedge itself; a returner walks straight (stuck recovery covers it)
+      if (path.length === 0 && enemy.aiState !== 'return') return false;
+      if (path.length > 0) {
+        let wp = path[enemy.pathIdx]!;
+        if (Math.hypot(wp.x - enemy.x, wp.y - enemy.y) < NAV_CELL / 2 && enemy.pathIdx < path.length - 1) {
+          enemy.pathIdx += 1;
+          wp = path[enemy.pathIdx]!;
+        }
+        if (enemy.pathIdx < path.length - 1 && hasWalkLine(this.roomId, enemy, path[enemy.pathIdx + 1]!, radius)) {
+          enemy.pathIdx += 1;
+          wp = path[enemy.pathIdx]!;
+        }
+        tx = wp.x;
+        ty = wp.y;
+      }
+    }
+
+    const dist = Math.hypot(tx - enemy.x, ty - enemy.y);
+    if (dist < 0.1) return false;
+    const step = Math.min(maxStep, dist);
+    const dirX = (tx - enemy.x) / dist;
+    const dirY = (ty - enemy.y) / dist;
+    const prevX = enemy.x;
+    const prevY = enemy.y;
+    const moved = resolveCollisions(enemy.x + dirX * step, enemy.y + dirY * step, radius, this.roomId);
+    enemy.x = moved.x;
+    enemy.y = moved.y;
+
+    enemy.progTried += step;
+    if (Math.hypot(enemy.x - enemy.progX, enemy.y - enemy.progY) >= tune.stuckPx) {
+      this.resetProgress(enemy, now);
+    } else if (enemy.progTried >= tune.stuckPx * 2) {
+      const stuckFor = now - enemy.progAt;
+      if (stuckFor >= tune.stuckSnapMs) {
+        const free = nearestFreePoint(this.roomId, enemy.x, enemy.y, radius);
+        if (free) {
+          enemy.x = free.x;
+          enemy.y = free.y;
+        }
+        enemy.path = [];
+        enemy.repathAt = 0;
+        this.resetProgress(enemy, now);
+      } else if (stuckFor >= tune.stuckMs && !enemy.stuckNudged) {
+        enemy.stuckNudged = true;
+        enemy.path = [];
+        enemy.repathAt = 0;
+        // Side step: perpendicular to the blocked heading, alternating by id parity
+        const side = enemy.id.charCodeAt(enemy.id.length - 1) % 2 === 0 ? 1 : -1;
+        const nudged = resolveCollisions(enemy.x - dirY * side * tune.stuckPx, enemy.y + dirX * side * tune.stuckPx, radius, this.roomId);
+        enemy.x = nudged.x;
+        enemy.y = nudged.y;
+      }
+    }
+    return Math.abs(enemy.x - prevX) > 0.05 || Math.abs(enemy.y - prevY) > 0.05;
+  }
+
+  private resetProgress(enemy: CombatEnemyRuntime, now: number): void {
+    enemy.progX = enemy.x;
+    enemy.progY = enemy.y;
+    enemy.progAt = now;
+    enemy.progTried = 0;
+    enemy.stuckNudged = false;
+  }
+
   private stepSurge(enemy: CombatEnemyRuntime, now: number): boolean {
     const s = enemy.surge!;
     const t = COMBAT_TUNING.dungeonRun.surge;
