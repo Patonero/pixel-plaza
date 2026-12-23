@@ -254,6 +254,12 @@ export const COMBAT_TUNING = {
     searchSpreadPx: 60,
     /** A returning enemy ignores players until this close to home */
     reaggroHomeRadiusPx: 80,
+    // Ranged spacing (#334, archetypes ranged + disruptor): hold this distance band; out of sight, move to a band
+    // point that sees the target (repositionSamples candidates, re-picked every repositionMs)
+    rangedMinPx: 80,
+    rangedMaxPx: 160,
+    repositionSamples: 8,
+    repositionMs: 1500,
   },
   abilities: {
     // Q/E lock and cooldown never drop below this, whatever the haste
@@ -1189,6 +1195,10 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['searchPoints', 'Search points', undefined, 8],
     ['searchSpreadPx', 'Search spread', 'px'],
     ['reaggroHomeRadiusPx', 'Re-aggro near home', 'px'],
+    ['rangedMinPx', 'Ranged min range', 'px'],
+    ['rangedMaxPx', 'Ranged max range', 'px'],
+    ['repositionSamples', 'Reposition samples', undefined, 24],
+    ['repositionMs', 'Reposition every', 'ms'],
   ]),
   ...knobs('enemy', 'tuning.enemy.alertMs', [
     ['swarmer', 'Alert swarmer', 'ms'],
