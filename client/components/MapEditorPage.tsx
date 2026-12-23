@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BrickWall, CloudFog, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
-import { DECOR_KIND_IDS, decorBlocksLoS, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
+import { decorBlocksLoS, decorCollider, decorParams, isDecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import type { MapIssue } from '@shared/mapLint';
@@ -12,10 +12,11 @@ import { ArrivalPicker } from '../editor/ArrivalPicker';
 import { FieldsForm, Inspector } from '../editor/Inspector';
 import { WorldOverview } from '../editor/WorldOverview';
 import { checkMapLocally } from '../editor/mapCheck';
-import { ADDABLE_KINDS, cloneObjects, freeId, kindsInLayer, newDecor, newObject } from '../editor/objectPalette';
+import { cloneObjects, freeId } from '../editor/objectPalette';
 import { drawFogPreview, drawProbe, editorSightSegments, wallSegment } from '../editor/losTools';
-import { DecorThumb } from '../editor/DecorThumb';
-import { DECOR_DRAW } from '../world/decor';
+import { AddModal, pushRecent } from '../editor/AddModal';
+import type { AddEntry } from '../editor/addCatalog';
+import { DECOR_DRAW, type DecorDraw } from '../world/decor';
 import {
   applyDiff,
   commit,
@@ -434,7 +435,10 @@ export default function MapEditorPage() {
   const [grid, setGrid] = useState<Grid>(DEFAULT_GRID);
   const [snapOn, setSnapOn] = useState(true);
   // Line-of-sight tools (#314): Wall draws chained wall rects, Probe shows one point's sight; Fog previews the fog
-  const [tool, setTool] = useState<'select' | 'wall' | 'probe'>('select');
+  const [tool, setTool] = useState<'select' | 'wall' | 'probe' | 'place'>('select');
+  // Add dialog (#337): the picked entry, and its ghost under the cursor while placing
+  const placing = useRef<AddEntry | null>(null);
+  const ghost = useRef<MapObject | null>(null);
   const [fogOn, setFogOn] = useState(false);
   const wallChain = useRef<{ x: number; y: number } | null>(null);
   const pointerWorld = useRef<{ x: number; y: number } | null>(null);
@@ -571,6 +575,18 @@ export default function MapEditorPage() {
       drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null, flagged: flaggedRef.current }, cam.zoom);
       const pw = pointerWorld.current;
       if (tl === 'probe' && pw && sightCache.segs) drawProbe(ctx, sightCache.segs, pw.x, pw.y, 1 / cam.zoom);
+      const gh = ghost.current;
+      if (tl === 'place' && gh) {
+        ctx.globalAlpha = 0.6;
+        if (gh.kind === 'decor' && isDecorKind(gh.decorKind)) (DECOR_DRAW[gh.decorKind] as unknown as DecorDraw).draw(ctx, gh.x, gh.y, decorParams(gh.decorKind, gh.params) as never);
+        const b = objectBounds(gh);
+        ctx.strokeStyle = LAYER_COLOR[layerOf(gh)];
+        ctx.lineWidth = 1.5 / cam.zoom;
+        ctx.setLineDash(LOW_COVER_DASH.map((d) => d / cam.zoom));
+        ctx.strokeRect(b.x, b.y, b.width, b.height);
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
       const chain = wallChain.current;
       if (tl === 'wall' && chain && pw) {
         const seg = wallSegment(chain.x, chain.y, pw.x, pw.y);
@@ -637,11 +653,6 @@ export default function MapEditorPage() {
     invalidateStaticRoom(m.id);
   };
 
-  const viewCentre = () => {
-    const canvas = canvasRef.current;
-    return toWorld(camRef.current, (canvas?.clientWidth ?? 0) / 2, (canvas?.clientHeight ?? 0) / 2);
-  };
-
   const selectedObjects = () => {
     const { map: m, selection: sel } = live.current;
     return m ? m.objects.filter((o) => sel.has(o.id)) : [];
@@ -660,14 +671,12 @@ export default function MapEditorPage() {
     applyEdit(copies.map((o) => ({ id: o.id, before: null, after: o })), copies.map((o) => o.id));
   };
 
-  const add = (kind: (typeof ADDABLE_KINDS)[number] | { decor: DecorKind }) => {
-    const m = live.current.map;
-    if (!m) return;
-    const c = viewCentre();
-    const o = typeof kind === 'object' ? newDecor(m, kind.decor, c.x, c.y) : newObject(m, kind, c.x, c.y);
-    setVisible((v) => (v.has(layerOf(o)) ? v : new Set([...v, layerOf(o)])));
-    applyEdit([{ id: o.id, before: null, after: o }], [o.id]);
+  const startPlacing = (entry: AddEntry) => {
     setAddOpen(false);
+    wallChain.current = null;
+    placing.current = entry;
+    ghost.current = null;
+    setTool('place');
   };
 
   const publish = async () => {
@@ -791,6 +800,9 @@ export default function MapEditorPage() {
         const [ax, ay] = arrows[e.key]!;
         const d = e.shiftKey ? live.current.grid.step : 1;
         nudge(ax * d, ay * d);
+      } else if (e.shiftKey && !mod && (e.key === 'A' || e.key === 'a')) {
+        e.preventDefault();
+        setAddOpen(true);
       } else if (e.key === 'f' || e.key === 'F') fit();
       else if (e.key === '+' || e.key === '=' || e.key === '-') {
         camRef.current = zoomAt(camRef.current, canvas.clientWidth / 2, canvas.clientHeight / 2, e.key !== '-');
@@ -824,6 +836,16 @@ export default function MapEditorPage() {
       return;
     }
     const w = toWorld(cam, sx, sy);
+    if (live.current.tool === 'place' && placing.current) {
+      const gr = live.current.snapOn && !(e.ctrlKey || e.metaKey) ? live.current.grid : null;
+      const o = placing.current.create(m, gr ? snapValue(w.x, gr) : w.x, gr ? snapValue(w.y, gr) : w.y);
+      setVisible((vv) => (vv.has(layerOf(o)) ? vv : new Set([...vv, layerOf(o)])));
+      applyEdit([{ id: o.id, before: null, after: o }], [o.id]);
+      pushRecent(placing.current.id);
+      // Shift+click keeps placing
+      if (!e.shiftKey) setTool('select');
+      return;
+    }
     if (live.current.tool === 'probe') return;
     if (live.current.tool === 'wall') {
       // Click adds a chain point; each step becomes one wall (obstacle-rect); double-click or Esc ends the chain
@@ -885,6 +907,11 @@ export default function MapEditorPage() {
     if (live.current.tool !== 'select') {
       const { sx: px, sy: py } = screenPoint(e);
       pointerWorld.current = toWorld(camRef.current, px, py);
+      if (live.current.tool === 'place' && placing.current && m) {
+        const pw = pointerWorld.current;
+        const snapGrid = snap && !(e.ctrlKey || e.metaKey) ? gr : null;
+        ghost.current = placing.current.create(m, snapGrid ? snapValue(pw.x, snapGrid) : pw.x, snapGrid ? snapValue(pw.y, snapGrid) : pw.y);
+      }
     }
     if (!m || g.mode === 'idle') return;
     const cam = camRef.current;
@@ -1107,33 +1134,10 @@ export default function MapEditorPage() {
             </div>
           )}
           <div className="relative">
-            <button type="button" aria-expanded={addOpen} onClick={() => setAddOpen((v) => !v)} className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-900/85 px-3 py-1.5 font-bold hover:bg-slate-800">
+            <button type="button" aria-haspopup="dialog" title="Add (Shift+A)" onClick={() => setAddOpen(true)} className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-900/85 px-3 py-1.5 font-bold hover:bg-slate-800">
               <Plus className="h-3.5 w-3.5" /> Add
             </button>
-            {addOpen && (
-              <div role="menu" className="absolute bottom-full right-0 mb-1 max-h-[70vh] w-48 overflow-y-auto rounded-xl bg-slate-900/95 p-1 shadow-xl ring-1 ring-white/10">
-                {LAYERS.map((l) => {
-                  const kinds = kindsInLayer(l.id);
-                  if (!kinds.length) return null;
-                  return (
-                    <div key={l.id} className="py-0.5">
-                      <div className="px-2 text-[10px] font-bold uppercase tracking-wider" style={{ color: l.color }}>{l.label}</div>
-                      {l.id === 'decor'
-                        ? DECOR_KIND_IDS.map((d) => (
-                            <button key={d} type="button" role="menuitem" aria-label={d} onClick={() => add({ decor: d })} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
-                              <DecorThumb kind={d} /> {DECOR_DRAW[d].label}
-                            </button>
-                          ))
-                        : kinds.map((k) => (
-                            <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
-                              {k}
-                            </button>
-                          ))}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {addOpen && <AddModal onPick={startPlacing} onClose={() => setAddOpen(false)} />}
           </div>
           <div className="flex flex-col-reverse items-end gap-1">
             <button
