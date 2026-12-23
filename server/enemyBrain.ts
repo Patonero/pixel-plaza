@@ -43,7 +43,8 @@ export interface BrainWorld {
   now: number;
   humans: readonly BrainHuman[];
   posByConn: ReadonlyMap<string, BrainHuman>;
-  players: ReadonlyMap<string, { fainted: boolean }>;
+  /** invulnUntil: a just-revived player is untargetable (#258) */
+  players: ReadonlyMap<string, { fainted: boolean; invulnUntil: number }>;
   /** Fog room with an active run; bosses are exempt */
   sightGateRoom: boolean;
   canSee: (ax: number, ay: number, bx: number, by: number) => boolean;
@@ -95,6 +96,8 @@ export function thinkEnemy(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
     }
   }
   const t = pickTarget(e, w);
+  // Its target is immune with no one else to fight: hold still, keep the chase (no walk home, no regen)
+  if (reason === 'held' && e.aiState === 'chase') return null;
   if (e.aiState === 'search') {
     if (t) {
       setAiState(e, 'chase', now);
@@ -129,9 +132,10 @@ export function thinkEnemy(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
 
 /**
  * Why pickTarget returned what it did: noticed (may alert), forced (taunt, hit, boss, memory: never alerts),
- * lost (no target: the lost-sight grace just ran out, so a chaser starts searching)
+ * lost (no target: the lost-sight grace just ran out, so a chaser starts searching),
+ * held (no target: the only one it could take is immune after a revive, #258)
  */
-let reason: 'noticed' | 'forced' | 'lost' = 'forced';
+let reason: 'noticed' | 'forced' | 'lost' | 'held' = 'forced';
 
 const searchX = (e: BrainEnemy, w: BrainWorld) => e.lastSeenX + e.lastSeenDirX * (e.searchIdx + 1) * w.tune.searchSpreadPx;
 const searchY = (e: BrainEnemy, w: BrainWorld) => e.lastSeenY + e.lastSeenDirY * (e.searchIdx + 1) * w.tune.searchSpreadPx;
@@ -170,7 +174,8 @@ function pickTarget(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
 
   const taunter = e.tauntUntil > now && e.tauntedBy ? w.posByConn.get(e.tauntedBy) : undefined;
   reason = 'forced';
-  if (taunter && !w.players.get(taunter.connectionId)?.fainted) {
+  const taunterRt = taunter ? w.players.get(taunter.connectionId) : undefined;
+  if (taunter && taunterRt && !taunterRt.fainted && !(taunterRt.invulnUntil > now)) {
     return setTarget(taunter.x, taunter.y, Math.hypot(taunter.x - e.x, taunter.y - e.y), true);
   }
   // A returner ignores players until it is nearly home: no ping-pong at the leash edge (#333)
@@ -181,6 +186,7 @@ function pickTarget(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
   const sightGate = w.sightGateRoom && e.def.kind !== 'boss';
   let best: BrainHuman | null = null;
   let bestDist = 0;
+  let held = false;
   for (const h of w.humans) {
     const p = w.players.get(h.connectionId);
     if (!p || p.fainted) continue;
@@ -188,11 +194,20 @@ function pickTarget(e: BrainEnemy, w: BrainWorld): BrainTarget | null {
     const dToHome = Math.hypot(h.x - e.homeX, h.y - e.homeY);
     if (dToEnemy <= aggroRange && dToHome <= leashRange && (!best || dToEnemy < bestDist)) {
       if (sightGate && !damageAggroActive && !w.canSee(e.x, e.y, h.x, h.y)) continue;
+      if (p.invulnUntil > now) {
+        held = true;
+        continue;
+      }
       best = h;
       bestDist = dToEnemy;
     }
   }
   if (best && !damageAggroActive && e.def.kind !== 'boss') reason = 'noticed';
+  const chased = e.chaseConn ? w.players.get(e.chaseConn) : undefined;
+  if (!best && (held || (chased && !chased.fainted && chased.invulnUntil > now))) {
+    reason = 'held';
+    return null;
+  }
   if (!sightGate) return best ? setTarget(best.x, best.y, bestDist, true) : null;
 
   if (best) {
