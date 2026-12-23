@@ -84,6 +84,15 @@ const TG_SAFE = '#ffffff';
 const EXPOSED_COLOR = '#86efac';
 const TG_FRIEND = '#38bdf8';
 const TG_FRIEND_SWEEP = '#bae6fd';
+// Player heavy/bomb ground effects (#261): cool hues only; orange, vermillion and yellow stay enemy telegraphs
+const PL_SKY = '#38bdf8';
+const PL_SKY_SOFT = '#bae6fd';
+const PL_SKY_PALE = '#e0f2fe';
+const PL_SPIRIT = '#a855f7';
+const PL_SPIRIT_EDGE = '#e879f9';
+const PL_SPIRIT_SOFT = '#f0abfc';
+const PL_SPIRIT_CORE = '#fae8ff';
+const PL_SPIRIT_DARK = '#3b0764';
 // Urgency pulse at 2.5 Hz: under the 3 Hz flash limit
 // Overcharged shield share of the HP bar (#222)
 const OVERCHARGE_COLOR = '#38bdf8';
@@ -2604,7 +2613,7 @@ function drawBombGround(
 
   // Subtle ground blast footprint
   ctx.globalAlpha = 0.14 + (final25 ? 0.1 * urgencyPulse : 0.04);
-  ctx.fillStyle = final25 ? '#fb923c' : accent;
+  ctx.fillStyle = final25 ? PL_SKY_PALE : accent;
   ctx.beginPath();
   ctx.arc(0, 0, bomb.radius, 0, Math.PI * 2);
   ctx.fill();
@@ -2613,20 +2622,20 @@ function drawBombGround(
   const fillR = bomb.radius * progress;
   if (fillR > 2) {
     ctx.globalAlpha = 0.18 + progress * 0.18;
-    ctx.fillStyle = final25 ? '#fde047' : accent;
+    ctx.fillStyle = final25 ? PL_SKY_PALE : accent;
     ctx.beginPath();
     ctx.arc(0, 0, fillR, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.globalAlpha = 0.75;
-    ctx.strokeStyle = final25 ? '#fef08a' : '#ffffff';
+    ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.6;
     ctx.stroke();
   }
 
   // Pulsing outer blast-radius ring
   ctx.globalAlpha = 0.65 + 0.3 * urgencyPulse;
-  ctx.strokeStyle = final25 ? '#fde047' : accent;
+  ctx.strokeStyle = final25 ? PL_SKY_PALE : accent;
   ctx.lineWidth = final25 ? 2.6 : 2.0;
   ctx.beginPath();
   ctx.arc(0, 0, bomb.radius, 0, Math.PI * 2);
@@ -2645,7 +2654,7 @@ function drawBombGround(
     ctx.stroke();
 
     ctx.rotate(-time * 0.0095);
-    ctx.strokeStyle = '#fde047';
+    ctx.strokeStyle = PL_SKY;
     ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.arc(0, 0, bomb.radius * 0.48, 0, Math.PI * 2);
@@ -2704,12 +2713,12 @@ function drawBombSprite(
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = flashWhite ? '#fb923c' : bomb.charged ? '#fde047' : '#64748b';
+  ctx.strokeStyle = flashWhite ? PL_SKY : bomb.charged ? PL_SKY : '#64748b';
   ctx.lineWidth = bomb.charged ? 2.0 : 1.6;
   ctx.stroke();
 
   // Glowing alchemy core band / gem
-  ctx.fillStyle = flashWhite ? '#fb923c' : accent;
+  ctx.fillStyle = flashWhite ? PL_SKY_PALE : accent;
   ctx.beginPath();
   ctx.arc(0, 0.8, r * 0.44, 0, Math.PI * 2);
   ctx.fill();
@@ -3803,13 +3812,13 @@ function drawCastVfx(
       const alpha = 1 - st * st;
       const ease = 1 - (1 - st) * (1 - st);
       const r = radius * (0.76 + 0.28 * ease);
-      const trailAccent = prestigeTrail ?? ev.color ?? '#f59e0b';
+      const trailAccent = prestigeTrail ?? ev.color ?? PL_SKY;
 
       ctx.translate(ev.x, ev.y);
 
       // Warm radiant solar core bloom
       ctx.globalAlpha = alpha * 0.26;
-      ctx.fillStyle = '#fde047';
+      ctx.fillStyle = PL_SKY_SOFT;
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
       ctx.fill();
@@ -3817,7 +3826,7 @@ function drawCastVfx(
       // Spinning dual-layer solar vortex crescents
       ctx.save();
       ctx.rotate(angle + st * Math.PI * 3.1);
-      drawSweepingCrescent(ctx, r, 0, Math.PI * 1.45, st * 0.88, 30, '#f59e0b', '#fef08a', trailAccent);
+      drawSweepingCrescent(ctx, r, 0, Math.PI * 1.45, st * 0.88, 30, PL_SKY, PL_SKY_PALE, trailAccent);
       drawSweepingCrescent(
         ctx,
         r * 0.76,
@@ -3825,7 +3834,7 @@ function drawCastVfx(
         Math.PI * 2.4,
         st * 0.92,
         22,
-        '#fde047',
+        PL_SKY_SOFT,
         '#ffffff',
         null
       );
@@ -3843,7 +3852,7 @@ function drawCastVfx(
         ctx.translate(bx, by);
         ctx.rotate(ba);
         ctx.globalAlpha = alpha * 0.85;
-        ctx.strokeStyle = b === 0 ? '#ffffff' : '#fde047';
+        ctx.strokeStyle = b === 0 ? '#ffffff' : PL_SKY_SOFT;
         ctx.lineWidth = (b === 0 ? 4.2 : 3.0) * (1 - st * 0.45);
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -3851,7 +3860,7 @@ function drawCastVfx(
         ctx.stroke();
 
         ctx.globalAlpha = alpha * 0.42;
-        ctx.strokeStyle = '#f59e0b';
+        ctx.strokeStyle = PL_SKY;
         ctx.lineWidth = (b === 0 ? 9 : 6.5) * (1 - st * 0.5);
         ctx.beginPath();
         ctx.arc(-burstR * 0.45, 0, burstR, -0.82, 0.82);
@@ -3959,7 +3968,7 @@ function drawCastVfx(
     if (t < 0.1) {
       const st = t / 0.1;
       ctx.globalAlpha = 1 - st;
-      ctx.strokeStyle = '#fdba74';
+      ctx.strokeStyle = PL_SPIRIT_SOFT;
       ctx.lineWidth = 8;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -3970,7 +3979,7 @@ function drawCastVfx(
     if (t < 0.3) {
       const st = t / 0.3;
       ctx.globalAlpha = (1 - st) * 0.85;
-      ctx.fillStyle = st < 0.3 ? '#fef3c7' : '#f97316';
+      ctx.fillStyle = st < 0.3 ? PL_SPIRIT_CORE : PL_SPIRIT;
       ctx.beginPath();
       ctx.ellipse(0, 0, core * (0.6 + 0.6 * st), core * 0.62 * (0.6 + 0.6 * st), 0, 0, Math.PI * 2);
       ctx.fill();
@@ -3985,7 +3994,7 @@ function drawCastVfx(
       ctx.beginPath();
       ctx.ellipse(0, 0, rr, rr * 0.62, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = '#f97316';
+      ctx.strokeStyle = PL_SPIRIT;
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -4004,7 +4013,7 @@ function drawCastVfx(
     }
     ctx.stroke();
     ctx.globalAlpha *= 0.6;
-    ctx.strokeStyle = '#ea580c';
+    ctx.strokeStyle = PL_SPIRIT_EDGE;
     ctx.lineWidth = 0.9;
     ctx.stroke();
   } else if (visual === 'hammer-ram') {
@@ -4021,13 +4030,13 @@ function drawCastVfx(
       const ease = 1 - (1 - st) * (1 - st);
       ctx.translate(16, -6);
       ctx.globalAlpha = (1 - st) * 0.8;
-      ctx.fillStyle = '#f97316';
+      ctx.fillStyle = PL_SPIRIT;
       ctx.beginPath();
       ctx.arc(0, 0, 8 + 16 * ease, -1.1, 1.1);
       ctx.lineTo(0, 0);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#fde68a';
+      ctx.strokeStyle = PL_SPIRIT_CORE;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, 8 + 16 * ease, -1.1, 1.1);
@@ -4044,28 +4053,28 @@ function drawCastVfx(
       ctx.translate(ev.x, ev.y);
       ctx.rotate(angle);
       ctx.globalAlpha = alpha * 0.4;
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = PL_SPIRIT_DARK;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.arc(0, 0, reach, -half, half);
       ctx.closePath();
       ctx.fill();
       ctx.globalAlpha = alpha * 0.6;
-      ctx.fillStyle = '#f97316';
+      ctx.fillStyle = PL_SPIRIT;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.arc(0, 0, reach * 0.85, -half * 0.75, half * 0.75);
       ctx.closePath();
       ctx.fill();
       ctx.globalAlpha = alpha * 0.85;
-      ctx.fillStyle = '#fef3c7';
+      ctx.fillStyle = PL_SPIRIT_CORE;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.arc(0, 0, reach * 0.55, -half * 0.35, half * 0.35);
       ctx.closePath();
       ctx.fill();
       // Flickering tongues along the rim
-      ctx.strokeStyle = '#fdba74';
+      ctx.strokeStyle = PL_SPIRIT_EDGE;
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.globalAlpha = alpha * 0.8;
@@ -4096,7 +4105,7 @@ function drawCastVfx(
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.globalAlpha = alpha * (visual === 'hammer-charge-heated' ? 0.42 : 0.28);
-      ctx.fillStyle = hammer ? '#ef4444' : '#f97316';
+      ctx.fillStyle = hammer ? PL_SPIRIT_DARK : PL_SPIRIT;
       roundRectPath(ctx, 0, -band, head, band * 2, Math.min(12, band));
       ctx.fill();
       // Main zigzag fissure
@@ -4109,17 +4118,17 @@ function drawCastVfx(
         ctx.lineTo(fx, (((seed + k * 37) % 9) - 4) * 1.5);
       }
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = '#431407';
+      ctx.strokeStyle = PL_SPIRIT_DARK;
       ctx.lineWidth = 6;
       ctx.stroke();
-      ctx.strokeStyle = '#fb923c';
+      ctx.strokeStyle = PL_SPIRIT_EDGE;
       ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.strokeStyle = '#fef3c7';
+      ctx.strokeStyle = PL_SPIRIT_CORE;
       ctx.lineWidth = 1.2;
       ctx.stroke();
       // Branch cracks
-      ctx.strokeStyle = '#fb923c';
+      ctx.strokeStyle = PL_SPIRIT_EDGE;
       ctx.lineWidth = 1.6;
       for (let k = 1; k < segs; k += 2) {
         const fx = (radius * k) / segs;
@@ -4134,7 +4143,7 @@ function drawCastVfx(
       // Shock bulge at the head
       if (st < 0.5) {
         ctx.globalAlpha = (1 - st * 2) * 0.85;
-        ctx.strokeStyle = '#fdba74';
+        ctx.strokeStyle = PL_SPIRIT_SOFT;
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(head - 10, 0, 18, -1.1, 1.1);

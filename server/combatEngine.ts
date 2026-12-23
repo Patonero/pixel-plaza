@@ -1727,7 +1727,7 @@ export class CombatEngine {
           aimAngleRad,
           radius: sw.chargeRadius,
           label: 'Solar Vortex',
-          color: '#fde047',
+          color: '#38bdf8',
           isCrit: true,
           casterId: connectionId,
           ...(castNonce ? { castNonce } : {}),
@@ -1979,7 +1979,7 @@ export class CombatEngine {
           aimAngleRad,
           radius: t.chargeRange,
           label: 'Earthsplitter',
-          color: '#f97316',
+          color: '#a855f7',
           isCrit: true,
           casterId: connectionId,
           ...(castNonce ? { castNonce } : {}),
@@ -2047,7 +2047,7 @@ export class CombatEngine {
       y: bombPos.y,
       radius: BOMB_CONFIG.chargeRadius,
       charged: true,
-      color: '#fbbf24',
+      color: '#2dd4bf',
       damage: dmg,
       allyHeal,
       knockback: BOMB_CONFIG.chargeKnockback,
@@ -2067,7 +2067,7 @@ export class CombatEngine {
         aimAngleRad,
         radius: BOMB_CONFIG.chargeRadius,
         label: 'Supernova',
-        color: '#fbbf24',
+        color: '#38bdf8',
         isCrit: true,
         casterId: connectionId,
         ...(castNonce ? { castNonce } : {}),
@@ -2283,7 +2283,7 @@ export class CombatEngine {
           y: target!.y,
           radius: blastRadius,
           charged: false,
-          color: '#f97316',
+          color: '#e879f9',
           damage: scalePlayerDamage(this.getEffectAmount(ability, 'damage'), stats.power),
           allyHeal: 0,
           knockback: ability.knockback,
@@ -3717,7 +3717,7 @@ export class CombatEngine {
   ): void {
     const h = COMBAT_TUNING.hammer;
     this.pushVfx(
-      { kind: 'cast', x, y, visual: 'cindermaw-breath', aimAngleRad, radius: h.breathRange, label: 'Fiery Breath', color: '#f97316', isCrit: true, casterId: connectionId },
+      { kind: 'cast', x, y, visual: 'cindermaw-breath', aimAngleRad, radius: h.breathRange, label: 'Fiery Breath', color: '#a855f7', isCrit: true, casterId: connectionId },
       now
     );
     const dmg = scalePlayerDamage(h.breathDamage, power);
