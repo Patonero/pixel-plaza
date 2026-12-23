@@ -17,7 +17,7 @@
     {"id":"arcade-cabinets","kind":"obstacle-rect","x":845,"y":535,"width":220,"height":48},
     {"id":"plaza-to-library","kind":"portal","label":"Cozy Library →","targetRoomId":"cozy-library","x":1148,"y":400,"width":44,"height":150,"spawnX":118,"spawnY":400,"accent":"#f59e0b","edge":"right"},
     {"id":"plaza-to-harbor","kind":"portal","label":"← Harbor Boardwalk","targetRoomId":"harbor-boardwalk","x":52,"y":400,"width":44,"height":150,"spawnX":1082,"spawnY":400,"accent":"#38bdf8","edge":"left"},
-    {"id":"plaza-to-market","kind":"portal","label":"↓ Lantern Market","targetRoomId":"lantern-market","x":600,"y":716,"width":150,"height":44,"spawnX":600,"spawnY":132,"accent":"#fb923c","edge":"bottom"},
+    {"id":"plaza-to-market","kind":"portal","label":"Lantern Market","targetRoomId":"lantern-market","x":608,"y":50,"width":150,"height":44,"spawnX":594,"spawnY":657,"accent":"#fb923c","edge":"top"},
     {"id":"fountain-wish","kind":"prop","propKind":"wish_fountain","label":"Sunbeam Fountain","x":600,"y":472,"radius":68},
     {"id":"plaza-tile-flip","kind":"prop","propKind":"tile_flip","label":"Tile-Flip Gate","x":600,"y":318,"radius":64},
     {"id":"fountain-plaque","kind":"prop","propKind":"landmark","label":"Fountain Plaque","x":666,"y":400,"radius":58,"loreLine":"Built over the town’s first campfire."},

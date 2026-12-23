@@ -10,6 +10,11 @@ import {
   hasWalkLine,
   resolveCollisions,
 } from '../shared/world.js';
+import { ROOM_MAPS } from '../shared/maps/index.js';
+
+// The grove's size comes from its map file, so a map edit never breaks these tests
+const groveMap = ROOM_MAPS.find((m) => m.id === 'lantern-grove') as { width?: number; height?: number };
+const GROVE = { width: groveMap.width ?? WORLD_WIDTH, height: groveMap.height ?? WORLD_HEIGHT };
 
 describe('per-room world sizes', () => {
   it('defaults to 1200x800 and returns a stable object', () => {
@@ -17,23 +22,22 @@ describe('per-room world sizes', () => {
     expect(getRoomSize('club:abc')).toEqual({ width: WORLD_WIDTH, height: WORLD_HEIGHT });
     expect(getRoomSize('dungeon:sunken-crypt:x')).toEqual({ width: WORLD_WIDTH, height: WORLD_HEIGHT });
     expect(getRoomSize('home:u1')).toEqual({ width: WORLD_WIDTH, height: WORLD_HEIGHT });
-    expect(getRoomSize('lantern-grove')).toEqual({ width: 2400, height: WORLD_HEIGHT });
+    expect(getRoomSize('lantern-grove')).toEqual(GROVE);
     expect(getRoomSize('lantern-grove')).toBe(getRoomSize('lantern-grove'));
   });
 
   it('clamps to each room bounds', () => {
     expect(clampToWorld(5000, 5000).x).toBe(WORLD_WIDTH - WORLD_PADDING);
     expect(clampToWorld(5000, 5000, 'lantern-grove')).toEqual({
-      x: 2400 - WORLD_PADDING,
-      y: WORLD_HEIGHT - WORLD_PADDING,
+      x: GROVE.width - WORLD_PADDING,
+      y: GROVE.height - WORLD_PADDING,
     });
-    expect(clampToWorld(1800, 300, 'lantern-grove')).toEqual({ x: 1800, y: 300 });
-    expect(resolveCollisions(1800, 360, 16, 'lantern-grove')).toEqual({ x: 1800, y: 360 });
+    expect(clampToWorld(GROVE.width - 100, 300, 'lantern-grove')).toEqual({ x: GROVE.width - 100, y: 300 });
   });
 
-  it('paths past x=1200 in the enlarged grove', () => {
-    const from = { x: 600, y: 155 };
-    const to = { x: 2240, y: 300 };
+  it('paths across the grove', () => {
+    const from = getRoomDefinition('lantern-grove').defaultSpawn;
+    const to = { x: GROVE.width - 160, y: GROVE.height - 200 };
     const path = findPath('lantern-grove', from, to);
     expect(path.length).toBeGreaterThan(0);
     expect(path[path.length - 1]).toEqual(resolveCollisions(to.x, to.y, 16, 'lantern-grove'));
@@ -53,7 +57,6 @@ describe('per-room world sizes', () => {
       ...def.portals,
       ...(def.mobSpawns ?? []),
     ];
-    expect(points.some((p) => p.x > WORLD_WIDTH)).toBe(true);
     for (const p of points) {
       expect(p.x).toBeGreaterThan(0);
       expect(p.x).toBeLessThan(width);

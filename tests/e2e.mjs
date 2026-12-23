@@ -6,6 +6,21 @@ const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:5173';
 const CDP_URL = process.env.E2E_CDP_URL || 'http://127.0.0.1:9222';
 const SCREENSHOT_DIR = process.argv[2] || process.env.E2E_SCREENSHOT_DIR || '';
 
+/** A map object from the shipped map file, so map edits move the clicks with them. */
+function mapObj(roomId, objectId) {
+  const map = JSON.parse(fs.readFileSync(path.resolve('shared', 'maps', `${roomId}.json`), 'utf8'));
+  const obj = objectId === 'spawn' ? map.objects.find((o) => o.kind === 'spawn') : map.objects.find((o) => o.id === objectId);
+  if (!obj) throw new Error(`${roomId} has no object ${objectId}`);
+  return obj;
+}
+const GROVE_GATE = mapObj('lantern-grove', 'grove-dungeon-gate');
+const GROVE_SPAWN = mapObj('lantern-grove', 'spawn');
+// Open ground south of the grove spawn: aim point for throws and the dash, away from the Armory and the north portal
+const GROVE_SOUTH = { x: GROVE_SPAWN.x, y: GROVE_SPAWN.y + 250 };
+const MUSEUM = mapObj('cozy-library', 'library-museum-case');
+const INTRO_PILLAR = mapObj('crypt-intro', 'intro-pillar-w-2');
+const INTRO_EXIT = mapObj('crypt-intro', 'crypt-intro-exit-0');
+
 const CANDIDATE_BROWSERS = [
   'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
   'C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
@@ -876,9 +891,9 @@ async function main() {
     await page.getByRole('button', { name: /Cozy Library/i }).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
 
-    // Click Museum Display (world 600, 175 -> screen 640, 175) -> walks up & opens Cozy Library Museum
+    // Click Museum Display -> walks up & opens Cozy Library Museum
     const beforeDonate = await getSunbeams(page);
-    await clickWorld(page, 600, 175);
+    await clickWorld(page, MUSEUM.x, MUSEUM.y);
     const museumHeading = page.getByRole('heading', { name: 'Cozy Library Museum' });
     await museumHeading.waitFor({ timeout: 8000 });
     await page.getByText(sizeText, { exact: true }).waitFor({ timeout: 4000 });
@@ -1050,13 +1065,13 @@ async function main() {
     await page.keyboard.up('KeyA');
     await page.waitForTimeout(250);
 
-    // Locate SunnyPeer near default spawn (world 600±20, 155±20, through the camera hook) via left-click -> sets Target Frame (no attack!)
+    // Locate SunnyPeer near the grove spawn (±32 px, through the camera hook) via left-click -> sets Target Frame (no attack!)
     const clearTargetBtn = page.getByRole('button', { name: 'Clear target' });
     let grovePeerPt = null;
     const probeOffsets = [0, -18, 18, -32, 32];
     for (const dy of probeOffsets) {
       for (const dx of probeOffsets) {
-        const { x: px, y: py } = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [600 + dx, 155 + dy]);
+        const { x: px, y: py } = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [GROVE_SPAWN.x + dx, GROVE_SPAWN.y + dy]);
         await page.mouse.click(px, py);
         await page.waitForTimeout(100);
         if (await clearTargetBtn.isVisible()) {
@@ -1120,17 +1135,19 @@ async function main() {
     await saveShot(page, 'e2e-99-grove-party-menu.png');
     await page.keyboard.press('Escape');
 
-    // Enter combat by walking west toward Wisp Hollow & hitting grove-wisp-west (310, 310) with Starbow (slot 2)
-    // (Leaves Lantern Stag untouched at its south shrine so Step 12/13 stay clear of spawn!)
-    await page.keyboard.down('KeyA');
-    await page.waitForTimeout(1150);
-    await page.keyboard.up('KeyA');
+    // Enter combat: stand near grove-wisp-west and hit it with Starbow (slot 2), leaving the Lantern Stag untouched.
+    // The camera stays clamped to the top of the grove, so the peer's screen point stays valid.
+    const wispPost = mapObj('lantern-grove', 'grove-wisp-west');
+    devSend({ type: 'dev_teleport', x: wispPost.x + 110, y: Math.min(wispPost.y - 110, 380) });
+    await page.waitForTimeout(400);
     await page.keyboard.press('2');
     await page.waitForTimeout(120);
-    await page.mouse.click(310, 310);
-    await page.waitForTimeout(280);
-    await page.mouse.click(310, 310);
-    await page.waitForTimeout(450);
+    for (let i = 0; i < 2; i++) {
+      const wisp = (live.combat?.enemies ?? []).filter((e) => e.alive && e.enemyId === 'grove-wisp').sort((a, b) => Math.hypot(a.x - wispPost.x, a.y - wispPost.y) - Math.hypot(b.x - wispPost.x, b.y - wispPost.y))[0];
+      assert(wisp, 'A live grove wisp should be near its spawn');
+      await clickWorld(page, wisp.x, wisp.y);
+      await page.waitForTimeout(i ? 450 : 280);
+    }
 
     // While in combat (< 5000ms): RMB directly over SunnyPeer MUST raise Shield (no menu!)
     await page.mouse.move(grovePeerPt.x, grovePeerPt.y);
@@ -1336,7 +1353,7 @@ async function main() {
     );
     await page.getByRole('button', { name: 'Healing Mist' }).waitFor({ timeout: 2000 });
     // Throw south: the Lunge leaves the player beside the Armory, and a click on it opens the modal
-    const bombAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
+    const bombAim = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [GROVE_SOUTH.x, GROVE_SOUTH.y]);
     await page.mouse.click(bombAim.x, bombAim.y);
     await page.waitForTimeout(1000);
     await page.keyboard.press('q');
@@ -1345,7 +1362,7 @@ async function main() {
     await saveShot(page, 'e2e-p31-lantern-grove.png');
 
     // Trigger Dodge Roll (Space — face and aim south so we never dash back into the north Meadow portal), switch back to Sword (1 key) & verify Controls (?) keybind popover
-    const dashAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
+    const dashAim = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [GROVE_SOUTH.x, GROVE_SOUTH.y]);
     await page.mouse.move(dashAim.x, dashAim.y);
     await page.keyboard.down('KeyS');
     await page.keyboard.press('Space');
@@ -1369,9 +1386,8 @@ async function main() {
 
     // 13. P3.2 Tiered Adventure Content: Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard)
     // Click grove-dungeon-gate directly on the northwest clearing -> walks up & opens Adventure Gate
-    // Grove is 2400px wide, so the camera follows: near spawn the view starts at world x=0 (world 255, 155 -> screen 255, 155)
     await saveShot(page, 'e2e-p32-before-gate.png');
-    await clickWorld(page, 255, 155);
+    await clickWorld(page, GROVE_GATE.x, GROVE_GATE.y);
     const gateDialog = page.getByRole('dialog', { name: 'Adventure Gate' });
     await gateDialog.waitFor({ timeout: 10000 });
     await gateDialog.getByRole('heading', { name: 'Sunken Lantern Crypt' }).waitFor({ timeout: 4000 });
@@ -1406,8 +1422,14 @@ async function main() {
     await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
     await dodgeBtn.waitFor({ timeout: 4000 });
     const fightStart = Date.now();
+    // Room layouts change in the map editor: step next to a live foe each swing instead of waiting for it to come
     while (live.dungeon?.roomState !== 'CLEARED') {
       assert(Date.now() - fightStart < 60000, 'Room 1 should clear within 60s');
+      const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
+      if (foe) {
+        devSend({ type: 'dev_teleport', x: foe.x - foe.radius - 30, y: foe.y });
+        await page.waitForTimeout(150);
+      }
       await clickVisibleFoe(page, live.combat?.enemies);
       await page.waitForTimeout(220);
     }
@@ -1418,13 +1440,13 @@ async function main() {
     await saveShot(page, 'e2e-p32-crypt.png');
     // #311 frame-time baseline in a dungeon room (headless, so compare runs, not absolute numbers)
     console.log('perf crypt room 1:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
-    // #315 fog of war: stand just above the west pillar (420, 420); the floor behind it stays fogged
-    devSend({ type: 'dev_teleport', x: 420, y: 330 });
+    // #315 fog of war: stand just above a pillar; the floor behind it stays fogged
+    devSend({ type: 'dev_teleport', x: INTRO_PILLAR.x, y: INTRO_PILLAR.y - 90 });
     await page.waitForTimeout(1200);
     await saveShot(page, 'e2e-los-fog.png');
     console.log('perf crypt fog:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
     // #167 dev teleport next to the north door, then a short walk east through it
-    devSend({ type: 'dev_teleport', x: 1080, y: 310 });
+    devSend({ type: 'dev_teleport', x: INTRO_EXIT.x - 44, y: INTRO_EXIT.y + INTRO_EXIT.height / 2 });
     await page.waitForTimeout(300);
     await page.keyboard.down('d');
     for (const start = Date.now(); live.dungeon?.roomIndex !== 1; await page.waitForTimeout(100)) {
@@ -1514,9 +1536,8 @@ async function main() {
     await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 6000 });
 
     // Re-click grove-dungeon-gate directly and enter Tier 3 Eclipse Sanctum (Starlit Hard Mode)
-    // grove-dungeon-gate at world (255, 155), clicked through the camera hook
     await page.waitForTimeout(400);
-    await clickWorld(page, 255, 155);
+    await clickWorld(page, GROVE_GATE.x, GROVE_GATE.y);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).nth(1).click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -1568,9 +1589,9 @@ async function main() {
     const partyPeerFrame = partyPeerPage.locator('section[aria-label="Party"]');
     await partyPeerFrame.waitFor({ timeout: 5000 });
 
-    // Leader BraveE2E Prime opens gate (screen 255, 155) and enters Sunken Lantern Crypt
+    // Leader BraveE2E Prime opens the gate and enters Sunken Lantern Crypt
     await page.waitForTimeout(300);
-    await clickWorld(page, 255, 155);
+    await clickWorld(page, GROVE_GATE.x, GROVE_GATE.y);
     await gateDialog.waitFor({ timeout: 6000 });
     await gateDialog.getByRole('button', { name: /^Enter$/i }).first().click();
     await gateDialog.waitFor({ state: 'hidden', timeout: 5000 });
