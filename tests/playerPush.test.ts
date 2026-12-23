@@ -4,7 +4,7 @@ import { PlazaRoom } from '../server/room.js';
 import { COMBAT_ABILITIES, type AbilityDef } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import type { ServerMessage } from '../shared/protocol.js';
-import { getRoomDefinition, resolveCollisions } from '../shared/world.js';
+import { getRoomDefinition, getRoomSize, resolveCollisions } from '../shared/world.js';
 import { openSpot } from './mapRefs.js';
 
 const ROOM = 'lantern-grove';
@@ -91,7 +91,7 @@ describe('enemy push on players (#223)', () => {
     expect(pushes).toHaveLength(1);
     const end = resolveCollisions(pos.x, pos.y, 14, ROOM);
     expect(Math.hypot(end.x - pos.x, end.y - pos.y)).toBeLessThan(1);
-    expect(pos.x).toBeLessThan(getRoomDefinition(ROOM).width);
+    expect(pos.x).toBeLessThan(getRoomSize(ROOM).width);
     player.pushImmuneUntil = 0;
     const ox = pos.x - 60;
     internals.pushPlayer(player, pos, { ...CLEAVE, knockback: -500 }, ox, pos.y, 0, 1, 2_000);

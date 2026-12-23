@@ -297,10 +297,9 @@ describe('shared world & avatars', () => {
       prev = wp;
     }
 
-    // Navigating around bookshelves in Cozy Library
+    // Navigating around a bookshelf in Cozy Library: straight across it is blocked
     const s1 = mapRect('cozy-library', 'bookshelf-1');
-    const s2 = mapRect('cozy-library', 'bookshelf-2');
-    const libGoal = { x: s2.x + s2.width + 30, y: s1.y + s1.height / 2 };
+    const libGoal = { x: s1.x + s1.width + 45, y: s1.y + s1.height / 2 };
     const libPath = findPath('cozy-library', { x: s1.x - 45, y: libGoal.y }, libGoal);
     expect(libPath.length).toBeGreaterThan(1);
     expect(libPath[libPath.length - 1]).toEqual(libGoal);
@@ -4078,7 +4077,7 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     expect(pState?.maxHp).toBe(withBreezeAndTwilight.maxHp);
   });
 
-  it('keeps peaceful rooms combat-free and initializes CombatEngine with 5 enemies in lantern-grove', () => {
+  it('keeps peaceful rooms combat-free and initializes CombatEngine with the grove mob spawns', () => {
     const srv = bootCombatServer();
     const inbox: ServerMessage[] = [];
     const conn = srv.roomManager.addPlayer(TEST_USER, (m) => inbox.push(m));
@@ -4103,14 +4102,11 @@ describe('P3.1 Reusable Data-Driven Combat Engine', () => {
     }
     expect(groveWelcome.roomId).toBe('lantern-grove');
     expect(groveWelcome.combat).not.toBeNull();
-    expect(groveWelcome.combat?.enemies).toHaveLength(5);
-    expect(groveWelcome.combat?.enemies.map((e) => e.enemyId)).toEqual([
-      'grove-wisp',
-      'moss-bramble',
-      'lantern-stag',
-      'grove-wisp',
-      'moss-bramble',
-    ]);
+    // One enemy per mob spawn in the grove map, in map order
+    expect(groveWelcome.combat?.enemies.map((e) => e.enemyId)).toEqual(
+      (getRoomDefinition('lantern-grove').mobSpawns ?? []).map((m) => m.enemyId)
+    );
+    expect(groveWelcome.combat?.enemies.length).toBeGreaterThan(0);
     expect(groveWelcome.combat?.enemies.every((e) => e.alive)).toBe(true);
 
     const playerSnap = groveWelcome.combat?.players.find((p) => p.connectionId === conn);
