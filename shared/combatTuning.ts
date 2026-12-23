@@ -245,6 +245,15 @@ export const COMBAT_TUNING = {
     realertCooldownMs: 3000,
     /** "!" and "?" cue length on the client */
     alertCueMs: 600,
+    // Search (#333, fog rooms): keep a target to aggroRange x loseSightMul; after losing sight walk to the last
+    // seen spot for chaseLostGraceMs, then search searchPoints spots searchSpreadPx apart along its heading
+    loseSightMul: 1.25,
+    chaseLostGraceMs: 1000,
+    searchMs: 6000,
+    searchPoints: 3,
+    searchSpreadPx: 60,
+    /** A returning enemy ignores players until this close to home */
+    reaggroHomeRadiusPx: 80,
   },
   abilities: {
     // Q/E lock and cooldown never drop below this, whatever the haste
@@ -532,8 +541,6 @@ export const COMBAT_TUNING = {
       ghostMs: 2_000,
       /** 1 = pickups show through fog; 0 = hidden like enemies (#316) */
       pickupsVisible: 1,
-      /** An enemy keeps chasing a target it lost sight of this long (#317) */
-      chaseMemoryMs: 4_000,
     },
     /** Client darkness overlay per act (#125): tint alpha and light pool radii */
     lighting: {
@@ -808,7 +815,6 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['attackRevealMs', 'Attack reveal', 'ms', 3000],
     ['ghostMs', 'Ghost time', 'ms', 10000],
     ['pickupsVisible', 'Pickups in fog', undefined, 1],
-    ['chaseMemoryMs', 'Chase memory', 'ms', 20000],
   ]),
   ...knobs('dungeon run', 'tuning.dungeonRun.roomEvents', [
     ['pulseIntervalMs', 'Rune pulse every', 'ms'],
@@ -1177,6 +1183,12 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['packAlertStaggerMs', 'Pack alert stagger', 'ms'],
     ['realertCooldownMs', 'Re-alert cooldown', 'ms'],
     ['alertCueMs', 'Alert cue', 'ms'],
+    ['loseSightMul', 'Lose sight range', 'x'],
+    ['chaseLostGraceMs', 'Lost sight grace', 'ms'],
+    ['searchMs', 'Search time', 'ms'],
+    ['searchPoints', 'Search points', undefined, 8],
+    ['searchSpreadPx', 'Search spread', 'px'],
+    ['reaggroHomeRadiusPx', 'Re-aggro near home', 'px'],
   ]),
   ...knobs('enemy', 'tuning.enemy.alertMs', [
     ['swarmer', 'Alert swarmer', 'ms'],

@@ -8,9 +8,9 @@ const ALERT = 300;
 function brain(over: Partial<BrainEnemy> = {}): BrainEnemy {
   return {
     x: 0, y: 0, homeX: 0, homeY: 0,
-    def: { kind: 'critter', archetype: 'elite', aggroRange: 200, leashRange: 400 },
+    def: { kind: 'critter', archetype: 'elite', radius: 16, aggroRange: 200, leashRange: 400 },
     aggroUntil: 0, lastHitAt: 0, tauntUntil: 0, tauntedBy: null,
-    chaseConn: null, chaseUntil: 0, lastSeenX: 0, lastSeenY: 0,
+    chaseConn: null, chaseUntil: 0, lastSeenX: 0, lastSeenY: 0, lastSeenDirX: 0, lastSeenDirY: 0, searchIdx: 0,
     aiState: 'idle', stateAt: 0, calmAt: -10_000, pendingAlertAt: 0,
     ...over,
   };
@@ -25,8 +25,7 @@ function world(hx: number, hy: number, over: Partial<BrainWorld> = {}): BrainWor
     players: new Map([['c1', { fainted: false }]]),
     sightGateRoom: false,
     canSee: () => true,
-    chaseMemoryMs: 2_000,
-    tune: { alertMs: { swarmer: ALERT, bruiser: ALERT, ranged: ALERT, disruptor: ALERT, elite: ALERT }, realertCooldownMs: 3_000 },
+    tune: { alertMs: { swarmer: ALERT, bruiser: ALERT, ranged: ALERT, disruptor: ALERT, elite: ALERT }, realertCooldownMs: 3_000, loseSightMul: 1.25, chaseLostGraceMs: 2_000, searchMs: 6_000, searchPoints: 3, searchSpreadPx: 60, reaggroHomeRadiusPx: 80 },
     hero,
     ...over,
   };
@@ -73,7 +72,7 @@ describe('enemy brain (#330)', () => {
     expect(thinkEnemy(hit, w)).not.toBeNull();
     expect(hit.aiState).toBe('chase');
     expect(thinkEnemy(brain({ aggroUntil: w.now + 5_000 }), w)).not.toBeNull();
-    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
+    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', radius: 16, aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
     expect(thinkEnemy(brain({ calmAt: w.now - 1_000 }), w)).not.toBeNull();
     // Chase -> calm stamps calmAt, so stepping back into range at once does not flash "!" again
     const leash = brain({ aiState: 'chase' });
@@ -129,14 +128,50 @@ describe('enemy brain (#330)', () => {
     w.hero.x = 120;
     w.now = 2_000;
     expect(thinkEnemy(e, w)).toMatchObject({ x: 100, canCast: false });
+    // Grace (chaseLostGraceMs 2000 from the last sighting) runs out: search, never casting
     w.now = 3_500;
+    expect(thinkEnemy(e, w)).toMatchObject({ canCast: false });
+    expect(e).toMatchObject({ aiState: 'search', chaseConn: null, stateAt: 3_500 });
+    w.now = 3_500 + 6_000;
     expect(thinkEnemy(e, w)).toBeNull();
-    expect(e.chaseConn).toBeNull();
+    expect(e.aiState).toBe('idle'); // it never left home in this table test
+  });
+
+  it('search: points spread along the last heading; sight resumes the chase with no pause', () => {
+    const e = brain({ aiState: 'search', stateAt: 1_000, lastSeenX: 100, lastSeenY: 0, lastSeenDirX: 1, lastSeenDirY: 0 });
+    let visible = false;
+    const w = world(400, 0, { sightGateRoom: true, canSee: () => visible });
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 160, y: 0, canCast: false });
+    e.x = 160; // arrived: the next point
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 220 });
+    e.x = 225; // at the second point: on to the last one, which it then holds
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 280 });
+    e.x = 280;
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 280 });
+    visible = true;
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 400, canCast: true });
+    expect(e.aiState).toBe('chase');
+  });
+
+  it('a chaser keeps its target to aggroRange x loseSightMul; a returner ignores players until near home', () => {
+    const chaser = brain({ aiState: 'chase' });
+    const w = world(240, 0);
+    expect(thinkEnemy(chaser, w)).not.toBeNull();
+    expect(thinkEnemy(brain(), w)).toBeNull();
+    const back = brain({ aiState: 'return', x: 150 });
+    w.hero.x = 160;
+    expect(thinkEnemy(back, w)).toBeNull();
+    expect(back.aiState).toBe('return');
+    back.x = 60;
+    thinkEnemy(back, w);
+    expect(back.aiState).toBe('alerted');
+    const hit = brain({ aiState: 'return', x: 150, aggroUntil: 5_000 });
+    expect(thinkEnemy(hit, w)).not.toBeNull();
   });
 
   it('bosses ignore the sight gate; a taunt forces the target', () => {
     const w = world(100, 0, { sightGateRoom: true, canSee: () => false });
-    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
+    expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', radius: 16, aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();
     const far = { connectionId: 'c2', x: 0, y: 380 };
     w.posByConn = new Map([['c2', far]]);
     w.players = new Map([['c1', { fainted: false }], ['c2', { fainted: false }]]);

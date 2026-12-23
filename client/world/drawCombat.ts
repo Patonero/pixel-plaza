@@ -1196,7 +1196,7 @@ function drawEnemyBodyById(
   }
 }
 
-// Alert cue (#332): "!" when an enemy notices you, "?" when it loses you during the pause.
+// Alert cue (#332): "!" when an enemy notices you, "?" when it loses you during the pause or starts searching (#333).
 // One entry per enemy id, mutated in place; drawEnemy runs only for enemies the party can see.
 interface AlertCue {
   state: CombatEnemyState['aiState'];
@@ -1221,7 +1221,7 @@ function updateAlertCue(enemy: CombatEnemyState, wallNow: number): number {
       cue.glyph = '!';
       cue.at = enemy.stateAt;
       if (wallNow - enemy.stateAt < cueMs) soundEngine.playEnemyAlert(enemy.radius);
-    } else if (cue.state === 'alerted' && enemy.aiState !== 'chase') {
+    } else if (enemy.aiState === 'search' || (cue.state === 'alerted' && enemy.aiState !== 'chase')) {
       cue.glyph = '?';
       cue.at = wallNow;
     }
