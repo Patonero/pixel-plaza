@@ -2551,6 +2551,8 @@ export class CombatEngine {
 
     target.fainted = false;
     target.faintRecoverAt = 0;
+
+    this.grantReviveInvuln(target, now);
     target.hp = Math.max(1, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp));
     target.shieldHp = Math.max(
       target.shieldHp,
@@ -2681,6 +2683,7 @@ export class CombatEngine {
         if (!reviveFainted || this.run) continue;
         p.fainted = false;
         p.faintRecoverAt = 0;
+        this.grantReviveInvuln(p, now);
         p.hp = Math.max(1, Math.min(p.maxHp, Math.round(p.maxHp * hpFraction)));
         p.snareUntil = 0;
         if (pos) {
@@ -2812,6 +2815,7 @@ export class CombatEngine {
       if (!this.run && player.fainted && now >= player.faintRecoverAt) {
         player.fainted = false;
         player.faintRecoverAt = 0;
+        this.grantReviveInvuln(player, now);
         player.hp = player.maxHp;
         player.shield = 0;
         player.shieldUntil = 0;
@@ -3323,8 +3327,8 @@ export class CombatEngine {
             stateChanged = true;
           }
         }
-      } else if (!hasActiveTelegraph && enemy.aiState !== 'alerted') {
-        // Gently return to home position and recover HP once idle at home
+      } else if (!hasActiveTelegraph && enemy.aiState !== 'alerted' && enemy.aiState !== 'chase') {
+        // Gently return to home position (a chaser with no target is holding for an immune player, #258) and recover HP once idle at home
         const dxHome = enemy.homeX - enemy.x;
         const dyHome = enemy.homeY - enemy.y;
         const distHome = Math.hypot(dxHome, dyHome);
@@ -3531,6 +3535,7 @@ export class CombatEngine {
         snareUntil: p.snareUntil,
         ...(p.rootUntil > 0 ? { rootUntil: p.rootUntil } : {}),
         dodgeIframeUntil: p.dodgeIframeUntil,
+        ...(p.invulnUntil > now ? { invulnUntil: p.invulnUntil } : {}),
         dodgeReadyAt: p.dodgeReadyAt,
         abilityCooldownEndsAt: [...p.abilityCooldownEndsAt[getLoadoutStance(p.loadout)]],
         steadfastUntil: Math.min(p.steadfastUntil, p.actionLockUntil),
@@ -3759,6 +3764,8 @@ export class CombatEngine {
     // Single choke point for every player-to-enemy hit
     const attacker = this.players.get(attackerConnId);
     if (attacker) attacker.lastCombatAt = now;
+    // Hitting an enemy ends revive immunity (#258); the dev toggle (infinite) stays
+    if (attacker && weaponHit && attacker.invulnUntil > now && attacker.invulnUntil !== Number.POSITIVE_INFINITY) attacker.invulnUntil = now;
     if (this.isShielded(enemy) || enemy.surge) {
       if (now - enemy.shieldVfxAt >= SHIELD_VFX_GAP_MS) {
         enemy.shieldVfxAt = now;
@@ -4083,6 +4090,7 @@ export class CombatEngine {
         if (!bomb.charged || this.run) continue;
         target.fainted = false;
         target.faintRecoverAt = 0;
+        this.grantReviveInvuln(target, now);
         target.hp = Math.max(
           1,
           Math.min(target.maxHp, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp))
@@ -4300,7 +4308,7 @@ export class CombatEngine {
   private secondWind(target: CombatPlayerRuntime, pos: HumanCombatPosition, now: number): void {
     const t = COMBAT_TUNING.dungeonRun;
     this.reviveInRun(target, t.soloSecondWindHpRatio, null, 'SECOND WIND', now, pos);
-    target.invulnUntil = now + t.soloSecondWindInvulnMs;
+    target.invulnUntil = Math.max(target.invulnUntil, now + t.soloSecondWindInvulnMs);
     const impulse = Math.min(MAX_KNOCKBACK_SPEED, t.secondWindKnockbackPx * KNOCKBACK_DECAY_RATE);
     for (const enemy of this.enemies.values()) {
       if (!enemy.alive) continue;
@@ -4321,6 +4329,11 @@ export class CombatEngine {
     this.moveHuman(connectionId, p.x, p.y, 'down');
   }
 
+  /** Brief immunity after any revive (#258); keeps a longer window (Second Wind, dev toggle) */
+  private grantReviveInvuln(target: CombatPlayerRuntime, now: number): void {
+    target.invulnUntil = Math.max(target.invulnUntil, now + COMBAT_TUNING.global.reviveInvulnMs);
+  }
+
   private reviveInRun(
     target: CombatPlayerRuntime,
     hpRatio: number,
@@ -4331,6 +4344,7 @@ export class CombatEngine {
   ): void {
     target.fainted = false;
     target.faintRecoverAt = 0;
+    this.grantReviveInvuln(target, now);
     target.hp = Math.max(1, Math.round(target.maxHp * hpRatio));
     target.shieldBrokenUntil = 0;
     target.snareUntil = 0;
@@ -4799,6 +4813,7 @@ export class CombatEngine {
               if (!effect.reviveFainted || this.run) continue;
               target.fainted = false;
               target.faintRecoverAt = 0;
+              this.grantReviveInvuln(target, now);
               target.hp = Math.max(
                 1,
                 Math.min(target.maxHp, Math.round(target.maxHp * COMBAT_TUNING.global.reviveHp))

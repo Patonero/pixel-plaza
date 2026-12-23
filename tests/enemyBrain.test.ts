@@ -169,6 +169,27 @@ describe('enemy brain (#330)', () => {
     expect(thinkEnemy(hit, w)).not.toBeNull();
   });
 
+  it('an immune player is untargetable: others are picked, else a chaser holds without going home (#258)', () => {
+    const e = brain({ aiState: 'chase' });
+    const w = world(100, 0);
+    const players = new Map([['c1', { fainted: false, invulnUntil: 2_000 }]]);
+    w.players = players;
+    expect(thinkEnemy(e, w)).toBeNull();
+    expect(e.aiState).toBe('chase');
+    const other = { connectionId: 'c2', x: 150, y: 0 };
+    w.humans = [w.hero, other];
+    players.set('c2', { fainted: false, invulnUntil: 0 });
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 150 });
+    w.humans = [w.hero];
+    w.now = 2_000;
+    expect(thinkEnemy(e, w)).toMatchObject({ x: 100 });
+    // An idle enemy does not even notice an immune player
+    const calm = brain();
+    players.set('c1', { fainted: false, invulnUntil: 9_000 });
+    expect(thinkEnemy(calm, w)).toBeNull();
+    expect(calm.aiState).toBe('idle');
+  });
+
   it('bosses ignore the sight gate; a taunt forces the target', () => {
     const w = world(100, 0, { sightGateRoom: true, canSee: () => false });
     expect(thinkEnemy(brain({ def: { kind: 'boss', archetype: 'elite', radius: 16, aggroRange: 200, leashRange: 400 } }), w)).not.toBeNull();

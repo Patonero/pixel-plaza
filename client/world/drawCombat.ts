@@ -3354,6 +3354,19 @@ function drawPlayerCombatOverlay(
   ctx.save();
   ctx.translate(x, y);
 
+  // Revive immunity (#258): a soft pulsing white ring; it blinks out over the last 400 ms
+  const invulnLeft = (player.invulnUntil ?? 0) - wallNow;
+  if (invulnLeft > 0) {
+    const blink = invulnLeft < 400 ? (Math.floor(invulnLeft / 80) % 2 === 0 ? 1 : 0.35) : 1;
+    ctx.globalAlpha = (0.55 + 0.25 * Math.sin(time * 0.012)) * blink;
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 24, 30, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   // Standalone golden parry ward dome (only when not already wrapped in the energy shield bubble)
   if (player.parryUntil > wallNow && !hasEnergyShield) {
     const pulse = 0.8 + 0.2 * Math.sin(time * 0.018);

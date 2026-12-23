@@ -192,6 +192,43 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
     expect(getRoomDefinition('lantern-grove').combatEnabled).toBe(true);
   });
 
+  it('a revive grants reviveInvulnMs of immunity: channel, cheer and timed recovery (#258)', () => {
+    const IMMUNE = COMBAT_TUNING.global.reviveInvulnMs;
+    const { engine, player, down, run } = setup(2);
+    run!.jumpToRoom(REST_ROOM, 0);
+    down('c2', 100);
+    engine.setReviveChannel('c1', 'c2', 200);
+    const upAt = 200 + T.reviveChannelMs;
+    engine.tick(16, upAt);
+    const hp = player('c2').hp;
+    expect(down('c2', upAt + IMMUNE - 1)).toBe(true);
+    expect(player('c2')).toMatchObject({ hp, fainted: false });
+    expect(engine.getSnapshot(upAt).players.find((p) => p.connectionId === 'c2')!.invulnUntil).toBe(upAt + IMMUNE);
+    down('c2', upAt + IMMUNE);
+    expect(player('c2').fainted).toBe(true);
+
+    const world = setup(2, { dungeon: false });
+    world.down('c2', 100);
+    world.engine.cheerRevive('c1', 'c2', 200);
+    world.down('c2', 200 + IMMUNE - 1);
+    expect(world.player('c2').fainted).toBe(false);
+    world.down('c1', 300);
+    const recoverAt = 300 + COMBAT_TUNING.global.faintRecoverMs;
+    world.engine.tick(16, recoverAt);
+    world.down('c1', recoverAt + IMMUNE - 1);
+    expect(world.player('c1').fainted).toBe(false);
+  });
+
+  it('a weapon hit on an enemy ends revive immunity (#258)', () => {
+    const { engine, player, down, internals } = setup(2, { dungeon: false });
+    down('c2', 100);
+    engine.cheerRevive('c1', 'c2', 200);
+    expect(player('c2').invulnUntil).toBeGreaterThan(300);
+    const enemy = [...internals.enemies.values()][0]!;
+    (internals as unknown as { applyEnemyHit(...a: unknown[]): void }).applyEnemyHit(enemy, 'u2', 'c2', 'lantern-blade', 1, enemy.x, enemy.y, 0, 0, 0, false, 300);
+    expect(player('c2').invulnUntil).toBe(300);
+  });
+
   it('cheer revive is refused inside a run', () => {
     const { engine, down, run } = setup(2);
     run!.jumpToRoom(REST_ROOM, 0);

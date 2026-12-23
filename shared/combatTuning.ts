@@ -276,6 +276,8 @@ export const COMBAT_TUNING = {
     heartHeal: 26,
     reviveHp: 0.6,
     reviveShield: 0.5,
+    /** A revived player cannot be hit for this long (#258); Second Wind uses its own, longer value */
+    reviveInvulnMs: 1500,
     /** Hunter's Mark / Sticky Bomb also take an enemy this close to the cursor (plus its radius) */
     targetSnapRadius: 90,
   },
@@ -693,6 +695,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['heartHeal', 'Heart heal', 'hp'],
     ['reviveHp', 'Revive HP', 'x', 1],
     ['reviveShield', 'Revive shield', 'x', 1],
+    ['reviveInvulnMs', 'Revive immunity', 'ms'],
     ['targetSnapRadius', 'Target snap', 'px', 300],
   ]),
   ...knobs('world', 'tuning.world', [

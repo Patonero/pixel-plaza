@@ -2333,6 +2333,8 @@ export interface CombatPlayerState {
   /** Jailer root (#222): no movement until this time */
   rootUntil?: number;
   dodgeIframeUntil: number;
+  /** Immune to enemy hits until this server time (revive #258, Second Wind) */
+  invulnUntil?: number;
   dodgeReadyAt: number;
   /** Q/E cooldown end times for the ACTIVE weapon's slots (each weapon keeps its own) */
   abilityCooldownEndsAt: [number, number];
