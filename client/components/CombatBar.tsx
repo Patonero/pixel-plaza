@@ -3,24 +3,19 @@ import { serverNow } from '../serverClock';
 import { AbilityTooltip } from './AbilityTooltip';
 import {
   BOMB_CONFIG,
-  COMBAT_GEAR,
-  GEAR_SLOTS,
   SHIELD_CONFIG,
   WEAPON_ABILITIES,
   computeCombatStats,
   createDefaultCombatBuild,
-  getMasteryRank,
   getShieldMaxHp,
   hasFreeAbility,
   type AbilitySlot,
   type CombatPlayerState,
   type CombatProgressionState,
-  type GearSlot,
   type StanceId,
 } from '@shared/combat';
 import { COMBAT_TUNING, getHasteFactor, getRunBuffAggregate, getWeaponAbilityTimings } from '@shared/combatTuning';
-import { ChevronUp, Lock, Plus, Shield } from 'lucide-react';
-import { RUN_BUFFS, RUN_BUFF_IDS } from '@shared/dungeons';
+import { Lock, Plus, Shield } from 'lucide-react';
 import { useDismissible } from '../hooks/useUiHelpers';
 
 export interface LocalCombatHudState {
@@ -36,13 +31,10 @@ export interface CombatBarProps {
   localHud?: LocalCombatHudState | null;
   activeBombCount?: number;
   nearbyFaintedAlly: { connectionId: string; username: string } | null;
-  onAttack: () => void;
   onShieldChange: (active: boolean) => void;
   onDodge: () => void;
   onSwitchStance: (stance: StanceId) => void;
   onCastAbility: (slot: AbilitySlot) => void;
-  onEquipGear: (slot: GearSlot, gearId: string) => void;
-  onSelectTitle?: (title: string | null) => void;
   onCheerRevive: (targetId: string) => void;
   reviveLabel: string;
 }
@@ -50,18 +42,18 @@ export interface CombatBarProps {
 const DEFAULT_COMBAT_BUILD = createDefaultCombatBuild();
 const ABILITY_KEYS = ['Q', 'R'] as const; // E stays interact (New World convention)
 
-const SLOT_LABELS: Record<GearSlot, string> = {
-  weapon: 'Weapon',
-  charm: 'Charm',
-  cloak: 'Cloak',
-};
+const COMBAT_CONTROLS = [
+  { label: 'Attack / Hold Heavy', keycap: 'LMB' },
+  { label: 'Shield / Parry', keycap: 'RMB' },
+  { label: 'Dash / Dodge', keycap: 'SPACE' },
+  { label: 'Weapon Abilities', keycap: 'Q / R' },
+  { label: 'Swap Weapons', keycap: '1 / 2' },
+  { label: 'Chat', keycap: 'ENTER' },
+] as const;
 
 interface WeaponSlotMeta {
   emoji: string;
   label: string;
-  actionLabel: string;
-  activeClasses: string;
-  rankClasses: string;
   pipActive: string;
 }
 
@@ -69,67 +61,48 @@ const WEAPON_SLOTS: Record<StanceId, WeaponSlotMeta> = {
   'lantern-blade': {
     emoji: '⚔️',
     label: 'Sword',
-    actionLabel: 'Slash',
-    activeClasses:
-      'border-amber-400/65 bg-amber-500/20 text-white ring-1 ring-amber-400/45 shadow-[0_0_12px_rgba(245,158,11,0.25)]',
-    rankClasses: 'text-amber-200/90',
-    pipActive: 'bg-amber-300 shadow-[0_0_5px_rgba(251,191,36,0.85)]',
+    pipActive: 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.85)]',
   },
   starbow: {
     emoji: '🏹',
     label: 'Blaster',
-    actionLabel: 'Fire',
-    activeClasses:
-      'border-sky-400/65 bg-sky-500/20 text-white ring-1 ring-sky-400/45 shadow-[0_0_12px_rgba(56,189,248,0.25)]',
-    rankClasses: 'text-sky-200/90',
-    pipActive: 'bg-sky-300 shadow-[0_0_5px_rgba(56,189,248,0.85)]',
+    pipActive: 'bg-sky-300 shadow-[0_0_6px_rgba(56,189,248,0.85)]',
   },
   'hearth-mender': {
     emoji: '💣',
     label: 'Bomb',
-    actionLabel: 'Bomb',
-    activeClasses:
-      'border-emerald-400/65 bg-emerald-500/20 text-white ring-1 ring-emerald-400/45 shadow-[0_0_12px_rgba(52,211,153,0.25)]',
-    rankClasses: 'text-emerald-200/90',
-    pipActive: 'bg-emerald-300 shadow-[0_0_5px_rgba(52,211,153,0.85)]',
+    pipActive: 'bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.85)]',
   },
   'frost-staff': {
     emoji: '🪄',
     label: 'Staff',
-    actionLabel: 'Bolt',
-    activeClasses:
-      'border-cyan-300/65 bg-cyan-400/20 text-white ring-1 ring-cyan-300/45 shadow-[0_0_12px_rgba(103,232,249,0.25)]',
-    rankClasses: 'text-cyan-200/90',
-    pipActive: 'bg-cyan-300 shadow-[0_0_5px_rgba(103,232,249,0.85)]',
+    pipActive: 'bg-cyan-300 shadow-[0_0_6px_rgba(103,232,249,0.85)]',
   },
   'ember-axe': {
     emoji: '🪓',
     label: 'Axe',
-    actionLabel: 'Cleave',
-    activeClasses:
-      'border-orange-400/65 bg-orange-500/20 text-white ring-1 ring-orange-400/45 shadow-[0_0_12px_rgba(249,115,22,0.25)]',
-    rankClasses: 'text-orange-200/90',
-    pipActive: 'bg-orange-300 shadow-[0_0_5px_rgba(249,115,22,0.85)]',
+    pipActive: 'bg-orange-300 shadow-[0_0_6px_rgba(249,115,22,0.85)]',
   },
   'raven-glaive': {
     emoji: '🌙',
     label: 'Glaive',
-    actionLabel: 'Sweep',
-    activeClasses:
-      'border-slate-300/65 bg-slate-400/20 text-white ring-1 ring-slate-300/45 shadow-[0_0_12px_rgba(203,213,225,0.25)]',
-    rankClasses: 'text-slate-200/90',
-    pipActive: 'bg-slate-200 shadow-[0_0_5px_rgba(203,213,225,0.85)]',
+    pipActive: 'bg-slate-200 shadow-[0_0_6px_rgba(203,213,225,0.85)]',
   },
   cindermaw: {
     emoji: '🔨',
     label: 'Hammer',
-    actionLabel: 'Cleave',
-    activeClasses:
-      'border-red-400/65 bg-red-500/20 text-white ring-1 ring-red-400/45 shadow-[0_0_12px_rgba(239,68,68,0.25)]',
-    rankClasses: 'text-red-200/90',
-    pipActive: 'bg-red-300 shadow-[0_0_5px_rgba(239,68,68,0.85)]',
+    pipActive: 'bg-orange-400 shadow-[0_0_6px_rgba(251,146,60,0.9)]',
   },
 };
+
+interface TimedEffectChip {
+  key: string;
+  emoji: string;
+  label: string;
+  remMs?: number;
+  stacks?: number;
+  tone: 'emerald' | 'amber' | 'rose';
+}
 
 export function CombatBar({
   combatPlayer,
@@ -137,23 +110,24 @@ export function CombatBar({
   localHud,
   activeBombCount = 0,
   nearbyFaintedAlly,
-  onAttack,
   onShieldChange,
   onDodge,
   onSwitchStance,
   onCastAbility,
-  onEquipGear,
-  onSelectTitle,
   onCheerRevive,
   reviveLabel,
 }: CombatBarProps) {
-  const [gearOpen, setGearOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [hudShieldHeld, setHudShieldHeld] = useState(false);
   const [now, setNow] = useState(() => serverNow());
-  const gearRef = useRef<HTMLDivElement | null>(null);
+  const [readyFlashUntil, setReadyFlashUntil] = useState<[number, number]>([0, 0]);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
   const hudShieldHeldRef = useRef(false);
+  const effectMaxMsRef = useRef<Map<string, number>>(new Map());
+  const prevSlotCdRef = useRef<[boolean, boolean]>([false, false]);
+  const prevAbilityIdsRef = useRef<[string | null, string | null]>([null, null]);
 
-  useDismissible(gearRef, gearOpen, () => setGearOpen(false));
+  useDismissible(controlsRef, controlsOpen, () => setControlsOpen(false));
 
   useEffect(() => {
     return () => {
@@ -173,7 +147,14 @@ export function CombatBar({
         combatPlayer.comboStep > 0 ? combatPlayer.comboExpiresAt : 0,
         combatPlayer.chargeReadyAt ?? 0,
         combatPlayer.abilityCooldownEndsAt[0],
-        combatPlayer.abilityCooldownEndsAt[1]
+        combatPlayer.abilityCooldownEndsAt[1],
+        combatPlayer.hasteUntil,
+        combatPlayer.warCryUntil,
+        combatPlayer.steadfastUntil,
+        combatPlayer.snareUntil,
+        combatPlayer.rootUntil ?? 0,
+        readyFlashUntil[0],
+        readyFlashUntil[1]
       )
     : 0;
 
@@ -190,21 +171,45 @@ export function CombatBar({
     return () => window.clearInterval(timer);
   }, [latestTimerEnd]);
 
+  const build = combatProgress?.loadout.build ?? DEFAULT_COMBAT_BUILD;
+  const tickNow = Math.max(now, serverNow());
+  const qAbilityId = combatPlayer ? (build.abilities[combatPlayer.stance]?.[0] ?? null) : null;
+  const rAbilityId = combatPlayer ? (build.abilities[combatPlayer.stance]?.[1] ?? null) : null;
+  const qOnCd = Boolean(combatPlayer && qAbilityId && combatPlayer.abilityCooldownEndsAt[0] > tickNow);
+  const rOnCd = Boolean(combatPlayer && rAbilityId && combatPlayer.abilityCooldownEndsAt[1] > tickNow);
+
+  useEffect(() => {
+    const prevCd = prevSlotCdRef.current;
+    const prevIds = prevAbilityIdsRef.current;
+    const curIds: [string | null, string | null] = [qAbilityId, rAbilityId];
+    const curCd: [boolean, boolean] = [qOnCd, rOnCd];
+    let flash0 = 0;
+    let flash1 = 0;
+    if (prevCd[0] && !curCd[0] && prevIds[0] && prevIds[0] === curIds[0]) flash0 = serverNow() + 450;
+    if (prevCd[1] && !curCd[1] && prevIds[1] && prevIds[1] === curIds[1]) flash1 = serverNow() + 450;
+    prevSlotCdRef.current = curCd;
+    prevAbilityIdsRef.current = curIds;
+    if (flash0 > 0 || flash1 > 0) {
+      setReadyFlashUntil((prev) => [flash0 || prev[0], flash1 || prev[1]]);
+    }
+  }, [qAbilityId, rAbilityId, qOnCd, rOnCd]);
+
   if (!combatPlayer) return null;
 
-  const tickNow = Math.max(now, serverNow());
   const stats = computeCombatStats(combatPlayer.loadout);
-  const activeWeaponMeta = WEAPON_SLOTS[combatPlayer.stance];
-  const build = combatProgress?.loadout.build ?? DEFAULT_COMBAT_BUILD;
-  // Mirrors the server: run buffs scale haste and ability cooldowns (#128)
   const runBuffs = getRunBuffAggregate(combatPlayer.runBuffs);
   const hasteFactor = getHasteFactor(stats.haste, combatPlayer.hasteUntil > tickNow) * runBuffs.hasteMult;
 
   const hp = Math.max(0, Math.ceil(combatPlayer.hp));
   const maxHp = Math.max(1, combatPlayer.maxHp);
   const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
-  const hpBarColor =
-    hpPct > 55 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-400';
+  const lowHp = hpPct < 30;
+  const hpBarFill =
+    hpPct > 55
+      ? 'from-emerald-600 to-emerald-400'
+      : hpPct > 25
+        ? 'from-amber-600 to-amber-400'
+        : 'from-rose-600 to-rose-400';
 
   const shieldMaxHp = Math.max(1, combatPlayer.shieldMaxHp || getShieldMaxHp(stats.spirit));
   const shieldHp = Math.max(0, Math.min(shieldMaxHp, Math.ceil(combatPlayer.shieldHp)));
@@ -264,14 +269,110 @@ export function CombatBar({
   const clampedActiveBombs = Math.max(0, Math.min(BOMB_CONFIG.maxActive, activeBombCount));
   const readyBombs = Math.max(0, BOMB_CONFIG.maxActive - clampedActiveBombs);
 
-  const equippedBySlot: Record<GearSlot, string> = {
-    weapon: combatPlayer.loadout.weaponId,
-    charm: combatPlayer.loadout.charmId,
-    cloak: combatPlayer.loadout.cloakId,
-  };
-  const unlockedGearIds = combatProgress?.unlockedGearIds ?? [];
-  const unlockedTitles = combatProgress?.titles ?? [];
-  const activeTitle = combatProgress?.activeTitle ?? null;
+  // Timed Combat Effects (positive left, negative right; never sub-second states)
+  const positiveEffects: TimedEffectChip[] = [];
+  const negativeEffects: TimedEffectChip[] = [];
+  if (combatPlayer.hasteUntil > tickNow) {
+    positiveEffects.push({
+      key: 'haste',
+      emoji: '⚡',
+      label: 'Haste',
+      remMs: combatPlayer.hasteUntil - tickNow,
+      tone: 'emerald',
+    });
+  }
+  if (combatPlayer.warCryUntil > tickNow) {
+    positiveEffects.push({
+      key: 'warcry',
+      emoji: '📣',
+      label: 'War Cry',
+      remMs: combatPlayer.warCryUntil - tickNow,
+      tone: 'amber',
+    });
+  }
+  if (combatPlayer.steadfastUntil > tickNow) {
+    positiveEffects.push({
+      key: 'steadfast',
+      emoji: '🛡️',
+      label: 'Steadfast',
+      remMs: combatPlayer.steadfastUntil - tickNow,
+      tone: 'emerald',
+    });
+  }
+  if (combatPlayer.bloodthirstHits > 0) {
+    positiveEffects.push({
+      key: 'bloodthirst',
+      emoji: '🩸',
+      label: 'Bloodthirst',
+      stacks: combatPlayer.bloodthirstHits,
+      tone: 'amber',
+    });
+  }
+  if (combatPlayer.fortuneHits > 0) {
+    const face = combatPlayer.fortuneFace > 0 ? ` (${combatPlayer.fortuneFace})` : '';
+    positiveEffects.push({
+      key: 'fortune',
+      emoji: '🎲',
+      label: `Fortune${face}`,
+      stacks: combatPlayer.fortuneHits,
+      tone: 'amber',
+    });
+  }
+  if (combatPlayer.snareUntil > tickNow) {
+    negativeEffects.push({
+      key: 'snare',
+      emoji: '❄️',
+      label: 'Snare',
+      remMs: combatPlayer.snareUntil - tickNow,
+      tone: 'rose',
+    });
+  }
+  if ((combatPlayer.rootUntil ?? 0) > tickNow) {
+    negativeEffects.push({
+      key: 'root',
+      emoji: '⛓️',
+      label: 'Root',
+      remMs: (combatPlayer.rootUntil ?? 0) - tickNow,
+      tone: 'rose',
+    });
+  }
+
+  // Track initial durations for radial sweeps; clear expired keys
+  const activeDurationKeys = new Set<string>();
+  for (const fx of [...positiveEffects, ...negativeEffects]) {
+    if (fx.remMs !== undefined) {
+      activeDurationKeys.add(fx.key);
+      const prevMax = effectMaxMsRef.current.get(fx.key) ?? 0;
+      if (fx.remMs > prevMax) {
+        effectMaxMsRef.current.set(fx.key, fx.remMs);
+      }
+    }
+  }
+  for (const key of effectMaxMsRef.current.keys()) {
+    if (!activeDurationKeys.has(key)) effectMaxMsRef.current.delete(key);
+  }
+
+  const hasTimedRow =
+    positiveEffects.length > 0 ||
+    negativeEffects.length > 0 ||
+    combatPlayer.fainted ||
+    Boolean(nearbyFaintedAlly);
+
+  // Floating Contextual Weapon Gauge (shown only when active weapon has a resource/combo/charge)
+  const stance = combatPlayer.stance;
+  const hammerMax = COMBAT_TUNING.hammer.heatMax;
+  const showHammerGauge = stance === 'cindermaw';
+  const showBlasterGauge = stance === 'starbow';
+  const showBombGauge = stance === 'hearth-mender';
+  const comboPipCount =
+    stance === 'lantern-blade' || stance === 'raven-glaive'
+      ? 3
+      : stance === 'ember-axe'
+        ? 2
+        : 0;
+  const showComboGauge = comboPipCount > 0 && activeComboStep > 0;
+  const showWeaponGauge =
+    chargeProgress > 0 || showHammerGauge || showBlasterGauge || showBombGauge || showComboGauge;
 
   const handleShieldDown = () => {
     if (combatPlayer.fainted || shieldBroken) return;
@@ -287,563 +388,509 @@ export function CombatBar({
     onShieldChange(false);
   };
 
-  return (
-    <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl border border-emerald-400/25 bg-slate-900/92 px-3 py-2 shadow-2xl backdrop-blur-md">
-      {/* Top Edge Charge Hairline (0px extra height) */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 overflow-hidden rounded-t-2xl">
-        {chargeProgress > 0 && (
-          <div
-            className={`h-full transition-[width] duration-75 ${
-              chargeReady
-                ? 'animate-pulse bg-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.95)]'
-                : 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 shadow-[0_0_8px_rgba(251,191,36,0.65)]'
-            }`}
-            style={{ width: `${Math.round(chargeProgress * 100)}%` }}
+  const renderEffectTile = (fx: TimedEffectChip) => {
+    const borderClass =
+      fx.tone === 'emerald'
+        ? 'border-emerald-400/80'
+        : fx.tone === 'amber'
+          ? 'border-amber-400/80'
+          : 'border-rose-400/85';
+    const expiring = fx.remMs !== undefined && fx.remMs <= 2000;
+    const maxMs = fx.remMs !== undefined ? Math.max(fx.remMs, effectMaxMsRef.current.get(fx.key) ?? fx.remMs) : 1;
+    const sweepDeg = fx.remMs !== undefined ? Math.round(((maxMs - fx.remMs) / Math.max(1, maxMs)) * 360) : 0;
+    const badgeText =
+      fx.remMs !== undefined
+        ? `${Math.max(1, Math.ceil(fx.remMs / 1000))}s`
+        : fx.stacks !== undefined
+          ? `×${fx.stacks}`
+          : '';
+    const tooltip =
+      fx.remMs !== undefined
+        ? `${fx.label} · ${Math.max(1, Math.ceil(fx.remMs / 1000))}s`
+        : fx.stacks !== undefined
+          ? `${fx.label} ×${fx.stacks}`
+          : fx.label;
+
+    return (
+      <div
+        key={fx.key}
+        title={tooltip}
+        className={`relative flex h-7 w-7 items-center justify-center overflow-hidden rounded-lg border-[1.5px] bg-[#131722]/90 shadow-md ${borderClass} ${
+          expiring ? 'effect-expiring' : ''
+        }`}
+      >
+        <span className="text-sm leading-none">{fx.emoji}</span>
+        {fx.remMs !== undefined && sweepDeg > 0 && (
+          <span
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: `conic-gradient(rgba(15, 23, 42, 0.72) ${sweepDeg}deg, transparent 0deg)`,
+            }}
           />
         )}
+        {badgeText && (
+          <span className="pointer-events-none absolute bottom-0 right-0.5 text-[9px] font-extrabold leading-none tabular-nums text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+            {badgeText}
+          </span>
+        )}
       </div>
+    );
+  };
 
-      {/* Row 1: HP Bar, Shield Energy Bar, Dizzy/Title, Combat Gear */}
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+  return (
+    <>
+      {/* BOTTOM-CENTER FRAMELESS COMBAT ACTION CLUSTER */}
+      <section
+        id="combat-cluster"
+        aria-label="Combat HUD"
+        className="pointer-events-auto fixed bottom-3 left-1/2 z-20 flex w-[370px] max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-col gap-1.5 sm:w-[420px]"
+      >
+        {/* 1. Collapsible Timed Effects, Dizzy/Revive & Run Buffs Row (0px when empty) */}
+        {hasTimedRow && (
+          <div
+            id="timed-effects-row"
+            className="flex items-center justify-between gap-2"
+          >
+            <div id="buffs-tray" className="flex flex-wrap items-center gap-1.5">
+              {positiveEffects.map(renderEffectTile)}
+              {combatPlayer.fainted && (
+                <span className="inline-flex animate-pulse items-center gap-1 rounded-full border border-amber-300/50 bg-[#131722]/90 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-amber-200 shadow">
+                  Dizzy · {faintSecs}s
+                </span>
+              )}
+              {nearbyFaintedAlly && (
+                <button
+                  type="button"
+                  onClick={() => onCheerRevive(nearbyFaintedAlly.connectionId)}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-amber-300/65 bg-amber-500/25 px-2 text-[11px] font-extrabold text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.35)] backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-amber-400/35"
+                >
+                  <span>✨</span>
+                  <span className="max-w-[110px] truncate">
+                    {reviveLabel} {nearbyFaintedAlly.username}
+                  </span>
+                </button>
+              )}
+            </div>
+            <div id="debuffs-tray" className="flex flex-row-reverse items-center gap-1.5">
+              {negativeEffects.map(renderEffectTile)}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Floating Contextual Weapon Gauge & Hold-Charge Hairline */}
+        {showWeaponGauge && (
+          <div className="flex flex-col items-center gap-1">
+            {chargeProgress > 0 && (
+              <div className="h-1.5 w-40 overflow-hidden rounded-full border border-amber-300/40 bg-[#131722]/90 shadow">
+                <div
+                  className={`h-full transition-[width] duration-75 ${
+                    chargeReady
+                      ? 'animate-pulse bg-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.95)]'
+                      : 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300'
+                  }`}
+                  style={{ width: `${Math.round(chargeProgress * 100)}%` }}
+                />
+              </div>
+            )}
+
+            {showHammerGauge && (
+              <div
+                id="weapon-gauge"
+                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 backdrop-blur-md ${
+                  combatPlayer.heat >= hammerMax
+                    ? 'border-orange-400/75 bg-orange-950/80 shadow-[0_0_14px_rgba(249,115,22,0.45)]'
+                    : 'border-slate-700/60 bg-[#131722]/85'
+                }`}
+              >
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: hammerMax }, (_, idx) => {
+                    const lit = idx < combatPlayer.heat;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-2.5 w-2.5 rounded-full transition-all ${
+                          lit
+                            ? `bg-orange-400 shadow-[0_0_8px_rgba(251,146,60,0.95)]${
+                                combatPlayer.heat >= hammerMax ? ' animate-pulse' : ''
+                              }`
+                            : 'bg-slate-700/90'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span
+                  className={`ml-0.5 text-[10px] font-extrabold tabular-nums ${
+                    combatPlayer.heat >= hammerMax ? 'text-orange-200' : 'text-amber-300'
+                  }`}
+                >
+                  {combatPlayer.heat >= hammerMax
+                    ? `MAX HEAT ${combatPlayer.heat}/${hammerMax}`
+                    : `Heat ${combatPlayer.heat}/${hammerMax}`}
+                </span>
+              </div>
+            )}
+
+            {showBlasterGauge && (
+              <div
+                id="weapon-gauge"
+                className="flex items-center gap-1.5 rounded-full border border-slate-700/60 bg-[#131722]/85 px-2.5 py-0.5 backdrop-blur-md"
+              >
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: maxAmmo }, (_, idx) => {
+                    const filled = !isReloading && idx < currentAmmo;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-2 w-3 rounded-full transition-all ${
+                          isReloading
+                            ? 'animate-pulse bg-amber-300/70'
+                            : filled
+                              ? WEAPON_SLOTS.starbow.pipActive
+                              : 'bg-slate-700/90'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span className="ml-0.5 text-[10px] font-extrabold tabular-nums text-sky-200">
+                  {isReloading ? 'Reload' : `${currentAmmo}/${maxAmmo}`}
+                </span>
+              </div>
+            )}
+
+            {showBombGauge && (
+              <div
+                id="weapon-gauge"
+                className="flex items-center gap-1.5 rounded-full border border-slate-700/60 bg-[#131722]/85 px-2.5 py-0.5 backdrop-blur-md"
+              >
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: BOMB_CONFIG.maxActive }, (_, idx) => {
+                    const isReady = idx < readyBombs;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-2.5 w-2.5 rounded-full transition-all ${
+                          isReady
+                            ? WEAPON_SLOTS['hearth-mender'].pipActive
+                            : 'animate-pulse bg-amber-400/80 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span className="ml-0.5 text-[10px] font-extrabold tabular-nums text-emerald-200">
+                  {readyBombs}/{BOMB_CONFIG.maxActive}
+                </span>
+              </div>
+            )}
+
+            {showComboGauge && (
+              <div
+                id="weapon-gauge"
+                className="flex items-center gap-1 rounded-full border border-slate-700/60 bg-[#131722]/85 px-2.5 py-1 backdrop-blur-md"
+              >
+                {Array.from({ length: comboPipCount }, (_, idx) => {
+                  const step = idx + 1;
+                  const lit = activeComboStep >= step;
+                  const isFinisher = step === comboPipCount && activeComboStep === comboPipCount;
+                  return (
+                    <span
+                      key={step}
+                      className={`h-1.5 w-5 rounded-full transition-all ${
+                        isFinisher
+                          ? 'bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.95)]'
+                          : lit
+                            ? WEAPON_SLOTS[stance].pipActive
+                            : 'bg-slate-700/90'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. Vitals Row (Wide HP ~65% + Energy Shield ~35%) */}
+        <div className="flex items-center gap-2">
           {/* HP Bar */}
-          <div className="relative h-4 w-24 overflow-hidden rounded-full border border-white/15 bg-slate-950/90">
+          <div
+            className={`relative h-6 flex-[65] overflow-hidden rounded-lg border bg-[#131722]/90 shadow-md transition-all ${
+              lowHp ? 'low-hp-pulse border-rose-400/80' : 'border-emerald-500/50'
+            }`}
+          >
             <div
-              className={`h-full transition-[width] duration-150 ${hpBarColor}`}
+              className={`h-full bg-gradient-to-r transition-[width] duration-150 ${hpBarFill}`}
               style={{ width: `${hpPct}%` }}
             />
-            <span className="absolute inset-0 flex items-center justify-center text-[10px] font-extrabold tabular-nums text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
-              {hp}/{maxHp}
-            </span>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2.5 text-[11px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+              <span>HP</span>
+              <span className="font-mono tabular-nums">
+                {hp} / {maxHp}
+              </span>
+            </div>
           </div>
 
-          {/* Shield Energy Bar */}
+          {/* Energy Shield Bar */}
           <div
-            className={`relative h-4 w-20 overflow-hidden rounded-full border transition ${
+            className={`relative h-6 flex-[35] overflow-hidden rounded-lg border shadow-md transition-all ${
               shieldBroken
-                ? 'animate-pulse border-rose-400/75 bg-rose-950/85'
+                ? 'animate-pulse border-rose-400/80 bg-rose-950/85'
                 : isShieldActive
-                  ? 'border-cyan-300/85 bg-slate-950/90 ring-1 ring-cyan-300/70 shadow-[0_0_10px_rgba(34,211,238,0.65)]'
-                  : 'border-cyan-300/25 bg-slate-950/90'
+                  ? 'border-cyan-300/85 bg-[#131722]/90 ring-1 ring-cyan-300/65 shadow-[0_0_12px_rgba(34,211,238,0.55)]'
+                  : 'border-cyan-500/45 bg-[#131722]/90'
             }`}
           >
             {!shieldBroken && (
               <div
-                className={`h-full transition-[width] duration-150 ${
-                  shieldPct < 50 ? 'bg-amber-400' : 'bg-cyan-400'
+                className={`h-full bg-gradient-to-r transition-[width] duration-150 ${
+                  shieldPct < 50 ? 'from-amber-600 to-amber-400' : 'from-cyan-600 to-sky-400'
                 }`}
                 style={{ width: `${shieldPct}%` }}
               />
             )}
-            <span className="absolute inset-0 flex items-center justify-center gap-0.5 text-[10px] font-extrabold tabular-nums text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2 text-[11px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
               {shieldBroken ? (
-                <span className="text-rose-200">💥 {shieldBrokenSecs}s</span>
+                <span className="mx-auto font-mono tabular-nums text-rose-200">
+                  💥 {shieldBrokenSecs}s
+                </span>
               ) : (
                 <>
-                  <Shield className="h-2.5 w-2.5 shrink-0 text-cyan-100" />
-                  <span>
+                  <Shield className="h-3 w-3 shrink-0 text-cyan-100" />
+                  <span className="font-mono tabular-nums">
                     {shieldHp}/{shieldMaxHp}
                   </span>
                 </>
               )}
-            </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Action Row (Asymmetric Weapons + Hero Q/R + Stacked RMB/SPC Utility Chips) */}
+        <div className="flex items-end justify-between gap-2">
+          {/* Asymmetric Weapon Switcher (No Lv.X badges) */}
+          <div className="flex items-end gap-1.5">
+            {build.weapons.map((id, idx) => {
+              const meta = WEAPON_SLOTS[id];
+              const active = combatPlayer.stance === id;
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSwitchStance(id)}
+                  className={`relative flex cursor-pointer flex-col items-center justify-center rounded-xl transition-all active:scale-95 ${
+                    active
+                      ? 'h-[58px] w-[78px] border-2 border-[#f5c518] bg-[#1b2130]/95 shadow-[0_0_16px_rgba(245,197,24,0.22)]'
+                      : 'h-[48px] w-[62px] border border-slate-700/70 bg-[#131722]/85 opacity-75 hover:bg-[#1b2130] hover:opacity-100'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none absolute left-1.5 top-1 text-[10px] leading-none ${
+                      active ? 'font-extrabold text-[#f5c518]' : 'font-bold text-slate-400'
+                    }`}
+                  >
+                    {idx + 1}
+                  </span>
+                  <span className={active ? 'text-xl leading-none' : 'text-base leading-none'}>
+                    {meta.emoji}
+                  </span>
+                  <span
+                    className={`mt-0.5 leading-none ${
+                      active
+                        ? 'text-[11px] font-bold text-white'
+                        : 'text-[10px] font-semibold text-slate-300'
+                    }`}
+                  >
+                    {meta.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          {combatPlayer.fainted && (
-            <span className="inline-flex animate-pulse items-center gap-1 rounded-full border border-amber-300/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-amber-200">
-              Dizzy · {faintSecs}s
-            </span>
-          )}
+          {/* Hero Q & R Ability Tiles (58×58px with conic-gradient sweep & ready flash) */}
+          <div className="flex items-center gap-2">
+            {ABILITY_KEYS.map((keycap, idx) => {
+              const slot = idx as AbilitySlot;
+              const abilityId = build.abilities[combatPlayer.stance]?.[slot] ?? null;
+              const ability = abilityId ? WEAPON_ABILITIES[abilityId] : undefined;
+              const cdRemMs = Math.max(0, combatPlayer.abilityCooldownEndsAt[slot] - tickNow);
+              const onCd = Boolean(ability) && cdRemMs > 0;
+              const cdTotalMs = ability
+                ? Math.max(
+                    COMBAT_TUNING.abilities.lockFloorMs,
+                    Math.round(getWeaponAbilityTimings(ability, hasteFactor).cooldownMs * runBuffs.abilityCooldownMult)
+                  )
+                : 1;
+              const cdSweepDeg = onCd
+                ? Math.min(360, Math.round((cdRemMs / Math.max(1, cdTotalMs)) * 360))
+                : 0;
+              const disabled = !ability || onCd || combatPlayer.fainted;
+              const free =
+                !ability &&
+                hasFreeAbility(combatPlayer.stance, build.abilities[combatPlayer.stance] ?? [], combatProgress?.masteryXp ?? {});
+              const flashing = readyFlashUntil[slot] > tickNow;
 
-          {activeTitle && (
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-violet-300/40 bg-violet-500/20 px-2 py-0.5 text-[10px] font-extrabold text-violet-200">
-              ★ {activeTitle}
-            </span>
-          )}
+              return (
+                <AbilityTooltip
+                  key={keycap}
+                  ability={ability}
+                  id={`ability-tip-${keycap}`}
+                  offsetClass="mb-10"
+                  footer={ability ? `${keycap} · ${Math.round(cdTotalMs / 100) / 10}s cooldown` : undefined}
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onCastAbility(slot)}
+                    aria-label={ability?.name ?? `${keycap} ${free ? 'Free' : 'Locked'}`}
+                    aria-describedby={ability ? `ability-tip-${keycap}` : undefined}
+                    className={`relative flex h-[58px] w-[58px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl transition-all ${
+                      flashing ? 'ability-ready-flash' : ''
+                    } ${
+                      !ability
+                        ? `cursor-not-allowed border border-dashed bg-[#131722]/75 ${
+                            free ? 'border-sky-300/45 text-sky-200' : 'border-slate-700/60 text-slate-600'
+                          }`
+                        : disabled
+                          ? 'cursor-not-allowed border-2 border-slate-700/70 bg-[#131722]/90 text-slate-400'
+                          : 'cursor-pointer border-2 border-sky-400/70 bg-[#1b2130]/95 text-slate-100 shadow-lg hover:border-sky-300 hover:bg-[#242c40] active:scale-95'
+                    }`}
+                  >
+                    <span className="pointer-events-none absolute left-1.5 top-0.5 z-20 text-[10px] font-extrabold leading-none text-sky-300">
+                      {keycap}
+                    </span>
+                    {ability ? (
+                      <>
+                        <span className="z-10 text-xl leading-none">{ability.emoji}</span>
+                        <span className="z-10 mt-0.5 max-w-[50px] truncate text-[10px] font-semibold leading-none text-slate-100">
+                          {ability.name.split(' ')[0]}
+                        </span>
+                      </>
+                    ) : free ? (
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {onCd && (
+                      <>
+                        <span
+                          className="pointer-events-none absolute inset-0 z-20"
+                          style={{
+                            background: `conic-gradient(rgba(15, 23, 42, 0.78) ${cdSweepDeg}deg, transparent 0deg)`,
+                          }}
+                        />
+                        <span className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center text-base font-extrabold tabular-nums text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                          {Math.ceil(cdRemMs / 1000)}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </AbilityTooltip>
+              );
+            })}
+          </div>
 
-          {RUN_BUFF_IDS.map((id) => {
-            const stacks = combatPlayer.runBuffs?.[id] ?? 0;
-            if (stacks <= 0) return null;
-            return (
-              <span
-                key={id}
-                title={RUN_BUFFS[id].label}
-                className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200"
-              >
-                {RUN_BUFFS[id].label.split(' ')[0]}
-                {stacks > 1 && <span className="tabular-nums opacity-80">×{stacks}</span>}
+          {/* Compact Stacked Utility Chips (RMB Shield & SPC Dash) */}
+          <div className="flex w-[76px] flex-col gap-1.5">
+            <button
+              type="button"
+              disabled={combatPlayer.fainted || shieldBroken}
+              aria-label="Raise Shield"
+              aria-pressed={isShieldActive}
+              onPointerDown={handleShieldDown}
+              onPointerUp={handleShieldUp}
+              onPointerLeave={handleShieldUp}
+              onPointerCancel={handleShieldUp}
+              className={`relative flex h-[26px] items-center justify-between overflow-hidden rounded-lg border px-2 text-[11px] font-semibold transition-all ${
+                combatPlayer.fainted || shieldBroken
+                  ? 'cursor-not-allowed border-rose-400/45 bg-rose-950/70 text-rose-200'
+                  : isShieldActive
+                    ? 'cursor-pointer border-cyan-300/85 bg-cyan-500/25 text-cyan-50 ring-1 ring-cyan-300/60 shadow-[0_0_12px_rgba(34,211,238,0.5)]'
+                    : 'cursor-pointer border-slate-700/70 bg-[#131722]/90 text-slate-200 hover:border-cyan-400/50 hover:bg-[#1b2130] active:scale-95'
+              }`}
+            >
+              <span className="z-10 text-[9px] font-bold text-slate-400">RMB</span>
+              <span className="z-10 text-xs leading-none">
+                {shieldBroken ? `${(shieldBrokenRemMs / 1000).toFixed(1)}s` : '🛡️'}
               </span>
-            );
-          })}
+              {shieldBroken && (
+                <span
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-rose-500/35 transition-[width] duration-75"
+                  style={{ width: `${shieldBrokenSweepPct}%` }}
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={combatPlayer.fainted || dodgeOnCd}
+              onClick={onDodge}
+              aria-label="Dodge Roll"
+              className={`relative flex h-[26px] items-center justify-between overflow-hidden rounded-lg border px-2 text-[11px] font-semibold transition-all ${
+                combatPlayer.fainted || dodgeOnCd
+                  ? 'cursor-not-allowed border-slate-700/60 bg-[#131722]/85 text-slate-400'
+                  : 'cursor-pointer border-slate-700/70 bg-[#131722]/90 text-slate-200 hover:border-sky-400/50 hover:bg-[#1b2130] active:scale-95'
+              }`}
+            >
+              <span className="z-10 text-[9px] font-bold text-slate-400">SPC</span>
+              <span className="z-10 font-mono text-xs leading-none tabular-nums">
+                {dodgeOnCd ? `${(dodgeRemMs / 1000).toFixed(1)}s` : '💨'}
+              </span>
+              {dodgeOnCd && (
+                <span
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-sky-500/35 transition-[width] duration-75"
+                  style={{ width: `${dodgeSweepPct}%` }}
+                />
+              )}
+            </button>
+          </div>
         </div>
+      </section>
 
-        {/* Gear Toggle Chip + Popover */}
-        <div ref={gearRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setGearOpen((prev) => !prev)}
-            aria-expanded={gearOpen}
-            aria-label="Combat Gear"
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums transition ${
-              gearOpen
-                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100'
-                : 'border-white/15 bg-slate-950/75 text-slate-300 hover:border-white/30 hover:text-white'
-            }`}
+      {/* BOTTOM-RIGHT MINIMAL CONTROLS (?) POPOVER */}
+      <div
+        ref={controlsRef}
+        className="pointer-events-auto fixed bottom-3 right-3 z-20 flex flex-col items-end gap-2"
+      >
+        {controlsOpen && (
+          <div
+            id="controls-popover"
+            role="dialog"
+            aria-label="Combat Controls"
+            className="w-56 rounded-xl border border-slate-700/80 bg-[#131722]/95 p-3 text-xs shadow-2xl backdrop-blur-md"
           >
-            <span>
-              PWR {stats.power} · HST {stats.haste} · SPR {stats.spirit}
-            </span>
-            <ChevronUp
-              className={`h-3 w-3 text-slate-400 transition ${gearOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
-
-          {gearOpen && (
-            <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-2xl border border-emerald-400/25 bg-slate-900/95 p-2.5 shadow-2xl shadow-black/60 backdrop-blur-xl">
-              <div className="space-y-2">
-                {GEAR_SLOTS.map((slot) => {
-                  const items = COMBAT_GEAR.filter((g) => g.slot === slot);
-                  const equippedId = equippedBySlot[slot];
-                  return (
-                    <div key={slot}>
-                      <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                        {SLOT_LABELS[slot]}
-                      </p>
-                      <div className="space-y-1">
-                        {items.map((item) => {
-                          const isEquipped = item.id === equippedId;
-                          const isPrestige = Boolean(item.bindOnPickup);
-                          const isLocked =
-                            isPrestige && !unlockedGearIds.includes(item.id);
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => {
-                                if (!isLocked) onEquipGear(slot, item.id);
-                              }}
-                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-left text-[11px] font-semibold transition ${
-                                isLocked
-                                  ? 'cursor-not-allowed bg-white/[0.03] text-slate-500'
-                                  : isEquipped
-                                    ? isPrestige
-                                      ? 'cursor-pointer bg-amber-500/20 text-amber-100 ring-1 ring-amber-300/65'
-                                      : 'cursor-pointer bg-emerald-500/20 text-white ring-1 ring-emerald-400/50'
-                                    : isPrestige
-                                      ? 'cursor-pointer border border-amber-300/30 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                                      : 'cursor-pointer bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                              }`}
-                            >
-                              <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <span className={isLocked ? 'opacity-50' : ''}>
-                                  {item.emoji}
-                                </span>
-                                <span className="truncate">{item.name}</span>
-                              </span>
-                              {isLocked ? (
-                                <span className="shrink-0 rounded-full border border-white/10 bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-slate-400">
-                                  🔒 {item.unlockRequirement ?? 'Locked'}
-                                </span>
-                              ) : (
-                                <span
-                                  className={`shrink-0 text-[10px] font-bold tabular-nums ${
-                                    isPrestige ? 'text-amber-200/90' : 'text-slate-400'
-                                  }`}
-                                >
-                                  {item.power}/{item.haste}/{item.spirit}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {unlockedTitles.length > 0 && (
-                  <div className="border-t border-white/10 pt-2">
-                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                      Title
-                    </p>
-                    <div className="flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onSelectTitle?.(null)}
-                        className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                          activeTitle === null
-                            ? 'bg-emerald-500/25 text-white ring-1 ring-emerald-400/50'
-                            : 'bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        None
-                      </button>
-                      {unlockedTitles.map((title) => {
-                        const selected = activeTitle === title;
-                        return (
-                          <button
-                            key={title}
-                            type="button"
-                            onClick={() => onSelectTitle?.(title)}
-                            className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                              selected
-                                ? 'bg-violet-500/30 text-violet-100 ring-1 ring-violet-300/60'
-                                : 'bg-white/5 text-slate-300 hover:bg-violet-500/20 hover:text-violet-100'
-                            }`}
-                          >
-                            ★ {title}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+            <div className="mb-2 font-bold text-white">Combat Controls</div>
+            <div className="space-y-1.5 text-slate-300">
+              {COMBAT_CONTROLS.map((row) => (
+                <div key={row.keycap} className="flex items-center justify-between gap-2">
+                  <span>{row.label}</span>
+                  <kbd className="rounded bg-[#1b2130] px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+                    {row.keycap}
+                  </kbd>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Row 2: 2 Build Weapon Slots + Q/R Abilities + Attack / Shield / Dash / Cheer */}
-      <div className="flex items-center gap-1.5">
-        {build.weapons.map((id, idx) => {
-          const meta = WEAPON_SLOTS[id];
-          const active = combatPlayer.stance === id;
-          const masteryRank = getMasteryRank(combatProgress?.masteryXp[id] ?? 0);
-
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onSwitchStance(id)}
-              className={`relative flex h-11 min-w-[72px] cursor-pointer flex-col items-center justify-center rounded-xl border px-2 transition ${
-                active
-                  ? meta.activeClasses
-                  : 'border-white/10 bg-slate-950/75 text-slate-400 hover:border-white/25 hover:bg-slate-800/80 hover:text-slate-100'
-              }`}
-            >
-              <span className="pointer-events-none absolute left-1.5 top-0.5 text-[8px] font-black leading-none text-slate-400">
-                {idx + 1}
-              </span>
-              <span
-                className={`pointer-events-none absolute right-1.5 top-0.5 text-[8px] font-extrabold leading-none tabular-nums ${
-                  active ? meta.rankClasses : 'text-slate-500'
-                }`}
-              >
-                Lv.{masteryRank}
-              </span>
-
-              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold leading-none">
-                <span className="text-xs leading-none">{meta.emoji}</span>
-                <span>{meta.label}</span>
-              </span>
-
-              {/* Built-in Combo / Clip / Bomb Pip Strip on Active Weapon */}
-              {active && (
-                <span className="pointer-events-none absolute inset-x-2 bottom-1 flex items-center justify-center gap-1">
-                  {id === 'lantern-blade' &&
-                    [1, 2, 3].map((pip) => {
-                      const lit = activeComboStep >= pip;
-                      const isFinisher = pip === 3 && activeComboStep === 3;
-                      return (
-                        <span
-                          key={pip}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            isFinisher
-                              ? 'bg-yellow-300 shadow-[0_0_6px_rgba(253,224,71,0.95)]'
-                              : lit
-                                ? meta.pipActive
-                                : 'bg-white/15'
-                          }`}
-                        />
-                      );
-                    })}
-
-                  {id === 'starbow' &&
-                    Array.from({ length: maxAmmo }, (_, idx) => {
-                      const filled = !isReloading && idx < currentAmmo;
-                      return (
-                        <span
-                          key={idx}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            isReloading
-                              ? 'animate-pulse bg-amber-300/60'
-                              : filled
-                                ? meta.pipActive
-                                : 'bg-white/15'
-                          }`}
-                        />
-                      );
-                    })}
-
-                  {id === 'ember-axe' && (
-                    <>
-                      {[1, 2].map((pip) => (
-                        <span
-                          key={pip}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
-                          }`}
-                        />
-                      ))}
-                      {Array.from({ length: combatPlayer.bloodthirstHits }, (_, idx) => (
-                        <span
-                          key={`bt${idx}`}
-                          className="h-1 w-1 shrink-0 rounded-full bg-rose-400 shadow-[0_0_4px_rgba(251,113,133,0.9)]"
-                        />
-                      ))}
-                    </>
-                  )}
-
-                  {id === 'raven-glaive' && (
-                    <>
-                      {[1, 2, 3].map((pip) => (
-                        <span
-                          key={pip}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
-                          }`}
-                        />
-                      ))}
-                      {Array.from({ length: combatPlayer.fortuneHits }, (_, idx) => (
-                        <span
-                          key={`fr${idx}`}
-                          className="h-1 w-1 shrink-0 rounded-full bg-amber-200 shadow-[0_0_4px_rgba(253,230,138,0.9)]"
-                        />
-                      ))}
-                    </>
-                  )}
-
-                  {id === 'cindermaw' && (
-                    <>
-                      {[1, 2].map((pip) => (
-                        <span
-                          key={pip}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            activeComboStep >= pip ? meta.pipActive : 'bg-white/15'
-                          }`}
-                        />
-                      ))}
-                      {Array.from({ length: COMBAT_TUNING.hammer.heatMax }, (_, idx) => (
-                        <span
-                          key={`ht${idx}`}
-                          className={`h-1 w-1 shrink-0 rounded-full ${
-                            idx < combatPlayer.heat
-                              ? `bg-orange-400 shadow-[0_0_4px_rgba(251,146,60,0.9)]${
-                                  combatPlayer.heat >= COMBAT_TUNING.hammer.heatMax ? ' animate-pulse' : ''
-                                }`
-                              : 'bg-white/15'
-                          }`}
-                        />
-                      ))}
-                    </>
-                  )}
-
-                  {id === 'hearth-mender' &&
-                    Array.from({ length: BOMB_CONFIG.maxActive }, (_, idx) => {
-                      const isReady = idx < readyBombs;
-                      return (
-                        <span
-                          key={idx}
-                          className={`h-1 flex-1 rounded-full transition-all ${
-                            isReady
-                              ? meta.pipActive
-                              : 'animate-pulse bg-amber-400/80 shadow-[0_0_5px_rgba(251,191,36,0.7)]'
-                          }`}
-                        />
-                      );
-                    })}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        {/* Q / E Abilities of the Active Weapon */}
-        {ABILITY_KEYS.map((keycap, idx) => {
-          const slot = idx as AbilitySlot;
-          const abilityId = build.abilities[combatPlayer.stance]?.[slot] ?? null;
-          const ability = abilityId ? WEAPON_ABILITIES[abilityId] : undefined;
-          const cdRemMs = Math.max(0, combatPlayer.abilityCooldownEndsAt[slot] - tickNow);
-          const onCd = Boolean(ability) && cdRemMs > 0;
-          const cdTotalMs = ability
-            ? Math.max(
-                COMBAT_TUNING.abilities.lockFloorMs,
-                Math.round(getWeaponAbilityTimings(ability, hasteFactor).cooldownMs * runBuffs.abilityCooldownMult)
-              )
-            : 1;
-          const cdSweepPct = onCd ? Math.min(100, (cdRemMs / Math.max(1, cdTotalMs)) * 100) : 0;
-          const disabled = !ability || onCd || combatPlayer.fainted;
-          const free =
-            !ability &&
-            hasFreeAbility(combatPlayer.stance, build.abilities[combatPlayer.stance] ?? [], combatProgress?.masteryXp ?? {});
-          return (
-            <AbilityTooltip
-              key={keycap}
-              ability={ability}
-              id={`ability-tip-${keycap}`}
-              footer={ability ? `${keycap} · ${Math.round(cdTotalMs / 100) / 10}s cooldown` : undefined}
-            >
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onCastAbility(slot)}
-              aria-label={ability?.name ?? `${keycap} ${free ? 'Free' : 'Locked'}`}
-              aria-describedby={ability ? `ability-tip-${keycap}` : undefined}
-              className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
-                !ability
-                  ? `cursor-not-allowed border-dashed bg-slate-950/50 ${free ? 'border-violet-300/45 text-violet-200' : 'border-white/20 text-slate-600'}`
-                  : disabled
-                    ? 'cursor-not-allowed border-white/10 bg-slate-950/80 text-slate-400'
-                    : 'cursor-pointer border-violet-400/40 bg-violet-950/60 text-violet-50 hover:-translate-y-0.5 hover:border-violet-300/75 hover:bg-violet-900/70 active:translate-y-0'
-              }`}
-            >
-              <span className="pointer-events-none absolute left-1 top-0.5 text-[8px] font-black leading-none text-violet-300/75">
-                {keycap}
-              </span>
-              {ability ? (
-                <>
-                  <span className="text-base leading-none">{ability.emoji}</span>
-                  <span className="mt-0.5 max-w-full truncate px-0.5 text-[8px] font-bold leading-none">
-                    {ability.name.split(' ')[0]}
-                  </span>
-                </>
-              ) : free ? (
-                <Plus className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              {onCd && (
-                <>
-                  <span
-                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-slate-950/75 transition-[height] duration-75"
-                    style={{ height: `${cdSweepPct}%` }}
-                  />
-                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/45 text-xs font-black tabular-nums text-violet-100">
-                    {Math.ceil(cdRemMs / 1000)}
-                  </span>
-                </>
-              )}
-            </button>
-            </AbilityTooltip>
-          );
-        })}
-
-        <div className="mx-0.5 h-7 w-px bg-white/10" aria-hidden="true" />
-
-        {/* Attack (LMB) */}
-        <button
-          type="button"
-          disabled={combatPlayer.fainted}
-          onClick={onAttack}
-          aria-label="Attack"
-          className={`relative flex h-11 min-w-[74px] flex-col items-center justify-end overflow-hidden rounded-xl border px-2 pb-1.5 pt-3 transition ${
-            combatPlayer.fainted
-              ? 'cursor-not-allowed border-white/10 bg-slate-950/80 text-slate-500'
-              : chargeReady
-                ? 'cursor-pointer border-yellow-300/80 bg-amber-500/25 text-yellow-100 ring-1 ring-yellow-300/70 shadow-[0_0_12px_rgba(253,224,71,0.5)]'
-                : chargeProgress > 0
-                  ? 'cursor-pointer border-amber-400/65 bg-amber-500/20 text-amber-100'
-                  : 'cursor-pointer border-white/15 bg-slate-800/90 text-white hover:-translate-y-0.5 hover:border-amber-300/60 hover:bg-slate-800 active:translate-y-0'
-          }`}
-        >
-          <span className="pointer-events-none absolute left-1.5 top-1 text-[8px] font-black uppercase leading-none text-amber-300/75">
-            LMB
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold leading-none">
-            <span className="text-xs leading-none">{activeWeaponMeta.emoji}</span>
-            <span>{activeWeaponMeta.actionLabel}</span>
-          </span>
-        </button>
-
-        {/* Shield (RMB) */}
-        <button
-          type="button"
-          disabled={combatPlayer.fainted || shieldBroken}
-          aria-label="Raise Shield"
-          aria-pressed={isShieldActive}
-          onPointerDown={handleShieldDown}
-          onPointerUp={handleShieldUp}
-          onPointerLeave={handleShieldUp}
-          onPointerCancel={handleShieldUp}
-          className={`relative flex h-11 min-w-[74px] flex-col items-center justify-end overflow-hidden rounded-xl border px-2 pb-1.5 pt-3 transition ${
-            combatPlayer.fainted || shieldBroken
-              ? 'cursor-not-allowed border-rose-400/35 bg-rose-950/60 text-rose-200/75'
-              : isShieldActive
-                ? 'cursor-pointer border-cyan-300/85 bg-cyan-500/25 text-cyan-50 ring-1 ring-cyan-300/75 shadow-[0_0_14px_rgba(34,211,238,0.6)]'
-                : 'cursor-pointer border-cyan-400/30 bg-cyan-950/65 text-cyan-100 hover:-translate-y-0.5 hover:border-cyan-300/70 hover:bg-cyan-900/75 active:translate-y-0'
-          }`}
-        >
-          <span className="pointer-events-none absolute left-1.5 top-1 text-[8px] font-black uppercase leading-none text-cyan-300/75">
-            RMB
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold leading-none">
-            <span className="text-xs leading-none">🛡️</span>
-            <span>Shield</span>
-          </span>
-
-          {shieldBroken && (
-            <>
-              <span
-                className="pointer-events-none absolute inset-x-0 bottom-0 bg-rose-950/75 transition-[height] duration-75"
-                style={{ height: `${shieldBrokenSweepPct}%` }}
-              />
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/45 text-xs font-black tabular-nums text-rose-200">
-                {(shieldBrokenRemMs / 1000).toFixed(1)}s
-              </span>
-            </>
-          )}
-        </button>
-
-        {/* Dash (Space) */}
-        <button
-          type="button"
-          disabled={combatPlayer.fainted || dodgeOnCd}
-          onClick={onDodge}
-          aria-label="Dodge Roll"
-          className={`relative flex h-11 min-w-[72px] flex-col items-center justify-end overflow-hidden rounded-xl border px-2 pb-1.5 pt-3 transition ${
-            combatPlayer.fainted || dodgeOnCd
-              ? 'cursor-not-allowed border-white/10 bg-slate-950/80 text-slate-400'
-              : 'cursor-pointer border-sky-400/35 bg-sky-950/75 text-sky-100 hover:-translate-y-0.5 hover:border-sky-300/70 hover:bg-sky-900/80 active:translate-y-0'
-          }`}
-        >
-          <span className="pointer-events-none absolute left-1.5 top-1 text-[8px] font-black uppercase leading-none text-sky-300/75">
-            Space
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold leading-none">
-            <span className="text-xs leading-none">💨</span>
-            <span>Dash</span>
-          </span>
-
-          {dodgeOnCd && (
-            <>
-              <span
-                className="pointer-events-none absolute inset-x-0 bottom-0 bg-slate-950/75 transition-[height] duration-75"
-                style={{ height: `${dodgeSweepPct}%` }}
-              />
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/45 text-xs font-black tabular-nums text-sky-200">
-                {(dodgeRemMs / 1000).toFixed(1)}s
-              </span>
-            </>
-          )}
-        </button>
-
-        {/* Nearby Fainted Ally Cheer Revive */}
-        {nearbyFaintedAlly && (
-          <button
-            type="button"
-            onClick={() => onCheerRevive(nearbyFaintedAlly.connectionId)}
-            className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-xl border border-amber-300/65 bg-amber-500/25 px-2.5 text-xs font-extrabold text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.35)] transition hover:-translate-y-0.5 hover:bg-amber-400/35 active:translate-y-0"
-          >
-            <span>✨</span>
-            <span className="max-w-[110px] truncate">
-              {reviveLabel} {nearbyFaintedAlly.username}
-            </span>
-          </button>
+          </div>
         )}
+
+        <button
+          type="button"
+          onClick={() => setControlsOpen((prev) => !prev)}
+          aria-expanded={controlsOpen}
+          aria-label="Controls"
+          className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition-colors ${
+            controlsOpen
+              ? 'border-sky-400/50 bg-[#1b2130] text-white'
+              : 'border-slate-700/70 bg-[#131722]/90 text-slate-200 hover:bg-[#1b2130] hover:text-white'
+          }`}
+        >
+          Controls (?)
+        </button>
       </div>
-    </div>
+    </>
   );
 }

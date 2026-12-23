@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { BrewStationState } from '@shared/activities';
 import type { AvatarCustomization, AvatarId, NameColorId } from '@shared/avatars';
 import type { ClubBadge, ClubLoungeState } from '@shared/clubs';
-import type { CombatSnapshotState, DungeonRunState } from '@shared/combat';
+import type { CombatProgressionState, CombatSnapshotState, DungeonRunState } from '@shared/combat';
 import { MUTATOR_LABELS, NODE_KIND_LABELS, ROOM_EVENT_LABELS, type RoomEventId } from '@shared/dungeons';
+import { BossBar } from './BossBar';
+import { RunBoonsShelf } from './RunBoonsShelf';
 import { RunMap } from './RunMap';
 import type { TileFlipState } from '@shared/minigames';
 import { serverNow } from '../serverClock';
@@ -167,6 +169,7 @@ interface ChatHudProps {
   pendingPartyInvite?: PartyInviteState | null;
   pendingDungeonPrompt?: PartyDungeonPromptState | null;
   combatState?: CombatSnapshotState | null;
+  combatProgress?: CombatProgressionState | null;
   onInviteToParty?: (target: { targetId?: string; targetName?: string }) => void;
   onRespondPartyInvite?: (partyId: string, accept: boolean) => void;
   onJoinPartyDungeon?: (instanceId: string) => void;
@@ -248,6 +251,7 @@ export function ChatHud({
   pendingPartyInvite,
   pendingDungeonPrompt,
   combatState,
+  combatProgress,
   onInviteToParty,
   onRespondPartyInvite,
   onJoinPartyDungeon,
@@ -438,12 +442,11 @@ export function ChatHud({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-4">
-      {/* TOP BAR */}
-      <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Room & Online Pill + 1-Click Quick-Jump Room Menu + Copy Invite + 1-Pin Quest Chip */}
-        <div className="flex flex-col items-start gap-1.5 *:pointer-events-auto">
-          <div ref={roomMenuRef} className="relative flex items-center gap-1.5">
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-end p-3">
+      {/* SLEEK GLASS TOP UTILITY BAR (#295) */}
+      <header className="pointer-events-auto fixed inset-x-0 top-0 z-20 flex h-11 items-center justify-between gap-2 border-b border-slate-700/40 bg-[#131722]/85 px-3 backdrop-blur-md">
+        {/* Left Controls */}
+        <div ref={roomMenuRef} className="relative flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -452,22 +455,22 @@ export function ChatHud({
               if (next) onRefreshFriends();
             }}
             title="Rooms & Friends"
-            className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/50 bg-[#1b2130]/90 px-2.5 py-1 text-xs font-semibold text-slate-100 transition-colors hover:bg-[#252d40]"
           >
             <span
-              className={`h-2.5 w-2.5 rounded-full ${status === 'connected'
+              className={`h-2 w-2 rounded-full ${status === 'connected'
                 ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
                 : 'animate-pulse bg-amber-400'
                 }`}
             />
             <span>{roomName}</span>
-            <span className="text-white/25">·</span>
+            <span className="text-slate-500">·</span>
             <span className="inline-flex items-center gap-1 text-slate-300">
-              <Users className="h-3.5 w-3.5" />
+              <Users className="h-3 w-3" />
               {onlineCount}
             </span>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-slate-400 transition ${roomsOpen ? 'rotate-180' : ''
+              className={`h-3 w-3 text-slate-400 transition ${roomsOpen ? 'rotate-180' : ''
                 }`}
             />
           </button>
@@ -476,7 +479,7 @@ export function ChatHud({
             type="button"
             onClick={onOpenAtlas}
             title="Map (M)"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700/40 bg-[#1b2130]/75 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-[#252d40] hover:text-white"
           >
             <MapIcon className="h-3.5 w-3.5 text-emerald-300" />
             <span className="hidden sm:inline">Map</span>
@@ -487,12 +490,12 @@ export function ChatHud({
               type="button"
               onClick={onOpenQuestJournal}
               title="Quests (L)"
-              className="relative inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-amber-300/40 hover:bg-slate-800/90 hover:text-white"
+              className="relative inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700/40 bg-[#1b2130]/75 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-[#252d40] hover:text-white"
             >
               <ScrollText className="h-3.5 w-3.5 text-amber-300" />
               <span className="hidden sm:inline">Quests</span>
               {activeErrandDef && (
-                <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
               )}
             </button>
           )}
@@ -502,11 +505,15 @@ export function ChatHud({
               type="button"
               onClick={onOpenClubModal}
               title="Clubs"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/80 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-amber-300/40 hover:bg-slate-800/90 hover:text-white"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-[#252d40] ${
+                myClubBadge
+                  ? 'border-sky-500/30 bg-[#1b2130]/75 text-sky-300'
+                  : 'border-slate-700/40 bg-[#1b2130]/75 text-slate-200'
+              }`}
             >
               {myClubBadge ? (
                 <>
-                  <ClubEmblemIcon emblemId={myClubBadge.emblemId} size={15} />
+                  <ClubEmblemIcon emblemId={myClubBadge.emblemId} size={14} />
                   <span className="font-bold text-amber-200">[{myClubBadge.tag}]</span>
                 </>
               ) : (
@@ -522,9 +529,9 @@ export function ChatHud({
             type="button"
             onClick={handleCopyInvite}
             title="Copy invite link"
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${inviteCopied
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${inviteCopied
               ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-              : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
+              : 'border-slate-700/40 bg-[#1b2130]/75 text-slate-200 hover:bg-[#252d40] hover:text-white'
               }`}
           >
             {inviteCopied ? (
@@ -545,7 +552,7 @@ export function ChatHud({
             onClick={() => onOpenFeedback?.()}
             aria-label="Feedback"
             title="Feedback"
-            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 p-2 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-700/40 bg-[#1b2130]/75 text-slate-300 transition-colors hover:bg-[#252d40] hover:text-white"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
           </button>
@@ -728,8 +735,144 @@ export function ChatHud({
           )}
           </div>
 
+        {/* Right Controls */}
+        <div className="relative flex shrink-0 items-center gap-1.5">
+          {economy && (
+            <>
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  setRoomsOpen(false);
+                  setPickerOpen(false);
+                  setPocketOpen((prev) => !prev);
+                }}
+                title="Sunbeams"
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums transition-colors ${pocketOpen
+                  ? 'border-amber-300/60 bg-amber-500/20 text-amber-100'
+                  : 'border-amber-400/25 bg-[#1b2130]/90 text-amber-300 hover:bg-[#252d40]'
+                  }`}
+              >
+                <Sun className="h-3.5 w-3.5 text-amber-300" />
+                <span>{economy.sunbeams}</span>
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  setRoomsOpen(false);
+                  setPickerOpen(false);
+                  setPocketOpen((prev) => !prev);
+                }}
+                aria-label="Pocket"
+                title="Pocket"
+                className={`relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${pocketOpen
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                  : 'border-slate-700/40 bg-[#1b2130]/75 text-slate-300 hover:bg-[#252d40] hover:text-white'
+                  }`}
+              >
+                <Backpack className="h-3.5 w-3.5" />
+                {economy.equippedItemId && (
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+                )}
+              </button>
+            </>
+          )}
+          {jukeboxTrack !== 'off' && (
+            <button
+              type="button"
+              onClick={onCycleJukebox}
+              title="Next track"
+              className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-950/80 px-2.5 py-1 text-xs font-semibold text-indigo-200 transition-colors hover:bg-indigo-900/80 sm:inline-flex"
+            >
+              <Music className="h-3.5 w-3.5 text-indigo-300" />
+              {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenSettings?.()}
+            aria-label="Settings"
+            title="Settings"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-700/40 bg-[#1b2130]/75 text-slate-300 transition-colors hover:bg-[#252d40] hover:text-white"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={muted ? 'Unmute' : 'Mute'}
+            aria-label={muted ? 'Unmute' : 'Mute'}
+            className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${muted
+              ? 'border-slate-700/40 bg-[#1b2130]/60 text-slate-400 hover:bg-[#252d40] hover:text-white'
+              : 'border-slate-700/40 bg-[#1b2130]/75 text-emerald-300 hover:bg-[#252d40]'
+              }`}
+          >
+            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setRoomsOpen(false);
+              setPocketOpen(false);
+              setPickerOpen((prev) => !prev);
+            }}
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-600/50 bg-[#1b2130]/90 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-[#252d40]"
+          >
+            <div className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full bg-white/10">
+              <AvatarPortrait
+                avatarId={user.avatarId}
+                avatarCustom={user.avatarCustom}
+                size={20}
+              />
+            </div>
+            <span className="max-w-[110px] truncate">{user.username}</span>
+            <ChevronDown
+              className={`h-3 w-3 text-slate-400 transition ${pickerOpen ? 'rotate-180' : ''
+                }`}
+            />
+          </button>
+
+          {pocketOpen && economy && onUsePocketItem && onBuyShopItem && (
+            <div className="absolute right-0 top-full z-30 mt-2">
+              <PocketPopover
+                economy={economy}
+                onUseItem={onUsePocketItem}
+                onBuyItem={onBuyShopItem}
+                onOpenCodex={onOpenCodex}
+                onClose={() => setPocketOpen(false)}
+              />
+            </div>
+          )}
+
+          {pickerOpen && (
+            <div className="absolute right-0 top-full z-30 mt-2">
+              <AvatarPickerPopover
+                user={user}
+                combatProgress={combatProgress}
+                onSelectAvatar={(id) => {
+                  onSelectAvatar(id);
+                }}
+                onUpdateProfile={onUpdateProfile}
+                onRename={onRename}
+                onLogout={onLogout}
+                onOpenMyLoft={onOpenMyLoft}
+                onClose={() => setPickerOpen(false)}
+              />
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Top-Left Contextual Stack: Pinned Quest Chip + Party Frame */}
+      {((activeErrandDef && economy?.activeErrand) ||
+        (party && onLeaveParty && onKickFromParty && onPromotePartyLeader)) && (
+        <div className="pointer-events-none fixed left-3 top-14 z-20 flex flex-col items-start gap-2 *:pointer-events-auto">
           {activeErrandDef && economy?.activeErrand && (
-            <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-slate-900/85 py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60">
+            <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-[#131722]/88 py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60">
               <button
                 type="button"
                 onClick={() => onOpenQuestJournal?.()}
@@ -761,6 +904,7 @@ export function ChatHud({
               party={party}
               selfUserId={selfPublicId}
               combatState={combatState}
+              roomPlayers={roomPlayers}
               onLeave={onLeaveParty}
               onKick={onKickFromParty}
               onPromote={onPromotePartyLeader}
@@ -768,9 +912,11 @@ export function ChatHud({
             />
           )}
         </div>
+      )}
 
-        {/* Top-Center: Reconnecting & Celebration Pills */}
-        <div className="flex flex-col items-center gap-1.5">
+      {/* Top-Center: Reconnecting & Celebration Pills */}
+      {(status === 'reconnecting' || status === 'replaced' || (celebrationVisible && celebration)) && (
+        <div className="pointer-events-none fixed left-1/2 top-14 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
           {status === 'reconnecting' && (
             <div
               role="status"
@@ -801,139 +947,7 @@ export function ChatHud({
             </div>
           )}
         </div>
-
-        {/* Top-Right: Sunbeams + Pocket + Now Playing + Mute Toggle + Avatar Switcher Chip */}
-        <div className="pointer-events-auto relative flex flex-col items-end">
-          <div className="flex items-center gap-2">
-            {economy && (
-              <>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    setRoomsOpen(false);
-                    setPickerOpen(false);
-                    setPocketOpen((prev) => !prev);
-                  }}
-                  title="Sunbeams"
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-bold tabular-nums shadow-lg backdrop-blur-md transition ${pocketOpen
-                    ? 'border-amber-300/60 bg-amber-500/20 text-amber-100'
-                    : 'border-amber-300/30 bg-slate-900/80 text-amber-200 hover:border-amber-300/50 hover:bg-slate-800/90'
-                    }`}
-                >
-                  <Sun className="h-3.5 w-3.5 text-amber-300" />
-                  <span>{economy.sunbeams}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    setRoomsOpen(false);
-                    setPickerOpen(false);
-                    setPocketOpen((prev) => !prev);
-                  }}
-                  aria-label="Pocket"
-                  title="Pocket"
-                  className={`relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${pocketOpen
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/15 bg-slate-900/80 text-slate-200 hover:border-white/30 hover:bg-slate-800/90 hover:text-white'
-                    }`}
-                >
-                  <Backpack className="h-4 w-4" />
-                  {economy.equippedItemId && (
-                    <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
-                  )}
-                </button>
-              </>
-            )}
-            {jukeboxTrack !== 'off' && (
-              <button
-                type="button"
-                onClick={onCycleJukebox}
-                title="Next track"
-                className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-950/80 px-3 py-2 text-xs font-semibold text-indigo-200 shadow-lg backdrop-blur-md transition hover:border-indigo-300/50 hover:bg-indigo-900/80 sm:inline-flex"
-              >
-                <Music className="h-3.5 w-3.5 text-indigo-300" />
-                {JUKEBOX_TRACKS.find((t) => t.id === jukeboxTrack)?.label}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onOpenSettings?.()}
-              aria-label="Settings"
-              title="Settings"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-slate-900/80 text-slate-300 shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90 hover:text-white"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              title={muted ? 'Unmute' : 'Mute'}
-              aria-label={muted ? 'Unmute' : 'Mute'}
-              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${muted
-                ? 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-slate-800/90 hover:text-white'
-                : 'border-white/15 bg-slate-900/80 text-emerald-300 hover:border-white/30 hover:bg-slate-800/90'
-                }`}
-            >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                setRoomsOpen(false);
-                setPocketOpen(false);
-                setPickerOpen((prev) => !prev);
-              }}
-              className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 py-1 pl-1.5 pr-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-white/30 hover:bg-slate-800/90"
-            >
-              <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/10">
-                <AvatarPortrait
-                  avatarId={user.avatarId}
-                  avatarCustom={user.avatarCustom}
-                  size={32}
-                />
-              </div>
-              <span className="max-w-[110px] truncate">{user.username}</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-slate-400 transition ${pickerOpen ? 'rotate-180' : ''
-                  }`}
-              />
-            </button>
-          </div>
-
-          {pocketOpen && economy && onUsePocketItem && onBuyShopItem && (
-            <div className="absolute right-0 top-full z-20 mt-2">
-              <PocketPopover
-                economy={economy}
-                onUseItem={onUsePocketItem}
-                onBuyItem={onBuyShopItem}
-                onOpenCodex={onOpenCodex}
-                onClose={() => setPocketOpen(false)}
-              />
-            </div>
-          )}
-
-          {pickerOpen && (
-            <div className="absolute right-0 top-full z-20 mt-2">
-              <AvatarPickerPopover
-                user={user}
-                onSelectAvatar={(id) => {
-                  onSelectAvatar(id);
-                }}
-                onUpdateProfile={onUpdateProfile}
-                onRename={onRename}
-                onLogout={onLogout}
-                onOpenMyLoft={onOpenMyLoft}
-                onClose={() => setPickerOpen(false)}
-              />
-            </div>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* Live Tile-Flip Mini-GATE Pill (non-blocking) */}
       {tileFlip?.active && (
@@ -952,91 +966,142 @@ export function ChatHud({
         </div>
       )}
 
-      {/* Route map (#166): collapsed strip top-right; M expands it in the intro and rest room */}
-      {dungeon && dungeon.lifecycle !== 'SUMMARY' && dungeon.map.length > 0 && (
-        <div className={`pointer-events-none fixed right-4 z-20 ${runMapOpen && runMapAllowed ? 'top-[104px]' : 'top-[68px]'}`}>
-          <RunMap map={dungeon.map} pathNodeIds={dungeon.pathNodeIds} nodeId={dungeon.nodeId} expanded={runMapOpen && runMapAllowed} />
-        </div>
-      )}
-
-      {/* Live Dungeon Stage HUD Pill (non-blocking) */}
-      {dungeon && (
-        <div className="pointer-events-auto fixed left-1/2 top-16 z-20 -translate-x-1/2">
-          <div
-            className={`inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-slate-900/92 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
-              dungeon.outcome === 'DEFEAT'
-                ? 'border-rose-300/55 text-rose-100'
-                : dungeon.lifecycle === 'SUMMARY'
-                ? 'border-emerald-300/55 text-emerald-100'
-                : dungeon.difficulty === 'starlit-hard'
-                  ? 'border-violet-300/50 text-violet-100'
-                  : 'border-sky-300/45 text-sky-100'
-            }`}
-          >
-            <Swords className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            <span className="shrink-0 font-extrabold text-white">
-              {dungeon.dungeonName}
-            </span>
-            {dungeon.difficulty === 'starlit-hard' && (
-              <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
-                ★ Hard
-              </span>
-            )}
-            <span className="text-white/25">·</span>
-            <span
-              className={`truncate text-[11px] font-bold ${
-                dungeon.outcome === 'DEFEAT'
-                  ? 'text-rose-300'
-                  : dungeon.lifecycle === 'SUMMARY' || dungeon.roomState === 'CLEARED'
-                  ? 'text-emerald-300'
-                  : dungeon.roomKind === 'boss'
-                    ? 'text-amber-200'
-                    : 'text-slate-200'
-              }`}
-            >
-              {dungeon.stageLabel}
-            </span>
-            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
-              <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (dungeon.roomKind === 'treasure' || dungeon.roomKind === 'event' || dungeon.roomKind === 'shop') && (
-              <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 ring-1 ring-amber-300/40">
-                {NODE_KIND_LABELS[dungeon.roomKind]}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.mutator && (
-              <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-300/40">
-                <Sparkles className="h-3 w-3" />
-                {MUTATOR_LABELS[dungeon.mutator]}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (
-              <span
-                className={`shrink-0 tabular-nums text-[11px] font-extrabold ${
-                  dungeon.livesRemaining > 0 ? 'text-rose-200' : 'text-slate-500'
-                }`}
-                title="Shared lives"
-              >
-                ♥ {dungeon.livesRemaining}
-              </span>
-            )}
-            {dungeon.lifecycle === 'ACTIVE' && (
-              <span className="shrink-0 tabular-nums text-[11px] font-extrabold text-orange-300" title="Ember Shards">
-                ◆ {dungeon.emberShards}
-              </span>
-            )}
-            {onLeaveDungeon && (
-              <button
-                type="button"
-                onClick={onLeaveDungeon}
-                className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
-              >
-                Exit
-              </button>
+      {/* Top-right Dungeon Shelf: Run Boons + Route Map (#166, #294) stacked cleanly with zero overlap */}
+      {(() => {
+        const selfCombat =
+          selfId && combatState
+            ? combatState.players.find((p) => p.connectionId === selfId) ?? null
+            : null;
+        const showMap = Boolean(dungeon && dungeon.lifecycle !== 'SUMMARY' && dungeon.map.length > 0);
+        const hasBoons = Boolean(
+          selfCombat?.runBuffs &&
+            Object.values(selfCombat.runBuffs).some((n) => typeof n === 'number' && n > 0)
+        );
+        if (!showMap && !hasBoons) return null;
+        return (
+          <div className="pointer-events-none fixed right-4 top-16 z-20 flex flex-col items-end gap-2">
+            {hasBoons && <RunBoonsShelf runBuffs={selfCombat?.runBuffs} />}
+            {showMap && dungeon && (
+              <RunMap
+                map={dungeon.map}
+                pathNodeIds={dungeon.pathNodeIds}
+                nodeId={dungeon.nodeId}
+                expanded={runMapOpen && runMapAllowed}
+              />
             )}
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Top-Center Unified Dungeon Strip & Boss Bar (#294) */}
+      {(() => {
+        const activeBoss = combatState?.enemies.find((e) => {
+          if (!e.alive) return false;
+          if (dungeon) {
+            return (
+              e.kind === 'boss' ||
+              (e.kind === 'miniboss' && (dungeon.roomKind === 'boss' || dungeon.roomKind === 'elite'))
+            );
+          }
+          // In overworld combat zones (e.g. Lantern Grove), show boss bar only once engaged
+          return (e.kind === 'boss' || e.kind === 'miniboss') && (e.hp < e.maxHp || e.lastHitAt > 0);
+        }) ?? null;
+
+        if (!dungeon && !activeBoss) return null;
+
+        const elapsedSecs = dungeon ? Math.max(0, Math.floor(dungeon.activeElapsedMs / 1000)) : 0;
+        const elapsedText = `${String(Math.floor(elapsedSecs / 60)).padStart(2, '0')}:${String(elapsedSecs % 60).padStart(2, '0')}`;
+
+        return (
+          <section
+            id="dungeon-boss-strip"
+            className="pointer-events-none fixed left-1/2 top-14 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5"
+          >
+            {dungeon && (
+              <div
+                className={`pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-[#131722]/90 py-1 pl-3.5 pr-1.5 text-xs font-bold shadow-xl shadow-black/45 backdrop-blur-md ${
+                  dungeon.outcome === 'DEFEAT'
+                    ? 'border-rose-300/55 text-rose-100'
+                    : dungeon.lifecycle === 'SUMMARY'
+                    ? 'border-emerald-300/55 text-emerald-100'
+                    : dungeon.difficulty === 'starlit-hard'
+                      ? 'border-violet-300/50 text-violet-100'
+                      : 'border-sky-300/45 text-sky-100'
+                }`}
+              >
+                <Swords className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                <span className="shrink-0 font-extrabold text-white">
+                  {dungeon.dungeonName}
+                </span>
+                {dungeon.difficulty === 'starlit-hard' && (
+                  <span className="shrink-0 rounded-full bg-violet-500/30 px-2 py-0.5 text-[10px] font-extrabold text-violet-200 ring-1 ring-violet-300/40">
+                    ★ Hard
+                  </span>
+                )}
+                <span className="text-white/25">·</span>
+                <span
+                  className={`truncate text-[11px] font-bold ${
+                    dungeon.outcome === 'DEFEAT'
+                      ? 'text-rose-300'
+                      : dungeon.lifecycle === 'SUMMARY' || dungeon.roomState === 'CLEARED'
+                      ? 'text-emerald-300'
+                      : dungeon.roomKind === 'boss'
+                        ? 'text-amber-200'
+                        : 'text-slate-200'
+                  }`}
+                >
+                  {dungeon.stageLabel}
+                </span>
+                {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.roomEvent && (
+                  <RoomEventChip dungeon={dungeon} event={dungeon.roomEvent} />
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (dungeon.roomKind === 'treasure' || dungeon.roomKind === 'event' || dungeon.roomKind === 'shop') && (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 ring-1 ring-amber-300/40">
+                    {NODE_KIND_LABELS[dungeon.roomKind]}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && dungeon.roomState === 'LOCKED_COMBAT' && dungeon.mutator && (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-300/40">
+                    <Sparkles className="h-3 w-3" />
+                    {MUTATOR_LABELS[dungeon.mutator]}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span
+                    className={`shrink-0 tabular-nums text-[11px] font-extrabold ${
+                      dungeon.livesRemaining > 0 ? 'text-rose-200' : 'text-slate-500'
+                    }`}
+                    title="Shared lives"
+                  >
+                    ♥ {dungeon.livesRemaining}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span className="shrink-0 tabular-nums text-[11px] font-extrabold text-orange-300" title="Ember Shards">
+                    ◆ {dungeon.emberShards}
+                  </span>
+                )}
+                {dungeon.lifecycle === 'ACTIVE' && (
+                  <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-300" title="Elapsed">
+                    {elapsedText}
+                  </span>
+                )}
+                {onLeaveDungeon && (
+                  <button
+                    type="button"
+                    onClick={onLeaveDungeon}
+                    className="ml-1 shrink-0 cursor-pointer rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 transition hover:bg-rose-500/25 hover:text-rose-100"
+                  >
+                    Exit
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeBoss && <BossBar enemy={activeBoss} selfId={selfId} />}
+          </section>
+        );
+      })()}
 
       {/* Live Club Lounge HUD Pill (non-blocking) */}
       {clubLounge && (
@@ -1083,7 +1148,7 @@ export function ChatHud({
       {/* Bottom-Center Contextual Stack (reclaims bottom-center canvas in peaceful zones) */}
       <div
         className={`pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 ${
-          isCombatRoom ? 'bottom-44' : 'bottom-5'
+          isCombatRoom ? 'bottom-36' : 'bottom-5'
         }`}
       >
         {/* Transient non-blocking toast or 1-line Landmark Lore banner */}

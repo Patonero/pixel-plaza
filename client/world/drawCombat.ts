@@ -17,6 +17,20 @@ import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
 import { hiddenEnemies, hiddenPickups } from './enemyVisibility';
 
+// Allocation-free scratch buffer & lookup tables for world-space enemy debuff chips (#294)
+const WORLD_DEBUFF_SCRATCH = new Uint8Array(7);
+const WORLD_DEBUFF_COLORS = [
+  '',
+  '#fbbf24', // 1: Mark
+  '#fde047', // 2: Exposed
+  '#67e8f9', // 3: Frozen
+  '#38bdf8', // 4: Chill
+  '#7dd3fc', // 5: Snare
+  '#fb923c', // 6: Taunt
+  '#c4b5fd', // 7: Shielded
+] as const;
+const WORLD_DEBUFF_GLYPHS = ['', 'M', '!', '❄', '·', 'S', 'T', '⛨'] as const;
+
 export interface LocalChargeOverlayState {
   progress: number;
   ready: boolean;
@@ -1579,12 +1593,45 @@ function drawEnemy(
   }
 
   // Frost (chill) bar under the poise bar slot; hidden at 0
-  if (chill > 0.01 || isFrozen) {
+  const hasFrostBar = chill > 0.01 || isFrozen;
+  if (hasFrostBar) {
     const frostY = barY + barH + 5.5;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
     ctx.fillRect(-barW / 2, frostY, barW, 2.5);
     ctx.fillStyle = isFrozen ? '#ecfeff' : '#67e8f9';
     ctx.fillRect(-barW / 2, frostY, barW * (isFrozen ? 1 : chill), 2.5);
+  }
+
+  // World-space target debuff chips (#294): allocation-free 14x14 icons under enemy bars
+  let debuffCount = 0;
+  if (markLeft > 0) WORLD_DEBUFF_SCRATCH[debuffCount++] = 1; // Mark (amber)
+  if (selfId && (enemy.exposed?.[selfId] ?? 0) > wallNow) WORLD_DEBUFF_SCRATCH[debuffCount++] = 2; // Exposed (gold)
+  if (isFrozen) WORLD_DEBUFF_SCRATCH[debuffCount++] = 3; // Frozen (cyan)
+  else if (chill > 0.05) WORLD_DEBUFF_SCRATCH[debuffCount++] = 4; // Chill (sky)
+  if (isSnared) WORLD_DEBUFF_SCRATCH[debuffCount++] = 5; // Snare (sky)
+  if (enemy.tauntUntil > wallNow) WORLD_DEBUFF_SCRATCH[debuffCount++] = 6; // Taunt (orange)
+  if (enemy.shielded) WORLD_DEBUFF_SCRATCH[debuffCount++] = 7; // Shielded (violet)
+
+  if (debuffCount > 0) {
+    const chipSize = 14;
+    const chipGap = 3;
+    const totalW = debuffCount * chipSize + (debuffCount - 1) * chipGap;
+    const startX = -totalW / 2;
+    const chipY = barY + barH + (hasFrostBar ? 10 : poiseImmune || poisePct > 0 ? 6.5 : 3);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    for (let i = 0; i < debuffCount; i++) {
+      const code = WORLD_DEBUFF_SCRATCH[i];
+      const cx = startX + i * (chipSize + chipGap);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillRect(cx, chipY, chipSize, chipSize);
+      ctx.strokeStyle = WORLD_DEBUFF_COLORS[code];
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx + 0.5, chipY + 0.5, chipSize - 1, chipSize - 1);
+      ctx.fillStyle = WORLD_DEBUFF_COLORS[code];
+      ctx.fillText(WORLD_DEBUFF_GLYPHS[code], cx + chipSize / 2, chipY + chipSize / 2 + 0.5);
+    }
   }
 
   ctx.restore();

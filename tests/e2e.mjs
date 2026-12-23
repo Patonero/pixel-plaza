@@ -1257,16 +1257,22 @@ async function main() {
     await page.getByText(/Welcome to Lantern Grove/i).first().waitFor({ timeout: 6000 });
     const swordBtn = page.getByRole('button', { name: /^.*Sword/i });
     const bombBtn = page.getByRole('button', { name: /Bomb/i });
-    const attackBtn = page.getByRole('button', { name: 'Attack' });
     const shieldBtn = page.getByRole('button', { name: 'Raise Shield' });
     const dodgeBtn = page.getByRole('button', { name: 'Dodge Roll' });
-    const gearBtn = page.getByRole('button', { name: 'Combat Gear' });
+    const controlsBtn = page.getByRole('button', { name: 'Controls' });
     await swordBtn.first().waitFor({ timeout: 6000 });
     await bombBtn.first().waitFor({ timeout: 4000 });
-    await attackBtn.waitFor({ timeout: 4000 });
     await shieldBtn.waitFor({ timeout: 4000 });
     await dodgeBtn.waitFor({ timeout: 4000 });
-    await gearBtn.waitFor({ timeout: 4000 });
+    await controlsBtn.waitFor({ timeout: 4000 });
+    assert(
+      (await page.getByRole('button', { name: 'Attack' }).count()) === 0,
+      'Legacy LMB Attack button should not render on the frameless combat dock'
+    );
+    assert(
+      (await page.getByRole('button', { name: 'Combat Gear' }).count()) === 0,
+      'Legacy Combat Gear button should not render on the frameless combat dock'
+    );
     assert(
       (await page.getByRole('button', { name: /Blaster/i }).count()) === 0,
       'Blaster should not be on the combat bar for a Sword + Bomb build'
@@ -1329,45 +1335,36 @@ async function main() {
       'Swap to Bomb via key 2'
     );
     await page.getByRole('button', { name: 'Healing Mist' }).waitFor({ timeout: 2000 });
-    await page.mouse.click(640, 220);
+    // Throw south: the Lunge leaves the player beside the Armory, and a click on it opens the modal
+    const bombAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
+    await page.mouse.click(bombAim.x, bombAim.y);
     await page.waitForTimeout(1000);
     await page.keyboard.press('q');
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-sk-bomb-blaster.png');
     await saveShot(page, 'e2e-p31-lantern-grove.png');
 
-    // Trigger Dodge Roll (Space), switch back to Sword (1 key) & verify 3-slot Combat Gear popover.
-    // The Armory sits under the Whispering Meadow portal: aim south first so the dash never carries the player out of the grove.
+    // Trigger Dodge Roll (Space — face and aim south so we never dash back into the north Meadow portal), switch back to Sword (1 key) & verify Controls (?) keybind popover
     const dashAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
     await page.mouse.move(dashAim.x, dashAim.y);
+    await page.keyboard.down('KeyS');
     await page.keyboard.press('Space');
+    await page.keyboard.up('KeyS');
     await page.waitForTimeout(220);
     await page.keyboard.press('1');
     await waitUntil(
       async () => (await swordBtn.first().getAttribute('aria-pressed')) === 'true',
       'Swap back to Sword via key 1'
     );
-    // The chip shifts while hits add a Dizzy badge beside it, so click without the stability wait and check the result
-    const weaponHeading = page.getByText('Weapon', { exact: true });
-    const charmHeading = page.getByText('Charm', { exact: true });
-    const cloakHeading = page.getByText('Cloak', { exact: true });
-    await waitUntil(async () => {
-      if (await weaponHeading.isVisible()) return true;
-      await gearBtn.click({ force: true, timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(150);
-      return weaponHeading.isVisible();
-    }, 'Combat Gear popover should open', 10000);
-    await weaponHeading.waitFor({ timeout: 4000 });
-    await charmHeading.waitFor({ timeout: 4000 });
-    await cloakHeading.waitFor({ timeout: 4000 });
-    await waitUntil(async () => {
-      if (!(await weaponHeading.isVisible())) return true;
-      await gearBtn.click({ force: true, timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(150);
-      return !(await weaponHeading.isVisible());
-    }, 'Combat Gear popover should close', 10000);
+    const controlsDialog = page.getByRole('dialog', { name: 'Combat Controls' });
+    await controlsBtn.click();
+    await controlsDialog.waitFor({ timeout: 4000 });
+    await controlsDialog.getByText('LMB', { exact: true }).waitFor({ timeout: 2000 });
+    await controlsDialog.getByText('Q / R', { exact: true }).waitFor({ timeout: 2000 });
+    await controlsBtn.click();
+    await controlsDialog.waitFor({ state: 'hidden', timeout: 4000 });
     console.log(
-      '[e2e] 12. Lantern Grove combat (combo, charge, Shield, Q Lunge Strike, swap to Bomb, Q Healing Mist, Dash & Gear) OK'
+      '[e2e] 12. Lantern Grove combat (combo, charge, Shield, Q Lunge Strike, swap to Bomb, Q Healing Mist, Dash & Controls) OK'
     );
 
     // 13. P3.2 Tiered Adventure Content: Adventure Gate, Tier 2 Sunken Lantern Crypt & Tier 3 Eclipse Sanctum (★ Hard)
@@ -1407,7 +1404,7 @@ async function main() {
     // #124/#163 map run: clear room 1, walk out the east exit, arrive on row 2 (a fight, chest, shrine or shop)
     await dungeonPill.getByText('Act 1 · 1/10').waitFor({ timeout: 8000 });
     await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
-    await attackBtn.waitFor({ timeout: 4000 });
+    await dodgeBtn.waitFor({ timeout: 4000 });
     const fightStart = Date.now();
     while (live.dungeon?.roomState !== 'CLEARED') {
       assert(Date.now() - fightStart < 60000, 'Room 1 should clear within 60s');
@@ -1483,12 +1480,15 @@ async function main() {
     await merchant.getByText(/^1\/\d+$/).first().waitFor({ timeout: 3000 });
     await saveShot(page, 'e2e-128-merchant.png');
     await merchant.getByRole('button', { name: 'Close' }).click();
+    await page.locator('#run-boons-shelf').waitFor({ state: 'visible', timeout: 4000 });
 
     // #131 summary: dev-jump to the boss with near-zero enemy HP, win, read the summary modal
     devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01 } });
     await page.waitForTimeout(200);
     devSend({ type: 'dev_dungeon_jump', roomIndex: live.dungeon.roomCount - 1 });
     await dungeonPill.getByText(`Act 2 · ${live.dungeon.roomCount}/${live.dungeon.roomCount}`).waitFor({ timeout: 6000 });
+    await page.locator('#boss-bar').waitFor({ state: 'visible', timeout: 6000 });
+    await saveShot(page, 'e2e-294-boss-bar.png');
     const bossStart = Date.now();
     while (live.dungeon?.lifecycle !== 'SUMMARY') {
       assert(Date.now() - bossStart < 30000, 'Boss room should clear within 30s');
