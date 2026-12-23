@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { decorBlocksLoS, decorCollider, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
+import { decorBlocksLoS, decorCollider, decorLight, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
 import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
@@ -161,6 +161,16 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
         const low = decorBlocksLoS(o.decorKind, o.blocksLoS) ? {} : { blocksLoS: false as const };
         if (c?.kind === 'circle') obstacles.push({ kind: 'circle', id: o.id, x: o.x + c.dx, y: o.y + c.dy, radius: c.radius, ...low });
         else if (c) obstacles.push({ kind: 'rect', id: o.id, x: o.x + c.dx, y: o.y + c.dy, width: c.width, height: c.height, ...low });
+        const l = decorLight(o.decorKind, o.params);
+        if (l) {
+          lights.push({
+            id: `${o.id}-light`,
+            x: o.x + l.dx,
+            y: o.y + l.dy,
+            radiusPx: l.radiusPx,
+            ...(l.revealsFog === false ? { revealsFog: false as const } : {}),
+          });
+        }
         break;
       }
     }

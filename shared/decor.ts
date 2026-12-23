@@ -11,12 +11,26 @@ const colour = z.string().regex(/^#[0-9a-f]{6}$/i);
 /** Collider relative to the decor's (x, y); the map loader adds it to the room's obstacles under the decor's id. */
 export type DecorCollider = { kind: 'circle'; dx: number; dy: number; radius: number } | { kind: 'rect'; dx: number; dy: number; width: number; height: number };
 
+/** Optional light emitted by a decor piece (e.g. sconces, braziers), auto-registered as an ArenaLight. */
+export interface DecorLight {
+  dx: number;
+  dy: number;
+  radiusPx: number;
+  revealsFog: boolean;
+}
+
 interface DecorSpec<S extends z.ZodRawShape> {
   schema: z.ZodObject<S, 'strict'>;
   defaults: z.infer<z.ZodObject<S, 'strict'>>;
   collider?: (p: z.infer<z.ZodObject<S, 'strict'>>) => DecorCollider;
+  /** Optional attached light source emitted into the room's arena lights. */
+  light?: (p: z.infer<z.ZodObject<S, 'strict'>>) => DecorLight | null;
   /** Collider blocks line of sight (#312): tall pillars and walls. Absent = low cover; a placement can override. */
   blocksLoS?: true;
+  /** 1-HP breakable clutter (smashes on player melee/projectile hit, removing collider for the run). */
+  destructible?: true;
+  /** Optional palette category in the Map Editor (e.g. 'crypt'). */
+  category?: 'crypt';
 }
 const spec = <S extends z.ZodRawShape>(s: DecorSpec<S>) => s;
 
@@ -270,20 +284,120 @@ export const DECOR_KINDS = {
   // Sunken Crypt hub and run arenas (#254)
   'crypt-pillar': spec({
     blocksLoS: true,
+    category: 'crypt',
     schema: z.object({ radius: n.min(10).max(49) }).strict(),
     defaults: { radius: 24 },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
   }),
   'rune-well': spec({
+    category: 'crypt',
     schema: z.object({ radius: n.min(20).max(200), spin: z.boolean() }).strict(),
     defaults: { radius: 60, spin: true },
     collider: (p) => ({ kind: 'circle', dx: 0, dy: 0, radius: p.radius }),
   }),
   'rubble-block': spec({
     blocksLoS: true,
+    category: 'crypt',
     schema: z.object({ width: n.min(4).max(1200), height: n.min(4).max(1200) }).strict(),
     defaults: { width: 120, height: 40 },
     collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
+  // Sunken Lantern Crypt 11-prop Grid 20 kit
+  'crypt-ruined-wall': spec({
+    category: 'crypt',
+    schema: z.object({ width: n.min(20).max(800), height: n.min(20).max(800) }).strict(),
+    defaults: { width: 120, height: 40 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
+  'crypt-gatepost-arch': spec({
+    blocksLoS: true,
+    category: 'crypt',
+    schema: z.object({ vertical: z.boolean(), flip: z.boolean(), sconce: z.boolean() }).strict(),
+    defaults: { vertical: true, flip: false, sconce: true },
+    collider: (p) =>
+      p.vertical
+        ? { kind: 'rect', dx: 0, dy: 0, width: 40, height: 100 }
+        : { kind: 'rect', dx: 0, dy: 0, width: 100, height: 40 },
+    light: (p) =>
+      p.sconce
+        ? {
+            dx: p.vertical ? 20 : p.flip ? 22 : 78,
+            dy: p.vertical ? (p.flip ? 22 : 78) : 20,
+            radiusPx: 140,
+            revealsFog: true,
+          }
+        : null,
+  }),
+  'crypt-ossuary-wall': spec({
+    blocksLoS: true,
+    category: 'crypt',
+    schema: z.object({ width: n.min(40).max(800), height: n.min(40).max(800) }).strict(),
+    defaults: { width: 160, height: 60 },
+    collider: (p) => ({ kind: 'rect', dx: 0, dy: 0, width: p.width, height: p.height }),
+  }),
+  'crypt-sunken-altar': spec({
+    blocksLoS: true,
+    category: 'crypt',
+    schema: z.object({ vertical: z.boolean() }).strict(),
+    defaults: { vertical: false },
+    collider: (p) =>
+      p.vertical
+        ? { kind: 'rect', dx: 0, dy: 0, width: 80, height: 100 }
+        : { kind: 'rect', dx: 0, dy: 0, width: 100, height: 80 },
+  }),
+  'crypt-wall-sconce': spec({
+    category: 'crypt',
+    schema: z.object({ radiusPx: n.min(40).max(400), revealsFog: z.boolean() }).strict(),
+    defaults: { radiusPx: 160, revealsFog: true },
+    light: (p) => ({ dx: 10, dy: 10, radiusPx: p.radiusPx, revealsFog: p.revealsFog }),
+  }),
+  'crypt-urn-cluster': spec({
+    destructible: true,
+    category: 'crypt',
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 40, height: 40 }),
+  }),
+  'crypt-wall-post': spec({
+    blocksLoS: true,
+    category: 'crypt',
+    schema: z.object({}).strict(),
+    defaults: {},
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 40, height: 40 }),
+  }),
+  'crypt-iron-grate': spec({
+    category: 'crypt',
+    schema: z.object({ length: n.min(40).max(400), vertical: z.boolean() }).strict(),
+    defaults: { length: 80, vertical: false },
+    collider: (p) =>
+      p.vertical
+        ? { kind: 'rect', dx: 0, dy: 0, width: 20, height: p.length }
+        : { kind: 'rect', dx: 0, dy: 0, width: p.length, height: 20 },
+  }),
+  'crypt-sarcophagus': spec({
+    category: 'crypt',
+    schema: z.object({ vertical: z.boolean() }).strict(),
+    defaults: { vertical: true },
+    collider: (p) =>
+      p.vertical
+        ? { kind: 'rect', dx: 0, dy: 0, width: 60, height: 100 }
+        : { kind: 'rect', dx: 0, dy: 0, width: 100, height: 60 },
+  }),
+  'crypt-brazier': spec({
+    category: 'crypt',
+    schema: z.object({ radiusPx: n.min(40).max(400), revealsFog: z.boolean() }).strict(),
+    defaults: { radiusPx: 180, revealsFog: true },
+    collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 40, height: 40 }),
+    light: (p) => ({ dx: 20, dy: 20, radiusPx: p.radiusPx, revealsFog: p.revealsFog }),
+  }),
+  'crypt-rubble-pile': spec({
+    category: 'crypt',
+    schema: z.object({ vertical: z.boolean() }).strict(),
+    defaults: { vertical: false },
+    collider: (p) =>
+      p.vertical
+        ? { kind: 'rect', dx: 0, dy: 0, width: 40, height: 60 }
+        : { kind: 'rect', dx: 0, dy: 0, width: 60, height: 40 },
   }),
   // Eclipse Sanctum hub and run arenas (#254)
   obelisk: spec({
@@ -353,4 +467,20 @@ export function decorCollider(kind: DecorKind, params: unknown): DecorCollider |
 export function decorBlocksLoS(kind: string, override: boolean | undefined): boolean {
   if (override !== undefined) return override;
   return isDecorKind(kind) && (DECOR_KINDS[kind] as { blocksLoS?: true }).blocksLoS === true;
+}
+
+/** Optional attached light emitted by a decor piece (e.g. wall sconce, brazier, gatepost sconce). */
+export function decorLight(kind: DecorKind, params: unknown): DecorLight | null {
+  const s = DECOR_KINDS[kind] as DecorSpec<z.ZodRawShape>;
+  return s.light ? s.light(decorParams(kind, params) as never) : null;
+}
+
+/** True when this decor kind is 1-HP breakable clutter (e.g. clay urn cluster). */
+export function isDestructibleDecor(kind: string): boolean {
+  return isDecorKind(kind) && (DECOR_KINDS[kind] as { destructible?: true }).destructible === true;
+}
+
+/** Palette category for a decor kind in the Map Editor. */
+export function decorCategory(kind: DecorKind): 'crypt' | 'general' {
+  return (DECOR_KINDS[kind] as { category?: 'crypt' }).category === 'crypt' ? 'crypt' : 'general';
 }

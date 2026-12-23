@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BrickWall, CloudFog, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
-import { DECOR_KIND_IDS, decorBlocksLoS, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
+import { DECOR_KIND_IDS, decorBlocksLoS, decorCategory, decorCollider, isDecorKind, type DecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import type { MapIssue } from '@shared/mapLint';
@@ -18,6 +18,7 @@ import { DecorThumb } from '../editor/DecorThumb';
 import { DECOR_DRAW } from '../world/decor';
 import {
   applyDiff,
+  canRotate,
   commit,
   diffFrom,
   emptyHistory,
@@ -26,6 +27,7 @@ import {
   intersects,
   redo,
   resize,
+  rotateObject,
   snapMove,
   snapValue,
   translate,
@@ -452,6 +454,7 @@ export default function MapEditorPage() {
   const [note, setNote] = useState('');
   const [serverIssues, setServerIssues] = useState<MapIssue[]>([]);
   const [addOpen, setAddOpen] = useState(false);
+  const [decorCat, setDecorCat] = useState<'all' | 'crypt' | 'general'>('all');
   const [view, setView] = useState<'room' | 'world'>('room');
   const [picking, setPicking] = useState(false);
   /** Play room result (#252): shown beside the button until the next room loads */
@@ -518,6 +521,7 @@ export default function MapEditorPage() {
         setServerIssues([]);
         setPublishing('closed');
         setPlayNote('');
+        setDecorCat(parsed.id.startsWith('crypt') || parsed.id === 'sunken-crypt' || parsed.id.includes('sanctum') ? 'crypt' : 'all');
         setMap(parsed);
       })
       .catch((err) => console.warn('map load failed', err));
@@ -653,6 +657,19 @@ export default function MapEditorPage() {
     applyEdit(gone.map((o) => ({ id: o.id, before: o, after: null })), []);
   };
 
+  const rotateSelected = () => {
+    const { map: m, selection: sel, grid: g, snapOn: snap } = live.current;
+    if (!m || !sel.size || gesture.current.mode !== 'idle') return;
+    const stepPx = snap ? g.step : undefined;
+    const diff: Diff = [];
+    for (const o of m.objects) {
+      if (!sel.has(o.id) || !canRotate(o)) continue;
+      const after = rotateObject(o, stepPx);
+      if (JSON.stringify(o) !== JSON.stringify(after)) diff.push({ id: o.id, before: o, after });
+    }
+    applyEdit(diff);
+  };
+
   const paste = (objects: readonly MapObject[]) => {
     const m = live.current.map;
     if (!m || !objects.length) return;
@@ -756,7 +773,7 @@ export default function MapEditorPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const mod = e.ctrlKey || e.metaKey;
@@ -791,6 +808,9 @@ export default function MapEditorPage() {
         const [ax, ay] = arrows[e.key]!;
         const d = e.shiftKey ? live.current.grid.step : 1;
         nudge(ax * d, ay * d);
+      } else if (!mod && !e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        rotateSelected();
       } else if (e.key === 'f' || e.key === 'F') fit();
       else if (e.key === '+' || e.key === '=' || e.key === '-') {
         camRef.current = zoomAt(camRef.current, canvas.clientWidth / 2, canvas.clientHeight / 2, e.key !== '-');
@@ -1118,17 +1138,36 @@ export default function MapEditorPage() {
                   return (
                     <div key={l.id} className="py-0.5">
                       <div className="px-2 text-[10px] font-bold uppercase tracking-wider" style={{ color: l.color }}>{l.label}</div>
-                      {l.id === 'decor'
-                        ? DECOR_KIND_IDS.map((d) => (
+                      {l.id === 'decor' ? (
+                        <>
+                          <div className="mb-1 flex gap-0.5 px-1" role="group" aria-label="Decor category">
+                            {(['all', 'crypt', 'general'] as const).map((cat) => (
+                              <button
+                                key={cat}
+                                type="button"
+                                aria-pressed={decorCat === cat}
+                                onClick={() => setDecorCat(cat)}
+                                className={`flex-1 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-bold capitalize ${
+                                  decorCat === cat ? 'bg-emerald-500/25 text-emerald-200' : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                                }`}
+                              >
+                                {cat}
+                              </button>
+                            ))}
+                          </div>
+                          {DECOR_KIND_IDS.filter((d) => decorCat === 'all' || decorCategory(d) === decorCat).map((d) => (
                             <button key={d} type="button" role="menuitem" aria-label={d} onClick={() => add({ decor: d })} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
                               <DecorThumb kind={d} /> {DECOR_DRAW[d].label}
                             </button>
-                          ))
-                        : kinds.map((k) => (
-                            <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
-                              {k}
-                            </button>
                           ))}
+                        </>
+                      ) : (
+                        kinds.map((k) => (
+                          <button key={k} type="button" role="menuitem" onClick={() => add(k)} className="block w-full cursor-pointer rounded-lg px-2 py-1 text-left text-slate-200 hover:bg-white/10">
+                            {k}
+                          </button>
+                        ))
+                      )}
                     </div>
                   );
                 })}
@@ -1215,6 +1254,7 @@ export default function MapEditorPage() {
             key={selected.id}
             object={selected}
             onChange={(after) => applyEdit([{ id: selected.id, before: selected, after }], [after.id])}
+            onRotate={rotateSelected}
           />
         )}
         {selected?.kind === 'portal' && (

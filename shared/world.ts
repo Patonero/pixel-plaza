@@ -356,6 +356,7 @@ export function setDungeonArena(
 
 export function clearDungeonArena(roomKey: string): void {
   dungeonArenas.delete(roomKey);
+  clearBrokenDecor(roomKey);
 }
 
 export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | null {
@@ -470,6 +471,51 @@ export function clampToWorld(
   };
 }
 
+const brokenDecor = new Map<string, Set<string>>();
+
+export function getBrokenDecor(roomKey: string): ReadonlySet<string> | undefined {
+  return brokenDecor.get(roomKey);
+}
+
+export function setBrokenDecor(
+  roomKey: string,
+  ids: readonly string[] | ReadonlySet<string> | undefined
+): void {
+  const prev = brokenDecor.get(roomKey);
+  const size = ids ? (Array.isArray(ids) ? ids.length : (ids as ReadonlySet<string>).size) : 0;
+  if (size === 0) {
+    if (prev) {
+      brokenDecor.delete(roomKey);
+      walkGridCache.delete(roomKey);
+    }
+    return;
+  }
+  let set = prev;
+  if (!set) {
+    set = new Set<string>();
+    brokenDecor.set(roomKey, set);
+  }
+  let changed = set.size !== size;
+  if (!changed) {
+    for (const id of ids!) {
+      if (!set.has(id)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  set.clear();
+  for (const id of ids!) set.add(id);
+  walkGridCache.delete(roomKey);
+}
+
+export function clearBrokenDecor(roomKey: string): void {
+  if (brokenDecor.delete(roomKey)) {
+    walkGridCache.delete(roomKey);
+  }
+}
+
 export function resolveCollisions(
   targetX: number,
   targetY: number,
@@ -477,6 +523,7 @@ export function resolveCollisions(
   roomId: string = 'sunbeam-plaza'
 ): { x: number; y: number } {
   const obstacles = getRoomDefinition(roomId).obstacles;
+  const broken = brokenDecor.get(roomId);
   // Dynamic colliders (locked gate, Cracked Wall) also feed the walk grid and line of sight (#162)
   const obstacleCount = obstacles.length + DYNAMIC_SLOTS;
   let { x, y } = clampToWorld(targetX, targetY, roomId);
@@ -485,6 +532,7 @@ export function resolveCollisions(
     for (let i = 0; i < obstacleCount; i++) {
       const obs = i < obstacles.length ? obstacles[i]! : dynamicObstacle(roomId, i - obstacles.length);
       if (!obs) continue;
+      if (broken && i < obstacles.length && broken.has(obs.id)) continue;
       if (obs.kind === 'circle') {
         const dx = x - obs.x;
         const dy = y - obs.y;
@@ -677,7 +725,9 @@ function isPointBlocked(
   ) {
     return true;
   }
+  const broken = brokenDecor.get(roomId);
   for (const obs of getRoomDefinition(roomId).obstacles) {
+    if (broken?.has(obs.id)) continue;
     if (obstacleBlocks(obs, x, y, radius)) return true;
   }
   for (let i = 0; i < DYNAMIC_SLOTS; i++) {
@@ -734,11 +784,13 @@ export function hasWalkLine(
 function getWalkGrid(roomId: string): WalkGrid {
   // Lofts and lounges differ per instance, so they cache per room id; dungeon arenas per template and collider state (#162)
   const slot = dungeonArenas.get(roomId);
-  const key = roomId.startsWith('home:') || roomId.startsWith('club:')
-    ? roomId
-    : slot
-      ? `${slot.arenaId}|${dynamicMask(roomId)}`
-      : resolveRoomTemplateId(roomId);
+  const broken = brokenDecor.get(roomId);
+  const key =
+    roomId.startsWith('home:') || roomId.startsWith('club:') || (broken && broken.size > 0)
+      ? roomId
+      : slot
+        ? `${slot.arenaId}|${dynamicMask(roomId)}`
+        : resolveRoomTemplateId(roomId);
   const cached = walkGridCache.get(key);
   if (cached) return cached;
   const { width, height } = getRoomSize(roomId);

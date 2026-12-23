@@ -1,3 +1,4 @@
+import { DECOR_KINDS, decorCollider, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
 import type { MapFile, MapObject } from '@shared/mapSchema';
 import { objectBounds, type Box } from './mapGeometry';
 
@@ -177,3 +178,112 @@ export function unionBounds(boxes: readonly Box[]): Box {
 }
 
 export const intersects = (a: Box, b: Box) => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
+
+const NPC_FACING_NEXT = { up: 'right', right: 'down', down: 'left', left: 'up' } as const;
+const snapTo = (v: number, grid?: number) => (grid && grid > 0 ? Math.round(v / grid) * grid : round(v));
+
+/** True when the object supports rotation (R key / Rotate button). */
+export function canRotate(o: MapObject): boolean {
+  switch (o.kind) {
+    case 'obstacle-rect':
+    case 'zone':
+    case 'enemy-zone':
+    case 'exit-gate':
+    case 'cracked-wall':
+    case 'npc':
+      return true;
+    case 'decor': {
+      if (!isDecorKind(o.decorKind)) return false;
+      if (o.decorKind === 'crypt-gatepost-arch') return true;
+      const p = decorParams(o.decorKind, o.params);
+      if (typeof p.vertical === 'boolean') return true;
+      if (typeof p.width === 'number' && typeof p.height === 'number') {
+        return DECOR_KINDS[o.decorKind].schema.safeParse({ ...p, width: p.height, height: p.width }).success;
+      }
+      return typeof p.rotation === 'number';
+    }
+    default:
+      return false;
+  }
+}
+
+/** Rotates an object 90° (or 45° for continuous rotation decor), keeping its center stable and optionally snapping to grid. */
+export function rotateObject(o: MapObject, grid?: number): MapObject {
+  switch (o.kind) {
+    case 'obstacle-rect':
+    case 'zone':
+    case 'enemy-zone':
+    case 'exit-gate':
+    case 'cracked-wall': {
+      const cx = o.x + o.width / 2;
+      const cy = o.y + o.height / 2;
+      return {
+        ...o,
+        x: snapTo(cx - o.height / 2, grid),
+        y: snapTo(cy - o.width / 2, grid),
+        width: o.height,
+        height: o.width,
+      };
+    }
+    case 'npc':
+      return { ...o, facing: NPC_FACING_NEXT[o.facing] };
+    case 'decor': {
+      if (!isDecorKind(o.decorKind)) return o;
+      const kind = o.decorKind;
+      const p = decorParams(kind, o.params);
+      if (kind === 'crypt-gatepost-arch') {
+        const vertical = Boolean(p.vertical);
+        const flip = Boolean(p.flip);
+        const nextParams = { ...p, vertical: !vertical, flip: vertical ? flip : !flip };
+        const cBefore = decorCollider(kind, o.params);
+        const cAfter = decorCollider(kind, nextParams);
+        let x = o.x;
+        let y = o.y;
+        if (cBefore?.kind === 'rect' && cAfter?.kind === 'rect') {
+          const cx = o.x + cBefore.dx + cBefore.width / 2;
+          const cy = o.y + cBefore.dy + cBefore.height / 2;
+          x = snapTo(cx - cAfter.dx - cAfter.width / 2, grid);
+          y = snapTo(cy - cAfter.dy - cAfter.height / 2, grid);
+        }
+        return { ...o, x, y, params: decorOverrides(kind, nextParams) as typeof o.params };
+      }
+      if (typeof p.vertical === 'boolean') {
+        const nextParams = { ...p, vertical: !p.vertical };
+        const cBefore = decorCollider(kind, o.params);
+        const cAfter = decorCollider(kind, nextParams);
+        let x = o.x;
+        let y = o.y;
+        if (cBefore?.kind === 'rect' && cAfter?.kind === 'rect') {
+          const cx = o.x + cBefore.dx + cBefore.width / 2;
+          const cy = o.y + cBefore.dy + cBefore.height / 2;
+          x = snapTo(cx - cAfter.dx - cAfter.width / 2, grid);
+          y = snapTo(cy - cAfter.dy - cAfter.height / 2, grid);
+        }
+        return { ...o, x, y, params: decorOverrides(kind, nextParams) as typeof o.params };
+      }
+      if (typeof p.width === 'number' && typeof p.height === 'number') {
+        const nextParams = { ...p, width: p.height, height: p.width };
+        if (!DECOR_KINDS[kind].schema.safeParse(nextParams).success) return o;
+        const cx = o.x + p.width / 2;
+        const cy = o.y + p.height / 2;
+        return {
+          ...o,
+          x: snapTo(cx - p.height / 2, grid),
+          y: snapTo(cy - p.width / 2, grid),
+          params: decorOverrides(kind, nextParams) as typeof o.params,
+        };
+      }
+      if (typeof p.rotation === 'number') {
+        let rot = p.rotation + Math.PI / 4;
+        if (rot > Math.PI) rot -= Math.PI * 2;
+        rot = Math.round(rot * 100) / 100;
+        if (rot === 0) rot = 0;
+        const nextParams = { ...p, rotation: rot };
+        return { ...o, params: decorOverrides(kind, nextParams) as typeof o.params };
+      }
+      return o;
+    }
+    default:
+      return o;
+  }
+}

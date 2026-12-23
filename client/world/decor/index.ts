@@ -52,6 +52,17 @@ import { willow } from './willow';
 import { cryptPillar } from './cryptPillar';
 import { runeWell } from './runeWell';
 import { rubbleBlock } from './rubbleBlock';
+import { cryptRuinedWall } from './cryptRuinedWall';
+import { cryptGatepostArch } from './cryptGatepostArch';
+import { cryptOssuaryWall } from './cryptOssuaryWall';
+import { cryptSunkenAltar } from './cryptSunkenAltar';
+import { cryptWallSconce } from './cryptWallSconce';
+import { cryptUrnCluster } from './cryptUrnCluster';
+import { cryptWallPost } from './cryptWallPost';
+import { cryptIronGrate } from './cryptIronGrate';
+import { cryptSarcophagus } from './cryptSarcophagus';
+import { cryptBrazier } from './cryptBrazier';
+import { cryptRubblePile } from './cryptRubblePile';
 import { obelisk } from './obelisk';
 import { obsidianSlab } from './obsidianSlab';
 import { clubSideTable } from './clubSideTable';
@@ -114,6 +125,17 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'crypt-pillar': cryptPillar,
   'rune-well': runeWell,
   'rubble-block': rubbleBlock,
+  'crypt-ruined-wall': cryptRuinedWall,
+  'crypt-gatepost-arch': cryptGatepostArch,
+  'crypt-ossuary-wall': cryptOssuaryWall,
+  'crypt-sunken-altar': cryptSunkenAltar,
+  'crypt-wall-sconce': cryptWallSconce,
+  'crypt-urn-cluster': cryptUrnCluster,
+  'crypt-wall-post': cryptWallPost,
+  'crypt-iron-grate': cryptIronGrate,
+  'crypt-sarcophagus': cryptSarcophagus,
+  'crypt-brazier': cryptBrazier,
+  'crypt-rubble-pile': cryptRubblePile,
   obelisk,
   'obsidian-slab': obsidianSlab,
   'club-side-table': clubSideTable,
