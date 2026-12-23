@@ -1335,7 +1335,9 @@ async function main() {
       'Swap to Bomb via key 2'
     );
     await page.getByRole('button', { name: 'Healing Mist' }).waitFor({ timeout: 2000 });
-    await page.mouse.click(640, 220);
+    // Throw south: the Lunge leaves the player beside the Armory, and a click on it opens the modal
+    const bombAim = await page.evaluate(() => window.__plazaCamera.worldToScreen(470, 420));
+    await page.mouse.click(bombAim.x, bombAim.y);
     await page.waitForTimeout(1000);
     await page.keyboard.press('q');
     await page.waitForTimeout(350);
