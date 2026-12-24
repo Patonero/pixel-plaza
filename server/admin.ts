@@ -14,6 +14,8 @@ import { MAP_BODY_LIMIT, baselineHash, checkMap, currentMapText, isMapRoomId, li
 import { stringifyMap } from '../shared/mapSchema.js';
 import { getRoomDefinition, isDungeonArenaId } from '../shared/world.js';
 import { SESSION_COOKIE_NAME, parseCookies, verifySession } from './session.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { SlidingWindowLimiter } from './rateLimit.js';
 
 const ResolveSchema = z.object({ resolved: z.boolean() });
 const CloneSchema = z.union([
@@ -52,7 +54,24 @@ export function createAdminRouter(
     return c.json({ userId: user.id, username: user.username, admin: allowlist.has(user.id), editor: profiles.isMapEditor(user.id) });
   });
 
+  // Map publish token (#335): a bearer token reaches the map routes only, never the rest of the admin API
+  const sha = (text: string) => createHash('sha256').update(text).digest();
+  const tokenDigest = config.mapsApiToken ? sha(config.mapsApiToken) : null;
+  const tokenId = tokenDigest ? `maps-token:${tokenDigest.toString('hex').slice(0, 8)}` : '';
+  const tokenLimiter = new SlidingWindowLimiter({ windowMs: 60_000, max: 30 });
+  const tokenUser: AuthUser = { id: tokenId, username: 'maps-token', provider: 'guest', avatarId: 'sprout' };
+
   admin.use('*', async (c, next) => {
+    const auth = c.req.header('authorization');
+    if (auth?.startsWith('Bearer ')) {
+      if (!tokenLimiter.allow('maps-token').ok) return c.json({ error: 'Too many requests' }, 429);
+      if (!tokenDigest || !MAP_ROUTE.test(new URL(c.req.url).pathname)) return c.json({ error: 'Forbidden' }, 403);
+      if (!timingSafeEqual(sha(auth.slice(7).trim()), tokenDigest)) return c.json({ error: 'Not signed in' }, 401);
+      c.set('admin', tokenUser);
+      c.header('Cache-Control', 'no-store');
+      await next();
+      return;
+    }
     const user = sessionUser(c.req.header('cookie'));
     if (!user) return c.json({ error: 'Not signed in' }, 401);
     if (!allowlist.has(user.id) && !(MAP_ROUTE.test(new URL(c.req.url).pathname) && profiles.isMapEditor(user.id))) {

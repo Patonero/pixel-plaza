@@ -89,8 +89,15 @@ Built in #247 (`server/maps.ts`):
 - Boot: each room's newest version is applied if its base hash matches the repo file. A deploy that changes the repo file makes older versions stale, so the repo wins.
 - Audit: `map_published` log line (admin, room, version, note).
 - Editor role (#255): an admin sets it from the player page (Make editor / Revoke editor; `POST /api/admin/players/:id/editor` `{ editor }`, audit line `admin_map_editor`). Stored as `user_profiles.map_editor_at`. An editor reaches only the `/api/admin/maps*` routes (list, export, read, publish, create, play, revert); every other admin route answers 403. `/api/admin/me` reports `editor`.
-- Repo sync: `PLAZA_SESSION=<admin pp_session cookie> npm run maps:pull` writes live overrides into `shared/maps/` for a PR.
-- Dev: `MAPS_WRITE_REPO=1` (ignored in production) also writes `shared/maps/<roomId>.json`.
+- Map pipeline (#335):
+  - Dev: `npm run dev` passes `--maps-write-repo` (or set `MAPS_WRITE_REPO=1`; ignored in production), so each local publish also writes `shared/maps/<roomId>.json` and shows in `git diff`. The dev watchers ignore map files: restart `npm run dev` after pulling map changes from git.
+  - `npm run maps:pull -- --local [room...]`: newest versions from the local SQLite file (`DATABASE_PATH`, read-only, no cookie). Skips stale versions and rewrites the map index for new rooms.
+  - `npm run maps:pull [-- --url <server>] [room...]`: live overrides from a server.
+  - `npm run maps:push -- <room> [--note "text"] [--force] [--url <server>]`: publishes one repo map to a server through `PUT /api/admin/maps/:roomId` (same checks, a new version, revertable). Refuses when the server has a published edit the repo lacks, unless `--force`. Commit the same file so the next deploy keeps it.
+  - `npm run maps:status [-- --url <server>]`: per room, server against repo. Exits 1 when deploying this checkout would drop a published edit (it would load as `map_version_stale`). Run it before tagging a release.
+  - Server auth for the scripts: `MAPS_API_TOKEN` (a Fly secret, 32+ characters) as `Authorization: Bearer <token>`. It reaches the `/api/admin/maps*` routes only (other admin routes answer 403), is compared in constant time, and is rate limited (30 per minute). `map_published` logs `maps-token:<hash prefix>`, never the token. Without a token, the scripts accept `PLAZA_SESSION=<admin pp_session cookie>`.
+  - To re-apply a stale version on the new baseline, revert to it: `POST /api/admin/maps/:roomId/revert` publishes it with the current base hash.
+  - Editor: Export downloads the room JSON; Import loads a JSON file as an unsaved draft (same checks, then Publish).
 
 ### Editor UI
 - Admin-only route. Left: room list (tree is organizational only) and layers (visible/lock). Centre: canvas. Right: inspector. Top: tools, snap, undo/redo, publish. Labels 1–3 words (AGENTS.md).
