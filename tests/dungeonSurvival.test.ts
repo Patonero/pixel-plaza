@@ -107,6 +107,27 @@ describe('dungeon downed, revive, lives & wipe (#129)', () => {
     expect(run!.lifecycle).toBe('ACTIVE');
   });
 
+  it('a downed player with an empty lives pool stands up in the next room, free (#259)', () => {
+    const { engine, positions, player, down, run } = setup(3);
+    run!.jumpToRoom(REST_ROOM, 0);
+    run!.livesRemaining = 0;
+    down('c3', 1_000);
+    engine.tick(16, 1_000 + T.downedBleedoutMs);
+    expect(player('c3').fainted).toBe(true);
+    player('c1').reviveTargetId = 'c3';
+
+    const enterAt = 1_000 + T.downedBleedoutMs + 500;
+    run!.jumpToRoom(REST_ROOM + 1, enterAt);
+    const c3 = player('c3');
+    expect(c3.fainted).toBe(false);
+    expect(c3.hp).toBe(Math.max(1, Math.round(c3.maxHp * T.reviveHpRatio)));
+    expect(c3.invulnUntil).toBe(enterAt + COMBAT_TUNING.global.reviveInvulnMs);
+    expect(player('c1').reviveTargetId).toBeNull();
+    expect(run!.livesRemaining).toBe(0);
+    const spawns = DUNGEON_ROOM_DEFINITIONS[run!.room.templateId].arena!.playerSpawns;
+    expect(spawns.some((s) => Math.hypot(positions[2]!.x - s.x, positions[2]!.y - s.y) < 1)).toBe(true);
+  });
+
   it('solo Second Wind: heal, invulnerability, knockback pulse, 1 life', () => {
     const { engine, positions, internals, player, down, run } = setup(1);
     jumpToKind(run!, 'combat', 0);

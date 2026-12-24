@@ -9580,23 +9580,17 @@ describe('Party Enemy Scaling (#101)', () => {
 
     // Add 2 alive party members + 1 fainted party member inside the instance
     engine.addPlayer('c1', 'u1');
-    engine.addPlayer('c2', 'u2', {
+    engine.addPlayer('c2', 'u2');
+    engine.addPlayer('c3', 'u3');
+    const run = engine.dungeonRun!;
+    run.jumpToNode(nodeOfKind(run.generated, BOSS_ROOM).id, now - COMBAT_TUNING.dungeonRun.waveDelayMs);
+    // Down u2 after the room swap (a new room stands downed players up, #259) and before the boss spawns
+    Object.assign((engine as unknown as { players: Map<string, Record<string, unknown>> }).players.get('c2')!, {
       hp: 0,
       fainted: true,
       faintRecoverAt: now + 500,
-      dodgeReadyAt: 0,
-      abilityCooldownEndsAt: {
-        'lantern-blade': [0, 0],
-        starbow: [0, 0],
-        'hearth-mender': [0, 0],
-        'frost-staff': [0, 0],
-        'ember-axe': [0, 0],
-        'raven-glaive': [0, 0],
-        cindermaw: [0, 0],
-      },
     });
-    engine.addPlayer('c3', 'u3');
-    jumpRun(engine, BOSS_ROOM, now - COMBAT_TUNING.dungeonRun.waveDelayMs);
+    engine.tick(0, now);
 
     // Before pull: only 2 alive party members -> boss is 2p HP (fainted u2 NOT counted)
     let boss = engine.getSnapshot(now).enemies.find((e) => e.enemyId === 'eclipse-archon')!;
