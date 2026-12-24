@@ -2607,7 +2607,29 @@ export class RoomManager {
     this.broadcastRoomsUpdate();
     send({ type: 'combat_tuning', overrides: getTuningOverrides() });
     this.partyHandler?.handlePlayerConnected(connectionId, user.id);
+    if (!roomKey.startsWith('dungeon:')) this.offerPartyDungeonRejoin(user.id);
     return connectionId;
+  }
+
+  /** #260: a party member outside the party's live run gets the join prompt again (after a leave or a reconnect). */
+  private offerPartyDungeonRejoin(accountId: string): void {
+    const party = this.partyHandler?.getPartyForUser(accountId);
+    const instanceId = party ? this.partyDungeons.get(party.id) : undefined;
+    const room = instanceId ? this.rooms.get(instanceId) : undefined;
+    const state = room?.combat?.getDungeonState();
+    if (!party || !instanceId || !room || !state || state.lifecycle === 'SUMMARY' || room.isDungeonBossPulled()) return;
+    if (room.getConnectionIdsForUser(accountId).length > 0) return;
+    const leader = party.members.find((m) => m.userId === party.leaderId);
+    this.sendToUser(accountId, {
+      type: 'party_dungeon_prompt',
+      prompt: {
+        instanceId,
+        dungeonId: state.dungeonId,
+        dungeonName: DUNGEON_DEFS[state.dungeonId].name,
+        difficulty: state.difficulty,
+        leaderName: leader?.username ?? '',
+      },
+    });
   }
 
   private getDungeonMaxPlayers(): number {
@@ -2733,6 +2755,7 @@ export class RoomManager {
     });
     this.broadcastRoomsUpdate();
     this.partyHandler?.handlePlayerRoomChanged(removed.user.id);
+    if (currentRoomKey.startsWith('dungeon:') && !targetRoomKey.startsWith('dungeon:')) this.offerPartyDungeonRejoin(removed.user.id);
     if (isValidRoomId(targetRoomKey)) {
       this.onPlayerAction?.(removed.user.id, { kind: 'visit_room', roomId: targetRoomKey });
     }

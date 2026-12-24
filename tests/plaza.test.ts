@@ -9115,6 +9115,47 @@ describe('Party Dungeons (#100)', () => {
     expect(lastDungeonPrompt(gateMate.inbox)).toBeUndefined();
   });
 
+  it('a member who leaves the run gets the prompt again and rejoins the same instance (#260)', () => {
+    const { rm, add, send, formParty, lastWelcome, lastDungeonPrompt } = setupPartyDungeonWorld();
+    const leader = add('rj-leader', 'Leader', 'lantern-grove', true);
+    const mate = add('rj-mate', 'Mate', 'lantern-grove', true);
+    const partyId = formParty(leader, [mate]);
+    send(leader.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt', difficulty: 'normal' });
+    const instanceId = `dungeon:sunken-crypt:${partyId}`;
+    expect(lastWelcome(mate.inbox)?.roomId).toBe(instanceId);
+    expect(lastDungeonPrompt(mate.inbox)).toBeUndefined();
+
+    mate.inbox.length = 0;
+    send(mate.connId, { type: 'dungeon_leave' });
+    expect(lastWelcome(mate.inbox)?.roomId).toBe('lantern-grove');
+    expect(lastDungeonPrompt(mate.inbox)).toEqual({
+      instanceId,
+      dungeonId: 'sunken-crypt',
+      dungeonName: 'Sunken Lantern Crypt',
+      difficulty: 'normal',
+      leaderName: 'Leader',
+    });
+    // The leader, still inside, gets no prompt
+    expect(lastDungeonPrompt(leader.inbox)).toBeUndefined();
+
+    mate.inbox.length = 0;
+    send(mate.connId, { type: 'dungeon_join_party', instanceId });
+    expect(lastWelcome(mate.inbox)?.roomId).toBe(instanceId);
+  });
+
+  it('no rejoin prompt once the run is over (#260)', () => {
+    const { rm, add, send, formParty, lastDungeonPrompt } = setupPartyDungeonWorld();
+    const leader = add('ro-leader', 'Leader', 'lantern-grove', true);
+    const mate = add('ro-mate', 'Mate', 'lantern-grove', true);
+    const partyId = formParty(leader, [mate]);
+    send(leader.connId, { type: 'dungeon_enter', dungeonId: 'sunken-crypt', difficulty: 'normal' });
+    const run = rm.getRoom(`dungeon:sunken-crypt:${partyId}`).combat!.dungeonRun!;
+    expect(run.wipe()).toBe(true);
+    mate.inbox.length = 0;
+    send(mate.connId, { type: 'dungeon_leave' });
+    expect(lastDungeonPrompt(mate.inbox)).toBeUndefined();
+  });
+
   it('refuses non-leader starting a new party dungeon and blocks non-members from joining', () => {
     const { rm, add, send, formParty, lastWelcome, lastError } = setupPartyDungeonWorld();
     const leader = add('nl-leader', 'Leader', 'lantern-grove', true);

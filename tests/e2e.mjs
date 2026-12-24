@@ -1618,6 +1618,21 @@ async function main() {
     await page.waitForTimeout(350);
     await saveShot(page, 'e2e-party-dungeon-inside.png');
 
+    // #260 SunnyPeer exits the run: the prompt comes back; Decline hides it, the party frame keeps Rejoin
+    await peerDungeonExitBtn.click();
+    await peerDungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });
+    await peerDungeonPrompt.waitFor({ timeout: 5000 });
+    await peerDungeonPrompt.getByRole('button', { name: /^Decline$/i }).click();
+    await peerDungeonPrompt.waitFor({ state: 'hidden', timeout: 3000 });
+    const peerRejoin = partyPeerFrame.getByRole('button', { name: /^Rejoin$/i });
+    await peerRejoin.waitFor({ timeout: 3000 });
+    await partyPeerPage.waitForTimeout(200);
+    await saveShot(partyPeerPage, 'e2e-260-rejoin.png');
+    await peerRejoin.click();
+    await peerDungeonExitBtn.waitFor({ timeout: 6000 });
+    await peerRejoin.waitFor({ state: 'hidden', timeout: 3000 });
+    console.log('[e2e] 13a-1. #260 Exit, prompt back, Decline, party-frame Rejoin into the same run OK');
+
     // SunnyPeer leaves the party inside the dungeon -> evicted to Lantern Grove gate, BraveE2E stays inside solo
     await partyPeerFrame.getByRole('button', { name: 'Leave party' }).click();
     await peerDungeonExitBtn.waitFor({ state: 'hidden', timeout: 6000 });

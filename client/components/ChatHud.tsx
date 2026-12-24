@@ -168,6 +168,7 @@ interface ChatHudProps {
   party?: PartyState | null;
   pendingPartyInvite?: PartyInviteState | null;
   pendingDungeonPrompt?: PartyDungeonPromptState | null;
+  dungeonPromptDismissed?: boolean;
   combatState?: CombatSnapshotState | null;
   combatProgress?: CombatProgressionState | null;
   onInviteToParty?: (target: { targetId?: string; targetName?: string }) => void;
@@ -250,6 +251,7 @@ export function ChatHud({
   party,
   pendingPartyInvite,
   pendingDungeonPrompt,
+  dungeonPromptDismissed,
   combatState,
   combatProgress,
   onInviteToParty,
@@ -909,6 +911,7 @@ export function ChatHud({
               onKick={onKickFromParty}
               onPromote={onPromotePartyLeader}
               onMemberContextMenu={onPartyMemberContextMenu}
+              onRejoin={pendingDungeonPrompt ? () => onJoinPartyDungeon?.(pendingDungeonPrompt.instanceId) : undefined}
             />
           )}
         </div>
@@ -1234,7 +1237,7 @@ export function ChatHud({
       )}
 
       {/* Incoming Party Dungeon Join pill */}
-      {pendingDungeonPrompt && (
+      {pendingDungeonPrompt && !dungeonPromptDismissed && (
         <div
           role="region"
           aria-label="Party dungeon prompt"

@@ -1,7 +1,7 @@
 import type { CombatSnapshotState } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import type { PartyMemberState, PartyState, PlayerState } from '@shared/protocol';
-import { Crown, LogOut, X } from 'lucide-react';
+import { Crown, DoorOpen, LogOut, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 
 interface PartyFrameProps {
@@ -13,6 +13,8 @@ interface PartyFrameProps {
   onKick: (targetId: string) => void;
   onPromote: (targetId: string) => void;
   onMemberContextMenu?: (member: PartyMemberState, clientX: number, clientY: number) => void;
+  /** The party has a live run this player is outside of (#260) */
+  onRejoin?: () => void;
 }
 
 export function PartyFrame({
@@ -24,6 +26,7 @@ export function PartyFrame({
   onKick,
   onPromote,
   onMemberContextMenu,
+  onRejoin,
 }: PartyFrameProps) {
   const isSelfLeader = party.leaderId === selfUserId;
   const maxSize = Math.max(2, Math.floor(COMBAT_TUNING.party.maxSize));
@@ -49,6 +52,16 @@ export function PartyFrame({
           <span>Leave</span>
         </button>
       </div>
+
+      {onRejoin && (
+        <button
+          type="button"
+          onClick={onRejoin}
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+        >
+          <DoorOpen className="h-3 w-3" /> Rejoin
+        </button>
+      )}
 
       <div className="flex flex-col gap-1.5">
         {party.members.map((member) => {

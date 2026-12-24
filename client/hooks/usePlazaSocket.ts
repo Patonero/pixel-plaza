@@ -191,6 +191,8 @@ export interface PlazaSocketState {
   party: PartyState | null;
   pendingPartyInvite: PartyInviteState | null;
   pendingDungeonPrompt: PartyDungeonPromptState | null;
+  /** The popup was closed; the party frame still offers Rejoin (#260) */
+  dungeonPromptDismissed: boolean;
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
@@ -364,6 +366,7 @@ export function usePlazaSocket(
   const [pendingPartyInvite, setPendingPartyInvite] = useState<PartyInviteState | null>(null);
   const [pendingDungeonPrompt, setPendingDungeonPrompt] =
     useState<PartyDungeonPromptState | null>(null);
+  const [dungeonPromptDismissed, setDungeonPromptDismissed] = useState(false);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -1013,6 +1016,7 @@ export function usePlazaSocket(
           case 'party_dungeon_prompt':
             soundEngine.playJoinChime();
             setPendingDungeonPrompt(msg.prompt);
+            setDungeonPromptDismissed(false);
             break;
           case 'party_dungeon_cleared':
             setPendingDungeonPrompt((prev) =>
@@ -1202,11 +1206,9 @@ export function usePlazaSocket(
           dungeonId,
           ...(difficulty ? { difficulty } : {}),
         }),
-      joinPartyDungeon: (instanceId: string) => {
-        setPendingDungeonPrompt((prev) => (prev?.instanceId === instanceId ? null : prev));
-        send({ type: 'dungeon_join_party', instanceId });
-      },
-      dismissDungeonPrompt: () => setPendingDungeonPrompt(null),
+      // The prompt stays until the server confirms (welcome or party_dungeon_cleared), so a refused join can retry
+      joinPartyDungeon: (instanceId: string) => send({ type: 'dungeon_join_party', instanceId }),
+      dismissDungeonPrompt: () => setDungeonPromptDismissed(true),
       leaveDungeon: () => send({ type: 'dungeon_leave' }),
       restAtDungeonCampfire: () => send({ type: 'dungeon_campfire_rest' }),
       selectCombatTitle: (title: string | null) =>
@@ -1271,6 +1273,7 @@ export function usePlazaSocket(
     party,
     pendingPartyInvite,
     pendingDungeonPrompt,
+    dungeonPromptDismissed,
     selfId,
     players,
     liveCoordsRef,
