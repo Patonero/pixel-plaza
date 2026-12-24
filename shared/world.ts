@@ -163,6 +163,9 @@ export interface ArenaLight extends WorldPoint {
   id: string;
   radiusPx?: number;
   revealsFog?: false;
+  color?: string;
+  intensity?: number;
+  flicker?: boolean;
 }
 
 export interface ArenaPack {

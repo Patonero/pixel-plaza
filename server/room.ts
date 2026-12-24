@@ -69,6 +69,7 @@ import {
   type RoomSummary,
   type ServerMessage,
   type TreatGiftEvent,
+  type WorldPing,
 } from '../shared/protocol.js';
 import {
   getDungeonExitSpawn,
@@ -162,6 +163,7 @@ interface ConnectedClient {
   jamTimestamps: number[];
   combatTimestamps: number[];
   lastMoveAt: number;
+  lastPingAt: number;
   /** Pixels the player may still move; refills with time (#81) */
   moveBudget: number;
   /** Enemy push (#223): moves are dropped until the client acks pushSeq, or the deadline passes */
@@ -210,6 +212,8 @@ const COMBAT_RATE_MAX = 30; // ~5x legit input rate; each accepted input forces 
 const ROOM_TICK_MS = 66; // ~15Hz authoritative delta flush
 const COMBAT_ROOM_TICK_MS = 33; // ~30Hz responsive combat & delta flush
 const CLUB_VIBE_PULSE_COOLDOWN_MS = 15_000;
+const PING_COOLDOWN_MS = 900;
+const PING_DURATION_MS = 4000;
 // Keyed by user id and shared by all rooms, so switching rooms does not reset them.
 const profileLimiter = new SlidingWindowLimiter({ windowMs: 10_000, max: 10 });
 const wsRenameLimiter = new SlidingWindowLimiter({ windowMs: 10 * 60_000, max: 1 });
@@ -1095,6 +1099,7 @@ export class PlazaRoom {
       jamTimestamps: options?.rates?.jamTimestamps ?? [],
       combatTimestamps: options?.rates?.combatTimestamps ?? [],
       lastMoveAt: Date.now(),
+      lastPingAt: 0,
       moveBudget: this.combat ? COMBAT_TUNING.world.combatMoveBurstPx : COMBAT_TUNING.world.moveBurstPx,
       pushSeq: 0,
       pushAckDeadline: 0,
@@ -1542,6 +1547,27 @@ export class PlazaRoom {
         });
         this.onPlayerAction?.(client.user.id, { kind: 'emote' });
         this.tryPulseClubVibe(client, now);
+        break;
+      }
+      case 'ping': {
+        const now = Date.now();
+        if (now - client.lastPingAt < PING_COOLDOWN_MS) break;
+        client.lastPingAt = now;
+        const { width, height } = getRoomSize(this.roomId);
+        const x = Math.max(0, Math.min(width, msg.x));
+        const y = Math.max(0, Math.min(height, msg.y));
+        const ping: WorldPing = {
+          id: crypto.randomUUID(),
+          fromId: connectionId,
+          fromName: client.player.username,
+          x,
+          y,
+          kind: msg.kind ?? 'alert',
+          ...(msg.targetId !== undefined ? { targetId: msg.targetId } : {}),
+          createdAt: now,
+          expiresAt: now + PING_DURATION_MS,
+        };
+        this.broadcast({ type: 'ping', ping });
         break;
       }
       case 'avatar': {

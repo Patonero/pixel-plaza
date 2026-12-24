@@ -1,5 +1,7 @@
 import { ENEMY_DEFS } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
+import { buildSightSegments, hasSightLine } from './los.js';
+import { toRoomDefinition, type MapFile } from './mapSchema.js';
 import { NPC_INTERACT_RANGE, PLAYER_RADIUS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
 /**
@@ -10,6 +12,7 @@ export interface MapIssue {
   roomId: string;
   objectId: string;
   message: string;
+  severity?: 'error' | 'warning';
 }
 
 /** Fog lights per room (#314): each is a visibility polygon in the fog pass */
@@ -174,4 +177,73 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     if (!reachesRect(open, reach(open, arena.playerSpawns[0] ?? def.defaultSpawn), z, 0)) add(`enemy-zone-${i}`, 'enemy zone has no reachable floor');
   });
   return issues;
+}
+
+/**
+ * Line-of-sight warning (#318): flags any pack whose trigger rect has no sample point (center or 4 inset corners)
+ * visible within vision/light radius from any player spawn or fog-revealing light.
+ */
+export function lintPackVisibility(map: MapFile, def: RoomDefinition = toRoomDefinition(map)): MapIssue[] {
+  const packs = map.objects.filter((o) => o.kind === 'pack');
+  if (!packs.length) return [];
+  const { width, height } = sizeOf(def);
+  const extra = [...(def.arena?.exitGates ?? []), ...(def.arena?.crackedWall ? [def.arena.crackedWall.wall] : [])];
+  const segs = buildSightSegments(def, width, height, extra);
+
+  const playerR = COMBAT_TUNING.dungeonRun.visibility.playerVisionRadiusPx;
+  const lightDefaultR = COMBAT_TUNING.dungeonRun.lighting.act1.propRadiusPx;
+  const viewers: { x: number; y: number; r2: number }[] = [];
+  const playerSpawns = map.objects.filter((o) => o.kind === 'player-spawn');
+  if (playerSpawns.length) {
+    for (const s of playerSpawns) viewers.push({ x: s.x, y: s.y, r2: playerR * playerR });
+  } else {
+    viewers.push({ x: def.defaultSpawn.x, y: def.defaultSpawn.y, r2: playerR * playerR });
+  }
+  const lights = def.arena?.lights ?? map.objects.filter((o) => o.kind === 'light');
+  for (const l of lights) {
+    if (l.revealsFog === false) continue;
+    const r = l.radiusPx ?? lightDefaultR;
+    viewers.push({ x: l.x, y: l.y, r2: r * r });
+  }
+
+  const issues: MapIssue[] = [];
+  for (const pack of packs) {
+    const { x, y, width: w, height: h } = pack.trigger;
+    const ix = Math.min(16, w / 4);
+    const iy = Math.min(16, h / 4);
+    const samples: [number, number][] = [
+      [x + w / 2, y + h / 2],
+      [x + ix, y + iy],
+      [x + w - ix, y + iy],
+      [x + ix, y + h - iy],
+      [x + w - ix, y + h - iy],
+    ];
+    let visible = false;
+    for (const [px, py] of samples) {
+      for (const v of viewers) {
+        const dx = px - v.x;
+        const dy = py - v.y;
+        if (dx * dx + dy * dy <= v.r2 && hasSightLine(segs, v.x, v.y, px, py)) {
+          visible = true;
+          break;
+        }
+      }
+      if (visible) break;
+    }
+    if (!visible) {
+      issues.push({
+        roomId: map.id,
+        objectId: pack.id,
+        message: 'pack trigger is never visible from spawn or lights',
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/** Full map lint including non-blocking editor warnings (e.g. pack trigger visibility, #318). */
+export function lintMap(map: MapFile, getRoom: (id: string) => RoomDefinition | undefined = () => undefined): MapIssue[] {
+  const def = toRoomDefinition(map);
+  return [...lintRoom(def, getRoom), ...lintPackVisibility(map, def)];
 }

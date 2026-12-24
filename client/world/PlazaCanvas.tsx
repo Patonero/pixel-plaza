@@ -51,7 +51,7 @@ import {
   getWeaponChargeTimeMs,
   getRunBuffMult,
 } from '@shared/combatTuning';
-import { TREAT_DEFS } from '@shared/economy';
+import { TREAT_DEFS, getHeldLightBonusPx, getPocketItemDef } from '@shared/economy';
 import type {
   SketchSessionState,
   TabletopSessionState,
@@ -63,6 +63,7 @@ import type {
   MarketStallState,
   PlayerState,
   TreatGiftEvent,
+  WorldPing,
 } from '@shared/protocol';
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import { decorCollider } from '@shared/decor';
@@ -106,6 +107,8 @@ import {
 } from './drawPlaza';
 import type { LoftDrawView } from './drawLoft';
 import { drawDungeonLighting } from './drawLighting';
+import { drawOffscreenAttackerArrows } from './drawEdgeArrows';
+import { drawWorldPings } from './drawPings';
 import { drawEnemyGhosts, hiddenEnemies, updateHiddenEntities } from './enemyVisibility';
 import {
   MAX_ZOOM,
@@ -129,6 +132,8 @@ const SHOW_PERF = (() => {
 export { NPC_INTERACT_RANGE };
 // Reused per frame: flat [x, y, ...] light positions for the dungeon overlay
 const lightBuf: number[] = [];
+const lightBonusBuf: number[] = [];
+const EMPTY_PINGS: readonly WorldPing[] = [];
 export const NPC_DIALOGUE_DISMISS_RANGE = 115;
 
 const LEAP_SLAM_DIST = WEAPON_ABILITIES['leap-slam']?.dashDistance ?? 160;
@@ -170,6 +175,8 @@ interface PlazaCanvasProps {
   combatVfx?: readonly CombatVfxEvent[];
   combatStateRef?: MutableRefObject<CombatSnapshotState | null>;
   combatVfxRef?: MutableRefObject<CombatVfxEvent[]>;
+  pingsRef?: MutableRefObject<WorldPing[]>;
+  onPing?: (x: number, y: number, kind?: 'alert' | 'enemy', targetId?: string) => void;
   clubLounge?: ClubLoungeState | null;
   loft?: LoftState | null;
   loftEditing?: boolean;
@@ -1914,6 +1921,30 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         scaleZoom(key === '-' || key === '_' ? 1 / 1.1 : 1.1);
         return;
       }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && key === 'g') {
+        if (cur.onPing) {
+          e.preventDefault();
+          const pt = hoverWorld ?? (cur.aimRef?.current ? { x: cur.aimRef.current.x, y: cur.aimRef.current.y } : null);
+          if (pt) {
+            const snap = getActiveCombatState(cur);
+            let targetEnemy: { id: string; x: number; y: number } | null = null;
+            if (snap) {
+              for (let i = 0; i < snap.enemies.length; i++) {
+                const foe = snap.enemies[i]!;
+                if (!foe.alive || hiddenEnemies.has(foe.id)) continue;
+                const d = Math.hypot(foe.x - pt.x, foe.y - pt.y);
+                if (d <= foe.radius + 16) {
+                  targetEnemy = foe;
+                  break;
+                }
+              }
+            }
+            if (targetEnemy) cur.onPing(targetEnemy.x, targetEnemy.y, 'enemy', targetEnemy.id);
+            else cur.onPing(pt.x, pt.y, 'alert');
+          }
+          return;
+        }
+      }
       const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
 
       if (inCombat) {
@@ -2096,6 +2127,26 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         onFirstMove,
       } = cur;
       const inCombat = Boolean(getRoomDefinition(roomId).combatEnabled);
+
+      // Middle-click: Apex-style world / enemy ping (#318)
+      if (e.button === 1 && cur.onPing) {
+        e.preventDefault();
+        const snap = getActiveCombatState(cur);
+        let targetEnemy: { id: string; x: number; y: number } | null = null;
+        if (snap) {
+          for (let i = 0; i < snap.enemies.length; i++) {
+            const foe = snap.enemies[i]!;
+            if (!foe.alive || hiddenEnemies.has(foe.id)) continue;
+            if (Math.hypot(foe.x - worldPt.x, foe.y - worldPt.y) <= foe.radius + 16) {
+              targetEnemy = foe;
+              break;
+            }
+          }
+        }
+        if (targetEnemy) cur.onPing(targetEnemy.x, targetEnemy.y, 'enemy', targetEnemy.id);
+        else cur.onPing(worldPt.x, worldPt.y, 'alert');
+        return;
+      }
 
       // Modal Spiral Knights Combat Controls (combat rooms only)
       if (inCombat) {
@@ -3161,9 +3212,16 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawRoomGround(ctx, now, cur.roomId, drawOptions);
 
       lightBuf.length = 0;
+      lightBonusBuf.length = 0;
       for (let i = 0; i < activePlayers.length; i++) {
-        const ent = entities.get(activePlayers[i]!.id);
-        if (ent) lightBuf.push(ent.x, ent.y, combatPlayerMap.get(activePlayers[i]!.id)?.fainted ? 1 : 0);
+        const pl = activePlayers[i]!;
+        const ent = entities.get(pl.id);
+        if (ent) {
+          lightBuf.push(ent.x, ent.y, combatPlayerMap.get(pl.id)?.fainted ? 1 : 0);
+          lightBonusBuf.push(
+            pl.heldItemId ? getHeldLightBonusPx(getPocketItemDef(pl.heldItemId).heldVisual) : 0
+          );
+        }
       }
       // Darkness covers only the visible part of the room (#167): integer world rect, clamped to the room
       const lightX = Math.max(0, Math.floor(screenToWorldAxis(0, offsetX + shakeX, zoom)));
@@ -3175,11 +3233,13 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         lightY,
         Math.min(roomSize.width, Math.ceil(screenToWorldAxis(viewW, offsetX + shakeX, zoom))) - lightX,
         Math.min(roomSize.height, Math.ceil(screenToWorldAxis(viewH, offsetY + shakeY, zoom))) - lightY,
-        lightBuf
+        lightBuf,
+        now,
+        lightBonusBuf
       );
 
       // Fog of war (#316): decide once per frame what the party cannot see
-      updateHiddenEntities(cur.roomId, combatState, lightBuf, wallNow, juice);
+      updateHiddenEntities(cur.roomId, combatState, lightBuf, wallNow, juice, lightBonusBuf);
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {
         drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
@@ -3746,6 +3806,18 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ctx.textBaseline = 'middle';
         ctx.fillText(label, hoveredProp.x, pillY + pillH / 2 + 0.5);
         ctx.restore();
+      }
+      // Co-op world/enemy pings & off-screen revealed attacker edge arrows (#318)
+      const viewWorldX = screenToWorldAxis(0, offsetX + shakeX, zoom);
+      const viewWorldY = screenToWorldAxis(0, offsetY + shakeY, zoom);
+      const viewWorldW = viewW / zoom;
+      const viewWorldH = viewH / zoom;
+      const activePings = cur.pingsRef?.current ?? EMPTY_PINGS;
+      if (activePings.length > 0) {
+        drawWorldPings(ctx, activePings, combatState?.enemies, viewWorldX, viewWorldY, viewWorldW, viewWorldH, wallNow);
+      }
+      if (inCombat && combatState) {
+        drawOffscreenAttackerArrows(ctx, combatState.enemies, hiddenEnemies, viewWorldX, viewWorldY, viewWorldW, viewWorldH, wallNow);
       }
       ctx.restore();
 

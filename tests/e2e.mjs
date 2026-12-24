@@ -1421,6 +1421,9 @@ async function main() {
     await dungeonPill.getByText('Act 1 · 1/10').waitFor({ timeout: 8000 });
     await page.getByRole('img', { name: 'Route map' }).waitFor({ timeout: 4000 });
     await dodgeBtn.waitFor({ timeout: 4000 });
+    // #318: server-side vision culling hides out-of-sight foes; disable fog during the automated room-clear loop
+    devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.dungeonRun.visibility.enabledInDungeons': 0 } });
+    await page.waitForTimeout(150);
     const fightStart = Date.now();
     // Room layouts change in the map editor: step next to a live foe each swing instead of waiting for it to come
     while (live.dungeon?.roomState !== 'CLEARED') {
@@ -1440,9 +1443,13 @@ async function main() {
     await saveShot(page, 'e2e-p32-crypt.png');
     // #311 frame-time baseline in a dungeon room (headless, so compare runs, not absolute numbers)
     console.log('perf crypt room 1:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
-    // #315 fog of war: stand just above a pillar; the floor behind it stays fogged
+    // #315/#318 fog of war + world ping: re-enable fog, stand above a pillar, ping with G
+    devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.dungeonRun.visibility.enabledInDungeons': 1 } });
     devSend({ type: 'dev_teleport', x: INTRO_PILLAR.x, y: INTRO_PILLAR.y - 90 });
     await page.waitForTimeout(1200);
+    await page.mouse.move(720, 360);
+    await page.keyboard.press('g');
+    await page.waitForTimeout(180);
     await saveShot(page, 'e2e-los-fog.png');
     console.log('perf crypt fog:', JSON.stringify(await page.evaluate(() => window.__plazaPerf)));
     // #167 dev teleport next to the north door, then a short walk east through it

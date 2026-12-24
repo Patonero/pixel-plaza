@@ -18,6 +18,13 @@ export type ItemCategory = 'consumable' | 'toy' | 'keepsake' | 'gear';
 export type HeldVisualId = 'cocoa' | 'pastry' | 'lantern' | 'sparkler' | 'flower' | 'book' | 'shell';
 export type TreatKind = 'cocoa' | 'blossom';
 
+/** Extra vision / light radius (px) from carried light items (#318). */
+export function getHeldLightBonusPx(heldVisual?: HeldVisualId | null): number {
+  if (heldVisual === 'lantern') return 65;
+  if (heldVisual === 'sparkler') return 40;
+  return 0;
+}
+
 export interface ItemDef {
   id: string;
   name: string;

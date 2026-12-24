@@ -48,7 +48,14 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
   z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj }).strict(),
   /** `radiusPx` absent = the lighting preset's prop radius; `revealsFog: false` = decorative, no fog cut (#312) */
-  z.object({ id, kind: z.literal('light'), x: n, y: n, radiusPx: n.min(20).max(1200).optional(), revealsFog: z.boolean().optional() }).strict(),
+  z.object({
+    id, kind: z.literal('light'), x: n, y: n,
+    radiusPx: n.min(20).max(1200).optional(),
+    revealsFog: z.boolean().optional(),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    intensity: n.min(0.2).max(2).optional(),
+    flicker: z.boolean().optional(),
+  }).strict(),
   z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
   /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
@@ -147,7 +154,15 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
       case 'pack': packs.push({ zone: box(o.zone), trigger: box(o.trigger) }); break;
       case 'light':
-        lights.push({ id: o.id, ...pt(o), ...(o.radiusPx !== undefined ? { radiusPx: o.radiusPx } : {}), ...(o.revealsFog === false ? { revealsFog: false as const } : {}) });
+        lights.push({
+          id: o.id,
+          ...pt(o),
+          ...(o.radiusPx !== undefined ? { radiusPx: o.radiusPx } : {}),
+          ...(o.revealsFog === false ? { revealsFog: false as const } : {}),
+          ...(o.color !== undefined ? { color: o.color } : {}),
+          ...(o.intensity !== undefined ? { intensity: o.intensity } : {}),
+          ...(o.flicker !== undefined ? { flicker: o.flicker } : {}),
+        });
         break;
       case 'merchant': merchantSpot = pt(o); break;
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;

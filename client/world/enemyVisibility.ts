@@ -18,7 +18,8 @@ export function updateHiddenEntities(
   combat: CombatSnapshotState | null,
   viewers: readonly number[],
   wallNow: number,
-  juice?: CombatJuiceController
+  juice?: CombatJuiceController,
+  viewerBonuses?: readonly number[]
 ): void {
   hiddenEnemies.clear();
   hiddenPickups.clear();
@@ -34,7 +35,9 @@ export function updateHiddenEntities(
       continue;
     }
     const p = juice ? juice.getEnemyRenderPos(e) : e;
-    const seen = (e.revealUntil !== undefined && e.revealUntil > wallNow) || isPointVisible(roomId, p.x, p.y, viewers);
+    const seen =
+      (e.revealUntil !== undefined && e.revealUntil > wallNow) ||
+      isPointVisible(roomId, p.x, p.y, viewers, viewerBonuses);
     if (seen) {
       const g = ghosts.get(e.id);
       if (g) {
@@ -53,7 +56,7 @@ export function updateHiddenEntities(
     const pickups = combat.pickups ?? [];
     for (let i = 0; i < pickups.length; i++) {
       const pk = pickups[i]!;
-      if (!isPointVisible(roomId, pk.x, pk.y, viewers)) hiddenPickups.add(pk.id);
+      if (!isPointVisible(roomId, pk.x, pk.y, viewers, viewerBonuses)) hiddenPickups.add(pk.id);
     }
   }
 }

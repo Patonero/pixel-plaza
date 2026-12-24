@@ -9340,6 +9340,16 @@ describe('Party Enemy Scaling (#101)', () => {
     return { rm, pm, gate, add, send, formParty };
   }
 
+  let savedFogEnabled = 1;
+  beforeEach(() => {
+    // Scaling tests inspect spawned trash HP via getSnapshot() across random dungeon arenas; disable fog culling
+    savedFogEnabled = COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons;
+    COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons = 0;
+  });
+  afterEach(() => {
+    COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons = savedFogEnabled;
+  });
+
   it('registers tuning.party.hpPerExtra and tuning.party.dmgPerExtra under Party and removes superseded partyHpDungeon', () => {
     const hpKnob = TUNING_KNOBS.find((k) => k.path === 'tuning.party.hpPerExtra');
     const dmgKnob = TUNING_KNOBS.find((k) => k.path === 'tuning.party.dmgPerExtra');
