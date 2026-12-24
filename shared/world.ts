@@ -13,7 +13,18 @@ export const WORLD_PADDING = 36;
 export const NPC_INTERACT_RANGE = 76;
 export const PLAYER_RADIUS = 16;
 export const PLAYER_SPEED = 195; // pixels per second
+export const AUTO_SPRINT_DELAY_MS = 2500; // continuous walk time before auto-sprint kicks in (#345)
+export const AUTO_SPRINT_RAMP_MS = 600; // smooth ease-in to full auto-sprint speed
+export const AUTO_SPRINT_MULT = 1.28; // +28% OOC travel speed (safely under server moveRateMult 1.45)
+export const AUTO_SPRINT_OOC_MS = 4000; // out-of-combat time required in combat rooms
 export const PROXIMITY_CHAT_RADIUS = 260; // pixels for Nearby chat mode
+
+/** Smooth auto-sprint multiplier (#345): 1 until AUTO_SPRINT_DELAY_MS, then eases up to AUTO_SPRINT_MULT. */
+export function computeAutoSprintMult(movingMs: number, eligible: boolean): number {
+  if (!eligible || movingMs <= AUTO_SPRINT_DELAY_MS) return 1;
+  const t = Math.min(1, (movingMs - AUTO_SPRINT_DELAY_MS) / AUTO_SPRINT_RAMP_MS);
+  return 1 + (AUTO_SPRINT_MULT - 1) * t;
+}
 
 /** Plaza room id: any map that is not a dungeon arena or the club lounge (#251). The list is data: see ROOM_IDS. */
 export type RoomId = string;

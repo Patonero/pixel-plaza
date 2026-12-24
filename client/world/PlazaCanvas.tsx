@@ -68,10 +68,12 @@ import type {
 import type { LiveEntityCoord } from '../hooks/usePlazaSocket';
 import { decorCollider } from '@shared/decor';
 import {
+  AUTO_SPRINT_OOC_MS,
   PLAYER_RADIUS,
   NPC_INTERACT_RANGE,
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
+  computeAutoSprintMult,
   findPath,
   findTriggeredPortal,
   getDungeonArena,
@@ -485,9 +487,27 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         ppColor[idx] = POTTERY_DUST_COLORS[i % POTTERY_DUST_COLORS.length]!;
       }
     };
+    const spawnSprintDust = (cx: number, cy: number) => {
+      const idx = ppCursor;
+      ppCursor = (idx + 1) % POTTERY_MAX;
+      if (ppLife[idx]! <= 0) ppActive++;
+      ppX[idx] = cx + (Math.random() - 0.5) * 8;
+      ppY[idx] = cy + 12;
+      ppVx[idx] = (Math.random() - 0.5) * 18;
+      ppVy[idx] = -10 - Math.random() * 12;
+      ppAge[idx] = 0;
+      ppLife[idx] = 280;
+      ppSize[idx] = 3.2 + Math.random() * 1.4;
+      ppKind[idx] = 1;
+      ppColor[idx] = 'rgba(226, 232, 240, 0.75)';
+    };
+    let continuousMoveMs = 0;
+    let sprintDustCooldownMs = 0;
     const clearPotteryBurst = () => {
       ppLife.fill(0);
       ppActive = 0;
+      continuousMoveMs = 0;
+      sprintDustCooldownMs = 0;
     };
     const camera = { x: 600, y: 400 };
     const juice: CombatJuiceController = createCombatJuice();
@@ -2573,30 +2593,40 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           }
         }
 
-        // Compute combat movement speed multiplier
+        // Compute combat movement speed multiplier + out-of-combat auto-sprint (#345)
         let speedMult = 1;
+        let sprintEligible = !selfEntity.seated;
         if (inCombat) {
           if (selfCombat?.fainted || now < localCombat.rootUntil || (selfCombat?.rootUntil ?? 0) > wallNow) {
             speedMult = 0;
+            sprintEligible = false;
           } else {
+            const oocReady = wallNow - (selfCombat?.lastCombatAt ?? 0) >= AUTO_SPRINT_OOC_MS;
+            if (!oocReady) sprintEligible = false;
             if (localCombat.charging) {
               speedMult *= COMBAT_TUNING.cancel.chargeMoveMult;
+              sprintEligible = false;
             } else if (localCombat.shieldActive) {
               speedMult *= SHIELD_CONFIG.moveSpeedMult;
+              sprintEligible = false;
             } else if (
               now < localCombat.actionLockUntil &&
               localCombat.actionLockUntil > localCombat.shieldLagUntil // shield lower lag blocks attacks, not movement
             ) {
               speedMult *= COMBAT_TUNING.sword.swingMoveMult;
+              sprintEligible = false;
             }
             if (selfCombat && selfCombat.snareUntil > wallNow) {
               speedMult *= 0.55;
+              sprintEligible = false;
             }
             if (selfCombat && selfCombat.hasteUntil > wallNow) {
               speedMult *= 1.25;
             }
           }
         }
+        const autoSprintMult = computeAutoSprintMult(continuousMoveMs, sprintEligible);
+        speedMult *= autoSprintMult;
 
         let moveX = 0;
         let moveY = 0;
@@ -2710,6 +2740,22 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         } else {
           localCombat.impulseVx = 0;
           localCombat.impulseVy = 0;
+        }
+
+        // Update auto-sprint timer & subtle dust puffs while sprinting (#345)
+        if (isMoving && sprintEligible && !selfEntity.seated) {
+          const stepMs = dt * 1000;
+          continuousMoveMs += stepMs;
+          if (autoSprintMult > 1.05) {
+            sprintDustCooldownMs -= stepMs;
+            if (sprintDustCooldownMs <= 0) {
+              spawnSprintDust(selfEntity.x, selfEntity.y);
+              sprintDustCooldownMs = 135;
+            }
+          }
+        } else {
+          continuousMoveMs = 0;
+          sprintDustCooldownMs = 0;
         }
 
         const livePush = liveCoords && cur.selfId ? liveCoords.get(cur.selfId)?.push : undefined;
