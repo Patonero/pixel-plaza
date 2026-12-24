@@ -97,6 +97,9 @@ async function waitUntil(predicate, message, timeoutMs = 5000) {
 
 /** Clicks a world point through the live camera hook (#167): HUD overscroll (#297) moves the view, so screen guesses miss. */
 async function clickWorld(page, wx, wy, options) {
+  // Two frames first: the canvas applies a room change (state reset, camera snap) on its next frame, and drops a
+  // click that lands before it. A fixed sleep after a room jump is not enough on a loaded machine (museum/fishing flake)
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const at = await page.evaluate(([x, y]) => window.__plazaCamera.worldToScreen(x, y), [wx, wy]);
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName ?? 'none', [at.x, at.y]);
   assert(hit === 'CANVAS', `World point (${wx}, ${wy}) is under the HUD (${hit}) at screen (${Math.round(at.x)}, ${Math.round(at.y)})`);
@@ -144,17 +147,9 @@ async function catchFishOnPier(page) {
   const rewardBadge = fishingDialog.getByText(/^\+\d+\s*☀$/);
   const escapedBadge = fishingDialog.getByText(/Line snapped!|Got away!/i);
 
-  // Click Pier Edge fishing spot -> walks up and casts. A click in the first moments after a room jump can be
-  // dropped (the arrival can still move the avatar), so click again if the dialog does not open.
-  for (let tryClick = 0; ; tryClick += 1) {
-    await clickWorld(page, 560, 650);
-    try {
-      await fishingDialog.waitFor({ timeout: 5000 });
-      break;
-    } catch (err) {
-      if (tryClick >= 2) throw err;
-    }
-  }
+  // Click Pier Edge fishing spot -> walks up and casts
+  await clickWorld(page, 560, 650);
+  await fishingDialog.waitFor({ timeout: 8000 });
   await fishingDialog.getByText(/Bamboo Rod/i).waitFor({ timeout: 4000 });
   await waitUntil(
     async () => (await waitingLabel.isVisible()) || (await hookBtn.isVisible()),
