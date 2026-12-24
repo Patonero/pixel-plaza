@@ -36,6 +36,8 @@ export interface PlannedSpawn {
   enemyId: string;
   x: number;
   y: number;
+  /** Pack index (#351): a pack alerts as one */
+  pack?: number;
 }
 
 export interface PlayerRunStats {
@@ -154,9 +156,9 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   const zone = DUNGEON_ZONES[spec.dungeonId];
   const arena = DUNGEON_ROOM_DEFINITIONS[room.templateId].arena;
   const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.id}`);
-  // Trigger packs (#168): one wave per pack, cycling the encounter's waves, each placed in its pack's zone
+  // Packs (#168): one wave per pack, its own roster (#351) or the encounter's waves in turn, placed in its zone
   const packs = arena?.packs;
-  const waveSlots = packs ? packs.map((_, i) => encounter.waves[i % encounter.waves.length]!) : encounter.waves;
+  const waveSlots = packs ? packs.map((p, i) => p.roster ?? encounter.waves[i % encounter.waves.length] ?? []) : encounter.waves;
   const waves = waveSlots.map((slots, w) => {
     const wave: PlannedSpawn[] = [];
     for (const slot of slots) {
@@ -170,7 +172,7 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
         if (table.length) enemyId = pickWeighted(rng, table, ([, wt]) => wt)[0];
         wave.push(
           area
-            ? { enemyId, x: Math.round(area.x + rng() * area.width), y: Math.round(area.y + rng() * area.height) }
+            ? { enemyId, x: Math.round(area.x + rng() * area.width), y: Math.round(area.y + rng() * area.height), ...(packs ? { pack: w } : {}) }
             : { enemyId, x: DUNGEON_DEFS[spec.dungeonId].bossSpawn.x, y: DUNGEON_DEFS[spec.dungeonId].bossSpawn.y }
         );
       }
@@ -607,6 +609,12 @@ export class DungeonRun {
     this.waves = planRoomWaves(this.generated, this.room);
     const packs = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
+    // Placed packs (#351) stand at their posts from the start
+    this.packSpawned.forEach((_, i) => {
+      if (packs![i]!.trigger) return;
+      this.packSpawned[i] = true;
+      this.spawnWave(i, now);
+    });
     // Frenzy: one wave fewer, at a faster cadence (#161); pack rooms keep one wave per pack
     if (this.room.mutatorId === 'frenzy' && this.waves.length > 1 && this.packSpawned.length === 0) this.waves.pop();
     this.waveIndex = -1;
@@ -636,7 +644,8 @@ export class DungeonRun {
     let allOut = true;
     for (let i = 0; i < this.packSpawned.length; i++) {
       if (this.packSpawned[i]) continue;
-      if (living.some((p) => inRect(p, packs[i]!.trigger))) {
+      const trigger = packs[i]!.trigger;
+      if (trigger && living.some((p) => inRect(p, trigger))) {
         this.packSpawned[i] = true;
         this.spawnWave(i, now);
       } else allOut = false;
@@ -651,8 +660,8 @@ export class DungeonRun {
     let bestD = Math.hypot(best.x - at.x, best.y - at.y);
     const packs = arena?.packs;
     for (let i = 0; packs && i < this.packSpawned.length; i++) {
-      if (!this.packSpawned[i]) continue;
       const t = packs[i]!.trigger;
+      if (!this.packSpawned[i] || !t) continue;
       const c = { x: t.x + t.width / 2, y: t.y + t.height / 2 };
       const d = Math.hypot(c.x - at.x, c.y - at.y);
       if (d < bestD) {

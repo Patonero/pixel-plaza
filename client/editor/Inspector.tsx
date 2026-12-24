@@ -195,15 +195,60 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
         </Field>
       );
     } else if (t instanceof z.ZodObject) {
-      // Nested rect (pack zone / trigger) or the room's map position
-      const sub = value as Record<string, number>;
+      // Nested rect (pack zone / trigger) or the room's map position; an optional one (pack trigger, #351) can be added or removed
+      const sub = value as Record<string, number> | undefined;
+      const zone = (object as Record<string, unknown>).zone as Record<string, number> | undefined;
       rows.push(
         <div key={key} className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{key}</span>
-          {Object.keys(t.shape).map((k) => (
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {key}
+            {optional && !sub && (
+              <button type="button" aria-label={`Add ${key}`} className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => set(key, zone ? { x: zone.x - 80, y: zone.y, width: 60, height: zone.height } : Object.fromEntries(Object.keys(t.shape).map((k) => [k, 0])))}>
+                <Plus className="h-3 w-3" />
+              </button>
+            )}
+            {optional && sub && (
+              <button type="button" aria-label={`Remove ${key}`} className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-red-300" onClick={() => set(key, undefined)}>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+          {sub && Object.keys(t.shape).map((k) => (
             <Field key={k} label={k}>
               <Draft label={`${key}.${k}`} type="number" value={String(sub[k])} onCommit={(v) => set(key, { ...sub, [k]: Number(v) })} />
             </Field>
+          ))}
+        </div>
+      );
+    } else if (t instanceof z.ZodArray && t.element instanceof z.ZodObject) {
+      // Pack roster (#351): archetype x count rows
+      const shapeOf = (t.element as z.ZodObject<z.ZodRawShape>).shape;
+      const archetypes: readonly string[] = (shapeOf.archetype as z.ZodEnum<[string, ...string[]]>).options;
+      const list = (value as { archetype: string; count: number }[] | undefined) ?? [];
+      const write = (next: { archetype: string; count: number }[]) => set(key, next.length || !optional ? next : undefined);
+      const total = list.reduce((sum, r) => sum + r.count, 0);
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {key}{list.length > 0 && ` · ${total}`}
+            <button type="button" aria-label={`Add ${key} row`} className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => write([...list, { archetype: archetypes[0]!, count: 1 }])}>
+              <Plus className="h-3 w-3" />
+            </button>
+          </span>
+          {list.map((r, i) => (
+            <span key={i} className="flex items-center gap-1">
+              <select aria-label={`${key} ${i} archetype`} className={input} value={r.archetype} onChange={(e) => write(list.map((row, j) => (j === i ? { ...row, archetype: e.target.value } : row)))}>
+                {archetypes.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+              <Draft label={`${key} ${i} count`} type="number" value={String(r.count)} onCommit={(v) => write(list.map((row, j) => (j === i ? { ...row, count: Number(v) } : row)))} />
+              <button type="button" aria-label={`Remove ${key} row ${i}`} className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-red-300" onClick={() => write(list.filter((_, j) => j !== i))}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
           ))}
         </div>
       );

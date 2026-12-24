@@ -344,6 +344,8 @@ interface CombatEnemyRuntime {
   stateAt: number;
   calmAt: number;
   pendingAlertAt: number;
+  /** Dungeon pack index (#351), -1 outside packs: a pack alerts as one */
+  packId: number;
   /** A* waypoints (#331); empty when steering straight */
   path: WorldPoint[];
   pathIdx: number;
@@ -698,6 +700,7 @@ export class CombatEngine {
       stateAt: 0,
       calmAt: -Infinity,
       pendingAlertAt: 0,
+      packId: -1,
       path: [],
       pathIdx: 0,
       repathAt: 0,
@@ -943,7 +946,10 @@ export class CombatEngine {
         const spawnId = `run-${++spawnSeq}`;
         this.spawnEnemy({ spawnId, enemyId: spawn.enemyId, x: pos.x, y: pos.y }, now);
         const enemy = this.enemies.get(spawnId);
-        if (enemy) enemy.speedMult = speedMult;
+        if (enemy) {
+          enemy.speedMult = speedMult;
+          enemy.packId = spawn.pack ?? -1;
+        }
         return enemy ? enemy.id : null;
       },
       isEnemyAlive: (id) => Boolean(this.enemies.get(id)?.alive),
@@ -5261,14 +5267,19 @@ export class CombatEngine {
     return true;
   }
 
-  /** An enemy entering chase alerts calm neighbours in a ripple (#332); each of them then alerts its own. */
+  /**
+   * An enemy entering chase alerts calm neighbours in a ripple (#332); each of them then alerts its own.
+   * A dungeon pack (#351) alerts as one at any range and never wakes another pack.
+   */
   private alertPack(source: CombatEnemyRuntime, now: number): void {
     const tune = COMBAT_TUNING.enemy;
     let n = 0;
     for (const other of this.enemies.values()) {
       if (other === source || !other.alive || other.pendingAlertAt > 0) continue;
       if (other.aiState !== 'idle' && other.aiState !== 'return') continue;
-      if (Math.hypot(other.x - source.x, other.y - source.y) > tune.packAlertRadiusPx) continue;
+      if (source.packId >= 0 || other.packId >= 0) {
+        if (other.packId !== source.packId) continue;
+      } else if (Math.hypot(other.x - source.x, other.y - source.y) > tune.packAlertRadiusPx) continue;
       other.pendingAlertAt = now + tune.packAlertDelayMs + tune.packAlertStaggerMs * n;
       n += 1;
     }

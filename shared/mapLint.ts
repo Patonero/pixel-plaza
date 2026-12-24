@@ -167,7 +167,11 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     const s = reach(closed, sp);
     for (const g of arena.exitGates) if (!reachesRect(closed, s, g, CLEARANCE)) add(g.id, `exit unreachable from player-spawn-${i}`);
     arena.packs?.forEach((p, k) => {
-      if (!reachesRect(closed, s, p.trigger, 0)) add(`pack-${k}`, `trigger unreachable from player-spawn-${i}`);
+      if (p.trigger && !reachesRect(closed, s, p.trigger, 0)) add(`pack-${k}`, `trigger unreachable from player-spawn-${i}`);
+      // A placed pack (#351) must not stand on the party's arrival
+      if (!p.trigger && sp.x >= p.zone.x && sp.x <= p.zone.x + p.zone.width && sp.y >= p.zone.y && sp.y <= p.zone.y + p.zone.height) {
+        add(`pack-${k}`, `placed pack covers player-spawn-${i}`);
+      }
     });
   });
   // Enemy zones need open floor to spawn on
@@ -184,7 +188,8 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
  * visible within vision/light radius from any player spawn or fog-revealing light.
  */
 export function lintPackVisibility(map: MapFile, def: RoomDefinition = toRoomDefinition(map)): MapIssue[] {
-  const packs = map.objects.filter((o) => o.kind === 'pack');
+  // Only ambushes have a trigger to see (#351)
+  const packs = map.objects.filter((o) => o.kind === 'pack').flatMap((o) => (o.trigger ? [{ ...o, trigger: o.trigger }] : []));
   if (!packs.length) return [];
   const { width, height } = sizeOf(def);
   const extra = [...(def.arena?.exitGates ?? []), ...(def.arena?.crackedWall ? [def.arena.crackedWall.wall] : [])];
