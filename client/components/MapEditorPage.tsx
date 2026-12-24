@@ -1,10 +1,10 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BrickWall, CloudFog, Crosshair, Eye, EyeOff, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
+import { AlertTriangle, BrickWall, CloudFog, Crosshair, DoorClosed, DoorOpen, Eye, EyeOff, Flame, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { decorBlocksLoS, decorCollider, decorParams, isDecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
-import type { MapIssue } from '@shared/mapLint';
+import { lintPackVisibility, type MapIssue } from '@shared/mapLint';
 import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, applyRoomDefinition, getRoomDefinition, getRoomSize } from '@shared/world';
 import { drawRoomGround, invalidateStaticRoom } from '../world/drawPlaza';
 import { LAYERS, fitRoom, hitAll, layerOf, objectBounds, toWorld, zoomAt, type Box, type Camera, type LayerId } from '../editor/mapGeometry';
@@ -13,7 +13,7 @@ import { FieldsForm, Inspector } from '../editor/Inspector';
 import { WorldOverview } from '../editor/WorldOverview';
 import { checkMapLocally } from '../editor/mapCheck';
 import { cloneObjects, freeId } from '../editor/objectPalette';
-import { drawFogPreview, drawProbe, editorSightSegments, wallSegment } from '../editor/losTools';
+import { drawFogPreview, drawHiddenHeatmap, drawProbe, editorSightSegments, wallSegment } from '../editor/losTools';
 import { AddModal, pushRecent } from '../editor/AddModal';
 import type { AddEntry } from '../editor/addCatalog';
 import { DECOR_DRAW, type DecorDraw } from '../world/decor';
@@ -114,8 +114,8 @@ function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, text: st
 
 /** Low cover outline (#314): colliders that block movement but not sight */
 const LOW_COVER_DASH = [6, 4];
-/** Sight segments for the Fog preview and Probe (#314), rebuilt when the edited map object changes */
-let sightCache: { map: MapFile | null; def: ReturnType<typeof toRoomDefinition> | null; segs: Float64Array | null } = { map: null, def: null, segs: null };
+/** Sight segments for the Fog preview, Heatmap and Probe (#314, #318), rebuilt when map or door occlusion changes */
+let sightCache: { map: MapFile | null; doorsOcclude: boolean; def: ReturnType<typeof toRoomDefinition> | null; segs: Float64Array | null } = { map: null, doorsOcclude: true, def: null, segs: null };
 
 function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlayState, zoom: number): void {
   const { visible, selection } = st;
@@ -442,6 +442,8 @@ export default function MapEditorPage() {
   const placing = useRef<AddEntry | null>(null);
   const ghost = useRef<MapObject | null>(null);
   const [fogOn, setFogOn] = useState(false);
+  const [doorsOcclude, setDoorsOcclude] = useState(true);
+  const [heatmapOn, setHeatmapOn] = useState(false);
   const wallChain = useRef<{ x: number; y: number } | null>(null);
   const pointerWorld = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -465,12 +467,13 @@ export default function MapEditorPage() {
   const [creating, setCreating] = useState<{ id: string; name: string; from: 'blank' | 'copy'; error: string } | null>(null);
   // Map check runs on the deferred map so drags stay smooth
   const deferredMap = useDeferredValue(map);
-  const issues = useMemo(() => (deferredMap ? checkMapLocally(deferredMap) : []), [deferredMap]);
+  const issues = useMemo(() => (deferredMap ? [...checkMapLocally(deferredMap), ...lintPackVisibility(deferredMap)] : []), [deferredMap]);
+  const blockingIssues = useMemo(() => issues.filter((i) => i.severity !== 'warning'), [issues]);
   const flagged = useMemo(() => new Set(issues.filter((i) => i.roomId === map?.id).map((i) => i.objectId)), [issues, map?.id]);
   const dirty = Boolean(map) && stringifyMap(map!) !== savedText;
   // Handlers and the frame loop read the latest state through this ref instead of re-binding
-  const live = useRef({ map, visible, locked, selection, hist, grid, snapOn, tool, fogOn });
-  live.current = { map, visible, locked, selection, hist, grid, snapOn, tool, fogOn };
+  const live = useRef({ map, visible, locked, selection, hist, grid, snapOn, tool, fogOn, doorsOcclude, heatmapOn });
+  live.current = { map, visible, locked, selection, hist, grid, snapOn, tool, fogOn, doorsOcclude, heatmapOn };
   const flaggedRef = useRef(flagged);
   flaggedRef.current = flagged;
   const editable = (l: ReadonlySet<LayerId>, lk: ReadonlySet<LayerId>) => new Set([...l].filter((id) => !lk.has(id)));
@@ -561,18 +564,19 @@ export default function MapEditorPage() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#020617';
       ctx.fillRect(0, 0, w, h);
-      const { map: m, visible: v, selection: sel, grid: g, snapOn: snap, tool: tl, fogOn: fog } = live.current;
+      const { map: m, visible: v, selection: sel, grid: g, snapOn: snap, tool: tl, fogOn: fog, doorsOcclude: doors, heatmapOn: heatmap } = live.current;
       if (!m) return;
       const cam = camRef.current;
       const s = cam.zoom * dpr;
       ctx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s);
       drawRoomGround(ctx, time, m.id);
-      if (fog || tl !== 'select') {
-        if (sightCache.map !== m) {
+      if (fog || heatmap || tl !== 'select') {
+        if (sightCache.map !== m || sightCache.doorsOcclude !== doors) {
           const def = toRoomDefinition(m);
-          sightCache = { map: m, def, segs: editorSightSegments(m, def) };
+          sightCache = { map: m, doorsOcclude: doors, def, segs: editorSightSegments(m, def, doors) };
         }
         if (fog) drawFogPreview(ctx, m, sightCache.def!, sightCache.segs!);
+        if (heatmap) drawHiddenHeatmap(ctx, m, sightCache.def!, sightCache.segs!);
       }
       drawOverlays(ctx, m, { visible: v, selection: sel, guides: overlay.current.guides, marquee: overlay.current.marquee, grid: snap ? g : null, flagged: flaggedRef.current }, cam.zoom);
       const pw = pointerWorld.current;
@@ -1160,9 +1164,9 @@ export default function MapEditorPage() {
           <div className="flex flex-col-reverse items-end gap-1">
             <button
               type="button"
-              disabled={!dirty || issues.length > 0 || publishing === 'sending'}
+              disabled={!dirty || blockingIssues.length > 0 || publishing === 'sending'}
               onClick={() => setPublishing((v) => (v === 'closed' ? 'open' : 'closed'))}
-              title={issues.length ? 'Fix problems first' : dirty ? 'Publish live' : 'No changes'}
+              title={blockingIssues.length ? 'Fix problems first' : dirty ? 'Publish live' : 'No changes'}
               className="flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:cursor-default disabled:bg-slate-700 disabled:text-slate-400"
             >
               <Upload className="h-3.5 w-3.5" /> Publish
@@ -1207,6 +1211,12 @@ export default function MapEditorPage() {
           ))}
           <button type="button" aria-pressed={fogOn} onClick={() => setFogOn((v) => !v)} title="Fog preview" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${fogOn ? 'text-sky-300' : 'text-slate-500'}`}>
             <CloudFog className="h-3 w-3" /> Fog
+          </button>
+          <button type="button" aria-pressed={doorsOcclude} onClick={() => setDoorsOcclude((v) => !v)} title="Doors block sight" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${doorsOcclude ? 'text-amber-300' : 'text-slate-500'}`}>
+            {doorsOcclude ? <DoorClosed className="h-3 w-3" /> : <DoorOpen className="h-3 w-3" />} Doors
+          </button>
+          <button type="button" aria-pressed={heatmapOn} onClick={() => setHeatmapOn((v) => !v)} title="Hidden-area heatmap" className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 ${heatmapOn ? 'text-rose-300' : 'text-slate-500'}`}>
+            <Flame className="h-3 w-3" /> Heatmap
           </button>
           <label className="flex items-center gap-1 text-slate-400">
             Grid
@@ -1265,7 +1275,7 @@ export default function MapEditorPage() {
                     className="w-full cursor-pointer rounded px-1.5 py-0.5 text-left text-[11px] text-slate-300 hover:bg-white/5"
                   >
                     {i.roomId !== map?.id && <span className="text-slate-500">{i.roomId}/</span>}
-                    {i.objectId && <span className="font-mono text-red-200">{i.objectId}</span>} {i.message}
+                    {i.objectId && <span className={`font-mono ${i.severity === 'warning' ? 'text-amber-200' : 'text-red-200'}`}>{i.objectId}</span>} {i.message}
                   </button>
                 </li>
               ))}

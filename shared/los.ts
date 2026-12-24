@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from './combatTuning.js';
-import { DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle, type RoomDefinition } from './world.js';
+import { DUNGEON_ROOM_DEFINITIONS, DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle, type RoomDefinition } from './world.js';
 
 /**
  * Line of sight (#313): one geometry for the client fog, the editor preview and the server AI.
@@ -196,4 +196,65 @@ export function computeVisibilityPolygon(segs: Float64Array, ox: number, oy: num
 export function isFogRoom(roomId: string): boolean {
   const slot = getDungeonArena(roomId);
   return slot !== null && slot.kind !== 'boss' && COMBAT_TUNING.dungeonRun.visibility.enabledInDungeons >= 1;
+}
+
+/** Vision radius for living party members, after the Blackout mutator. */
+function partyVisionRadius(roomId: string): number {
+  const vis = COMBAT_TUNING.dungeonRun.visibility;
+  return getDungeonArena(roomId)?.blackout
+    ? vis.playerVisionRadiusPx * COMBAT_TUNING.dungeonRun.mutators.blackoutVisionMult
+    : vis.playerVisionRadiusPx;
+}
+
+/** Light radius for a map light, after Blackout. */
+function mapLightRadius(roomId: string, radiusPx: number | undefined): number {
+  const slot = getDungeonArena(roomId);
+  if (!slot) return 0;
+  const r = radiusPx ?? COMBAT_TUNING.dungeonRun.lighting[slot.lighting].propRadiusPx;
+  return slot.blackout ? r * COMBAT_TUNING.dungeonRun.mutators.blackoutLightMult : r;
+}
+
+/**
+ * Can the party see world point (x, y)? Shared by server-side vision culling (#318).
+ * `viewers` is a flat stride-4 array `[x, y, downed, bonusRadiusPx, ...]`:
+ * - Living viewers (`downed === 0`) see within `visionRadius(roomId) + bonusRadiusPx + padPx` along clear sight lines.
+ * - Downed viewers (`downed !== 0`) see within `downedRevealRadiusPx + padPx` (through walls, matching client fog).
+ * - Map lights with `revealsFog !== false` see within `lightRadius + padPx` along clear sight lines.
+ */
+export function isPointInPartyVision(
+  roomId: string,
+  x: number,
+  y: number,
+  viewers: readonly number[],
+  padPx = 0
+): boolean {
+  const segs = getSightSegments(roomId);
+  const baseR = partyVisionRadius(roomId) + padPx;
+  const downR = COMBAT_TUNING.dungeonRun.visibility.downedRevealRadiusPx + padPx;
+  const downR2 = downR * downR;
+  for (let i = 0; i + 3 < viewers.length; i += 4) {
+    const vx = viewers[i]!;
+    const vy = viewers[i + 1]!;
+    const dx = x - vx;
+    const dy = y - vy;
+    const d2 = dx * dx + dy * dy;
+    if (viewers[i + 2]) {
+      if (downR > 0 && d2 <= downR2) return true;
+    } else {
+      const r = baseR + viewers[i + 3]!;
+      if (r > 0 && d2 <= r * r && hasSightLine(segs, vx, vy, x, y)) return true;
+    }
+  }
+  const slot = getDungeonArena(roomId);
+  const fixed = slot ? DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.lights : undefined;
+  for (let i = 0; fixed && i < fixed.length; i++) {
+    const l = fixed[i]!;
+    if (l.revealsFog === false) continue;
+    const lr = mapLightRadius(roomId, l.radiusPx) + padPx;
+    if (lr <= 0) continue;
+    const dx = x - l.x;
+    const dy = y - l.y;
+    if (dx * dx + dy * dy <= lr * lr && hasSightLine(segs, l.x, l.y, x, y)) return true;
+  }
+  return false;
 }

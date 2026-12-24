@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import type { RunBuffId } from '@shared/dungeons';
 import { noteServerTime, serverNow } from '../serverClock';
 import type {
@@ -62,6 +62,7 @@ import type {
   ClubInviteState,
   TradeSessionState,
   TreatGiftEvent,
+  WorldPing,
   DungeonAdminCmd,
 } from '@shared/protocol';
 import { WS_CLOSE_REPLACED, WS_CLOSE_SIGNED_OUT } from '@shared/protocol';
@@ -193,6 +194,7 @@ export interface PlazaSocketState {
   selfId: string | null;
   players: PlayerState[];
   liveCoordsRef: RefObject<Map<string, LiveEntityCoord>>;
+  pingsRef: MutableRefObject<WorldPing[]>;
   chatMessages: ChatMessage[];
   /** Latest whisper received from another player, for /r */
   lastWhisper: ChatMessage | null;
@@ -202,6 +204,7 @@ export interface PlazaSocketState {
   sendChat: (text: string, scope?: ChatScope) => void;
   sendWhisper: (targetName: string, text: string) => void;
   sendEmote: (emote: EmoteId) => void;
+  sendPing: (x: number, y: number, kind?: 'alert' | 'enemy', targetId?: string) => void;
   sendAvatar: (avatarId: AvatarId) => void;
   sendProfile: (patch: {
     statusText?: string;
@@ -378,6 +381,7 @@ export function usePlazaSocket(
   }, [roomId, clubLounge]);
   const dungeonStageRef = useRef<string | null>(null);
   const liveCoordsRef = useRef<Map<string, LiveEntityCoord>>(new Map());
+  const pingsRef = useRef<WorldPing[]>([]);
   const combatStateRef = useRef<CombatSnapshotState | null>(null);
   const combatVfxRef = useRef<CombatVfxEvent[]>([]);
   const lastSyncedCombatRef = useRef<CombatSnapshotState | null>(null);
@@ -438,6 +442,7 @@ export function usePlazaSocket(
       }
       combatStateRef.current = null;
       combatVfxRef.current = [];
+      pingsRef.current = [];
       lastSyncedCombatRef.current = null;
       setCombatState(null);
       setCombatVfx([]);
@@ -499,6 +504,7 @@ export function usePlazaSocket(
             selfIdRef.current = msg.selfId;
             currentRoomRef.current = msg.roomId;
             liveCoordsRef.current.clear();
+            pingsRef.current = [];
             for (const p of msg.players) {
               liveCoordsRef.current.set(p.id, {
                 x: p.x,
@@ -661,6 +667,14 @@ export function usePlazaSocket(
               lastEmote: { emote: msg.emote, timestamp: msg.timestamp },
             });
             break;
+          case 'ping': {
+            const now = serverNow();
+            pingsRef.current = [
+              ...pingsRef.current.filter((p) => p.fromId !== msg.ping.fromId && p.expiresAt > now),
+              msg.ping,
+            ];
+            break;
+          }
           case 'player_held_item':
             patchPlayer(msg.id, { heldItemId: msg.heldItemId });
             break;
@@ -1075,6 +1089,14 @@ export function usePlazaSocket(
       sendWhisper: (targetName: string, text: string) =>
         send({ type: 'whisper', targetName, text: text.slice(0, 160) }),
       sendEmote: (emote: EmoteId) => send({ type: 'emote', emote }),
+      sendPing: (x: number, y: number, kind?: 'alert' | 'enemy', targetId?: string) =>
+        send({
+          type: 'ping',
+          x,
+          y,
+          ...(kind ? { kind } : {}),
+          ...(targetId ? { targetId } : {}),
+        }),
       sendAvatar: (avatarId: AvatarId) => send({ type: 'avatar', avatarId }),
       sendProfile: (patch: {
         statusText?: string;
@@ -1250,6 +1272,7 @@ export function usePlazaSocket(
     selfId,
     players,
     liveCoordsRef,
+    pingsRef,
     chatMessages,
     lastWhisper,
     toast,

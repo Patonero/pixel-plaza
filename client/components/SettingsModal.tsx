@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Settings, X } from 'lucide-react';
-import { getFogStrength, setFogStrength } from '../world/fogSetting';
+import { getEdgeArrowsEnabled, getFogStrength, setEdgeArrowsEnabled, setFogStrength } from '../world/fogSetting';
 
 export interface SettingsModalProps {
   muted: boolean;
@@ -50,6 +50,22 @@ function FogSlider() {
         className="w-28 cursor-pointer accent-emerald-500"
       />
     </label>
+  );
+}
+
+/** Off-screen attacker edge arrows (#318, XAG 104) */
+function EdgeArrowsToggle() {
+  const [on, setOn] = useState(getEdgeArrowsEnabled);
+  return (
+    <Toggle
+      label="Edge Arrows"
+      on={on}
+      onClick={() => {
+        const next = !on;
+        setEdgeArrowsEnabled(next);
+        setOn(next);
+      }}
+    />
   );
 }
 
@@ -114,6 +130,7 @@ export function SettingsModal({
           </Section>
           <Section title="Display">
             <FogSlider />
+            <EdgeArrowsToggle />
           </Section>
           <Section title="Social">
             <Toggle label="Language Filter" on={languageFilter} onClick={onToggleLanguageFilter} />

@@ -1,7 +1,7 @@
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
 import { computeVisibilityPolygon, getSightSegments, hasSightLine, isFogRoom } from '@shared/los';
-import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena } from '@shared/world';
+import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena, type ArenaLight } from '@shared/world';
 import { getFogStrength } from './fogSetting';
 
 /**
@@ -49,24 +49,57 @@ export function visionRadius(roomId: string): number {
   return getDungeonArena(roomId)?.blackout ? vis.playerVisionRadiusPx * COMBAT_TUNING.dungeonRun.mutators.blackoutVisionMult : vis.playerVisionRadiusPx;
 }
 
-/** Light radius for a map light, after Blackout. */
-function lightRadius(roomId: string, radiusPx: number | undefined): number {
+// Cached unit-radius radial gradients per hex light color (#318), allocation-free in the frame loop
+const colorGradients = new Map<string, CanvasGradient>();
+function getColorGradient(ctx: CanvasRenderingContext2D, hex: string): CanvasGradient | null {
+  const cached = colorGradients.get(hex);
+  if (cached) return cached;
+  if (hex.length !== 7 || hex.charCodeAt(0) !== 35) return null;
+  const n = parseInt(hex.slice(1), 16);
+  if (Number.isNaN(n)) return null;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  grad.addColorStop(0, `rgba(${r},${g},${b},1)`);
+  grad.addColorStop(0.5, `rgba(${r},${g},${b},0.45)`);
+  grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  colorGradients.set(hex, grad);
+  return grad;
+}
+
+function clampIntensity(intensity?: number): number {
+  return intensity === undefined ? 1 : Math.max(0.2, Math.min(2, intensity));
+}
+
+/** Light radius for a map light, after intensity, Blackout, and optional flicker (#318). */
+function lightRadius(roomId: string, l: ArenaLight, time = 0, maxFlicker = false): number {
   const slot = getDungeonArena(roomId);
   if (!slot) return 0;
-  const r = radiusPx ?? COMBAT_TUNING.dungeonRun.lighting[slot.lighting].propRadiusPx;
-  return slot.blackout ? r * COMBAT_TUNING.dungeonRun.mutators.blackoutLightMult : r;
+  const base = l.radiusPx ?? COMBAT_TUNING.dungeonRun.lighting[slot.lighting].propRadiusPx;
+  const scaled = base * Math.sqrt(clampIntensity(l.intensity));
+  const afterBlackout = slot.blackout ? scaled * COMBAT_TUNING.dungeonRun.mutators.blackoutLightMult : scaled;
+  if (!l.flicker) return afterBlackout;
+  if (maxFlicker) return afterBlackout * 1.06;
+  return afterBlackout * (1 + 0.06 * Math.sin(time * 0.007 + l.x * 0.03 + l.y * 0.02));
 }
 
 /**
  * Can the party see world point (x, y)? `viewers` is flat [x, y, downed, ...]. Living viewers see within the vision
- * radius along clear sight lines; downed ones light a small circle; map lights that reveal fog light their radius
- * along clear sight lines (#316 uses this for enemies).
+ * radius (+ optional carried-light bonus) along clear sight lines; downed ones light a small circle; map lights that
+ * reveal fog light their radius along clear sight lines (#316 uses this for enemies).
  */
-export function isPointVisible(roomId: string, x: number, y: number, viewers: readonly number[]): boolean {
+export function isPointVisible(
+  roomId: string,
+  x: number,
+  y: number,
+  viewers: readonly number[],
+  viewerBonuses?: readonly number[]
+): boolean {
   const segs = getSightSegments(roomId);
   const r = visionRadius(roomId);
   const downR = COMBAT_TUNING.dungeonRun.visibility.downedRevealRadiusPx;
-  for (let i = 0; i + 2 < viewers.length; i += 3) {
+  for (let i = 0, k = 0; i + 2 < viewers.length; i += 3, k++) {
     const vx = viewers[i]!;
     const vy = viewers[i + 1]!;
     const dx = x - vx;
@@ -74,14 +107,18 @@ export function isPointVisible(roomId: string, x: number, y: number, viewers: re
     const d2 = dx * dx + dy * dy;
     if (viewers[i + 2]) {
       if (d2 <= downR * downR) return true;
-    } else if (d2 <= r * r && hasSightLine(segs, vx, vy, x, y)) return true;
+    } else {
+      const bonus = viewerBonuses?.[k] ?? 0;
+      const vr = bonus > 0 ? r + bonus : r;
+      if (d2 <= vr * vr && hasSightLine(segs, vx, vy, x, y)) return true;
+    }
   }
   const slot = getDungeonArena(roomId);
   const fixed = slot ? DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.lights : undefined;
   for (let i = 0; fixed && i < fixed.length; i++) {
     const l = fixed[i]!;
     if (l.revealsFog === false) continue;
-    const lr = lightRadius(roomId, l.radiusPx);
+    const lr = lightRadius(roomId, l);
     const dx = x - l.x;
     const dy = y - l.y;
     if (dx * dx + dy * dy <= lr * lr && hasSightLine(segs, l.x, l.y, x, y)) return true;
@@ -99,6 +136,7 @@ const lightPolys: Float64Array[] = [];
 const lightCounts: number[] = [];
 let lightSegs: Float64Array | null = null;
 let lightRoom = '';
+let lightBlackout = false;
 
 function polygonInto(polys: Float64Array[], counts: number[], i: number, segs: Float64Array, x: number, y: number, r: number): void {
   let out = polys[i] ?? (polys[i] = new Float64Array(1024));
@@ -134,7 +172,9 @@ export function drawDungeonLighting(
   vy: number,
   width: number,
   height: number,
-  lights: readonly number[]
+  lights: readonly number[],
+  time = 0,
+  viewerBonuses?: readonly number[]
 ): void {
   const slot = getDungeonArena(roomId);
   if (!slot) return;
@@ -177,32 +217,38 @@ export function drawDungeonLighting(
         cutLight(c, x, y, downR);
         continue;
       }
+      const bonus = viewerBonuses?.[k] ?? 0;
+      const vr = bonus > 0 ? r + bonus : r;
       const at = k * 3;
-      if (viewerSegs[k] !== segs || Math.abs(viewerAt[at]! - x) > MOVE_EPS || Math.abs(viewerAt[at + 1]! - y) > MOVE_EPS || viewerAt[at + 2] !== r) {
-        polygonInto(viewerPolys, viewerCounts, k, segs, x, y, r);
+      if (viewerSegs[k] !== segs || Math.abs(viewerAt[at]! - x) > MOVE_EPS || Math.abs(viewerAt[at + 1]! - y) > MOVE_EPS || viewerAt[at + 2] !== vr) {
+        polygonInto(viewerPolys, viewerCounts, k, segs, x, y, vr);
         viewerAt[at] = x;
         viewerAt[at + 1] = y;
-        viewerAt[at + 2] = r;
+        viewerAt[at + 2] = vr;
         viewerSegs[k] = segs;
       }
-      cutPolygon(c, viewerPolys[k]!, viewerCounts[k]!, viewerAt[at]!, viewerAt[at + 1]!, r);
+      cutPolygon(c, viewerPolys[k]!, viewerCounts[k]!, viewerAt[at]!, viewerAt[at + 1]!, vr);
     }
-    // Map lights are static: polygons only when the walls or room change
-    if (lightSegs !== segs || lightRoom !== roomId) {
-      for (let i = 0; fixed && i < fixed.length; i++) polygonInto(lightPolys, lightCounts, i, segs, fixed[i]!.x, fixed[i]!.y, lightRadius(roomId, fixed[i]!.radiusPx));
+    // Map lights are static: polygons only when the walls, room, or blackout state change
+    if (lightSegs !== segs || lightRoom !== roomId || lightBlackout !== slot.blackout) {
+      for (let i = 0; fixed && i < fixed.length; i++) polygonInto(lightPolys, lightCounts, i, segs, fixed[i]!.x, fixed[i]!.y, lightRadius(roomId, fixed[i]!, 0, true));
       lightSegs = segs;
       lightRoom = roomId;
+      lightBlackout = slot.blackout;
     }
     for (let i = 0; fixed && i < fixed.length; i++) {
       const l = fixed[i]!;
-      if (l.revealsFog !== false) cutPolygon(c, lightPolys[i]!, lightCounts[i]!, l.x, l.y, lightRadius(roomId, l.radiusPx));
+      if (l.revealsFog !== false) cutPolygon(c, lightPolys[i]!, lightCounts[i]!, l.x, l.y, lightRadius(roomId, l, time));
     }
   } else {
-    for (let i = 0; i + 2 < lights.length; i += 3) cutLight(c, lights[i]!, lights[i + 1]!, playerRadius);
+    for (let i = 0, k = 0; i + 2 < lights.length; i += 3, k++) {
+      const bonus = viewerBonuses?.[k] ?? 0;
+      cutLight(c, lights[i]!, lights[i + 1]!, bonus > 0 ? playerRadius + bonus : playerRadius);
+    }
     // Lit landmarks (#168) keep big rooms navigable in the dark
     for (let i = 0; fixed && i < fixed.length; i++) {
       const l = fixed[i]!;
-      if (l.revealsFog !== false) cutLight(c, l.x, l.y, lightRadius(roomId, l.radiusPx));
+      if (l.revealsFog !== false) cutLight(c, l.x, l.y, lightRadius(roomId, l, time));
     }
   }
   for (let i = 0; i < def.props.length; i++) cutLight(c, def.props[i]!.x, def.props[i]!.y, tune.propRadiusPx);
@@ -217,4 +263,31 @@ export function drawDungeonLighting(
   }
 
   ctx.drawImage(layer!, 0, 0, width, height, vx, vy, width, height);
+
+  // Subtle tinted radial glow pass for colored map lights (#318)
+  if (fixed && fixed.length > 0) {
+    let drewAny = false;
+    for (let i = 0; i < fixed.length; i++) {
+      const l = fixed[i]!;
+      if (!l.color) continue;
+      const lr = lightRadius(roomId, l, time);
+      if (lr <= 0) continue;
+      if (l.x + lr < vx || l.x - lr > vx + width || l.y + lr < vy || l.y - lr > vy + height) continue;
+      const grad = getColorGradient(ctx, l.color);
+      if (!grad) continue;
+      if (!drewAny) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        drewAny = true;
+      }
+      ctx.globalAlpha = Math.min(0.32, 0.14 * clampIntensity(l.intensity));
+      ctx.fillStyle = grad;
+      ctx.save();
+      ctx.translate(l.x, l.y);
+      ctx.scale(lr, lr);
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
+    if (drewAny) ctx.restore();
+  }
 }

@@ -1,5 +1,5 @@
 import type { AffixId } from '../shared/affixes.js';
-import { canSee, isFogRoom } from '../shared/los.js';
+import { canSee, getSightSegments, hasSightLine, isFogRoom, isPointInPartyVision } from '../shared/los.js';
 import { HOME_EPSILON, setAiState, thinkEnemy, type BrainWorld } from './enemyBrain.js';
 import {
   AXE_COMBO_STEPS,
@@ -194,6 +194,11 @@ const MAX_KNOCKBACK_SPEED = 960;
 const DAMAGE_AGGRO_DURATION_MS = 7000;
 const PICKUP_SPAWN_GRACE_MS = 350;
 const PICKUP_MAGNET_SPEED = 240;
+/** Server-side vision culling (#318): radius pad, 250ms velocity look-ahead, and 500ms linger before hiding. */
+const CULL_VISION_PAD_PX = 32;
+const CULL_LOOKAHEAD_SEC = 0.25;
+const CULL_LOOKAHEAD_MAX_PX = 90;
+const CULL_LINGER_MS = 500;
 
 interface SurgeRuntime {
   x: number;
@@ -538,6 +543,10 @@ export class CombatEngine {
   private pickups: InternalPickup[] = [];
   private brokenDecorIds = new Set<string>();
   private pendingVfx: CombatVfxEvent[] = [];
+  private prevHumanPos = new Map<string, { x: number; y: number; at: number; vx: number; vy: number }>();
+  private lastSeenByPartyAt = new Map<string, number>();
+  private culledEnemyIds = new Set<string>();
+  private readonly cullingViewers: number[] = [];
   private lastBroadcastAt = 0;
   private vfxSeq = 0;
   private telegraphSeq = 0;
@@ -897,6 +906,9 @@ export class CombatEngine {
   swapArena(arenaId: DungeonArenaId): void {
     if (!this.dungeonConfig) return;
     this.enemies.clear();
+    this.lastSeenByPartyAt.clear();
+    this.culledEnemyIds.clear();
+    this.prevHumanPos.clear();
     this.telegraphs.length = 0;
     this.projectiles.length = 0;
     this.bombs.length = 0;
@@ -937,6 +949,8 @@ export class CombatEngine {
       isEnemyAlive: (id) => Boolean(this.enemies.get(id)?.alive),
       despawnEnemies: () => {
         this.enemies.clear();
+        this.lastSeenByPartyAt.clear();
+        this.culledEnemyIds.clear();
         this.telegraphs = this.telegraphs.filter((t) => !t.casterIsEnemy || t.casterId.startsWith(ENV_CASTER_PREFIX));
       },
       spawnEnvTelegraph: (abilityId, x, y, aim, now) => {
@@ -1157,6 +1171,7 @@ export class CombatEngine {
   removePlayer(connectionId: string): CombatCarry | null {
     const p = this.players.get(connectionId);
     this.players.delete(connectionId);
+    this.prevHumanPos.delete(connectionId);
     this.scaleDownDungeonEnemiesOnLeave();
     this.rescaleIdleEnemies();
     if (!p) return null;
@@ -2751,6 +2766,7 @@ export class CombatEngine {
       humans.map((h) => [h.connectionId, h])
     );
     const sightGateRoom = this.run !== null && isFogRoom(this.roomId);
+    if (isFogRoom(this.roomId)) this.updateHumanVelocity(humans, now);
 
     for (const player of this.players.values()) {
       if (player.shield > 0 && player.shieldUntil <= now) {
@@ -3499,7 +3515,81 @@ export class CombatEngine {
     this.flushBroadcasts(now, stateChanged);
   }
 
+  /** Track per-connection velocity for 250ms look-ahead vision culling (#318). */
+  private updateHumanVelocity(humans: readonly HumanCombatPosition[], now: number): void {
+    for (let i = 0; i < humans.length; i++) {
+      const h = humans[i]!;
+      const prev = this.prevHumanPos.get(h.connectionId);
+      if (!prev) {
+        this.prevHumanPos.set(h.connectionId, { x: h.x, y: h.y, at: now, vx: 0, vy: 0 });
+        continue;
+      }
+      const dtMs = now - prev.at;
+      if (dtMs > 0) {
+        const dtSec = dtMs / 1000;
+        prev.vx = (h.x - prev.x) / dtSec;
+        prev.vy = (h.y - prev.y) / dtSec;
+        prev.x = h.x;
+        prev.y = h.y;
+        prev.at = now;
+      }
+    }
+  }
+
+  /** Server-side vision culling (#318): update `culledEnemyIds` and `lastSeenByPartyAt` for fog rooms. */
+  private refreshVisionCulling(now: number): void {
+    this.culledEnemyIds.clear();
+    if (!isFogRoom(this.roomId)) return;
+
+    const humans = this.getHumanPositions();
+    this.updateHumanVelocity(humans, now);
+
+    const viewers = this.cullingViewers;
+    viewers.length = 0;
+    const segs = getSightSegments(this.roomId);
+    for (let i = 0; i < humans.length; i++) {
+      const h = humans[i]!;
+      const downed = this.players.get(h.connectionId)?.fainted ? 1 : 0;
+      viewers.push(h.x, h.y, downed, 0);
+      if (downed) continue;
+      const prev = this.prevHumanPos.get(h.connectionId);
+      if (!prev) continue;
+      let lx = prev.vx * CULL_LOOKAHEAD_SEC;
+      let ly = prev.vy * CULL_LOOKAHEAD_SEC;
+      const dist = Math.hypot(lx, ly);
+      if (dist > 1) {
+        if (dist > CULL_LOOKAHEAD_MAX_PX) {
+          const s = CULL_LOOKAHEAD_MAX_PX / dist;
+          lx *= s;
+          ly *= s;
+        }
+        const ax = h.x + lx;
+        const ay = h.y + ly;
+        if (hasSightLine(segs, h.x, h.y, ax, ay)) {
+          viewers.push(ax, ay, 0, 0);
+        }
+      }
+    }
+
+    for (const enemy of this.enemies.values()) {
+      const visible =
+        !enemy.alive ||
+        enemy.def.kind === 'boss' ||
+        enemy.revealUntil > now ||
+        isPointInPartyVision(this.roomId, enemy.x, enemy.y, viewers, CULL_VISION_PAD_PX);
+      if (visible) {
+        this.lastSeenByPartyAt.set(enemy.id, now);
+      } else {
+        const lastSeen = this.lastSeenByPartyAt.get(enemy.id) ?? -Infinity;
+        if (now - lastSeen >= CULL_LINGER_MS) {
+          this.culledEnemyIds.add(enemy.id);
+        }
+      }
+    }
+  }
+
   getSnapshot(now: number = Date.now()): CombatSnapshotState {
+    this.refreshVisionCulling(now);
     const players: CombatPlayerState[] = [];
     for (const p of this.players.values()) {
       const displayShieldHp =
@@ -3552,6 +3642,7 @@ export class CombatEngine {
 
     const enemies: CombatEnemyState[] = [];
     for (const e of this.enemies.values()) {
+      if (this.culledEnemyIds.has(e.id)) continue;
       enemies.push({
         id: e.id,
         enemyId: e.enemyId,
@@ -3644,12 +3735,19 @@ export class CombatEngine {
       expiresAt: pk.expiresAt,
     }));
 
+    const telegraphs =
+      this.culledEnemyIds.size > 0
+        ? this.telegraphs
+            .filter((t) => !(t.casterIsEnemy && t.casterId && this.culledEnemyIds.has(t.casterId)))
+            .map((t) => ({ ...t }))
+        : this.telegraphs.map((t) => ({ ...t }));
+
     return {
       roomId: this.roomId,
       serverNow: now,
       players,
       enemies,
-      telegraphs: this.telegraphs.map((t) => ({ ...t })),
+      telegraphs,
       projectiles,
       bombs,
       zones,
@@ -4439,6 +4537,9 @@ export class CombatEngine {
 
   /** The instance is being deleted before the run ended (#130 ABANDONED record). */
   abandonRun(): void {
+    this.lastSeenByPartyAt.clear();
+    this.culledEnemyIds.clear();
+    this.prevHumanPos.clear();
     this.resetBrokenDecor();
     this.run?.abandon();
   }
@@ -5554,8 +5655,15 @@ export class CombatEngine {
 
   private flushBroadcasts(now: number, forceState: boolean): void {
     if (this.pendingVfx.length > 0) {
-      const events = this.pendingVfx.splice(0);
-      this.broadcast({ type: 'combat_vfx', events });
+      this.refreshVisionCulling(now);
+      const raw = this.pendingVfx.splice(0);
+      const events =
+        this.culledEnemyIds.size > 0
+          ? raw.filter((e) => !(e.casterId && this.culledEnemyIds.has(e.casterId)))
+          : raw;
+      if (events.length > 0) {
+        this.broadcast({ type: 'combat_vfx', events });
+      }
     }
     if (forceState || now - this.lastBroadcastAt >= SNAPSHOT_INTERVAL_MS) {
       this.lastBroadcastAt = now;

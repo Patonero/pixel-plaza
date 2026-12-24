@@ -188,6 +188,18 @@ export interface TreatGiftEvent {
   timestamp: number;
 }
 
+export interface WorldPing {
+  id: string;
+  fromId: string;
+  fromName: string;
+  x: number;
+  y: number;
+  kind: 'alert' | 'enemy';
+  targetId?: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface StallListing {
   id: string;
   itemId: PocketItemId;
@@ -423,6 +435,13 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('emote'),
     emote: z.enum(EMOTE_IDS),
+  }),
+  z.object({
+    type: z.literal('ping'),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    kind: z.enum(['alert', 'enemy']).optional(),
+    targetId: z.string().max(64).optional(),
   }),
   z.object({
     type: z.literal('avatar'),
@@ -886,6 +905,10 @@ export type ServerMessage =
     id: string;
     emote: EmoteId;
     timestamp: number;
+  }
+  | {
+    type: 'ping';
+    ping: WorldPing;
   }
   | {
     type: 'player_held_item';

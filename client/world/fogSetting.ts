@@ -19,3 +19,25 @@ export function setFogStrength(v: number): void {
     window.localStorage.setItem(KEY, String(strength));
   } catch {}
 }
+
+/** Off-screen attacker edge arrows (#318, XAG 104). Default on. */
+const EDGE_ARROWS_KEY = 'pp_edge_arrows';
+let edgeArrows = (() => {
+  try {
+    const raw = window.localStorage.getItem(EDGE_ARROWS_KEY);
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+})();
+
+export function getEdgeArrowsEnabled(): boolean {
+  return edgeArrows;
+}
+
+export function setEdgeArrowsEnabled(v: boolean): void {
+  edgeArrows = Boolean(v);
+  try {
+    window.localStorage.setItem(EDGE_ARROWS_KEY, edgeArrows ? '1' : '0');
+  } catch {}
+}

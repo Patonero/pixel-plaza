@@ -1425,6 +1425,8 @@ export function App() {
         onCombatDodge={socket.dodgeRoll}
         onReviveChannel={socket.reviveChannel}
         onLocalCombatHudUpdate={setLocalCombatHud}
+        pingsRef={socket.pingsRef}
+        onPing={socket.sendPing}
       />
 
       <div

@@ -48,6 +48,7 @@ const COMBAT_CONTROLS = [
   { label: 'Dash / Dodge', keycap: 'SPACE' },
   { label: 'Weapon Abilities', keycap: 'Q / R' },
   { label: 'Swap Weapons', keycap: '1 / 2' },
+  { label: 'Ping', keycap: 'G / MMB' },
   { label: 'Chat', keycap: 'ENTER' },
 ] as const;
 
