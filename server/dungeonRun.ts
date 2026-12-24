@@ -22,14 +22,16 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
-import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
+import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, RUN_BUFF_IDS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_OFFERS: RunBuffId[] = [];
+const NO_IDS: string[] = [];
 const MARKER_MAX_Y = 610;
-import { createStream, pickOne, pickWeighted } from '../shared/prng.js';
+import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
+import { publicId } from './publicIds.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
 
 export interface PlannedSpawn {
@@ -124,7 +126,8 @@ export interface DungeonRunHost {
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
   /** Shrine trade (#163): every living player loses this share of max HP, never below 1; floats the cost and the buff gained (#201). */
-  chargeHpPct(pct: number, buffLabel: string | null, now: number): void;
+  /** Shrine price for one living player; false when they are absent or down. */
+  chargeHpPct(accountId: string, pct: number, buffLabel: string, now: number): boolean;
   /** Living (not fainted) players in the instance, by account. */
   livingPlayers(): ReadonlyArray<{ accountId: string; x: number; y: number }>;
   presentAccountIds(): ReadonlySet<string>;
@@ -272,6 +275,9 @@ export class DungeonRun {
   private thiefId: string | null = null;
   private nextSummonAt: number | null = null;
   private eventRng: () => number = Math.random;
+  /** Shrine (#201): this node's offers, and the players who already took one */
+  private shrineOffers: RunBuffId[] = [];
+  private readonly shrineTaken = new Set<string>();
   /** Plates (paused countdown) and Braziers (lit count) (#159). */
   private eventRemainingMs: number | null = null;
   private eventProgress: { done: number; need: number } | null = null;
@@ -432,6 +438,19 @@ export class DungeonRun {
     return true;
   }
 
+  /** Shrine (#201): one offered buff stack for a share of max HP, once per player per shrine. */
+  takeShrine(accountId: string, buffId: RunBuffId, now: number): boolean {
+    const snap = this.players.get(accountId);
+    if (!snap || this.lifecycle !== 'ACTIVE' || this.room.kind !== 'event' || this.shrineTaken.has(accountId) || !this.shrineOffers.includes(buffId)) return false;
+    const stacks = snap.buffs[buffId] ?? 0;
+    if (stacks >= COMBAT_TUNING.dungeonRun.runBuffs[buffId].maxStacks) return false;
+    if (!this.host.chargeHpPct(accountId, COMBAT_TUNING.dungeonRun.map.shrineHpCostPct, RUN_BUFFS[buffId].label, now)) return false;
+    snap.buffs[buffId] = stacks + 1;
+    this.shrineTaken.add(accountId);
+    this.host.broadcastState();
+    return true;
+  }
+
   /** The instance is going away mid-run (grace ran out, or everyone walked out). */
   abandon(): void {
     if (this.lifecycle !== 'SUMMARY') this.finish('ABANDONED');
@@ -562,7 +581,8 @@ export class DungeonRun {
       outcome: this.outcome,
       summary: this.lifecycle === 'SUMMARY' ? this.summary : null,
       emberShards: this.emberShards,
-      merchantOffers: isMerchantKind(this.room.kind) ? (this.room.merchantOfferIds ?? NO_OFFERS) : NO_OFFERS,
+      merchantOffers: isMerchantKind(this.room.kind) ? (this.room.merchantOfferIds ?? NO_OFFERS) : this.room.kind === 'event' ? this.shrineOffers : NO_OFFERS,
+      shrineTakenIds: this.room.kind === 'event' ? [...this.shrineTaken].map(publicId) : NO_IDS,
       roomEvent: this.room.roomEventId ?? null,
       mutator: this.room.mutatorId,
       wallHitsLeft: this.wallHitsLeft,
@@ -734,14 +754,13 @@ export class DungeonRun {
       const at = zone ? { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 } : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
       this.host.spawnHearts(at, t.treasureHearts, now);
     } else {
-      // Shrine: pay HP, gain one stack of the node's buff (cap respected)
-      const buffId = this.room.merchantOfferIds?.[0];
-      this.host.chargeHpPct(t.shrineHpCostPct, buffId ? RUN_BUFFS[buffId].label : null, now);
-      const living = new Set(this.host.livingPlayers().map((p) => p.accountId));
-      for (const snap of this.players.values()) {
-        if (!buffId || !living.has(snap.accountId)) continue;
-        snap.buffs[buffId] = Math.min(COMBAT_TUNING.dungeonRun.runBuffs[buffId].maxStacks, (snap.buffs[buffId] ?? 0) + 1);
-      }
+      // Shrine (#201): the node's buff plus seeded extras; each player may take one at the shrine
+      const { spec } = this.generated;
+      const first = this.room.merchantOfferIds?.[0];
+      const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `shrine|${this.room.id}`);
+      const rest = pickDistinct(rng, RUN_BUFF_IDS.filter((id) => id !== first), t.shrineOfferCount - (first ? 1 : 0));
+      this.shrineOffers = first ? [first, ...rest] : rest;
+      this.shrineTaken.clear();
     }
     this.clearRoom(now);
   }

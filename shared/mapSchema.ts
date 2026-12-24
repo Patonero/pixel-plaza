@@ -11,7 +11,7 @@ export const NEW_ROOM_ID = /^(?!(?:home|club|dungeon)(?:-|$))[a-z][a-z0-9-]{1,39
 export const PROP_KINDS = [
   'seat', 'jukebox', 'arcade', 'landmark', 'guestbook', 'wish_fountain', 'market_mat', 'fishing_spot', 'forage_spot',
   'planter_box', 'museum_case', 'brew_station', 'jam_circle', 'tabletop', 'sketch_easel', 'tile_flip', 'dungeon_gate',
-  'dungeon_campfire', 'dungeon_merchant', 'club_decor_slot', 'club_hearth', 'armory',
+  'dungeon_campfire', 'dungeon_merchant', 'dungeon_shrine', 'club_decor_slot', 'club_hearth', 'armory',
 ] as const;
 
 const facing = z.enum(['up', 'down', 'left', 'right']);

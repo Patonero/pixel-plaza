@@ -939,7 +939,7 @@ export function App() {
         setDungeonGateOpen(true);
       } else if (prop.kind === 'armory') {
         setArmoryOpen(true);
-      } else if (prop.kind === 'dungeon_merchant') {
+      } else if (prop.kind === 'dungeon_merchant' || prop.kind === 'dungeon_shrine') {
         setMerchantOpen(true);
       } else if (prop.kind === 'dungeon_campfire') {
         if (!isCampfireLit(socket.roomId)) return;
@@ -1801,13 +1801,18 @@ export function App() {
         />
       )}
 
-      {user && merchantOpen && socket.dungeon?.lifecycle === 'ACTIVE' && isMerchantKind(socket.dungeon.roomKind) && (
+      {user && merchantOpen && socket.dungeon?.lifecycle === 'ACTIVE' && (isMerchantKind(socket.dungeon.roomKind) || socket.dungeon.roomKind === 'event') && (
         <DungeonMerchantModal
           shards={socket.dungeon.emberShards}
           offers={socket.dungeon.merchantOffers}
           stacks={selfCombatPlayer?.runBuffs}
-          onBuy={socket.buyRunBuff}
+          onBuy={socket.dungeon.roomKind === 'event' ? socket.takeShrineBuff : socket.buyRunBuff}
           onClose={() => setMerchantOpen(false)}
+          shrine={
+            socket.dungeon.roomKind === 'event'
+              ? { costPct: COMBAT_TUNING.dungeonRun.map.shrineHpCostPct, taken: socket.dungeon.shrineTakenIds.includes(selfPublicId ?? '') }
+              : undefined
+          }
         />
       )}
 

@@ -12,6 +12,7 @@
   "objects": [
     {"id":"spawn","kind":"spawn","x":50,"y":500},
     {"id":"ewell-core","kind":"decor","decorKind":"rune-well","x":600,"y":416,"params":{"radius":64,"spin":false}},
+    {"id":"ewell-shrine","kind":"prop","propKind":"dungeon_shrine","label":"Shrine","x":600,"y":416,"radius":104},
     {"id":"ewell-n","kind":"decor","decorKind":"obelisk","x":514,"y":354,"params":{"radius":18}},
     {"id":"ewell-w","kind":"decor","decorKind":"obelisk","x":674,"y":500,"params":{"radius":18}},
     {"id":"ewell-e","kind":"decor","decorKind":"obelisk","x":674,"y":344,"params":{"radius":18}},

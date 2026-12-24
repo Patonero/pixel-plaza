@@ -2673,8 +2673,10 @@ export interface DungeonRunState {
   summary: DungeonRunSummary | null;
   /** Shared Ember Shard pool (#128). */
   emberShards: number;
-  /** Rest-room merchant offers; empty elsewhere. */
+  /** Rest-room merchant offers, or the shrine's offers (#201); empty elsewhere. */
   merchantOffers: RunBuffId[];
+  /** Shrine (#201): public ids of the players who already took a buff here. */
+  shrineTakenIds: readonly string[];
   /** This room's event (#158), or null. */
   roomEvent: RoomEventId | null;
   /** Current route-map node (#163) and its lighting. */

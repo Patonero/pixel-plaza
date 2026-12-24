@@ -261,6 +261,7 @@ export interface PlazaSocketState {
   reviveChannel: (targetId: string | null) => void;
   skipIntro: () => void;
   buyRunBuff: (buffId: RunBuffId) => void;
+  takeShrineBuff: (buffId: RunBuffId) => void;
   adminCommand: (cmd: DungeonAdminCmd, arg?: string) => void;
   dungeonPostAction: (action: 'again' | 'replay') => void;
   switchStance: (stance: StanceId) => void;
@@ -1184,6 +1185,7 @@ export function usePlazaSocket(
       reviveChannel: (targetId: string | null) => send({ type: 'dungeon_revive_channel', targetId }),
       skipIntro: () => send({ type: 'dungeon_skip_intro' }),
       buyRunBuff: (buffId: RunBuffId) => send({ type: 'dungeon_buy_buff', buffId }),
+      takeShrineBuff: (buffId: RunBuffId) => send({ type: 'dungeon_shrine_take', buffId }),
       adminCommand: (cmd: DungeonAdminCmd, arg?: string) =>
         send({ type: 'dungeon_admin_cmd', cmd, ...(arg ? { arg } : {}) }),
       dungeonPostAction: (action: 'again' | 'replay') => send({ type: 'dungeon_post_action', action }),

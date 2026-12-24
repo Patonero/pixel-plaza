@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CombatEngine } from '../server/combatEngine.js';
+import { publicId } from '../server/publicIds.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { GENERATOR_VERSION, createDungeonSeed, generateDungeon } from '../shared/dungeonGenerator.js';
-import { RUN_BUFFS, type RoomKind } from '../shared/dungeons.js';
+import { RUN_BUFFS, RUN_BUFF_IDS, type RoomKind } from '../shared/dungeons.js';
 import { mulberry32 } from '../shared/prng.js';
 import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getDungeonArena } from '../shared/world.js';
 
@@ -53,20 +54,41 @@ describe('route-map nodes (#163)', () => {
     expect(internals.enemies.size).toBe(0);
   });
 
-  it('Shrine: every living player pays HP for one stack of the node buff', () => {
+  it('Shrine (#201): no charge on entry; each player picks one offered buff for HP, once', () => {
     const { seed, nodeId } = seedWith('event');
     const { engine, run, internals, vfx, state } = setup(seed);
     const p = internals.players.get('c1')!;
     const before = p.hp;
     run.jumpToNode(nodeId, 1_000);
-    const buffId = run.room.merchantOfferIds![0]!;
-    expect(p.hp).toBe(Math.max(1, before - Math.round(p.maxHp * COMBAT_TUNING.dungeonRun.map.shrineHpCostPct)));
-    expect(run.players.get('u1')!.buffs[buffId]).toBe(1);
-    // The cost and the buff float over the player (#201)
-    engine.tick(33, 1_033);
-    expect(vfx.some((v) => v.kind === 'damage' && v.value === before - p.hp)).toBe(true);
-    expect(vfx.some((v) => v.label === `+${RUN_BUFFS[buffId].label}`)).toBe(true);
+    expect(p.hp).toBe(before);
     expect(state().roomState).toBe('CLEARED');
+    const offers = state().merchantOffers;
+    expect(offers).toHaveLength(COMBAT_TUNING.dungeonRun.map.shrineOfferCount);
+    expect(new Set(offers).size).toBe(offers.length);
+    expect(offers[0]).toBe(run.room.merchantOfferIds![0]);
+
+    const pick = offers[1]!;
+    expect(engine.takeShrineBuff('c1', pick, 1_100)).toBe(true);
+    expect(p.hp).toBe(Math.max(1, before - Math.round(p.maxHp * COMBAT_TUNING.dungeonRun.map.shrineHpCostPct)));
+    expect(run.players.get('u1')!.buffs[pick]).toBe(1);
+    expect(state().shrineTakenIds).toEqual([publicId('u1')]);
+    // Once per player per shrine
+    expect(engine.takeShrineBuff('c1', offers[0]!, 1_200)).toBe(false);
+    expect(run.players.get('u1')!.buffs[offers[0]!]).toBeUndefined();
+    // The cost and the buff float over the player
+    engine.tick(33, 1_233);
+    expect(vfx.some((v) => v.kind === 'damage' && v.value === before - p.hp)).toBe(true);
+    expect(vfx.some((v) => v.label === `+${RUN_BUFFS[pick].label}`)).toBe(true);
+  });
+
+  it('Shrine: refuses a buff it does not offer, and works only in the shrine room', () => {
+    const { seed, nodeId } = seedWith('event');
+    const { engine, run, state } = setup(seed);
+    const offered = generateDungeon(spec(seed)).nodes.find((n) => n.id === nodeId)!.merchantOfferIds![0]!;
+    expect(engine.takeShrineBuff('c1', offered, 900)).toBe(false);
+    run.jumpToNode(nodeId, 1_000);
+    const other = RUN_BUFF_IDS.find((id) => !state().merchantOffers.includes(id));
+    if (other) expect(engine.takeShrineBuff('c1', other, 1_100)).toBe(false);
   });
 
   it('Shop: merchant offers, doors open at once, the clock keeps running, the fire stays cold', () => {

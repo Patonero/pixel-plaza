@@ -378,8 +378,10 @@ export const COMBAT_TUNING = {
       /** Treasure: chest shards to the pool and hearts at the room centre */
       treasureShards: 20,
       treasureHearts: 2,
-      /** Shrine: every living player pays this share of max HP for one free buff stack */
+      /** Shrine (#201): each player may pay this share of max HP for one stack of an offered buff */
       shrineHpCostPct: 0.25,
+      /** Shrine: buffs offered to pick from */
+      shrineOfferCount: 2,
     },
     /** Pause between a cleared wave and the next one */
     waveDelayMs: 1_200,
@@ -779,6 +781,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['treasureShards', 'Chest shards', undefined, 200],
     ['treasureHearts', 'Chest hearts', undefined, 6],
     ['shrineHpCostPct', 'Shrine HP cost', '%', 0.9],
+    ['shrineOfferCount', 'Shrine offers', undefined, 4],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [
