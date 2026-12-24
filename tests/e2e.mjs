@@ -144,9 +144,17 @@ async function catchFishOnPier(page) {
   const rewardBadge = fishingDialog.getByText(/^\+\d+\s*☀$/);
   const escapedBadge = fishingDialog.getByText(/Line snapped!|Got away!/i);
 
-  // Click Pier Edge fishing spot (world 560, 650 -> screen 600, 650) -> walks up and casts
-  await clickWorld(page, 560, 650);
-  await fishingDialog.waitFor({ timeout: 8000 });
+  // Click Pier Edge fishing spot -> walks up and casts. A click in the first moments after a room jump can be
+  // dropped (the arrival can still move the avatar), so click again if the dialog does not open.
+  for (let tryClick = 0; ; tryClick += 1) {
+    await clickWorld(page, 560, 650);
+    try {
+      await fishingDialog.waitFor({ timeout: 5000 });
+      break;
+    } catch (err) {
+      if (tryClick >= 2) throw err;
+    }
+  }
   await fishingDialog.getByText(/Bamboo Rod/i).waitFor({ timeout: 4000 });
   await waitUntil(
     async () => (await waitingLabel.isVisible()) || (await hookBtn.isVisible()),
@@ -167,51 +175,44 @@ async function catchFishOnPier(page) {
       shotSaved = true;
     }
 
-    let holdingSpace = false;
-    try {
-      const reelDeadline = Date.now() + 26000;
-      while (Date.now() < reelDeadline) {
-        if (await rewardBadge.isVisible()) break;
-        if (await escapedBadge.isVisible()) break;
-
-        const trackState = await page.evaluate(() => {
-          const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
-          if (!dialog) return null;
-          const catcher = dialog.querySelector('[data-fishing-catcher]');
-          const fish = dialog.querySelector('[data-fishing-fish]');
-          if (!catcher || !fish) return null;
-          const catcherLeft = Number.parseFloat(catcher.style.left);
-          const catcherWidth = Number.parseFloat(catcher.style.width);
-          const fishLeft = Number.parseFloat(fish.style.left);
-          if (
-            Number.isNaN(catcherLeft) ||
-            Number.isNaN(catcherWidth) ||
-            Number.isNaN(fishLeft)
-          ) {
-            return null;
-          }
-          return {
-            fishCenter: fishLeft,
-            catcherCenter: catcherLeft + catcherWidth / 2,
-          };
-        });
-
-        if (trackState) {
-          const diff = trackState.fishCenter - trackState.catcherCenter;
-          if (diff > 1.5 && !holdingSpace) {
-            await page.keyboard.down('Space');
-            holdingSpace = true;
-          } else if (diff < -1.5 && holdingSpace) {
-            await page.keyboard.up('Space');
-            holdingSpace = false;
-          }
+    // Steer inside the page on every frame: a Node-side loop lags (one round trip per step) and can hover the
+    // struggle at a stalemate past the deadline on a busy machine
+    await page.evaluate(() => {
+      const press = (type) => window.dispatchEvent(new KeyboardEvent(type, { key: ' ', code: 'Space', bubbles: true }));
+      let holding = false;
+      const step = () => {
+        const dialog = document.querySelector('[role="dialog"][aria-label="Pier Edge"]');
+        const catcher = dialog?.querySelector('[data-fishing-catcher]');
+        const fish = dialog?.querySelector('[data-fishing-fish]');
+        if (!catcher || !fish) {
+          if (holding) press('keyup');
+          window.__fishSteer = null;
+          return;
         }
-        await page.waitForTimeout(35);
-      }
+        const diff = Number.parseFloat(fish.style.left) - (Number.parseFloat(catcher.style.left) + Number.parseFloat(catcher.style.width) / 2);
+        if (diff > 1.5 && !holding) {
+          press('keydown');
+          holding = true;
+        } else if (diff < -1.5 && holding) {
+          press('keyup');
+          holding = false;
+        }
+        window.__fishSteer = requestAnimationFrame(step);
+      };
+      window.__fishSteer = requestAnimationFrame(step);
+    });
+    try {
+      await waitUntil(
+        async () => (await rewardBadge.isVisible()) || (await escapedBadge.isVisible()),
+        'Tug-of-war should end in a catch or an escape',
+        40000
+      );
     } finally {
-      if (holdingSpace) {
-        await page.keyboard.up('Space');
-      }
+      await page.evaluate(() => {
+        if (window.__fishSteer) cancelAnimationFrame(window.__fishSteer);
+        window.__fishSteer = null;
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }));
+      });
     }
 
     if (await rewardBadge.isVisible()) {
