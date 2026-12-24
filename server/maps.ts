@@ -21,7 +21,9 @@ const live = new Map<string, MapFile>();
 const liveVersion = new Map<string, number>();
 
 export const MAP_BODY_LIMIT = 512 * 1024;
-const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+/** Map text hash: a version's base hash, and what `maps:status` / `maps:pull --local` compare (#335) */
+export const mapTextHash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const hash = mapTextHash;
 
 /** Repo rooms plus rooms made in the editor (#251), which exist only as published versions until pulled into the repo */
 export const isMapRoomId = (roomId: string): boolean => baseline.has(roomId) || live.has(roomId);

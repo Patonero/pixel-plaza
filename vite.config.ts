@@ -20,8 +20,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // Dev tuning saves write this file; live values already reach clients over the socket
-    watch: { ignored: ['**/shared/combat-tuning.json'] },
+    // Dev tuning saves and map publishes (#335) write these files; live values already reach clients over the socket.
+    // Restart `npm run dev` after pulling map changes from git.
+    watch: { ignored: ['**/shared/combat-tuning.json', '**/shared/maps/*.json'] },
     proxy: {
       '/api': {
         target: 'http://localhost:3001',

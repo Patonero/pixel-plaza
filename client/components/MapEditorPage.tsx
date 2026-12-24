@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BrickWall, CloudFog, Crosshair, DoorClosed, DoorOpen, Eye, EyeOff, Flame, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload } from 'lucide-react';
+import { AlertTriangle, BrickWall, CloudFog, Crosshair, DoorClosed, DoorOpen, Eye, EyeOff, Flame, Globe, Lock, Magnet, Maximize, Play, Plus, Redo2, Shield, Trash2, Undo2, Unlock, Upload, Download, FileUp } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { decorBlocksLoS, decorCollider, decorParams, isDecorKind } from '@shared/decor';
 import { COMBAT_TUNING } from '@shared/combatTuning';
@@ -702,6 +702,46 @@ export default function MapEditorPage() {
     setTool('place');
   };
 
+  // Export / import (#335): the room as its repo JSON; an import is an unsaved draft, checked like any edit
+  const importInput = useRef<HTMLInputElement>(null);
+  const exportMap = () => {
+    const m = live.current.map;
+    if (!m) return;
+    const url = URL.createObjectURL(new Blob([stringifyMap(m)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${m.id}.json`;
+    a.click();
+    // Revoking in the same task can cancel the download in Chromium
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const importMap = async (file: File) => {
+    const m = live.current.map;
+    if (!m) return;
+    const issue = (message: string) => setServerIssues([{ roomId: m.id, objectId: '', message }]);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      issue('import: not JSON');
+      return;
+    }
+    const parsed = MapFile.safeParse(raw);
+    if (!parsed.success) {
+      setServerIssues(parsed.error.issues.slice(0, 8).map((i) => ({ roomId: m.id, objectId: '', message: `import: ${i.path.join('.') || 'map'}: ${i.message}` })));
+      return;
+    }
+    if (parsed.data.id !== m.id) {
+      issue(`import: map id ${parsed.data.id} is not ${m.id}`);
+      return;
+    }
+    setServerIssues([]);
+    setSelection(new Set());
+    setHist(emptyHistory());
+    gesture.current = { mode: 'idle' };
+    setMap(parsed.data);
+  };
+
   const publish = async () => {
     const m = live.current.map;
     if (!m) return;
@@ -1262,6 +1302,26 @@ export default function MapEditorPage() {
         {map && !selected && selection.size === 0 && (
           <div className="flex flex-col gap-3">
             <RoomSummary map={map} />
+            <div className="flex gap-1 text-xs">
+              <button type="button" title="Export JSON" onClick={exportMap} className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/5 px-2 py-1 font-bold text-slate-200 hover:bg-white/10">
+                <Download className="h-3 w-3" /> Export
+              </button>
+              <button type="button" title="Import JSON as a draft" onClick={() => importInput.current?.click()} className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/5 px-2 py-1 font-bold text-slate-200 hover:bg-white/10">
+                <FileUp className="h-3 w-3" /> Import
+              </button>
+              <input
+                ref={importInput}
+                type="file"
+                accept=".json,application/json"
+                aria-label="Import file"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void importMap(f);
+                }}
+              />
+            </div>
             <FieldsForm key={map.id} value={map} shape={ROOM_SHAPE} schema={MapFile} skip={ROOM_SKIP} onChange={setRoomProps} data-room-form />
           </div>
         )}

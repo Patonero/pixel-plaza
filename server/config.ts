@@ -14,6 +14,8 @@ export interface AppConfig {
   isDiscordConfigured: boolean;
   isProduction: boolean;
   metricsToken?: string;
+  /** Map publish token (#335): `npm run maps:push`; grants the map routes only. Under 32 characters = off */
+  mapsApiToken?: string;
   feedbackWebhookUrl?: string;
   /** Discord webhook for new error fingerprints and crashes */
   alertWebhookUrl?: string;
@@ -23,7 +25,7 @@ export interface AppConfig {
   adminUserIds?: string[];
   /** Optional Grafana dashboard link shown on /admin */
   grafanaUrl?: string;
-  /** Dev only (MAPS_WRITE_REPO=1, ignored in production): published maps also write shared/maps/*.json (#247) */
+  /** Dev only (`npm run dev` or MAPS_WRITE_REPO=1; ignored in production): published maps also write shared/maps/*.json (#247, #335) */
   mapsWriteRepo?: boolean;
 }
 
@@ -66,6 +68,7 @@ export function loadConfig(): AppConfig {
     process.env.DISCORD_REDIRECT_URI || `http://localhost:${port}/api/auth/discord/callback`
   ).trim();
   const metricsToken = (process.env.METRICS_TOKEN || '').trim();
+  const mapsApiToken = (process.env.MAPS_API_TOKEN || '').trim();
   const feedbackWebhookUrl = (process.env.FEEDBACK_WEBHOOK_URL || '').trim();
   const alertWebhookUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
   const appVersion = (process.env.APP_VERSION || 'dev').trim();
@@ -87,11 +90,12 @@ export function loadConfig(): AppConfig {
     isDiscordConfigured: Boolean(discordClientId && discordClientSecret),
     isProduction: process.env.NODE_ENV === 'production',
     metricsToken,
+    ...(mapsApiToken.length >= 32 ? { mapsApiToken } : {}),
     feedbackWebhookUrl,
     alertWebhookUrl,
     appVersion,
     adminUserIds,
     grafanaUrl,
-    mapsWriteRepo: process.env.NODE_ENV !== 'production' && process.env.MAPS_WRITE_REPO === '1',
+    mapsWriteRepo: process.env.NODE_ENV !== 'production' && (process.env.MAPS_WRITE_REPO === '1' || process.argv.includes('--maps-write-repo')),
   };
 }
