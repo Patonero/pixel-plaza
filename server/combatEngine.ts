@@ -906,7 +906,7 @@ export class CombatEngine {
     });
   }
 
-  swapArena(arenaId: DungeonArenaId): void {
+  swapArena(arenaId: DungeonArenaId, now: number = Date.now()): void {
     if (!this.dungeonConfig) return;
     this.enemies.clear();
     this.lastSeenByPartyAt.clear();
@@ -932,6 +932,10 @@ export class CombatEngine {
       }
       const spawn = spawns[i++ % spawns.length]!;
       this.moveHuman(pos.connectionId, spawn.x, spawn.y, 'down');
+      if (!player) continue;
+      player.reviveTargetId = null;
+      // A new room stands every downed player up at the entrance, free (#259): an empty lives pool no longer benches them
+      if (this.run && player.fainted) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
     }
     this.lastBroadcastAt = 0;
   }
@@ -977,7 +981,7 @@ export class CombatEngine {
         for (const e of this.enemies.values()) if (e.alive) n++;
         return n;
       },
-      swapArena: (arenaId) => this.swapArena(arenaId),
+      swapArena: (arenaId, now) => this.swapArena(arenaId, now),
       spawnHearts: (at, count, now) => {
         for (let i = 0; i < count; i++) this.spawnPickup('heart', at.x, at.y, (i * Math.PI * 2) / count, 18, COMBAT_TUNING.global.heartHeal, now);
       },

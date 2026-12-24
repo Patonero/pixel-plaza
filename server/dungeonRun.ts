@@ -120,7 +120,7 @@ export interface DungeonRunHost {
   spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): void;
   /** Elite affixes (#222) on a spawned enemy */
   applyAffixes(enemyId: string, affixes: readonly AffixId[], now: number): void;
-  swapArena(arenaId: DungeonArenaId): void;
+  swapArena(arenaId: DungeonArenaId, now: number): void;
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
   /** Shrine trade (#163): every living player loses this share of max HP, never below 1; floats the cost and the buff gained (#201). */
@@ -600,7 +600,7 @@ export class DungeonRun {
       this.nodeContents.push({ encounterId: node.encounterId, eventId: node.roomEventId, mutatorId: node.mutatorId, affixes: [] });
     }
     // The entry node is the arena the instance opened in
-    if (swap) this.host.swapArena(node.templateId);
+    if (swap) this.host.swapArena(node.templateId, now);
     this.roomStartElapsedMs = this.activeElapsedMs;
     this.doorCounts = node.next.map(() => 0);
     this.doorHoldGate = -1;
