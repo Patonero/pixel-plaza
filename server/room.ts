@@ -2046,6 +2046,10 @@ export class PlazaRoom {
         this.combat?.buyRunBuff(connectionId, msg.buffId);
         break;
       }
+      case 'dungeon_shrine_take': {
+        this.combat?.takeShrineBuff(connectionId, msg.buffId);
+        break;
+      }
       case 'dungeon_campfire_rest': {
         this.combat?.restAtCampfire(connectionId);
         break;

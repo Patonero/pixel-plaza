@@ -735,6 +735,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
       buffId: z.enum(RUN_BUFF_IDS),
     })
     .strict(),
+  z
+    .object({
+      type: z.literal('dungeon_shrine_take'),
+      buffId: z.enum(RUN_BUFF_IDS),
+    })
+    .strict(),
   z.object({
     type: z.literal('dungeon_post_action'),
     /** From the summary: again = fresh seed, replay = same seed, unranked. Return uses dungeon_leave. */

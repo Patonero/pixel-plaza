@@ -1447,6 +1447,12 @@ export function ChatHud({
                 <span>Merchant</span>
               </>
             )}
+            {visibleNearbyProp.kind === 'dungeon_shrine' && (
+              <>
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>Shrine</span>
+              </>
+            )}
             {visibleNearbyProp.kind === 'club_hearth' && (
               <>
                 <Flame className="h-3.5 w-3.5 text-amber-300" />
