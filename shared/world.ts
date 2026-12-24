@@ -1,7 +1,7 @@
 import { loadMap, type PROP_KINDS } from './mapSchema.js';
 import { ROOM_MAPS } from './maps/index.js';
 import type { DecorKind } from './decor.js';
-import type { DungeonRunState, RoomEventMarker, RunDoor } from './combat.js';
+import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
 import { HOME_LOFT_ROOM_DEFINITION, compileLoftRoom, type GridLayoutItem } from './lofts.js';
@@ -161,8 +161,8 @@ export interface ArenaLayout {
   /** Breakable wall closing a west alcove; loot spawns at `loot` when it breaks (#162). */
   crackedWall?: { wall: RectObstacle; loot: WorldPoint };
   /**
-   * Trigger packs (#168): wave i spawns in packs[i].zone when a player enters packs[i].trigger; the room clears
-   * once every pack is out and dead. A reached trigger is a bleedout checkpoint.
+   * Packs (#168, #351): pack i spawns in packs[i].zone at room load (placed, no trigger) or when a player enters
+   * packs[i].trigger (ambush). The room clears once every pack is out and dead. A reached trigger is a bleedout checkpoint.
    */
   packs?: readonly ArenaPack[];
   /** Lit landmarks: fixed light sources in dark rooms (#168). */
@@ -181,7 +181,10 @@ export interface ArenaLight extends WorldPoint {
 
 export interface ArenaPack {
   zone: ArenaRect;
-  trigger: ArenaRect;
+  /** Absent = placed: spawns at room load and idles at its post (#351) */
+  trigger?: ArenaRect;
+  /** Archetype x count (#351); absent = cycle the encounter's waves */
+  roster?: readonly { archetype: EnemyArchetype; count: number }[];
 }
 
 export interface RoomDefinition {

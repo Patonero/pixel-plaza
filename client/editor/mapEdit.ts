@@ -68,7 +68,7 @@ export function translate(o: MapObject, dx: number, dy: number): MapObject {
       return {
         ...o,
         zone: { ...o.zone, x: round(o.zone.x + dx), y: round(o.zone.y + dy) },
-        trigger: { ...o.trigger, x: round(o.trigger.x + dx), y: round(o.trigger.y + dy) },
+        ...(o.trigger ? { trigger: { ...o.trigger, x: round(o.trigger.x + dx), y: round(o.trigger.y + dy) } } : {}),
       };
     case 'prop':
       return {

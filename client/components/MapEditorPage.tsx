@@ -255,21 +255,25 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
       case 'pack': {
         ctx.fillRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);
         ctx.strokeRect(o.zone.x, o.zone.y, o.zone.width, o.zone.height);
+        const zx = o.zone.x + o.zone.width / 2;
+        const zy = o.zone.y + o.zone.height / 2;
+        wave++;
+        // Badge: wave order, plus the roster size when authored (#351)
+        const size = o.roster ? ` ×${o.roster.reduce((sum, r) => sum + r.count, 0)}` : '';
+        drawBadge(ctx, zx, zy, `${wave}${size}`, color, px);
+        // Placed packs (#351) have no trigger: solid zone only
+        if (!o.trigger) break;
         ctx.setLineDash([4 * px, 4 * px]);
         ctx.strokeRect(o.trigger.x, o.trigger.y, o.trigger.width, o.trigger.height);
         // Trigger to the zone it wakes; badges give the wave order
         const tx = o.trigger.x + o.trigger.width / 2;
         const ty = o.trigger.y + o.trigger.height / 2;
-        const zx = o.zone.x + o.zone.width / 2;
-        const zy = o.zone.y + o.zone.height / 2;
         ctx.lineWidth = px;
         ctx.beginPath();
         ctx.moveTo(tx, ty);
         ctx.lineTo(zx, zy);
         ctx.stroke();
         ctx.setLineDash([]);
-        wave++;
-        drawBadge(ctx, zx, zy, String(wave), color, px);
         drawBadge(ctx, tx, ty, String(wave), color, px);
         break;
       }

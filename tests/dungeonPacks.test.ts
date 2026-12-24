@@ -4,13 +4,18 @@ import { GENERATOR_VERSION, generateDungeon } from '../shared/dungeonGenerator.j
 import { DUNGEON_ZONES } from '../shared/dungeons.js';
 import { clearDungeonArena, DUNGEON_ROOM_DEFINITIONS, navReachable, type ArenaRect, type DungeonArenaId } from '../shared/world.js';
 import { nodeOfKind } from './runHelpers.js';
+import { ENEMY_DEFS } from '../shared/combat.js';
+import { lintRoom } from '../shared/mapLint.js';
+import { MapFile, toRoomDefinition } from '../shared/mapSchema.js';
+import { ROOM_MAPS } from '../shared/maps/index.js';
 
 const KEY = 'dungeon:sunken-crypt:pack-test';
 afterEach(() => clearDungeonArena(KEY));
 
 const center = (r: ArenaRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 const inRect = (p: { x: number; y: number }, r: ArenaRect) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-const PACK_ARENAS = (Object.keys(DUNGEON_ROOM_DEFINITIONS) as DungeonArenaId[]).filter((id) => DUNGEON_ROOM_DEFINITIONS[id].arena?.packs);
+// Ambush arenas (#168): every pack waits on a trigger. Placed packs (#351) have their own tests below.
+const PACK_ARENAS = (Object.keys(DUNGEON_ROOM_DEFINITIONS) as DungeonArenaId[]).filter((id) => DUNGEON_ROOM_DEFINITIONS[id].arena?.packs?.every((p) => p.trigger));
 
 /** First seed whose map has a trigger-pack combat node. */
 function packSeed(): string {
@@ -118,5 +123,75 @@ describe('trigger packs (#168)', () => {
     expect(run.respawnPoint(lastZone)).toEqual(center(last.trigger));
     // A fall near the entrance still respawns there
     expect(run.respawnPoint(arena.playerSpawns[0]!)).toEqual(arena.playerSpawns[0]);
+  });
+});
+
+describe('placed packs (#351)', () => {
+  const PLACED = (Object.keys(DUNGEON_ROOM_DEFINITIONS) as DungeonArenaId[]).filter((id) => DUNGEON_ROOM_DEFINITIONS[id].arena?.packs?.some((p) => !p.trigger));
+
+  function enterIntro() {
+    const pos = { connectionId: 'c1', userId: 'u1', username: 'P1', x: 0, y: 0, facing: 'down' as const };
+    const engine = new CombatEngine({
+      roomId: KEY,
+      dungeonConfig: { instanceId: KEY, dungeonId: 'sunken-crypt', difficulty: 'normal', seed: 'PLACED-1' },
+      getHumanPositions: () => [pos],
+      moveHuman: (_id, x, y) => Object.assign(pos, { x, y }),
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+    });
+    engine.addPlayer('c1', 'u1');
+    const run = engine.dungeonRun!;
+    const node = run.generated.nodes.find((n) => DUNGEON_ROOM_DEFINITIONS[n.templateId].arena?.packs?.some((p) => !p.trigger))!;
+    run.jumpToNode(node.id, 1_000);
+    const arena = DUNGEON_ROOM_DEFINITIONS[node.templateId].arena!;
+    Object.assign(pos, arena.playerSpawns[0]);
+    const internals = engine as unknown as {
+      enemies: Map<string, { id: string; enemyId: string; x: number; y: number; alive: boolean; aiState: string; packId: number; pendingAlertAt: number }>;
+      alertPack: (src: unknown, now: number) => void;
+    };
+    return { engine, run, arena, internals };
+  }
+
+  it('the crypt has a placed-pack room', () => {
+    expect(PLACED.length).toBeGreaterThan(0);
+  });
+
+  it('placed packs spawn at room entry, idle in their zones, with each roster resolved by archetype', () => {
+    const { arena, internals } = enterIntro();
+    const live = [...internals.enemies.values()].filter((e) => e.alive);
+    arena.packs!.forEach((p, i) => {
+      if (p.trigger) return;
+      const mine = live.filter((e) => e.packId === i);
+      for (const e of mine) {
+        expect(e.aiState).toBe('idle');
+        // Collision resolution may nudge a spawn a little out of its rect
+        expect(inRect(e, { x: p.zone.x - 24, y: p.zone.y - 24, width: p.zone.width + 48, height: p.zone.height + 48 })).toBe(true);
+      }
+      if (!p.roster) return;
+      for (const row of p.roster) {
+        expect(mine.filter((e) => ENEMY_DEFS[e.enemyId]!.archetype === row.archetype), `pack ${i} ${row.archetype}`).toHaveLength(row.count);
+      }
+    });
+  });
+
+  it('a pack alerts as one at any range and never wakes another pack', () => {
+    const { internals } = enterIntro();
+    const live = [...internals.enemies.values()].filter((e) => e.alive);
+    const src = live.find((e) => e.packId === 0)!;
+    src.aiState = 'chase';
+    internals.alertPack(src, 5_000);
+    for (const e of live) {
+      if (e === src) continue;
+      expect(e.pendingAlertAt > 0, `${e.id} pack ${e.packId}`).toBe(e.packId === 0);
+    }
+  });
+
+  it('map lint flags a placed pack over a player spawn; trigger and roster are optional', () => {
+    const map = MapFile.parse(ROOM_MAPS.find((m) => (m as { id: string }).id === 'crypt-intro'));
+    const sp = map.objects.find((o) => o.kind === 'player-spawn')!;
+    const bad = { ...map, objects: [...map.objects, { id: 'pack-bad', kind: 'pack' as const, zone: { x: sp.x - 10, y: sp.y - 10, width: 20, height: 20 } }] };
+    expect(MapFile.safeParse(bad).success).toBe(true);
+    expect(lintRoom(toRoomDefinition(bad), () => undefined).some((i) => i.message.includes('placed pack covers player-spawn'))).toBe(true);
+    expect(lintRoom(toRoomDefinition(map), () => undefined).filter((i) => i.message.includes('placed pack'))).toEqual([]);
   });
 });

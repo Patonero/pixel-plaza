@@ -15,9 +15,10 @@ let packCursor = 0;
  * Trigger-pack rooms (#168): each call walks the first player into the next pack's trigger.
  */
 export function standOnObjective(state: DungeonRunState, positions: Array<{ x: number; y: number }>): void {
-  const packs = DUNGEON_ROOM_DEFINITIONS[state.arenaId].arena?.packs;
-  if (state.roomState === 'LOCKED_COMBAT' && packs) {
-    const t = packs[packCursor++ % packs.length]!.trigger;
+  // Placed packs (#351) are already out; only ambush triggers need walking into
+  const packs = DUNGEON_ROOM_DEFINITIONS[state.arenaId].arena?.packs?.filter((p) => p.trigger);
+  if (state.roomState === 'LOCKED_COMBAT' && packs?.length) {
+    const t = packs[packCursor++ % packs.length]!.trigger!;
     Object.assign(positions[0]!, { x: t.x + t.width / 2, y: t.y + t.height / 2 });
     return;
   }

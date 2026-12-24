@@ -67,13 +67,14 @@ export function objectBounds(o: MapObject): Box {
       return { x: o.x + b.x, y: o.y + b.y, width: b.width, height: b.height };
     }
     case 'pack': {
-      const x = Math.min(o.zone.x, o.trigger.x);
-      const y = Math.min(o.zone.y, o.trigger.y);
+      const t = o.trigger ?? o.zone;
+      const x = Math.min(o.zone.x, t.x);
+      const y = Math.min(o.zone.y, t.y);
       return {
         x,
         y,
-        width: Math.max(o.zone.x + o.zone.width, o.trigger.x + o.trigger.width) - x,
-        height: Math.max(o.zone.y + o.zone.height, o.trigger.y + o.trigger.height) - y,
+        width: Math.max(o.zone.x + o.zone.width, t.x + t.width) - x,
+        height: Math.max(o.zone.y + o.zone.height, t.y + t.height) - y,
       };
     }
     default:

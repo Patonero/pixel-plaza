@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { EnemyArchetype } from './combat.js';
 import { decorBlocksLoS, decorCollider, decorLight, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
 import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
@@ -18,6 +19,13 @@ const id = z.string().min(1).max(64);
 const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
 const rectObj = z.object(rect).strict();
+// Same list as ENEMY_ARCHETYPES (shared/combat.ts); importing it here would cycle through world.ts
+const archetype = z.enum(['swarmer', 'bruiser', 'ranged', 'disruptor', 'elite']);
+type ArchetypeMatches = z.infer<typeof archetype> extends EnemyArchetype ? (EnemyArchetype extends z.infer<typeof archetype> ? true : never) : never;
+const archetypeMatches: ArchetypeMatches = true;
+void archetypeMatches;
+/** Pack roster row (#351): archetype x count, resolved through the dungeon's seeded roster */
+const rosterRow = z.object({ archetype, count: z.number().int().min(1).max(12) }).strict();
 // Line of sight (#312): absent = default (obstacles block sight and movement; decor follows its kind)
 const blocksLoS = z.boolean().optional();
 const blocksMove = z.boolean().optional();
@@ -46,7 +54,8 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
     table: z.record(z.string().min(1).max(64), n.min(0.01).max(1000)).optional(),
   }).strict(),
   z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
-  z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj }).strict(),
+  /** Pack (#168, #351): no `trigger` = placed at room load; `roster` absent = cycle the encounter's waves */
+  z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj.optional(), roster: z.array(rosterRow).min(1).max(8).optional() }).strict(),
   /** `radiusPx` absent = the lighting preset's prop radius; `revealsFog: false` = decorative, no fog cut (#312) */
   z.object({
     id, kind: z.literal('light'), x: n, y: n,
@@ -152,7 +161,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'player-spawn': playerSpawns.push(pt(o)); break;
       case 'enemy-zone': enemyZones.push({ ...box(o), ...(o.weight !== undefined ? { weight: o.weight } : {}), ...(o.table ? { table: o.table } : {}) }); break;
       case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
-      case 'pack': packs.push({ zone: box(o.zone), trigger: box(o.trigger) }); break;
+      case 'pack': packs.push({ zone: box(o.zone), ...(o.trigger ? { trigger: box(o.trigger) } : {}), ...(o.roster ? { roster: o.roster } : {}) }); break;
       case 'light':
         lights.push({
           id: o.id,
