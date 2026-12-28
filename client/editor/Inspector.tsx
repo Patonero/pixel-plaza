@@ -24,13 +24,14 @@ function unwrap(t: z.ZodTypeAny): { t: z.ZodTypeAny; optional: boolean } {
 }
 
 /** Text box that commits on Enter or blur and resets when the source value changes. */
-function Draft({ value, onCommit, type = 'text', label }: { value: string; onCommit: (v: string) => void; type?: string; label: string }) {
+function Draft({ value, onCommit, type = 'text', label, placeholder }: { value: string; onCommit: (v: string) => void; type?: string; label: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
     <input
       aria-label={label}
       type={type}
+      placeholder={placeholder}
       value={draft}
       className={input}
       onChange={(e) => setDraft(e.target.value)}
@@ -334,13 +335,13 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
       );
     } else if (t instanceof z.ZodArray && key === 'waypoints') {
       // Point list (NPC waypoints): one row per node
-      const pts = (value as Array<{ x: number; y: number }>) ?? [];
+      const pts = (value as Array<{ x: number; y: number; waitMs?: number }>) ?? [];
       const o = object as { x: number; y: number };
       rows.push(
         <div key={key} className="flex flex-col gap-1">
           <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
             {key}
-            <button type="button" aria-label={`Add ${key} node`} className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => set(key, [...pts, { ...(pts.at(-1) ?? { x: o.x, y: o.y }) }])}>
+            <button type="button" aria-label={`Add ${key} node`} className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => { const last = pts.at(-1) ?? o; set(key, [...pts, { x: last.x, y: last.y }]); }}>
               <Plus className="h-3 w-3" />
             </button>
           </span>
@@ -349,6 +350,14 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
               <span className="w-4 text-[10px] text-slate-500">{i}</span>
               <Draft label={`${key} ${i} x`} type="number" value={String(p.x)} onCommit={(v) => set(key, pts.map((q, j) => (j === i ? { ...q, x: Number(v) } : q)))} />
               <Draft label={`${key} ${i} y`} type="number" value={String(p.y)} onCommit={(v) => set(key, pts.map((q, j) => (j === i ? { ...q, y: Number(v) } : q)))} />
+              {/* Pause after arriving here (#362); empty = the NPC's pauseMs */}
+              <Draft
+                label={`${key} ${i} waitMs`}
+                placeholder="wait"
+                type="number"
+                value={p.waitMs === undefined ? '' : String(p.waitMs)}
+                onCommit={(v) => set(key, pts.map((q, j) => (j !== i ? q : v.trim() === '' ? { x: q.x, y: q.y } : { ...q, waitMs: Number(v) })))}
+              />
               <button type="button" aria-label={`Remove ${key} node ${i}`} className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-red-300" onClick={() => set(key, pts.filter((_, j) => j !== i))}>
                 <X className="h-3 w-3" />
               </button>

@@ -221,7 +221,8 @@ export interface NpcPost {
   x: number;
   y: number;
   facing: Direction;
-  waypoints: readonly WorldPoint[];
+  /** waitMs (#362): pause after arriving here; absent = pauseMs */
+  waypoints: readonly (WorldPoint & { waitMs?: number })[];
   /** Patrol (#361): absent = loop; pause absent = tuning.world.npcPatrolPauseMs; idle turns while standing */
   patrol?: 'loop' | 'pingpong' | 'once';
   pauseMs?: number;

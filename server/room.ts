@@ -85,6 +85,8 @@ import {
   clearInstanceDecor,
   getRoomDefinition,
   type NpcPost,
+  type WorldPoint,
+  findPath,
   getRoomSize,
   getSpawnPoint,
   isValidRoomId,
@@ -179,14 +181,17 @@ type RateState = Pick<ConnectedClient, 'chatTimestamps' | 'jamTimestamps' | 'com
 interface SeededNpc {
   player: PlayerState;
   /** Patrol (#361), from the map post: 2+ waypoints walk the route */
-  waypoints: readonly { x: number; y: number }[];
+  waypoints: NpcPost['waypoints'];
   waypointIndex: number;
   idleFacings: readonly Direction[];
   patrol: NonNullable<NpcPost['patrol']>;
   /** Map value; absent reads tuning.world.npcPatrolPauseMs at each step, so bench edits apply live */
   pauseMs: number | undefined;
   dir: 1 | -1;
+  /** When the NPC last reached a node; the next step waits that node's waitMs or pauseMs (#362) */
   lastMoveAt: number;
+  /** Remaining A* path to the current node; empty while standing */
+  path: WorldPoint[];
   selectCount: number;
   talkingClients: Set<string>;
   lines: readonly string[];
@@ -276,6 +281,7 @@ function patrolOf(post: NpcPost, now: number) {
     pauseMs: post.pauseMs,
     dir: 1 as const,
     lastMoveAt: now,
+    path: [] as WorldPoint[],
   };
 }
 const npcPatrol = (tpl: string, id: string) => patrolOf(npcPost(tpl, id), Date.now());
@@ -995,6 +1001,7 @@ export class PlazaRoom {
     const now = Date.now();
     const dtMs = Math.min(100, Math.max(8, now - this.lastTickAt));
     this.lastTickAt = now;
+    if (this.clients.size > 0) this.advanceNpcs(dtMs, now);
     this.flushDirtyMoves();
     if (this.clients.size > 0 && this.combat) {
       this.combat.tick(dtMs, now);
@@ -2161,23 +2168,47 @@ export class PlazaRoom {
   }
 
   /** After a live map publish (#247/#267): NPCs take their new posts and routes; mobs their new posts. */
-  /** One route move when the pause has passed; false while talking, waiting, or done. */
+  /** Starts the walk to the next node once its pause has passed (#361, #362); false while talking, walking, waiting or done. */
   private stepNpcRoute(npc: SeededNpc, now: number): boolean {
-    if (npc.talkingClients.size > 0) return false;
-    if (now - npc.lastMoveAt < (npc.pauseMs ?? COMBAT_TUNING.world.npcPatrolPauseMs)) return false;
+    if (npc.talkingClients.size > 0 || npc.path.length > 0) return false;
+    const wait = npc.waypoints[npc.waypointIndex]?.waitMs ?? npc.pauseMs ?? COMBAT_TUNING.world.npcPatrolPauseMs;
+    if (now - npc.lastMoveAt < wait) return false;
     const step = nextRouteStep(npc.waypointIndex, npc.waypoints.length, npc.patrol, npc.dir);
     const target = step && npc.waypoints[step.index];
     if (!step || !target) return false;
     npc.waypointIndex = step.index;
     npc.dir = step.dir;
-    npc.lastMoveAt = now;
-    const facing = facingBetween(npc.player.x, npc.player.y, target.x, target.y, npc.player.facing);
-    const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
-    npc.player.x = resolved.x;
-    npc.player.y = resolved.y;
-    npc.player.facing = facing;
-    this.dirtyMoves.set(npc.player.id, { delta: { id: npc.player.id, x: resolved.x, y: resolved.y, facing }, forceSelf: true });
+    npc.path = findPath(this.roomId, npc.player, target);
     return true;
+  }
+
+  /** Walks NPCs along their paths at tuning.world.npcWalkSpeedPx; paused while a player talks to them (#362). */
+  private advanceNpcs(dtMs: number, now: number): void {
+    for (const npc of this.npcs) {
+      if (npc.path.length === 0 || npc.talkingClients.size > 0) continue;
+      let budget = (COMBAT_TUNING.world.npcWalkSpeedPx * dtMs) / 1000;
+      let next = npc.path[0];
+      while (next && budget > 0) {
+        const dx = next.x - npc.player.x;
+        const dy = next.y - npc.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0) npc.player.facing = facingBetween(npc.player.x, npc.player.y, next.x, next.y, npc.player.facing);
+        if (dist <= budget) {
+          npc.player.x = next.x;
+          npc.player.y = next.y;
+          budget -= dist;
+          npc.path.shift();
+          next = npc.path[0];
+        } else {
+          npc.player.x += (dx / dist) * budget;
+          npc.player.y += (dy / dist) * budget;
+          budget = 0;
+        }
+      }
+      if (npc.path.length === 0) npc.lastMoveAt = now;
+      const p = npc.player;
+      this.dirtyMoves.set(p.id, { delta: { id: p.id, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, facing: p.facing }, forceSelf: true });
+    }
   }
 
   applyMapPosts(): void {
