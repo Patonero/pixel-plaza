@@ -14,6 +14,8 @@ import { canRotate } from './mapEdit';
 // ROOM_IDS grows when a room is made in the editor (#251), so the list is read per render
 const roomRefs = () => [...ROOM_IDS, ...DUNGEON_ARENA_IDS, 'club-lounge'];
 const ENEMY_IDS = Object.keys(ENEMY_DEFS).sort();
+// Compound fields pick their editor by key, never by shape: a roster and a waypoint list are both arrays of objects (crash fixed in v0.29.1)
+const NUMBER_GROUP_KEYS = ['zone', 'trigger', 'mapPos'];
 const input = 'w-full rounded bg-black/40 px-1.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:ring-1 focus:ring-sky-400';
 
 function unwrap(t: z.ZodTypeAny): { t: z.ZodTypeAny; optional: boolean } {
@@ -194,7 +196,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
           <input aria-label={key} type="checkbox" checked={Boolean(value)} onChange={(e) => set(key, e.target.checked || !optional ? e.target.checked : undefined)} />
         </Field>
       );
-    } else if (t instanceof z.ZodObject) {
+    } else if (t instanceof z.ZodObject && NUMBER_GROUP_KEYS.includes(key)) {
       // Nested rect (pack zone / trigger) or the room's map position; an optional one (pack trigger, #351) can be added or removed
       const sub = value as Record<string, number> | undefined;
       const zone = (object as Record<string, unknown>).zone as Record<string, number> | undefined;
@@ -220,7 +222,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
           ))}
         </div>
       );
-    } else if (t instanceof z.ZodArray && t.element instanceof z.ZodObject) {
+    } else if (t instanceof z.ZodArray && key === 'roster') {
       // Pack roster (#351): archetype x count rows
       const shapeOf = (t.element as z.ZodObject<z.ZodRawShape>).shape;
       const archetypes: readonly string[] = (shapeOf.archetype as z.ZodEnum<[string, ...string[]]>).options;
@@ -252,7 +254,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
           ))}
         </div>
       );
-    } else if (t instanceof z.ZodRecord) {
+    } else if (t instanceof z.ZodRecord && key === 'table') {
       // Weighted enemy table (enemy-zone, #256): one row per enemy id
       const table = (value as Record<string, number> | undefined) ?? {};
       const entries = Object.entries(table);
@@ -293,7 +295,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
           />
         </Field>
       );
-    } else if (t instanceof z.ZodArray) {
+    } else if (t instanceof z.ZodArray && key === 'waypoints') {
       // Point list (NPC waypoints): one row per node
       const pts = (value as Array<{ x: number; y: number }>) ?? [];
       const o = object as { x: number; y: number };
@@ -316,6 +318,15 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
             </span>
           ))}
         </div>
+      );
+    } else {
+      // A field with no editor is shown, not dropped (tests/inspector.test.tsx fails on it)
+      rows.push(
+        <Field key={key} label={key}>
+          <span className="text-[11px] text-amber-300" data-unsupported-field={key}>
+            unsupported
+          </span>
+        </Field>
       );
     }
   }
