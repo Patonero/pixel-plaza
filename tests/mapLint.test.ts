@@ -35,6 +35,13 @@ describe('map lint (#246)', () => {
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
   });
 
+  it('refuses renaming a repo NPC: the game keys off its id (#366)', () => {
+    const library = ROOM_DEFINITIONS['cozy-library'];
+    const npcs = library.npcs!.map((n, i) => (i === 0 ? { ...n, id: 'npc-renamed' } : n));
+    const msgs = lintRoom({ ...library, npcs }, get).map((i) => `${i.objectId}: ${i.message}`);
+    expect(msgs).toContain(`${library.npcs![0]!.id}: npc is used by the game and cannot be removed`);
+  });
+
   it('flags NPC and mob posts in colliders and unknown enemies (#267)', () => {
     const grove = ROOM_DEFINITIONS['lantern-grove'];
     const pillar = grove.obstacles.find((o) => o.kind === 'circle')!;
