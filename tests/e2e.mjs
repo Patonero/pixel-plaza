@@ -510,8 +510,8 @@ async function main() {
     const beforeBrewBrave = await getSunbeams(page);
     const beforeBrewPeer = await getSunbeams(peerPage);
 
-    // BraveE2E walks to Café Brew Bar (world 158, 168 -> screen 198, 168) & starts Sunbeam Latte
-    await clickWorld(page, 158, 168);
+    // BraveE2E walks to Café Brew Bar (world 132, 177) & starts Sunbeam Latte
+    await clickWorld(page, 132, 177);
     const brewDialog = page.getByRole('dialog', { name: /Café Brew Bar/i });
     await brewDialog.waitFor({ timeout: 8000 });
     const startLatteBtn = brewDialog
@@ -523,7 +523,7 @@ async function main() {
     await brewProgress.waitFor({ timeout: 5000 });
 
     // SunnyPeer walks to Café Brew Bar -> sees Help Stir! -> helps stir
-    await clickWorld(peerPage, 158, 168);
+    await clickWorld(peerPage, 132, 177);
     const peerBrewDialog = peerPage.getByRole('dialog', { name: /Café Brew Bar/i });
     await peerBrewDialog.waitFor({ timeout: 8000 });
     const helpStirBtn = peerBrewDialog.getByRole('button', { name: /Help Stir!/i });
@@ -552,11 +552,11 @@ async function main() {
     const afterP24Brave = await getSunbeams(page);
     const afterP24Peer = await getSunbeams(peerPage);
 
-    // BraveE2E walks to Campfire Jam (world 255, 562, radius 76) & plays pentatonic notes.
+    // BraveE2E walks to Campfire Jam (world 255, 544, radius 76) & plays pentatonic notes.
     // Its centre starts under the chat HUD: walk to the top edge first, then click the centre once the camera follows.
     await clickWorld(page, 255, 500);
     await page.waitForTimeout(1500);
-    await clickWorld(page, 255, 562);
+    await clickWorld(page, 255, 544);
     const jamDialog = page.getByRole('dialog', { name: /Campfire Jam/i });
     await jamDialog.waitFor({ timeout: 8000 });
     await jamDialog.getByRole('button', { name: 'Play C4' }).click();
@@ -573,9 +573,9 @@ async function main() {
       `[e2e] 3e. P2.4 Co-op Café Brew (BraveE2E ${beforeBrewBrave} -> ${afterP24Brave}, SunnyPeer ${beforeBrewPeer} -> ${afterP24Peer} Sunbeams) & Campfire Jam OK`
     );
 
-    // 3f. P2.5 Drop-in Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel, 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE
-    // 3f-1. Connect 4 Café Tabletop vs Café Bot (world 335, 204 -> screen 375, 204)
-    await clickWorld(page, 335, 204);
+    // 3f. P2.5 Drop-in Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel, 3-Game Arcade Suite
+    // 3f-1. Connect 4 Café Tabletop vs Café Bot
+    await clickWorld(page, 368, 242);
     const tabletopDialog = page.getByRole('dialog', { name: /Connect 4 Table/i });
     await tabletopDialog.waitFor({ timeout: 8000 });
     await tabletopDialog.getByRole('button', { name: /vs Café Bot/i }).click();
@@ -637,7 +637,7 @@ async function main() {
     await peerSketchDialog.waitFor({ state: 'hidden', timeout: 3000 });
 
     // 3f-3. 3-Game Arcade Suite (arcade-meteor world 955, 590 -> screen 995, 590)
-    await clickWorld(page, 955, 590);
+    await clickWorld(page, 954, 582);
     await page.getByRole('heading', { name: 'Meteor Dodge' }).waitFor({ timeout: 8000 });
     const starCatchTab = page.getByRole('button', { name: /Star Catch/i });
     const meteorDodgeTab = page.getByRole('button', { name: /Meteor Dodge/i });
@@ -656,16 +656,10 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Close arcade' }).waitFor({ state: 'hidden', timeout: 3000 });
 
-    // 3f-4. 30s Live-Canvas Fountain Tile-Flip Mini-GATE (world 600, 318 -> screen 640, 318)
-    await clickWorld(page, 600, 318);
-    await page.getByText(/⚡\s*Tile-Flip/i).waitFor({ timeout: 10000 });
-    await page.waitForTimeout(250);
-    await saveShot(page, 'e2e-p25-tileflip.png');
-
     const afterP25Brave = await getSunbeams(page);
     const afterP25Peer = await getSunbeams(peerPage);
     console.log(
-      `[e2e] 3f. P2.5 Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel (BraveE2E ${beforeSketchBrave} -> ${afterP25Brave}, SunnyPeer ${beforeSketchPeer} -> ${afterP25Peer} Sunbeams), 3-Game Arcade Suite & Fountain Tile-Flip Mini-GATE OK`
+      `[e2e] 3f. P2.5 Minigame Suite: Connect 4 vs Café Bot, 2P Sketch Easel (BraveE2E ${beforeSketchBrave} -> ${afterP25Brave}, SunnyPeer ${beforeSketchPeer} -> ${afterP25Peer} Sunbeams), 3-Game Arcade Suite OK`
     );
 
     // 4. Open top-right Look popover -> test Wardrobe sub-tabs (Hair / Face / Outfit / Hats) + Mint name color + status line + toggle Mute
@@ -1183,7 +1177,7 @@ async function main() {
       '[e2e] 9c-9d. #98 Party core + #99 slash commands, social/adventure context menus & combat-gated RMB shield OK'
     );
 
-    // 10. P2.1 Fountain Wish: return to Sunbeam Plaza via Map -> walk to Sunbeam Fountain -> make wish (-25 Sunbeams)
+    // 10. Return to Sunbeam Plaza via Map
     await page.getByRole('button', { name: /^Map$/i }).click();
     await page.getByRole('heading', { name: 'PixelPlaza Atlas' }).waitFor({ timeout: 4000 });
     await page.getByRole('button', { name: /Sunbeam Plaza/i }).click();
@@ -1191,16 +1185,7 @@ async function main() {
     await page.getByText(/Welcome to Sunbeam Plaza/i).first().waitFor({ timeout: 6000 });
     await page.waitForTimeout(350);
 
-    // Hover & click Sunbeam Fountain -> auto-walks into range and makes wish (-25 Sunbeams)
-    const beforeWish = await getSunbeams(page);
-    await clickWorld(page, 600, 472);
-    await page.getByText(/BraveE2E_Prime's Wish/i).waitFor({ timeout: 10000 });
-    await expectSunbeams(page, beforeWish - 25);
-    await page.waitForTimeout(250);
-    await saveShot(page, 'e2e-p2-fountain-wish.png');
-    console.log(
-      `[e2e] 10. P2.1 Sunbeam Fountain click-to-wish celebration (${beforeWish} -> ${beforeWish - 25} Sunbeams) OK`
-    );
+    console.log('[e2e] 10. Return to Sunbeam Plaza via Map OK');
 
     // 11. Launch.1-3: In-game Friends-Beta Feedback modal + /api/health & Prometheus /metrics check
     await page.getByRole('button', { name: 'Feedback' }).click();

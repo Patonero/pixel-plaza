@@ -5,7 +5,7 @@
   "tagline": "Stalls & town board",
   "backdropColor": "#431407",
   "accentColor": "#fb923c",
-  "mapPos": {"col":1,"row":2},
+  "mapPos": {"col":1,"row":0},
   "outdoor": true,
   "objects": [
     {"id":"spawn","kind":"spawn","x":600,"y":670},
