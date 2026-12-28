@@ -95,7 +95,7 @@ Built in #247 (`server/maps.ts`):
   - `npm run maps:pull [-- --url <server>] [room...]`: live overrides from a server.
   - `npm run maps:push -- <room> [--note "text"] [--force] [--url <server>]`: publishes one repo map to a server through `PUT /api/admin/maps/:roomId` (same checks, a new version, revertable). Refuses when the server has a published edit the repo lacks, unless `--force`. Commit the same file so the next deploy keeps it.
   - `npm run maps:status [-- --url <server>]`: per room, server against repo. Exits 1 when deploying this checkout would drop a published edit (it would load as `map_version_stale`). Run it before tagging a release.
-  - Server auth for the scripts: `MAPS_API_TOKEN` (a Fly secret, 32+ characters) as `Authorization: Bearer <token>`. It reaches the `/api/admin/maps*` routes only (other admin routes answer 403), is compared in constant time, and is rate limited (30 per minute). `map_published` logs `maps-token:<hash prefix>`, never the token. Without a token, the scripts accept `PLAZA_SESSION=<admin pp_session cookie>`.
+  - Server auth for the scripts: `MAPS_API_TOKEN` (a Fly secret, 32+ characters; the scripts read it from `.env`) as `Authorization: Bearer <token>`. It reaches the `/api/admin/maps*` routes only (other admin routes answer 403), is compared in constant time, and is rate limited (30 per minute). `map_published` logs `maps-token:<hash prefix>`, never the token. Without a token, the scripts accept `PLAZA_SESSION=<admin pp_session cookie>`.
   - To re-apply a stale version on the new baseline, revert to it: `POST /api/admin/maps/:roomId/revert` publishes it with the current base hash.
   - Editor: Export downloads the room JSON; Import loads a JSON file as an unsaved draft (same checks, then Publish).
 
