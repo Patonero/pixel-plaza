@@ -35,6 +35,12 @@ describe('map lint (#246)', () => {
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
   });
 
+  it('flags a one-node NPC route (#361)', () => {
+    const grove = ROOM_DEFINITIONS['lantern-grove'];
+    const npcs = grove.npcs!.map((n, i) => (i === 0 ? { ...n, waypoints: [{ x: n.x, y: n.y }] } : n));
+    expect(lintRoom({ ...grove, npcs }, get).map((i) => i.message)).toContain('route needs at least 2 nodes');
+  });
+
   it('refuses renaming a repo NPC: the game keys off its id (#366)', () => {
     const library = ROOM_DEFINITIONS['cozy-library'];
     const npcs = library.npcs!.map((n, i) => (i === 0 ? { ...n, id: 'npc-renamed' } : n));

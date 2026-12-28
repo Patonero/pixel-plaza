@@ -222,6 +222,10 @@ export interface NpcPost {
   y: number;
   facing: Direction;
   waypoints: readonly WorldPoint[];
+  /** Patrol (#361): absent = loop; pause absent = tuning.world.npcPatrolPauseMs; idle turns while standing */
+  patrol?: 'loop' | 'pingpong' | 'once';
+  pauseMs?: number;
+  idleFacings?: readonly Direction[];
 }
 
 export interface DecorPlacement {

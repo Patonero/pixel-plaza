@@ -135,6 +135,7 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
   for (const n of baselineRoom(def.id)?.npcs ?? []) if (!def.npcs?.some((m) => m.id === n.id)) add(n.id, 'npc is used by the game and cannot be removed');
   for (const n of def.npcs ?? []) {
     if (pointBlocked(def, [], n.x, n.y)) add(n.id, 'npc post is inside a collider or the edge');
+    if (n.waypoints.length === 1) add(n.id, 'route needs at least 2 nodes');
     n.waypoints.forEach((w, i) => {
       if (pointBlocked(def, [], w.x, w.y)) add(n.id, `waypoint ${i} is inside a collider or the edge`);
     });
