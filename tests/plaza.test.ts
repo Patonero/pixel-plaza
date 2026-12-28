@@ -603,6 +603,20 @@ describe('PlazaRoom realtime logic', () => {
     expect(milo).toMatchObject({ name: 'Milo', avatarId: 'mochi', statusText: 'Café Barista' });
   });
 
+  it('errands come from the NPC posts of the room maps (#365)', async () => {
+    const { listErrands, getErrandForNpc } = await import('../shared/economy.js');
+    const errands = listErrands();
+    // The database holds these ids (map lint keeps them)
+    expect(errands.map((e) => e.id).sort()).toEqual(
+      ['errand-bram-guestbook', 'errand-lyra-jukebox', 'errand-milo-rooftop', 'errand-nova-emote', 'errand-pip-harbor', 'errand-reed-market', 'errand-sora-meadow'],
+    );
+    for (const e of errands) {
+      const post = getRoomDefinition(e.roomId).npcs!.find((n) => n.id === e.npcId)!;
+      expect(e).toMatchObject({ npcName: post.name, ...post.errand });
+      expect(getErrandForNpc(e.npcId)?.id).toBe(e.id);
+    }
+  });
+
   it('chatter rotates through every NPC of a room, also when their count divides the cadence (#364)', () => {
     const room = new PlazaRoom({ roomId: 'cozy-library', enableNpcLoop: false });
     const inbox: ServerMessage[] = [];

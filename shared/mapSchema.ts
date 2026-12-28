@@ -20,6 +20,30 @@ const facing = z.enum(['up', 'down', 'left', 'right']);
 export const NPC_PATROL_MODES = ['loop', 'pingpong', 'once'] as const;
 /** NPC text caps (#364): name and status fit the nameplate and dialogue header; lines fit a chat bubble */
 export const NPC_TEXT = { name: 24, status: 40, line: 160, lines: 8 } as const;
+/** Errand text caps (#365): title and chip fit the journal and quest chip; prompt fits the dialogue card */
+export const ERRAND_TEXT = { title: 40, chip: 32, prompt: 320 } as const;
+export const ERRAND_ID = /^errand-[a-z0-9-]{1,40}$/;
+const errandText = (max: number) => z.string().trim().min(1).max(max);
+/** What the player does (#365); progress is counted in server/db.ts by kind */
+export const ErrandObjectiveSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('visit_room'), targetRoomId: z.string().min(1), targetCount: z.literal(1) }).strict(),
+  z.object({ kind: z.literal('emote_count'), targetCount: z.number().int().min(1).max(20) }).strict(),
+  z.object({ kind: z.literal('use_jukebox'), targetCount: z.literal(1) }).strict(),
+  z.object({ kind: z.literal('sign_guestbook'), targetCount: z.literal(1) }).strict(),
+]);
+/** An NPC's errand (#365); the database keeps its id, so map lint refuses dropping or renaming a repo one */
+export const NpcErrandSchema = z.object({
+  id: z.string().regex(ERRAND_ID),
+  title: errandText(ERRAND_TEXT.title),
+  chipLabel: errandText(ERRAND_TEXT.chip),
+  promptLine: errandText(ERRAND_TEXT.prompt),
+  // Cap: map lint against tuning.world.errandRewardMaxSunbeams
+  rewardSunbeams: z.number().int().min(0),
+  // Checked against the pocket items by map lint
+  rewardItemId: z.string().min(1),
+  objective: ErrandObjectiveSchema,
+}).strict();
+export type NpcErrand = z.infer<typeof NpcErrandSchema>;
 const id = z.string().min(1).max(64);
 const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
@@ -87,6 +111,7 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
     emotes: z.array(z.enum(EMOTE_IDS)).max(EMOTE_IDS.length),
     /** Room welcome chat on boot; the first NPC that has one speaks it */
     welcomeLine: z.string().trim().min(1).max(NPC_TEXT.line).optional(),
+    errand: NpcErrandSchema.optional(),
   }).strict(),
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
@@ -202,6 +227,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
           ...(o.idleFacings ? { idleFacings: o.idleFacings } : {}),
           name: o.name, avatarId: o.avatarId, statusText: o.statusText, lines: o.lines, emotes: o.emotes,
           ...(o.welcomeLine ? { welcomeLine: o.welcomeLine } : {}),
+          ...(o.errand ? { errand: o.errand } : {}),
         });
         break;
       case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;

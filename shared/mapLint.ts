@@ -1,9 +1,10 @@
 import { ENEMY_DEFS } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
 import { buildSightSegments, hasSightLine } from './los.js';
+import { isValidPocketItemId } from './economy.js';
 import { hasBlockedTerm } from './names.js';
 import { toRoomDefinition, type MapFile } from './mapSchema.js';
-import { NPC_INTERACT_RANGE, PLAYER_RADIUS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
+import { NPC_INTERACT_RANGE, PLAYER_RADIUS, ROOM_IDS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
 /**
  * Map lint (#246): layout rules every room must meet, so a designer can move anything to any legal spot.
@@ -147,6 +148,20 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     if (spawnOk && !reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
     // Players read all NPC text (#364): same filter as player names
     if ([n.name, n.statusText, n.welcomeLine ?? '', ...n.lines].some(hasBlockedTerm)) add(n.id, 'npc text has a blocked term');
+    const e = n.errand;
+    if (e) {
+      if (!isValidPocketItemId(e.rewardItemId)) add(n.id, `errand reward item ${e.rewardItemId} is unknown`);
+      if (e.rewardSunbeams > COMBAT_TUNING.world.errandRewardMaxSunbeams) add(n.id, `errand reward is over ${COMBAT_TUNING.world.errandRewardMaxSunbeams} Sunbeams`);
+      if (e.objective.kind === 'visit_room' && (!ROOM_IDS.includes(e.objective.targetRoomId) || e.objective.targetRoomId === def.id)) add(n.id, 'errand target room must be another plaza room');
+      if ([e.title, e.chipLabel, e.promptLine].some(hasBlockedTerm)) add(n.id, 'errand text has a blocked term');
+      // Errand ids are global (the database keeps them): unique across every room
+      const clash = ROOM_IDS.some((r) => r !== def.id && getRoom(r)?.npcs?.some((m) => m.errand?.id === e.id));
+      if (clash || def.npcs!.filter((m) => m.errand?.id === e.id).length > 1) add(n.id, `errand id ${e.id} is already used`);
+    }
+  }
+  // Errands (#365): the database keeps accepted and completed errand ids, so a repo errand stays, under its id
+  for (const n of baselineRoom(def.id)?.npcs ?? []) {
+    if (n.errand && !def.npcs?.some((m) => m.errand?.id === n.errand!.id)) add(n.id, `errand ${n.errand.id} is used by the game and cannot be removed or renamed`);
   }
   // Mob posts: known enemy on open floor
   for (const m of def.mobSpawns ?? []) {

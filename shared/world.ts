@@ -1,4 +1,4 @@
-import { loadMap, type PROP_KINDS } from './mapSchema.js';
+import { loadMap, type NpcErrand, type PROP_KINDS } from './mapSchema.js';
 import { ROOM_MAPS } from './maps/index.js';
 import type { DecorKind } from './decor.js';
 import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor } from './combat.js';
@@ -236,6 +236,8 @@ export interface NpcPost {
   lines: readonly string[];
   emotes: readonly EmoteId[];
   welcomeLine?: string;
+  /** Errand (#365); listErrands in shared/economy.ts gathers them from all rooms */
+  errand?: NpcErrand;
 }
 
 export interface DecorPlacement {
