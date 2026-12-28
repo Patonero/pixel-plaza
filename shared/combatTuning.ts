@@ -285,6 +285,8 @@ export const COMBAT_TUNING = {
   world: {
     /** NPC patrol (#361): wait between route moves when the map NPC sets no pauseMs */
     npcPatrolPauseMs: 24_000,
+    /** NPC walk speed along its route (#362); calmer than PLAYER_SPEED */
+    npcWalkSpeedPx: 70,
     /** Move budget refill, as a multiple of walk speed */
     moveRateMult: 1.45,
     combatMoveRateMult: 1.95,
@@ -704,6 +706,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ]),
   ...knobs('world', 'tuning.world', [
     ['npcPatrolPauseMs', 'NPC patrol pause', 'ms'],
+    ['npcWalkSpeedPx', 'NPC walk speed', '/s', 300],
     ['moveRateMult', 'Move refill', 'x', 4],
     ['combatMoveRateMult', 'Combat refill', 'x', 4],
     ['moveBurstPx', 'Move burst', 'px'],

@@ -510,6 +510,7 @@ describe('PlazaRoom realtime logic', () => {
     harbor.tickNpc(born + reedPause - 1);
     expect(harbor.findPlayerById('npc-reed')?.x).toBe(reedStart.x);
     harbor.tickNpc(Date.now() + reedPause);
+    harbor.flushMovementTick();
     expect(harbor.findPlayerById('npc-reed')?.x).not.toBe(reedStart.x);
   });
 
@@ -539,7 +540,57 @@ describe('PlazaRoom realtime logic', () => {
     meadow.tickNpc(born + COMBAT_TUNING.world.npcPatrolPauseMs - 1);
     expect(fern.player.x).toBe(startX);
     meadow.tickNpc(Date.now() + COMBAT_TUNING.world.npcPatrolPauseMs);
+    meadow.flushMovementTick();
     expect(fern.player.x).not.toBe(startX);
+  });
+
+  type WalkNpc = { player: { id: string; x: number; y: number }; waypoints: Array<{ x: number; y: number; waitMs?: number }>; waypointIndex: number; path: unknown[]; lastMoveAt: number };
+  const walker = (roomId: string, npcId: string) => {
+    const room = new PlazaRoom({ roomId, enableNpcLoop: false });
+    room.addPlayer(TEST_USER, () => {});
+    const internals = room as unknown as { npcs: WalkNpc[]; advanceNpcs(dtMs: number, now: number): void };
+    return { room, internals, npc: internals.npcs.find((n) => n.player.id === npcId)! };
+  };
+
+  it('an NPC walks around a collider to its next node instead of jumping (#362)', () => {
+    const { room, internals, npc } = walker('cozy-library', 'npc-bram');
+    // Straight down would cross the tea counter: the walk must go around it
+    const counter = getRoomDefinition('cozy-library').obstacles.find((o) => o.id === 'tea-counter')!;
+    if (counter.kind !== 'rect') throw new Error('rect');
+    const cx = counter.x + counter.width / 2;
+    const a = { x: cx, y: counter.y - 40 };
+    const b = { x: cx, y: counter.y + counter.height + 40 };
+    Object.assign(npc.player, a);
+    npc.waypoints = [a, b];
+    npc.waypointIndex = 0;
+    room.tickNpc(Date.now() + 10 * COMBAT_TUNING.world.npcPatrolPauseMs);
+    expect(npc.path.length).toBeGreaterThan(0);
+    expect(npc.player.x).toBe(a.x);
+    const stepMs = 50;
+    let t = Date.now();
+    for (let i = 0; i < 2000 && npc.path.length > 0; i += 1) {
+      internals.advanceNpcs(stepMs, (t += stepMs));
+      const free = resolveCollisions(npc.player.x, npc.player.y, PLAYER_RADIUS, 'cozy-library');
+      expect(Math.hypot(free.x - npc.player.x, free.y - npc.player.y)).toBeLessThan(1);
+    }
+    expect(Math.hypot(npc.player.x - b.x, npc.player.y - b.y)).toBeLessThan(1);
+    expect(npc.lastMoveAt).toBe(t);
+  });
+
+  it("a node's waitMs holds the NPC there before the next walk (#362)", () => {
+    const { room, internals, npc } = walker('cozy-library', 'npc-bram');
+    const home = { x: npc.player.x, y: npc.player.y };
+    const near = { x: home.x + 30, y: home.y, waitMs: 5 * COMBAT_TUNING.world.npcPatrolPauseMs };
+    npc.waypoints = [home, near];
+    npc.waypointIndex = 0;
+    room.tickNpc(Date.now() + COMBAT_TUNING.world.npcPatrolPauseMs);
+    let t = Date.now();
+    while (npc.path.length > 0) internals.advanceNpcs(100, (t += 100));
+    const arrived = npc.lastMoveAt;
+    room.tickNpc(arrived + near.waitMs - 1);
+    expect(npc.path).toHaveLength(0);
+    room.tickNpc(arrived + near.waitMs);
+    expect(npc.path.length).toBeGreaterThan(0);
   });
 
   it('paces ambient NPC room chatter to every 20 ticks instead of every 6 ticks (#188)', () => {

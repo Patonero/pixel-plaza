@@ -17,6 +17,8 @@ export interface MapIssue {
 
 /** Fog lights per room (#314): each is a visibility polygon in the fog pass */
 export const MAX_FOG_LIGHTS = 8;
+/** A walked waypoint (#362) must have reachable floor within one body radius */
+const WAYPOINT_REACH_PX = PLAYER_RADIUS;
 
 // Same grid and clearance as the server's walk grid (shared/world.ts getWalkGrid)
 const CELL = 20;
@@ -138,6 +140,8 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
     if (n.waypoints.length === 1) add(n.id, 'route needs at least 2 nodes');
     n.waypoints.forEach((w, i) => {
       if (pointBlocked(def, [], w.x, w.y)) add(n.id, `waypoint ${i} is inside a collider or the edge`);
+      // NPCs walk the route (#362): every node on floor reachable from spawn, so each reaches the next
+      else if (spawnOk && !reachesPoint(open, seen, w, WAYPOINT_REACH_PX)) add(n.id, `waypoint ${i} unreachable from spawn`);
     });
     if (spawnOk && !reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
   }

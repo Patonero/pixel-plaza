@@ -81,7 +81,7 @@ export function translate(o: MapObject, dx: number, dy: number): MapObject {
     case 'cracked-wall':
       return { ...o, x: round(o.x + dx), y: round(o.y + dy), lootX: round(o.lootX + dx), lootY: round(o.lootY + dy) };
     case 'npc':
-      return { ...o, x: round(o.x + dx), y: round(o.y + dy), waypoints: o.waypoints.map((w) => ({ x: round(w.x + dx), y: round(w.y + dy) })) };
+      return { ...o, x: round(o.x + dx), y: round(o.y + dy), waypoints: o.waypoints.map((w) => ({ ...w, x: round(w.x + dx), y: round(w.y + dy) })) };
     default:
       return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
   }
@@ -114,7 +114,7 @@ export function resize(o: MapObject, h: Handle, wx: number, wy: number): MapObje
   if (h.startsWith('wp')) {
     if (o.kind !== 'npc') return o;
     const i = Number(h.slice(2));
-    return { ...o, waypoints: o.waypoints.map((w, j) => (j === i ? { x: round(wx), y: round(wy) } : w)) };
+    return { ...o, waypoints: o.waypoints.map((w, j) => (j === i ? { ...w, x: round(wx), y: round(wy) } : w)) };
   }
   if (h === 'r') {
     if (!('radius' in o)) return o;

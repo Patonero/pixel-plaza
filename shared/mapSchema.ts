@@ -71,7 +71,8 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
   // Patrol (#361): 2+ waypoints walk the route; mode defaults to loop, pause to tuning.world.npcPatrolPauseMs
   z.object({
-    id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()),
+    // waitMs (#362): pause after arriving at this node; absent = the NPC's pauseMs
+    id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n, waitMs: n.min(0).max(600_000).optional() }).strict()),
     patrol: z.enum(NPC_PATROL_MODES).optional(),
     pauseMs: n.min(1_000).max(600_000).optional(),
     idleFacings: z.array(facing).max(4).optional(),
@@ -184,7 +185,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
       case 'npc':
         npcs.push({
-          id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt),
+          id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map((w) => (w.waitMs !== undefined ? { x: w.x, y: w.y, waitMs: w.waitMs } : pt(w))),
           ...(o.patrol ? { patrol: o.patrol } : {}),
           ...(o.pauseMs !== undefined ? { pauseMs: o.pauseMs } : {}),
           ...(o.idleFacings ? { idleFacings: o.idleFacings } : {}),

@@ -35,6 +35,16 @@ describe('map lint (#246)', () => {
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
   });
 
+  it('flags a walled-off NPC waypoint (#362)', () => {
+    const grove = ROOM_DEFINITIONS['lantern-grove'];
+    const n0 = grove.npcs![0]!;
+    const c = { x: n0.x + 200, y: n0.y + 200 };
+    const box = (id: string, x: number, y: number, width: number, height: number) => ({ kind: 'rect' as const, id, x, y, width, height });
+    const walls = [box('bw-n', c.x - 60, c.y - 60, 120, 10), box('bw-s', c.x - 60, c.y + 50, 120, 10), box('bw-w', c.x - 60, c.y - 60, 10, 120), box('bw-e', c.x + 50, c.y - 60, 10, 120)];
+    const npcs = grove.npcs!.map((n, i) => (i === 0 ? { ...n, waypoints: [{ x: n.x, y: n.y }, c] } : n));
+    expect(lintRoom({ ...grove, obstacles: [...grove.obstacles, ...walls], npcs }, get).map((i) => i.message)).toContain('waypoint 1 unreachable from spawn');
+  });
+
   it('flags a one-node NPC route (#361)', () => {
     const grove = ROOM_DEFINITIONS['lantern-grove'];
     const npcs = grove.npcs!.map((n, i) => (i === 0 ? { ...n, waypoints: [{ x: n.x, y: n.y }] } : n));
