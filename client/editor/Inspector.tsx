@@ -307,6 +307,31 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
           />
         </Field>
       );
+    } else if (t instanceof z.ZodArray && key === 'idleFacings' && t.element instanceof z.ZodEnum) {
+      // NPC idle turns (#361): toggles in the enum's order; empty = no turning
+      const on = new Set((value as string[] | undefined) ?? []);
+      const dirs: readonly string[] = t.element.options;
+      rows.push(
+        <Field key={key} label={key}>
+          <span className="flex gap-1">
+            {dirs.map((d) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={on.has(d)}
+                aria-label={`${key} ${d}`}
+                className={`cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-bold ${on.has(d) ? 'bg-sky-500/30 text-sky-100' : 'bg-white/5 text-slate-400 hover:bg-white/10'}`}
+                onClick={() => {
+                  const next = dirs.filter((x) => (x === d ? !on.has(d) : on.has(x)));
+                  set(key, next.length || !optional ? next : undefined);
+                }}
+              >
+                {d}
+              </button>
+            ))}
+          </span>
+        </Field>
+      );
     } else if (t instanceof z.ZodArray && key === 'waypoints') {
       // Point list (NPC waypoints): one row per node
       const pts = (value as Array<{ x: number; y: number }>) ?? [];

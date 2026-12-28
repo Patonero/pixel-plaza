@@ -178,11 +178,15 @@ type RateState = Pick<ConnectedClient, 'chatTimestamps' | 'jamTimestamps' | 'com
 
 interface SeededNpc {
   player: PlayerState;
-  /** Empty for stationary post NPCs; short calm route for patrolling NPCs */
+  /** Patrol (#361), from the map post: 2+ waypoints walk the route */
   waypoints: readonly { x: number; y: number }[];
   waypointIndex: number;
   idleFacings: readonly Direction[];
-  patrolEveryTicks: number;
+  patrol: NonNullable<NpcPost['patrol']>;
+  /** Map value; absent reads tuning.world.npcPatrolPauseMs at each step, so bench edits apply live */
+  pauseMs: number | undefined;
+  dir: 1 | -1;
+  lastMoveAt: number;
   selectCount: number;
   talkingClients: Set<string>;
   lines: readonly string[];
@@ -263,7 +267,27 @@ const npcPos = (tpl: string, id: string) => {
   const p = npcPost(tpl, id);
   return { x: p.x, y: p.y, facing: p.facing };
 };
-const npcRoute = (tpl: string, id: string) => npcPost(tpl, id).waypoints;
+function patrolOf(post: NpcPost, now: number) {
+  return {
+    waypoints: post.waypoints,
+    waypointIndex: 0,
+    idleFacings: post.idleFacings ?? [],
+    patrol: post.patrol ?? 'loop',
+    pauseMs: post.pauseMs,
+    dir: 1 as const,
+    lastMoveAt: now,
+  };
+}
+const npcPatrol = (tpl: string, id: string) => patrolOf(npcPost(tpl, id), Date.now());
+
+/** Next route index for a patrol mode (#361); null once a one-way route has ended. */
+export function nextRouteStep(index: number, count: number, mode: SeededNpc['patrol'], dir: 1 | -1): { index: number; dir: 1 | -1 } | null {
+  if (count < 2) return null;
+  if (mode === 'loop') return { index: (index + 1) % count, dir };
+  if (mode === 'once') return index + 1 < count ? { index: index + 1, dir } : null;
+  const turned = index + dir < 0 || index + dir >= count ? (-dir as 1 | -1) : dir;
+  return { index: index + turned, dir: turned };
+}
 
 function createSeededNpcs(roomId: string): SeededNpc[] {
   const tpl = resolveRoomTemplateId(roomId);
@@ -287,10 +311,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-lyra'),
-        waypointIndex: 0,
-        idleFacings: ['down', 'right'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-lyra'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -310,10 +331,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-orion'),
-        waypointIndex: 0,
-        idleFacings: ['right', 'down'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-orion'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -337,10 +355,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-bram'),
-        waypointIndex: 0,
-        idleFacings: ['down', 'right'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-bram'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -360,10 +375,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-clover'),
-        waypointIndex: 0,
-        idleFacings: ['left', 'down'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-clover'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -387,10 +399,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-reed'),
-        waypointIndex: 0,
-        idleFacings: ['down', 'right'],
-        patrolEveryTicks: 3,
+        ...npcPatrol(tpl, 'npc-reed'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -415,10 +424,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-sora'),
-        waypointIndex: 0,
-        idleFacings: ['down', 'right'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-sora'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -442,10 +448,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-fern'),
-        waypointIndex: 0,
-        idleFacings: ['left', 'down'],
-        patrolEveryTicks: 3,
+        ...npcPatrol(tpl, 'npc-fern'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -469,10 +472,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
           lastMessage: null,
           lastEmote: null,
         },
-        waypoints: npcRoute(tpl, 'npc-rowan'),
-        waypointIndex: 0,
-        idleFacings: ['down', 'right'],
-        patrolEveryTicks: 0,
+        ...npcPatrol(tpl, 'npc-rowan'),
         selectCount: 0,
         talkingClients: new Set(),
         lines: [
@@ -499,10 +499,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: npcRoute(tpl, 'npc-milo'),
-      waypointIndex: 0,
-      idleFacings: ['down', 'left', 'right'],
-      patrolEveryTicks: 0,
+      ...npcPatrol(tpl, 'npc-milo'),
       selectCount: 0,
       talkingClients: new Set(),
       lines: [
@@ -522,10 +519,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: npcRoute(tpl, 'npc-pip'),
-      waypointIndex: 0,
-      idleFacings: ['left', 'down'],
-      patrolEveryTicks: 3,
+      ...npcPatrol(tpl, 'npc-pip'),
       selectCount: 0,
       talkingClients: new Set(),
       lines: [
@@ -545,10 +539,7 @@ function createSeededNpcs(roomId: string): SeededNpc[] {
         lastMessage: null,
         lastEmote: null,
       },
-      waypoints: npcRoute(tpl, 'npc-nova'),
-      waypointIndex: 0,
-      idleFacings: ['left', 'down'],
-      patrolEveryTicks: 0,
+      ...npcPatrol(tpl, 'npc-nova'),
       selectCount: 0,
       talkingClients: new Set(),
       lines: [
@@ -2082,8 +2073,11 @@ export class PlazaRoom {
     }
   }
 
-  tickNpc(): void {
+  tickNpc(now: number = Date.now()): void {
     if (this.clients.size === 0 || this.npcs.length === 0) return;
+    // Patrol is per NPC and timed (#361); idle turns and chatter stay on the round-robin pick below
+    const moved = new Set<SeededNpc>();
+    for (const n of this.npcs) if (this.stepNpcRoute(n, now)) moved.add(n);
 
     this.npcTickCount += 1;
     const npc = this.npcs[this.npcTickCount % this.npcs.length];
@@ -2094,37 +2088,7 @@ export class PlazaRoom {
 
     npc.selectCount += 1;
 
-    if (
-      npc.waypoints.length > 1 &&
-      npc.patrolEveryTicks > 0 &&
-      npc.selectCount % npc.patrolEveryTicks === 0
-    ) {
-      npc.waypointIndex = (npc.waypointIndex + 1) % npc.waypoints.length;
-      const target = npc.waypoints[npc.waypointIndex];
-      if (target) {
-        const facing = facingBetween(
-          npc.player.x,
-          npc.player.y,
-          target.x,
-          target.y,
-          npc.player.facing
-        );
-        const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
-        npc.player.x = resolved.x;
-        npc.player.y = resolved.y;
-        npc.player.facing = facing;
-
-        this.dirtyMoves.set(npc.player.id, {
-          delta: {
-            id: npc.player.id,
-            x: resolved.x,
-            y: resolved.y,
-            facing,
-          },
-          forceSelf: true,
-        });
-      }
-    } else if (npc.idleFacings.length > 1 && npc.selectCount % 2 === 0) {
+    if (!moved.has(npc) && npc.idleFacings.length > 1 && npc.selectCount % 2 === 0) {
       const nextFacing =
         npc.idleFacings[Math.floor(npc.selectCount / 2) % npc.idleFacings.length] ??
         npc.player.facing;
@@ -2197,6 +2161,25 @@ export class PlazaRoom {
   }
 
   /** After a live map publish (#247/#267): NPCs take their new posts and routes; mobs their new posts. */
+  /** One route move when the pause has passed; false while talking, waiting, or done. */
+  private stepNpcRoute(npc: SeededNpc, now: number): boolean {
+    if (npc.talkingClients.size > 0) return false;
+    if (now - npc.lastMoveAt < (npc.pauseMs ?? COMBAT_TUNING.world.npcPatrolPauseMs)) return false;
+    const step = nextRouteStep(npc.waypointIndex, npc.waypoints.length, npc.patrol, npc.dir);
+    const target = step && npc.waypoints[step.index];
+    if (!step || !target) return false;
+    npc.waypointIndex = step.index;
+    npc.dir = step.dir;
+    npc.lastMoveAt = now;
+    const facing = facingBetween(npc.player.x, npc.player.y, target.x, target.y, npc.player.facing);
+    const resolved = resolveCollisions(target.x, target.y, PLAYER_RADIUS, this.roomId);
+    npc.player.x = resolved.x;
+    npc.player.y = resolved.y;
+    npc.player.facing = facing;
+    this.dirtyMoves.set(npc.player.id, { delta: { id: npc.player.id, x: resolved.x, y: resolved.y, facing }, forceSelf: true });
+    return true;
+  }
+
   applyMapPosts(): void {
     const tpl = resolveRoomTemplateId(this.roomId);
     const posts = getRoomDefinition(tpl).npcs ?? [];
@@ -2206,8 +2189,7 @@ export class PlazaRoom {
       npc.player.x = post.x;
       npc.player.y = post.y;
       npc.player.facing = post.facing;
-      npc.waypoints = post.waypoints;
-      npc.waypointIndex = 0;
+      Object.assign(npc, patrolOf(post, Date.now()));
       this.dirtyMoves.set(npc.player.id, { delta: { id: npc.player.id, x: post.x, y: post.y, facing: post.facing }, forceSelf: true });
     }
     this.flushDirtyMoves();

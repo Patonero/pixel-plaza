@@ -15,6 +15,7 @@ export const PROP_KINDS = [
 ] as const;
 
 const facing = z.enum(['up', 'down', 'left', 'right']);
+export const NPC_PATROL_MODES = ['loop', 'pingpong', 'once'] as const;
 const id = z.string().min(1).max(64);
 const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
@@ -68,7 +69,13 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
   /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
-  z.object({ id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()) }).strict(),
+  // Patrol (#361): 2+ waypoints walk the route; mode defaults to loop, pause to tuning.world.npcPatrolPauseMs
+  z.object({
+    id, kind: z.literal('npc'), x: n, y: n, facing, waypoints: z.array(z.object({ x: n, y: n }).strict()),
+    patrol: z.enum(NPC_PATROL_MODES).optional(),
+    pauseMs: n.min(1_000).max(600_000).optional(),
+    idleFacings: z.array(facing).max(4).optional(),
+  }).strict(),
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
   // Decor (#253): params hold overrides of the kind's defaults (#256), checked merged in MapFile (shared/decor.ts)
@@ -175,7 +182,14 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
         break;
       case 'merchant': merchantSpot = pt(o); break;
       case 'cracked-wall': crackedWall = { wall: { kind: 'rect', id: o.id, ...box(o) }, loot: { x: o.lootX, y: o.lootY } }; break;
-      case 'npc': npcs.push({ id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt) }); break;
+      case 'npc':
+        npcs.push({
+          id: o.id, x: o.x, y: o.y, facing: o.facing, waypoints: o.waypoints.map(pt),
+          ...(o.patrol ? { patrol: o.patrol } : {}),
+          ...(o.pauseMs !== undefined ? { pauseMs: o.pauseMs } : {}),
+          ...(o.idleFacings ? { idleFacings: o.idleFacings } : {}),
+        });
+        break;
       case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;
       case 'decor': {
         if (!isDecorKind(o.decorKind)) break;

@@ -283,6 +283,8 @@ export const COMBAT_TUNING = {
   },
   /** Server trust limits for movement and room entry (#81) */
   world: {
+    /** NPC patrol (#361): wait between route moves when the map NPC sets no pauseMs */
+    npcPatrolPauseMs: 24_000,
     /** Move budget refill, as a multiple of walk speed */
     moveRateMult: 1.45,
     combatMoveRateMult: 1.95,
@@ -701,6 +703,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['targetSnapRadius', 'Target snap', 'px', 300],
   ]),
   ...knobs('world', 'tuning.world', [
+    ['npcPatrolPauseMs', 'NPC patrol pause', 'ms'],
     ['moveRateMult', 'Move refill', 'x', 4],
     ['combatMoveRateMult', 'Combat refill', 'x', 4],
     ['moveBurstPx', 'Move burst', 'px'],

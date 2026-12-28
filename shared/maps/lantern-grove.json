@@ -15,7 +15,7 @@
     {"id":"grove-lantern-stone","kind":"prop","propKind":"landmark","label":"Grove Waystone","x":770,"y":206,"radius":64,"loreLine":"One-hit tag shares 100% rewards with every helper."},
     {"id":"grove-armory","kind":"prop","propKind":"armory","label":"Armory","x":355,"y":111,"radius":64},
     {"id":"grove-dungeon-gate","kind":"prop","propKind":"dungeon_gate","label":"Crypt & Sanctum Gate","x":218,"y":111,"radius":82},
-    {"id":"npc-rowan","kind":"npc","x":890,"y":110,"facing":"down","waypoints":[]},
+    {"id":"npc-rowan","kind":"npc","x":890,"y":110,"facing":"down","waypoints":[],"idleFacings":["down","right"]},
     {"id":"grove-wisp-west","kind":"mob-spawn","enemyId":"grove-wisp","x":223,"y":517},
     {"id":"grove-bramble-east","kind":"mob-spawn","enemyId":"moss-bramble","x":1030,"y":472},
     {"id":"grove-stag-boss","kind":"mob-spawn","enemyId":"lantern-stag","x":601,"y":780},

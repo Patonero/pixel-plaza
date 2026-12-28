@@ -44,7 +44,7 @@ import { publicId } from '../server/publicIds.js';
 import { ProfileStore } from '../server/db.js';
 import { sanitizeChatText } from '../server/moderation.js';
 import { normalizeUsername, sanitizeUsernameSeed, usernameError } from '../shared/names.js';
-import { PlazaRoom, RoomManager } from '../server/room.js';
+import { PlazaRoom, RoomManager, nextRouteStep } from '../server/room.js';
 import { CombatEngine } from '../server/combatEngine.js';
 import { rankPayoutMult } from '../server/dungeonScoring.js';
 import type { RoomKind } from '../shared/dungeons.js';
@@ -467,8 +467,10 @@ describe('PlazaRoom realtime logic', () => {
     expect(plaza.findPlayerById('npc-nova')?.x).toBe(novaHome.x);
     expect(plaza.findPlayerById('npc-nova')?.y).toBe(novaHome.y);
 
-    // 2. Patrolling NPC (Capt. Reed) moves calmly every 3rd tick, and pauses + turns when spoken to
+    // 2. Patrolling NPC (Capt. Reed) moves after its map pause (#361), and pauses + turns when spoken to
+    const born = Date.now();
     const harbor = new PlazaRoom({ roomId: 'harbor-boardwalk', enableNpcLoop: false });
+    const reedPause = getRoomDefinition('harbor-boardwalk').npcs!.find((n) => n.id === 'npc-reed')!.pauseMs!;
     const inbox: ServerMessage[] = [];
     // Spawn player to the left of Capt. Reed (340, 520) -> talking turns Reed to face 'left'
     const connA = harbor.addPlayer(TEST_USER, (m) => inbox.push(m), {
@@ -494,22 +496,50 @@ describe('PlazaRoom realtime logic', () => {
 
     // While talking, Capt. Reed stays completely paused across many ticks
     for (let i = 0; i < 10; i += 1) {
-      harbor.tickNpc();
+      harbor.tickNpc(born + reedPause * (i + 2));
     }
     expect(harbor.findPlayerById('npc-reed')?.x).toBe(reedStart.x);
     expect(harbor.findPlayerById('npc-reed')?.y).toBe(reedStart.y);
     expect(harbor.findPlayerById('npc-reed')?.facing).toBe('left');
 
-    // End conversation -> calm patrol resumes on the 3rd tick
+    // End conversation -> patrol resumes once the pause has passed
     harbor.handleClientRawMessage(
       connA,
       JSON.stringify({ type: 'npc_interact', npcId: null })
     );
-    harbor.tickNpc();
-    harbor.tickNpc();
+    harbor.tickNpc(born + reedPause - 1);
     expect(harbor.findPlayerById('npc-reed')?.x).toBe(reedStart.x);
-    harbor.tickNpc();
+    harbor.tickNpc(Date.now() + reedPause);
     expect(harbor.findPlayerById('npc-reed')?.x).not.toBe(reedStart.x);
+  });
+
+  it('patrol modes: loop, pingpong and once (#361)', () => {
+    const walk = (mode: 'loop' | 'pingpong' | 'once', steps: number) => {
+      const seen: number[] = [];
+      let at: { index: number; dir: 1 | -1 } | null = { index: 0, dir: 1 };
+      for (let i = 0; i < steps && at; i += 1) {
+        at = nextRouteStep(at.index, 3, mode, at.dir);
+        if (at) seen.push(at.index);
+      }
+      return seen;
+    };
+    expect(walk('loop', 5)).toEqual([1, 2, 0, 1, 2]);
+    expect(walk('pingpong', 6)).toEqual([1, 2, 1, 0, 1, 2]);
+    expect(walk('once', 5)).toEqual([1, 2]);
+    expect(nextRouteStep(0, 1, 'loop', 1)).toBeNull();
+  });
+
+  it('an NPC with no pauseMs patrols on the tuning default (#361)', () => {
+    const born = Date.now();
+    const meadow = new PlazaRoom({ roomId: 'whispering-meadow', enableNpcLoop: false });
+    meadow.addPlayer(TEST_USER, () => {});
+    const fern = (meadow as unknown as { npcs: Array<{ player: { id: string; x: number }; pauseMs: number | undefined }> }).npcs.find((n) => n.player.id === 'npc-fern')!;
+    fern.pauseMs = undefined;
+    const startX = fern.player.x;
+    meadow.tickNpc(born + COMBAT_TUNING.world.npcPatrolPauseMs - 1);
+    expect(fern.player.x).toBe(startX);
+    meadow.tickNpc(Date.now() + COMBAT_TUNING.world.npcPatrolPauseMs);
+    expect(fern.player.x).not.toBe(startX);
   });
 
   it('paces ambient NPC room chatter to every 20 ticks instead of every 6 ticks (#188)', () => {
