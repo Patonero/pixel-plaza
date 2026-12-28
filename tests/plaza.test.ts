@@ -577,6 +577,41 @@ describe('PlazaRoom realtime logic', () => {
     expect(npc.lastMoveAt).toBe(t);
   });
 
+  it('every repo NPC is in game with its map identity, and the map welcome line opens the chat (#364)', () => {
+    let count = 0;
+    for (const roomId of ROOM_IDS) {
+      const posts = getRoomDefinition(roomId).npcs ?? [];
+      const room = new PlazaRoom({ roomId, enableNpcLoop: false });
+      const inbox: ServerMessage[] = [];
+      room.addPlayer(TEST_USER, (m) => inbox.push(m));
+      const npcs = room.getAllPlayers().filter((p) => p.provider === 'npc');
+      expect(npcs.map((p) => p.id)).toEqual(posts.map((n) => n.id));
+      for (const n of posts) {
+        expect(npcs.find((p) => p.id === n.id)).toMatchObject({ username: n.name, avatarId: n.avatarId, statusText: n.statusText, x: n.x, y: n.y });
+        count += 1;
+      }
+      const host = posts.find((n) => n.welcomeLine);
+      const welcome = inbox.find((m) => m.type === 'welcome');
+      if (welcome?.type !== 'welcome') throw new Error('welcome');
+      const first = welcome.chatHistory[0];
+      if (host) expect(first).toMatchObject({ playerId: host.id, username: host.name, text: host.welcomeLine });
+      else expect(first?.provider === 'npc').toBe(false);
+    }
+    expect(count).toBe(11);
+    // Migration guard: the map values are today's in-game ones
+    const milo = getRoomDefinition('sunbeam-plaza').npcs!.find((n) => n.id === 'npc-milo')!;
+    expect(milo).toMatchObject({ name: 'Milo', avatarId: 'mochi', statusText: 'Café Barista' });
+  });
+
+  it('chatter rotates through every NPC of a room, also when their count divides the cadence (#364)', () => {
+    const room = new PlazaRoom({ roomId: 'cozy-library', enableNpcLoop: false });
+    const inbox: ServerMessage[] = [];
+    room.addPlayer(TEST_USER, (m) => inbox.push(m));
+    for (let i = 0; i < 80; i += 1) room.tickNpc(0);
+    const speakers = new Set(inbox.flatMap((m) => (m.type === 'chat' && m.message.provider === 'npc' ? [m.message.playerId] : [])));
+    expect(speakers).toEqual(new Set(['npc-bram', 'npc-clover']));
+  });
+
   it("a node's waitMs holds the NPC there before the next walk (#362)", () => {
     const { room, internals, npc } = walker('cozy-library', 'npc-bram');
     const home = { x: npc.player.x, y: npc.player.y };

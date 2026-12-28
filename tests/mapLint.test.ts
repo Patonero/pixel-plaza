@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { lintRoom } from '../shared/mapLint.js';
+import { BLOCKED_TERMS } from '../shared/names.js';
 import { CLUB_LOUNGE_ROOM_DEFINITION, DUNGEON_ROOM_DEFINITIONS, ROOM_DEFINITIONS, type RoomDefinition } from '../shared/world.js';
 
 const ALL: RoomDefinition[] = [...Object.values(ROOM_DEFINITIONS), ...Object.values(DUNGEON_ROOM_DEFINITIONS), CLUB_LOUNGE_ROOM_DEFINITION];
@@ -33,6 +34,13 @@ describe('map lint (#246)', () => {
     const sealing = { wall: { kind: 'rect' as const, id: 'seal', x: 1000, y: 0, width: 40, height: 800 }, loot: { x: 600, y: 300 } };
     const issues = lintRoom({ ...d, arena: { ...d.arena!, crackedWall: sealing } }, get);
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
+  });
+
+  it('flags NPC text with a blocked term (#364)', () => {
+    const grove = ROOM_DEFINITIONS['lantern-grove'];
+    const npcs = grove.npcs!.map((n, i) => (i === 0 ? { ...n, lines: [...n.lines, `hello ${BLOCKED_TERMS[0]}`] } : n));
+    expect(lintRoom({ ...grove, npcs }, get).map((i) => i.message)).toContain('npc text has a blocked term');
+    expect(lintRoom(grove, get).map((i) => i.message)).not.toContain('npc text has a blocked term');
   });
 
   it('flags a walled-off NPC waypoint (#362)', () => {

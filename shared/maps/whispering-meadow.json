@@ -19,7 +19,7 @@
     {"id":"meadow-pond-fish","kind":"prop","propKind":"fishing_spot","label":"Meadow Pond","x":416,"y":580,"radius":70},
     {"id":"meadow-firefly-forage","kind":"prop","propKind":"forage_spot","label":"Wildflower Patch","x":720,"y":565,"radius":64},
     {"id":"meadow-planter","kind":"prop","propKind":"planter_box","label":"Meadow Planter","x":245,"y":185,"radius":62},
-    {"id":"npc-fern","kind":"npc","x":430,"y":265,"facing":"left","waypoints":[{"x":430,"y":265},{"x":490,"y":295}],"pauseMs":24000,"idleFacings":["left","down"]},
+    {"id":"npc-fern","kind":"npc","x":430,"y":265,"facing":"left","waypoints":[{"x":430,"y":265},{"x":490,"y":295}],"pauseMs":24000,"idleFacings":["left","down"],"name":"Fern","avatarId":"sprout","statusText":"Pressing wildflowers","lines":["Pull up a corner of the Picnic Blanket!","Inspect the Ancient Willow if you want a peek at what lies south."],"emotes":["heart","wave"],"welcomeLine":"Welcome to Whispering Meadow — wildflowers as far as you can walk."},
     {"id":"meadow-path-1","kind":"decor","decorKind":"curve-path","x":52,"y":400,"params":{"cx":368,"cy":-30,"dx":708,"dy":20}},
     {"id":"meadow-path-2","kind":"decor","decorKind":"curve-path","x":760,"y":420,"params":{"cx":120,"cy":30,"dx":150,"dy":-110}},
     {"id":"picnic-blanket","kind":"decor","decorKind":"picnic-blanket","x":276,"y":208,"params":{}},

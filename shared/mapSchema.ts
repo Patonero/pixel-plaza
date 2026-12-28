@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { AVATAR_IDS } from './avatars.js';
 import type { EnemyArchetype } from './combat.js';
+import { EMOTE_IDS } from './emotes.js';
 import { decorBlocksLoS, decorCollider, decorLight, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
 import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
@@ -16,6 +18,8 @@ export const PROP_KINDS = [
 
 const facing = z.enum(['up', 'down', 'left', 'right']);
 export const NPC_PATROL_MODES = ['loop', 'pingpong', 'once'] as const;
+/** NPC text caps (#364): name and status fit the nameplate and dialogue header; lines fit a chat bubble */
+export const NPC_TEXT = { name: 24, status: 40, line: 160, lines: 8 } as const;
 const id = z.string().min(1).max(64);
 const n = z.number().finite();
 const rect = { x: n, y: n, width: n.nonnegative(), height: n.nonnegative() };
@@ -68,7 +72,7 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({ id, kind: z.literal('merchant'), x: n, y: n }).strict(),
   z.object({ id, kind: z.literal('cracked-wall'), ...rect, lootX: n, lootY: n }).strict(),
-  /** Id is the NPC id (npc-milo); dialogue and quests stay in code keyed by it (#267) */
+  /** Id is the NPC id (npc-milo); quests stay in code keyed by it (#267). Identity and chatter from the map (#364) */
   // Patrol (#361): 2+ waypoints walk the route; mode defaults to loop, pause to tuning.world.npcPatrolPauseMs
   z.object({
     // waitMs (#362): pause after arriving at this node; absent = the NPC's pauseMs
@@ -76,6 +80,13 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
     patrol: z.enum(NPC_PATROL_MODES).optional(),
     pauseMs: n.min(1_000).max(600_000).optional(),
     idleFacings: z.array(facing).max(4).optional(),
+    name: z.string().trim().min(1).max(NPC_TEXT.name),
+    avatarId: z.enum(AVATAR_IDS),
+    statusText: z.string().trim().max(NPC_TEXT.status),
+    lines: z.array(z.string().trim().min(1).max(NPC_TEXT.line)).max(NPC_TEXT.lines),
+    emotes: z.array(z.enum(EMOTE_IDS)).max(EMOTE_IDS.length),
+    /** Room welcome chat on boot; the first NPC that has one speaks it */
+    welcomeLine: z.string().trim().min(1).max(NPC_TEXT.line).optional(),
   }).strict(),
   /** Overworld mob post; id is the spawn id, enemyId keys ENEMY_DEFS (checked by map lint) */
   z.object({ id, kind: z.literal('mob-spawn'), enemyId: z.string().min(1), x: n, y: n }).strict(),
@@ -189,6 +200,8 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
           ...(o.patrol ? { patrol: o.patrol } : {}),
           ...(o.pauseMs !== undefined ? { pauseMs: o.pauseMs } : {}),
           ...(o.idleFacings ? { idleFacings: o.idleFacings } : {}),
+          name: o.name, avatarId: o.avatarId, statusText: o.statusText, lines: o.lines, emotes: o.emotes,
+          ...(o.welcomeLine ? { welcomeLine: o.welcomeLine } : {}),
         });
         break;
       case 'mob-spawn': mobSpawns.push({ id: o.id, enemyId: o.enemyId, x: o.x, y: o.y }); break;
