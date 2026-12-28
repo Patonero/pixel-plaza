@@ -4,6 +4,8 @@ import type { DecorKind } from './decor.js';
 import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
+import type { AvatarId } from './avatars.js';
+import type { EmoteId } from './emotes.js';
 import { HOME_LOFT_ROOM_DEFINITION, compileLoftRoom, type GridLayoutItem } from './lofts.js';
 
 export const WORLD_WIDTH = 1200;
@@ -227,6 +229,13 @@ export interface NpcPost {
   patrol?: 'loop' | 'pingpong' | 'once';
   pauseMs?: number;
   idleFacings?: readonly Direction[];
+  /** Identity and chatter (#364) */
+  name: string;
+  avatarId: AvatarId;
+  statusText: string;
+  lines: readonly string[];
+  emotes: readonly EmoteId[];
+  welcomeLine?: string;
 }
 
 export interface DecorPlacement {

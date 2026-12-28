@@ -1,6 +1,7 @@
 import { ENEMY_DEFS } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
 import { buildSightSegments, hasSightLine } from './los.js';
+import { hasBlockedTerm } from './names.js';
 import { toRoomDefinition, type MapFile } from './mapSchema.js';
 import { NPC_INTERACT_RANGE, PLAYER_RADIUS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
@@ -144,6 +145,8 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
       else if (spawnOk && !reachesPoint(open, seen, w, WAYPOINT_REACH_PX)) add(n.id, `waypoint ${i} unreachable from spawn`);
     });
     if (spawnOk && !reachesPoint(open, seen, n, NPC_INTERACT_RANGE)) add(n.id, 'npc unreachable from spawn');
+    // Players read all NPC text (#364): same filter as player names
+    if ([n.name, n.statusText, n.welcomeLine ?? '', ...n.lines].some(hasBlockedTerm)) add(n.id, 'npc text has a blocked term');
   }
   // Mob posts: known enemy on open floor
   for (const m of def.mobSpawns ?? []) {

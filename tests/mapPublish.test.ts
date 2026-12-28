@@ -173,6 +173,25 @@ describe('live map publishing (#247)', () => {
     expect(enemies.some((e) => e.id === 'grove-bramble-thicket')).toBe(false);
   });
 
+  it('a published NPC joins live and chatters; identity edits apply without a restart (#364)', async () => {
+    const srv = boot();
+    const room = srv.roomManager.getRoom(ROOM);
+    const inbox: ServerMessage[] = [];
+    room.addPlayer(PLAYER, (m) => inbox.push(m));
+    const map = JSON.parse((await getMap(srv)).text) as Map;
+    const spot = openSpot(ROOM, 40);
+    const added = { id: 'npc-tess', kind: 'npc', ...spot, facing: 'down', waypoints: [], name: 'Tess', avatarId: 'pixel', statusText: 'Gardener', lines: ['Fresh soil today.'], emotes: ['wave'] };
+    const next = { ...map, objects: [...map.objects.map((o) => (o.id === 'npc-milo' ? { ...o, name: 'Milo II' } : o)), added] };
+    expect((await put(srv, next)).status).toBe(200);
+    const joins = inbox.flatMap((m) => (m.type === 'player_join' ? [m.player] : []));
+    expect(joins.find((p) => p.id === 'npc-tess')).toMatchObject({ username: 'Tess', avatarId: 'pixel', provider: 'npc', ...spot });
+    expect(joins.find((p) => p.id === 'npc-milo')?.username).toBe('Milo II');
+    expect(room.getAllPlayers().filter((p) => p.provider === 'npc')).toHaveLength(4);
+    // Chatter rotates over all four NPCs, so 4 x 20 ticks reach Tess
+    for (let i = 0; i < 80; i += 1) room.tickNpc(0);
+    expect(inbox.some((m) => m.type === 'chat' && m.message.playerId === 'npc-tess' && m.message.text === 'Fresh soil today.')).toBe(true);
+  });
+
   it('refuses to publish an arena while a run is in it', async () => {
     const srv = boot();
     srv.profiles.upsertProfile({ userId: ADMIN.id, provider: 'discord', username: ADMIN.username, avatarId: 'cosmo', avatarCustom: null, statusText: null, nameColor: 'default' });

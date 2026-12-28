@@ -23,25 +23,23 @@ function unwrap(t: z.ZodTypeAny): { t: z.ZodTypeAny; optional: boolean } {
   return { t, optional: false };
 }
 
-/** Text box that commits on Enter or blur and resets when the source value changes. */
-function Draft({ value, onCommit, type = 'text', label, placeholder }: { value: string; onCommit: (v: string) => void; type?: string; label: string; placeholder?: string }) {
+/** Text box that commits on Enter (a newline when multi-line) or blur and resets when the source value changes. */
+function Draft({ value, onCommit, type = 'text', label, placeholder, rows }: { value: string; onCommit: (v: string) => void; type?: string; label: string; placeholder?: string; rows?: number }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  return (
-    <input
-      aria-label={label}
-      type={type}
-      placeholder={placeholder}
-      value={draft}
-      className={input}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft !== value && onCommit(draft)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        if (e.key === 'Escape') setDraft(value);
-      }}
-    />
-  );
+  const props = {
+    'aria-label': label,
+    placeholder,
+    value: draft,
+    className: input,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.target.value),
+    onBlur: () => draft !== value && onCommit(draft),
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === 'Enter' && !rows) e.currentTarget.blur();
+      if (e.key === 'Escape') setDraft(value);
+    },
+  };
+  return rows ? <textarea rows={rows} {...props} /> : <input type={type} {...props} />;
 }
 
 function Field({ label, children, revert }: { label: string; children: ReactNode; revert?: () => void }) {
@@ -308,13 +306,13 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
           />
         </Field>
       );
-    } else if (t instanceof z.ZodArray && key === 'idleFacings' && t.element instanceof z.ZodEnum) {
-      // NPC idle turns (#361): toggles in the enum's order; empty = no turning
+    } else if (t instanceof z.ZodArray && (key === 'idleFacings' || key === 'emotes') && t.element instanceof z.ZodEnum) {
+      // NPC idle turns (#361) and emotes (#364): toggles in the enum's order
       const on = new Set((value as string[] | undefined) ?? []);
       const dirs: readonly string[] = t.element.options;
       rows.push(
         <Field key={key} label={key}>
-          <span className="flex gap-1">
+          <span className="flex flex-wrap gap-1">
             {dirs.map((d) => (
               <button
                 key={d}
@@ -332,6 +330,14 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
             ))}
           </span>
         </Field>
+      );
+    } else if (t instanceof z.ZodArray && key === 'lines' && t.element instanceof z.ZodString) {
+      // NPC chatter (#364): one line per row; blank rows are dropped
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{key}</span>
+          <Draft label={key} rows={Math.min(10, ((value as string[] | undefined)?.length ?? 0) * 2 + 2)} value={((value as string[] | undefined) ?? []).join('\n')} onCommit={(v) => set(key, v.split('\n').map((l) => l.trim()).filter(Boolean))} />
+        </div>
       );
     } else if (t instanceof z.ZodArray && key === 'waypoints') {
       // Point list (NPC waypoints): one row per node

@@ -25,7 +25,7 @@ const TEMPLATES: { [K in Exclude<Kind, 'spawn'>]: Omit<Extract<MapObject, { kind
   light: { kind: 'light', x: 0, y: 0 },
   merchant: { kind: 'merchant', x: 0, y: 0 },
   'cracked-wall': { kind: 'cracked-wall', x: -20, y: -80, width: 40, height: 160, lootX: -60, lootY: 0 },
-  npc: { kind: 'npc', x: 0, y: 0, facing: 'down', waypoints: [] },
+  npc: { kind: 'npc', x: 0, y: 0, facing: 'down', waypoints: [], name: 'New NPC', avatarId: 'sprout', statusText: '', lines: ['Hi there!'], emotes: ['wave'] },
   'mob-spawn': { kind: 'mob-spawn', enemyId: 'grove-wisp', x: 0, y: 0 },
   decor: { kind: 'decor', decorKind: 'tree', x: 0, y: 0, params: {} },
 };

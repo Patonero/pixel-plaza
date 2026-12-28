@@ -79,7 +79,6 @@ import {
   PLAYER_SPEED,
   PROXIMITY_CHAT_RADIUS,
   ROOM_IDS,
-  HUB_ROOM_ID,
   baselineRoom,
   type DungeonArenaId,
   clearInstanceDecor,
@@ -259,19 +258,6 @@ function parseClientMessage(rawText: string, send: SendFn): ClientMessage | null
   return result.data;
 }
 
-/**
- * NPC post and patrol route from the room map (#267). Map lint refuses a publish that drops one; a live map that still
- * lacks it falls back to the repo map's post, so a bad version never stops boot. Missing from the repo map: a map bug.
- */
-function npcPost(tpl: string, id: string): NpcPost {
-  const post = getRoomDefinition(tpl).npcs?.find((n) => n.id === id) ?? baselineRoom(tpl)?.npcs?.find((n) => n.id === id);
-  if (!post) throw new Error(`map ${tpl}: missing npc ${id}`);
-  return post;
-}
-const npcPos = (tpl: string, id: string) => {
-  const p = npcPost(tpl, id);
-  return { x: p.x, y: p.y, facing: p.facing };
-};
 function patrolOf(post: NpcPost, now: number) {
   return {
     waypoints: post.waypoints,
@@ -284,7 +270,6 @@ function patrolOf(post: NpcPost, now: number) {
     path: [] as WorldPoint[],
   };
 }
-const npcPatrol = (tpl: string, id: string) => patrolOf(npcPost(tpl, id), Date.now());
 
 /** Next route index for a patrol mode (#361); null once a one-way route has ended. */
 export function nextRouteStep(index: number, count: number, mode: SeededNpc['patrol'], dir: 1 | -1): { index: number; dir: 1 | -1 } | null {
@@ -295,274 +280,39 @@ export function nextRouteStep(index: number, count: number, mode: SeededNpc['pat
   return { index: index + turned, dir: turned };
 }
 
+/**
+ * NPCs from the room map's posts (#267, #364). Map lint refuses a publish that drops a repo NPC; a live map that still
+ * lacks one falls back to the repo map's post, so a bad version never drops it.
+ */
 function createSeededNpcs(roomId: string): SeededNpc[] {
   const tpl = resolveRoomTemplateId(roomId);
-  if (
-    tpl === 'sunken-crypt' ||
-    tpl === 'eclipse-sanctum' ||
-    tpl === 'club-lounge' ||
-    tpl === 'home-loft'
-  ) {
-    return [];
-  }
-  if (tpl === 'rooftop-lounge') {
-    return [
-      {
-        player: {
-          id: 'npc-lyra',
-          username: 'Lyra',
-          provider: 'npc',
-          avatarId: 'pixel',
-          statusText: 'Spinning lo-fi beats',...npcPos(tpl, 'npc-lyra'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-lyra'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'The skyline view up here hits different at twilight.',
-          'Spinning chill synth waves all night!',
-          'Head south anytime to drop back into Sunbeam Plaza.',
-        ],
-        emotes: ['sparkle', 'party', 'wave'],
-      },
-      {
-        player: {
-          id: 'npc-orion',
-          username: 'Orion',
-          provider: 'npc',
-          avatarId: 'breeze',
-          statusText: 'Spotting constellations',...npcPos(tpl, 'npc-orion'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-orion'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Clear skies over the Telescope Deck tonight!',
-          'You can also quick-jump rooms from the top-left pill.',
-        ],
-        emotes: ['sparkle', 'heart'],
-      },
-    ];
-  }
-
-  if (roomId === 'cozy-library') {
-    return [
-      {
-        player: {
-          id: 'npc-bram',
-          username: 'Bram',
-          provider: 'npc',
-          avatarId: 'cinder',
-          statusText: 'Head Librarian',...npcPos(tpl, 'npc-bram'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-bram'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Welcome to the Cozy Library! Pull up a chair by the hearth.',
-          'Quiet vibes, warm fire, and fresh herbal tea in the corner.',
-          'Step through the west archway to head back to the plaza.',
-        ],
-        emotes: ['wave', 'heart', 'sparkle'],
-      },
-      {
-        player: {
-          id: 'npc-clover',
-          username: 'Clover',
-          provider: 'npc',
-          avatarId: 'sprout',
-          statusText: 'Steeping chamomile',...npcPos(tpl, 'npc-clover'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-clover'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Hot tea is always ready at the Tea Corner!',
-          'Best spot in PixelPlaza for a calm chat.',
-        ],
-        emotes: ['heart', 'wave'],
-      },
-    ];
-  }
-
-  if (roomId === 'harbor-boardwalk') {
-    return [
-      {
-        player: {
-          id: 'npc-reed',
-          username: 'Capt. Reed',
-          provider: 'npc',
-          avatarId: 'breeze',
-          statusText: 'Watching the tide',...npcPos(tpl, 'npc-reed'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-reed'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Salt breeze feels crisp on the Sunset Pier today!',
-          'Press M anytime to open the Illustrated District Atlas.',
-          'Silverfish love gathering near the Tide Bell.',
-        ],
-        emotes: ['wave', 'sparkle'],
-      },
-    ];
-  }
-
-  if (roomId === 'lantern-market') {
-    return [
-      {
-        player: {
-          id: 'npc-sora',
-          username: 'Sora',
-          provider: 'npc',
-          avatarId: 'cinder',
-          statusText: 'Market Curator',...npcPos(tpl, 'npc-sora'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-sora'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Welcome to Lantern Market! Check the Pop-Up Mats on the east side.',
-          'Claim an eastern mat to open a pop-up stall!',
-        ],
-        emotes: ['sparkle', 'heart'],
-      },
-    ];
-  }
-
-  if (roomId === 'whispering-meadow') {
-    return [
-      {
-        player: {
-          id: 'npc-fern',
-          username: 'Fern',
-          provider: 'npc',
-          avatarId: 'sprout',
-          statusText: 'Pressing wildflowers',...npcPos(tpl, 'npc-fern'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-fern'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Pull up a corner of the Picnic Blanket!',
-          'Inspect the Ancient Willow if you want a peek at what lies south.',
-        ],
-        emotes: ['heart', 'wave'],
-      },
-    ];
-  }
-
-  if (roomId === 'lantern-grove') {
-    return [
-      {
-        player: {
-          id: 'npc-rowan',
-          username: 'Rowan',
-          provider: 'npc',
-          avatarId: 'cinder',
-          statusText: 'Grove Guide',...npcPos(tpl, 'npc-rowan'),
-          lastMessage: null,
-          lastEmote: null,
-        },
-        ...npcPatrol(tpl, 'npc-rowan'),
-        selectCount: 0,
-        talkingClients: new Set(),
-        lines: [
-          'Welcome to Lantern Grove! Watch the painted ground telegraphs before they flash.',
-          'Everyone who lands a hit shares full Sunbeams when a spirit falls.',
-          'Parry at the right moment or cheer beside a dizzy friend to lend a hand!',
-        ],
-        emotes: ['wave', 'sparkle'],
-      },
-    ];
-  }
-
-  // Default: sunbeam-plaza
-  // Rooms made in the editor (#251) have no NPC code; only the hub gets the default trio
-  if (tpl !== HUB_ROOM_ID) return [];
-  return [
-    {
-      player: {
-        id: 'npc-milo',
-        username: 'Milo',
-        provider: 'npc',
-        avatarId: 'mochi',
-        statusText: 'Café Barista',...npcPos(tpl, 'npc-milo'),
-        lastMessage: null,
-        lastEmote: null,
-      },
-      ...npcPatrol(tpl, 'npc-milo'),
-      selectCount: 0,
-      talkingClients: new Set(),
-      lines: [
-        'Fresh oat lattes at the Café Terrace!',
-        'Head east to the Library. The Rooftop Lounge is upstairs!',
-        'Love the vibe in Sunbeam Plaza today.',
-      ],
-      emotes: ['wave', 'heart', 'sparkle'],
+  const live = getRoomDefinition(tpl).npcs ?? [];
+  const missing = (baselineRoom(tpl)?.npcs ?? []).filter((b) => !live.some((n) => n.id === b.id));
+  const now = Date.now();
+  return [...live, ...missing].map((post) => ({
+    player: {
+      id: post.id,
+      username: post.name,
+      provider: 'npc' as const,
+      avatarId: post.avatarId,
+      statusText: post.statusText,
+      x: post.x,
+      y: post.y,
+      facing: post.facing,
+      lastMessage: null,
+      lastEmote: null,
     },
-    {
-      player: {
-        id: 'npc-pip',
-        username: 'Pip',
-        provider: 'npc',
-        avatarId: 'sprout',
-        statusText: 'Sakura watcher',...npcPos(tpl, 'npc-pip'),
-        lastMessage: null,
-        lastEmote: null,
-      },
-      ...npcPatrol(tpl, 'npc-pip'),
-      selectCount: 0,
-      talkingClients: new Set(),
-      lines: [
-        'The sakura petals are drifting nicely today.',
-        'Switch avatars or set a status from the top-right chip!',
-        'No quests, no combat—just good company.',
-      ],
-      emotes: ['sparkle', 'wave', 'laugh'],
-    },
-    {
-      player: {
-        id: 'npc-nova',
-        username: 'Nova',
-        provider: 'npc',
-        avatarId: 'cosmo',
-        statusText: 'Campfire regular',...npcPos(tpl, 'npc-nova'),
-        lastMessage: null,
-        lastEmote: null,
-      },
-      ...npcPatrol(tpl, 'npc-nova'),
-      selectCount: 0,
-      talkingClients: new Set(),
-      lines: [
-        'Pull up a spot by the campfire!',
-        'Press 1–5 to pop a quick emote.',
-        'Open a second tab if you want to test multiplayer!',
-      ],
-      emotes: ['party', 'heart', 'sparkle'],
-    },
-  ];
+    ...patrolOf(post, now),
+    selectCount: 0,
+    talkingClients: new Set<string>(),
+    lines: post.lines,
+    emotes: post.emotes,
+  }));
 }
 
 function createInitialSeedChat(roomId: string): ChatMessage | null {
   const tpl = resolveRoomTemplateId(roomId);
-  if (tpl === 'club-lounge' || tpl === 'home-loft') {
-    return null;
-  }
+  // Dungeon intros have no NPC post in the room
   if (tpl === 'sunken-crypt') {
     return {
       id: 'welcome-sunken-crypt',
@@ -585,79 +335,16 @@ function createInitialSeedChat(roomId: string): ChatMessage | null {
       timestamp: Date.now(),
     };
   }
-  if (tpl === 'rooftop-lounge') {
-    return {
-      id: 'welcome-rooftop',
-      playerId: 'npc-lyra',
-      username: 'Lyra',
-      provider: 'npc',
-      avatarId: 'pixel',
-      text: 'Welcome to the Rooftop Lounge! Enjoy the skyline.',
-      timestamp: Date.now(),
-    };
-  }
-  if (roomId === 'cozy-library') {
-    return {
-      id: 'welcome-library',
-      playerId: 'npc-bram',
-      username: 'Bram',
-      provider: 'npc',
-      avatarId: 'cinder',
-      text: 'Welcome to the Cozy Library. Make yourself comfortable!',
-      timestamp: Date.now(),
-    };
-  }
-  if (roomId === 'harbor-boardwalk') {
-    return {
-      id: 'welcome-harbor',
-      playerId: 'npc-reed',
-      username: 'Capt. Reed',
-      provider: 'npc',
-      avatarId: 'breeze',
-      text: 'Ahoy! Welcome to Harbor Boardwalk.',
-      timestamp: Date.now(),
-    };
-  }
-  if (roomId === 'lantern-market') {
-    return {
-      id: 'welcome-market',
-      playerId: 'npc-sora',
-      username: 'Sora',
-      provider: 'npc',
-      avatarId: 'cinder',
-      text: 'Welcome to Lantern Market! Browse the stalls or check the Town Board.',
-      timestamp: Date.now(),
-    };
-  }
-  if (roomId === 'whispering-meadow') {
-    return {
-      id: 'welcome-meadow',
-      playerId: 'npc-fern',
-      username: 'Fern',
-      provider: 'npc',
-      avatarId: 'sprout',
-      text: 'Welcome to Whispering Meadow — wildflowers as far as you can walk.',
-      timestamp: Date.now(),
-    };
-  }
-  if (roomId === 'lantern-grove') {
-    return {
-      id: 'welcome-grove',
-      playerId: 'npc-rowan',
-      username: 'Rowan',
-      provider: 'npc',
-      avatarId: 'cinder',
-      text: 'Welcome to Lantern Grove! Step south when you are ready to spar with the spirits.',
-      timestamp: Date.now(),
-    };
-  }
+  // Otherwise the first NPC with a welcome line speaks it (#364)
+  const host = (getRoomDefinition(tpl).npcs ?? []).find((n) => n.welcomeLine);
+  if (!host?.welcomeLine) return null;
   return {
-    id: 'welcome-seed',
-    playerId: 'npc-milo',
-    username: 'Milo',
+    id: `welcome-${tpl}`,
+    playerId: host.id,
+    username: host.name,
     provider: 'npc',
-    avatarId: 'mochi',
-    text: 'Welcome to Sunbeam Plaza! Walk around or explore the portals.',
+    avatarId: host.avatarId,
+    text: host.welcomeLine,
     timestamp: Date.now(),
   };
 }
@@ -2114,24 +1801,27 @@ export class PlazaRoom {
     }
 
     if (this.npcTickCount % NPC_CHATTER_EVERY_TICKS === 0) {
-      const line = npc.lines[Math.floor(Math.random() * npc.lines.length)];
+      // Own rotation (#364): tick % count lands on the same NPC every time when the count divides the cadence
+      const speaker = this.npcs[(this.npcTickCount / NPC_CHATTER_EVERY_TICKS) % this.npcs.length]!;
+      const line = speaker.talkingClients.size > 0 ? undefined : speaker.lines[Math.floor(Math.random() * speaker.lines.length)];
       if (line) {
         const now = Date.now();
         const chatMessage: ChatMessage = {
           id: crypto.randomUUID(),
-          playerId: npc.player.id,
-          username: npc.player.username,
+          playerId: speaker.player.id,
+          username: speaker.player.username,
           provider: 'npc',
-          avatarId: npc.player.avatarId,
+          avatarId: speaker.player.avatarId,
           text: line,
           timestamp: now,
         };
-        npc.player.lastMessage = { text: line, timestamp: now };
+        speaker.player.lastMessage = { text: line, timestamp: now };
         this.pushChat(chatMessage);
         this.broadcast({ type: 'chat', message: chatMessage });
       }
     } else if (this.npcTickCount % 3 === 0) {
-      const emote = npc.emotes[Math.floor(Math.random() * npc.emotes.length)] ?? 'wave';
+      const emote = npc.emotes[Math.floor(Math.random() * npc.emotes.length)];
+      if (!emote) return;
       const now = Date.now();
       npc.player.lastEmote = { emote, timestamp: now };
       this.broadcast({
@@ -2211,19 +1901,23 @@ export class PlazaRoom {
     }
   }
 
+  /** Live publish (#247, #364): NPCs rebuild from the map; clients upsert each by player_join, removed ones leave. */
   applyMapPosts(): void {
-    const tpl = resolveRoomTemplateId(this.roomId);
-    const posts = getRoomDefinition(tpl).npcs ?? [];
-    for (const npc of this.npcs) {
-      const post = posts.find((p) => p.id === npc.player.id);
-      if (!post) continue;
-      npc.player.x = post.x;
-      npc.player.y = post.y;
-      npc.player.facing = post.facing;
-      Object.assign(npc, patrolOf(post, Date.now()));
-      this.dirtyMoves.set(npc.player.id, { delta: { id: npc.player.id, x: post.x, y: post.y, facing: post.facing }, forceSelf: true });
+    const next = createSeededNpcs(this.roomId);
+    const prev = new Map(this.npcs.map((n) => [n.player.id, n] as const));
+    for (const npc of this.npcs) if (!next.some((n) => n.player.id === npc.player.id)) this.broadcast({ type: 'player_leave', id: npc.player.id });
+    for (const npc of next) {
+      const old = prev.get(npc.player.id);
+      if (old) {
+        npc.talkingClients = old.talkingClients;
+        npc.selectCount = old.selectCount;
+        npc.player.lastMessage = old.player.lastMessage;
+        npc.player.lastEmote = old.player.lastEmote;
+      }
+      this.dirtyMoves.delete(npc.player.id);
+      this.broadcast({ type: 'player_join', player: npc.player });
     }
-    this.flushDirtyMoves();
+    this.npcs = next;
     this.combat?.applyMobSpawns();
   }
 
