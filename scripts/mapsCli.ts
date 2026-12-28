@@ -1,4 +1,5 @@
 // Shared I/O for the map pipeline scripts (#335): repo files, server auth, argument parsing.
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MapFile, stringifyMap } from '../shared/mapSchema.js';
