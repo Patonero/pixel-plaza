@@ -113,6 +113,7 @@ Built in #248 (`/admin/maps`, `client/components/MapEditorPage.tsx`, `client/edi
 Built in #249 (`client/editor/mapEdit.ts`): editing, local until publish (#250).
 - Every change is a diff of whole objects by id (`before`/`after`, null for add/delete). A gesture marks the objects it touches at pointer-down, edits live, then squashes into one undo entry at pointer-up; `Esc` rolls it back. Selection and camera are not in history.
 - Select: click (smallest object under the cursor, 4 px screen tolerance), Shift+click toggles, Alt+click steps through the stack, drag on empty floor draws a marquee. Left drag moves the selection; middle or right drag pans.
+- NPC route (#363), with one NPC selected: click empty floor appends a node, Alt+click a route segment inserts one, drag a node handle to move it, Delete removes the last grabbed or added node (the next Delete removes the NPC). Node numbers show on canvas; the route closes for `loop` and stays open for `pingpong` and `once`. Locked layers are not hit, so lock Decor to click through walkways.
 - Move carries seats, the cracked wall's loot spot and a pack's trigger. Portal landing spots belong to the target room and stay.
 - Resize: eight handles on rects, one radius handle on circles and props; the nearest handle wins. Points and packs move only.
 - Snap: grid (step and offset in the toolbar), smart guides to other objects' edges and centres (6 px screen), Ctrl for free placement. Arrows nudge 1 px, Shift+arrows one grid cell.

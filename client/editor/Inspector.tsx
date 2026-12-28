@@ -341,7 +341,7 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
         <div key={key} className="flex flex-col gap-1">
           <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
             {key}
-            <button type="button" aria-label={`Add ${key} node`} className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => { const last = pts.at(-1) ?? o; set(key, [...pts, { x: last.x, y: last.y }]); }}>
+            <button type="button" aria-label={`Add ${key} node`} title="Add node (click floor)" className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => { const last = pts.at(-1) ?? o; set(key, [...pts, { x: last.x, y: last.y }]); }}>
               <Plus className="h-3 w-3" />
             </button>
           </span>
