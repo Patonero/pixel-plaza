@@ -37,6 +37,13 @@ describe('map editor inspector', () => {
     }
   });
 
+  it('NPC id is read-only (#366)', () => {
+    const npc = MAPS.flatMap((m) => m.objects).find((o) => o.kind === 'npc')!;
+    const html = render(<Inspector object={npc} onChange={noop} />);
+    expect(html).toContain('data-readonly-field="id"');
+    expect(html).not.toContain('aria-label="id"');
+  });
+
   it('NPC waypoints get the point editor', () => {
     const npc = MAPS.flatMap((m) => m.objects).find((o) => o.kind === 'npc' && o.waypoints.length > 0)!;
     expect(render(<Inspector object={npc} onChange={noop} />)).toContain('waypoints 0 x');

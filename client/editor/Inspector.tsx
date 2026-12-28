@@ -61,6 +61,7 @@ function Field({ label, children, revert }: { label: string; children: ReactNode
 
 /** Line-of-sight flags (#314): absent means the default; the checkbox shows the default and stores only overrides */
 const LOS_DEFAULTS = { blocksLoS: true, blocksMove: true, revealsFog: true } as const;
+const NPC_READ_ONLY = ['id'] as const;
 
 export function Inspector({ object, onChange, onRotate }: { object: MapObject; onChange: (next: MapObject) => void; onRotate?: () => void }) {
   const shape = (MapObjectSchema.optionsMap.get(object.kind) as z.ZodObject<z.ZodRawShape>).shape;
@@ -78,7 +79,8 @@ export function Inspector({ object, onChange, onRotate }: { object: MapObject; o
     return (
       <div className="flex flex-col gap-3">
         {rotateBtn}
-        <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} boolDefaults={LOS_DEFAULTS} />
+        {/* NPC ids are fixed once made (#366): the game and errands key off them */}
+        <FieldsForm value={object} shape={shape} schema={MapObjectSchema} onChange={onChange} boolDefaults={LOS_DEFAULTS} readOnly={object.kind === 'npc' ? NPC_READ_ONLY : undefined} />
       </div>
     );
   }
@@ -111,12 +113,14 @@ export function Inspector({ object, onChange, onRotate }: { object: MapObject; o
 }
 
 /** Fields for any zod object shape; also the room properties form (#251). `skip` hides keys edited elsewhere. */
-export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, defaults, boolDefaults, ...rest }: {
+export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, readOnly, defaults, boolDefaults, ...rest }: {
   value: T;
   shape: z.ZodRawShape;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   onChange: (next: T) => void;
   skip?: readonly string[];
+  /** Shown, not editable (NPC id, #366) */
+  readOnly?: readonly string[];
   /** Template defaults (#256): a field that differs gets a revert dot */
   defaults?: Readonly<Record<string, unknown>>;
   /** Optional booleans with a known default: shown as the default, stored only when they differ, revert dot clears */
@@ -150,7 +154,15 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, de
     const { t, optional } = unwrap(raw as z.ZodTypeAny);
     const value = (object as Record<string, unknown>)[key];
     if (t instanceof z.ZodLiteral) continue;
-    if (t instanceof z.ZodNumber) {
+    if (readOnly?.includes(key)) {
+      rows.push(
+        <Field key={key} label={key}>
+          <span className="break-all font-mono text-xs text-slate-300" data-readonly-field={key}>
+            {String(value ?? '')}
+          </span>
+        </Field>
+      );
+    } else if (t instanceof z.ZodNumber) {
       rows.push(
         <Field key={key} label={key} revert={rev(key)}>
           <Draft label={key} type="number" value={value === undefined ? '' : String(value)} onCommit={(v) => set(key, optional ? num(v) : Number(v))} />
