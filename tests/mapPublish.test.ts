@@ -9,6 +9,7 @@ import type { AuthUser, ServerMessage } from '../shared/protocol.js';
 import { createDungeonSeed } from '../shared/dungeonGenerator.js';
 import { ROOM_IDS, getRoomDefinition, isValidRoomId, resolveRoomTemplateId } from '../shared/world.js';
 import { openSpot } from './mapRefs.js';
+import { getErrandDef } from '../shared/economy.js';
 
 const SECRET = 'map-publish-secret-0123456789';
 const user = (id: string, username: string): AuthUser => ({
@@ -190,6 +191,32 @@ describe('live map publishing (#247)', () => {
     // Chatter rotates over all four NPCs, so 4 x 20 ticks reach Tess
     for (let i = 0; i < 80; i += 1) room.tickNpc(0);
     expect(inbox.some((m) => m.type === 'chat' && m.message.playerId === 'npc-tess' && m.message.text === 'Fresh soil today.')).toBe(true);
+  });
+
+  it('errands come from the map: an edit applies live, an accepted errand survives, a dropped or renamed id is refused (#365)', async () => {
+    const srv = boot();
+    const userId = 'discord-errand-keeper';
+    srv.profiles.getEconomy(userId);
+    expect(srv.profiles.acceptErrand(userId, 'errand-milo-rooftop').ok).toBe(true);
+    const map = JSON.parse((await getMap(srv)).text) as Map;
+    const withErrand = (f: (e: Record<string, unknown>) => Record<string, unknown> | undefined): Map => ({
+      ...map,
+      objects: map.objects.map((o) => {
+        if (o.id !== 'npc-milo') return o;
+        const { errand, ...rest } = o as Obj & { errand: Record<string, unknown> };
+        const next = f(errand);
+        return next ? { ...rest, errand: next } : rest;
+      }),
+    });
+    expect((await put(srv, withErrand((e) => ({ ...e, title: 'Latte Run' })))).status).toBe(200);
+    expect(getErrandDef('errand-milo-rooftop')?.title).toBe('Latte Run');
+    expect(srv.profiles.getEconomy(userId).activeErrand?.errandId).toBe('errand-milo-rooftop');
+    for (const bad of [withErrand(() => undefined), withErrand((e) => ({ ...e, id: 'errand-milo-latte' }))]) {
+      const res = await put(srv, bad);
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(await res.json())).toContain('errand errand-milo-rooftop is used by the game');
+    }
+    expect(getErrandDef('errand-milo-rooftop')?.title).toBe('Latte Run');
   });
 
   it('refuses to publish an arena while a run is in it', async () => {

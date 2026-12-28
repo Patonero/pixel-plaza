@@ -287,6 +287,8 @@ export const COMBAT_TUNING = {
     npcPatrolPauseMs: 24_000,
     /** NPC walk speed along its route (#362); calmer than PLAYER_SPEED */
     npcWalkSpeedPx: 70,
+    /** Map lint cap on an NPC errand's Sunbeam reward (#365) */
+    errandRewardMaxSunbeams: 50,
     /** Move budget refill, as a multiple of walk speed */
     moveRateMult: 1.45,
     combatMoveRateMult: 1.95,
@@ -707,6 +709,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
   ...knobs('world', 'tuning.world', [
     ['npcPatrolPauseMs', 'NPC patrol pause', 'ms'],
     ['npcWalkSpeedPx', 'NPC walk speed', '/s', 300],
+    ['errandRewardMaxSunbeams', 'Errand reward cap', undefined, 500],
     ['moveRateMult', 'Move refill', 'x', 4],
     ['combatMoveRateMult', 'Combat refill', 'x', 4],
     ['moveBurstPx', 'Move burst', 'px'],

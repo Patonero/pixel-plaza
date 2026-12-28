@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import { lintRoom } from '../shared/mapLint.js';
 import { BLOCKED_TERMS } from '../shared/names.js';
 import { CLUB_LOUNGE_ROOM_DEFINITION, DUNGEON_ROOM_DEFINITIONS, ROOM_DEFINITIONS, type RoomDefinition } from '../shared/world.js';
@@ -34,6 +35,21 @@ describe('map lint (#246)', () => {
     const sealing = { wall: { kind: 'rect' as const, id: 'seal', x: 1000, y: 0, width: 40, height: 800 }, loot: { x: 600, y: 300 } };
     const issues = lintRoom({ ...d, arena: { ...d.arena!, crackedWall: sealing } }, get);
     expect(issues.some((i) => i.objectId === 'crypt-elite-exit-0' && i.message.startsWith('exit unreachable'))).toBe(true);
+  });
+
+  it('checks NPC errands: reward item, reward cap, target room, unique id (#365)', () => {
+    const plaza = ROOM_DEFINITIONS['sunbeam-plaza'];
+    const milo = plaza.npcs!.find((n) => n.id === 'npc-milo')!;
+    const withMilo = (errand: object) => lintRoom({ ...plaza, npcs: plaza.npcs!.map((n) => (n.id === milo.id ? { ...n, errand: { ...milo.errand!, ...errand } } : n)) }, get).map((i) => i.message);
+    expect(lintRoom(plaza, get)).toEqual([]);
+    expect(withMilo({ rewardItemId: 'not-an-item' })).toContain('errand reward item not-an-item is unknown');
+    expect(withMilo({ rewardSunbeams: COMBAT_TUNING.world.errandRewardMaxSunbeams + 1 }).some((m) => m.startsWith('errand reward is over'))).toBe(true);
+    expect(withMilo({ rewardSunbeams: COMBAT_TUNING.world.errandRewardMaxSunbeams }).some((m) => m.startsWith('errand reward is over'))).toBe(false);
+    expect(withMilo({ objective: { kind: 'visit_room', targetRoomId: 'sunbeam-plaza', targetCount: 1 } })).toContain('errand target room must be another plaza room');
+    // Bram's errand id lives in the library: reusing it here clashes; renaming Milo's drops a repo id
+    const bram = ROOM_DEFINITIONS['cozy-library'].npcs!.find((n) => n.errand)!.errand!;
+    expect(withMilo({ id: bram.id })).toContain(`errand id ${bram.id} is already used`);
+    expect(withMilo({ id: 'errand-milo-new' })).toContain(`errand ${milo.errand!.id} is used by the game and cannot be removed or renamed`);
   });
 
   it('flags NPC text with a blocked term (#364)', () => {

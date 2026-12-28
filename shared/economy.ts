@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from './combatTuning.js';
-import type { RoomId } from './world.js';
+import { ROOM_IDS, getRoomDefinition, type RoomId } from './world.js';
 
 export const STARTING_SUNBEAMS = 35;
 export const FOUNTAIN_WISH_COST = 25;
@@ -433,109 +433,28 @@ export interface ErrandDef {
   objective: ErrandObjective;
 }
 
-export const COZY_ERRANDS: readonly ErrandDef[] = [
-  {
-    id: 'errand-milo-rooftop',
-    npcId: 'npc-milo',
-    npcName: 'Milo',
-    roomId: 'sunbeam-plaza',
-    title: 'Deliver Latte to Rooftop',
-    chipLabel: 'Visit Rooftop Lounge',
-    promptLine:
-      'I brewed an extra oat latte for Lyra while she spins twilight tracks upstairs. Could you carry it up to the Rooftop Lounge for me? The skyline view is worth the stroll!',
-    rewardSunbeams: 25,
-    rewardItemId: 'warm-cocoa',
-    objective: { kind: 'visit_room', targetRoomId: 'rooftop-lounge', targetCount: 1 },
-  },
-  {
-    id: 'errand-pip-harbor',
-    npcId: 'npc-pip',
-    npcName: 'Pip',
-    roomId: 'sunbeam-plaza',
-    title: 'Catch the Harbor Breeze',
-    chipLabel: 'Visit Harbor Boardwalk',
-    promptLine:
-      'The sea breeze has been carrying crisp salt air all the way into Sakura Park! Take a stroll west to Harbor Boardwalk and say hello to the tide for me.',
-    rewardSunbeams: 25,
-    rewardItemId: 'tide-shell',
-    objective: { kind: 'visit_room', targetRoomId: 'harbor-boardwalk', targetCount: 1 },
-  },
-  {
-    id: 'errand-nova-emote',
-    npcId: 'npc-nova',
-    npcName: 'Nova',
-    roomId: 'sunbeam-plaza',
-    title: 'Spread Campfire Cheer',
-    chipLabel: 'Use 2 emotes',
-    promptLine:
-      'Nothing warms up the square faster than a friendly wave or a laugh around the fire. Pop a couple of quick emotes to brighten up the plaza!',
-    rewardSunbeams: 20,
-    rewardItemId: 'star-sparkler',
-    objective: { kind: 'emote_count', targetCount: 2 },
-  },
-  {
-    id: 'errand-lyra-jukebox',
-    npcId: 'npc-lyra',
-    npcName: 'Lyra',
-    roomId: 'rooftop-lounge',
-    title: 'Spin a Rooftop Track',
-    chipLabel: 'Play a Jukebox track',
-    promptLine:
-      'Every great hangout needs a soundtrack! Step up to my Lo-Fi DJ Deck—or any jukebox around town—and put a cozy loop on for the room.',
-    rewardSunbeams: 25,
-    rewardItemId: 'confetti-popper',
-    objective: { kind: 'use_jukebox', targetCount: 1 },
-  },
-  {
-    id: 'errand-bram-guestbook',
-    npcId: 'npc-bram',
-    npcName: 'Bram',
-    roomId: 'cozy-library',
-    title: 'Sign a District Ledger',
-    chipLabel: 'Sign any Guestbook',
-    promptLine:
-      'Every traveler leaves a little piece of their story behind in our halls. Walk over to the Library Ledger—or the Plaza Guestbook—and leave a warm note with a sticker!',
-    rewardSunbeams: 30,
-    rewardItemId: 'pocket-novel',
-    objective: { kind: 'sign_guestbook', targetCount: 1 },
-  },
-  {
-    id: 'errand-reed-market',
-    npcId: 'npc-reed',
-    npcName: 'Capt. Reed',
-    roomId: 'harbor-boardwalk',
-    title: 'Scout Lantern Market',
-    chipLabel: 'Visit Lantern Market',
-    promptLine:
-      'Word on the pier is Sora has been preparing fresh lantern stalls south of the square. Swing by Lantern Market and see how the artisans are setting up!',
-    rewardSunbeams: 25,
-    rewardItemId: 'paper-lantern',
-    objective: { kind: 'visit_room', targetRoomId: 'lantern-market', targetCount: 1 },
-  },
-  {
-    id: 'errand-sora-meadow',
-    npcId: 'npc-sora',
-    npcName: 'Sora',
-    roomId: 'lantern-market',
-    title: 'Stroll Whispering Meadow',
-    chipLabel: 'Visit Whispering Meadow',
-    promptLine:
-      'Wildflowers are blooming just past the Cozy Library’s eastern archway. Take a quiet walk out to Whispering Meadow and soak in the scenery!',
-    rewardSunbeams: 30,
-    rewardItemId: 'meadow-bouquet',
-    objective: { kind: 'visit_room', targetRoomId: 'whispering-meadow', targetCount: 1 },
-  },
-] as const;
-
-const ERRAND_BY_ID = new Map<string, ErrandDef>(COZY_ERRANDS.map((e) => [e.id, e]));
-const ERRAND_BY_NPC = new Map<string, ErrandDef>(COZY_ERRANDS.map((e) => [e.npcId, e]));
+/**
+ * Errands from the NPC posts of every plaza room's map (#365), live publishes included; room map order, then object order.
+ * shortcut: rebuilt on each call (a few rooms, called per UI render or player action), cache on a map version if it shows up in a profile.
+ */
+export function listErrands(): ErrandDef[] {
+  const out: ErrandDef[] = [];
+  for (const roomId of ROOM_IDS) {
+    for (const n of getRoomDefinition(roomId).npcs ?? []) {
+      // Map lint checks the reward item; a bad live value drops the errand rather than reward nothing
+      const e = n.errand;
+      if (e && isValidPocketItemId(e.rewardItemId)) out.push({ ...e, rewardItemId: e.rewardItemId, objective: e.objective as ErrandObjective, npcId: n.id, npcName: n.name, roomId });
+    }
+  }
+  return out;
+}
 
 export function getErrandDef(id: string): ErrandDef | null {
-  return ERRAND_BY_ID.get(id) ?? null;
+  return listErrands().find((e) => e.id === id) ?? null;
 }
 
 export function getErrandForNpc(npcId: string): ErrandDef | null {
-  return ERRAND_BY_NPC.get(npcId) ?? null;
+  return listErrands().find((e) => e.npcId === npcId) ?? null;
 }
 
 export interface ActiveErrandState {

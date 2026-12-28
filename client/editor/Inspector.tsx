@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { Plus, RotateCw, X } from 'lucide-react';
 import { ENEMY_DEFS } from '@shared/combat';
 import { DECOR_KINDS, DECOR_KIND_IDS, decorBlocksLoS, decorOverrides, decorParams, isDecorKind } from '@shared/decor';
-import { MapObjectSchema, type MapObject } from '@shared/mapSchema';
-import { DUNGEON_ARENA_IDS, ROOM_IDS } from '@shared/world';
+import { POCKET_ITEM_IDS } from '@shared/economy';
+import { MapObjectSchema, type MapObject, type NpcErrand } from '@shared/mapSchema';
+import { DUNGEON_ARENA_IDS, HUB_ROOM_ID, ROOM_IDS } from '@shared/world';
 import { canRotate } from './mapEdit';
 
 /**
@@ -17,6 +18,20 @@ const ENEMY_IDS = Object.keys(ENEMY_DEFS).sort();
 // Compound fields pick their editor by key, never by shape: a roster and a waypoint list are both arrays of objects (crash fixed in v0.29.1)
 const NUMBER_GROUP_KEYS = ['zone', 'trigger', 'mapPos'];
 const input = 'w-full rounded bg-black/40 px-1.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:ring-1 focus:ring-sky-400';
+
+/** A fresh errand for an NPC (#365); the author edits it from here */
+const newErrand = (npcId: string): NpcErrand => ({
+  id: `errand-${npcId.replace(/^npc-/, '')}`,
+  title: 'New errand',
+  chipLabel: 'Use 2 emotes',
+  promptLine: 'Could you help me out?',
+  rewardSunbeams: 10,
+  rewardItemId: POCKET_ITEM_IDS[0],
+  objective: { kind: 'emote_count', targetCount: 2 },
+});
+/** Default object for a union option: literals keep their value, numbers start at 1, a room id at the hub */
+const blankOption = (o: z.ZodObject<z.ZodRawShape>) =>
+  Object.fromEntries(Object.entries(o.shape).map(([k, f]) => [k, f instanceof z.ZodLiteral ? f.value : f instanceof z.ZodNumber ? 1 : HUB_ROOM_ID]));
 
 function unwrap(t: z.ZodTypeAny): { t: z.ZodTypeAny; optional: boolean } {
   if (t instanceof z.ZodOptional) return { t: t.unwrap(), optional: true };
@@ -167,8 +182,9 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
           <Draft label={key} type="number" value={value === undefined ? '' : String(value)} onCommit={(v) => set(key, optional ? num(v) : Number(v))} />
         </Field>
       );
-    } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId' || key === 'decorKind'))) {
-      const options: readonly string[] = t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : key === 'decorKind' ? DECOR_KIND_IDS : ENEMY_IDS;
+    } else if (t instanceof z.ZodEnum || (t instanceof z.ZodString && (key === 'targetRoomId' || key === 'enemyId' || key === 'decorKind' || key === 'rewardItemId'))) {
+      const options: readonly string[] =
+        t instanceof z.ZodEnum ? t.options : key === 'targetRoomId' ? roomRefs() : key === 'decorKind' ? DECOR_KIND_IDS : key === 'rewardItemId' ? POCKET_ITEM_IDS : ENEMY_IDS;
       rows.push(
         <Field key={key} label={key} revert={rev(key)}>
           <select aria-label={key} className={input} value={value === undefined ? '' : String(value)} onChange={(e) => set(key, e.target.value === '' ? undefined : e.target.value)}>
@@ -181,6 +197,14 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
             ))}
           </select>
         </Field>
+      );
+    } else if (t instanceof z.ZodString && key === 'promptLine') {
+      // Errand prompt (#365): a dialogue paragraph, full width
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{key}</span>
+          <Draft label={key} rows={5} value={String(value ?? '')} onCommit={(v) => set(key, v.replace(/\s*\n\s*/g, ' '))} />
+        </div>
       );
     } else if (t instanceof z.ZodString) {
       const isColour = /^(accent|color)$|Color$/.test(key);
@@ -337,6 +361,52 @@ export function FieldsForm<T>({ value: object, shape, schema, onChange, skip, re
         <div key={key} className="flex flex-col gap-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{key}</span>
           <Draft label={key} rows={Math.min(10, ((value as string[] | undefined)?.length ?? 0) * 2 + 2)} value={((value as string[] | undefined) ?? []).join('\n')} onCommit={(v) => set(key, v.split('\n').map((l) => l.trim()).filter(Boolean))} />
+        </div>
+      );
+    } else if (t instanceof z.ZodObject && key === 'errand') {
+      // NPC errand (#365): nested form; add or remove the whole errand
+      const errand = value as NpcErrand | undefined;
+      const npcId = String((object as Record<string, unknown>).id ?? 'npc');
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {key}
+            {errand ? (
+              <button type="button" aria-label="Remove errand" className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-red-300" onClick={() => set(key, undefined)}>
+                <X className="h-3 w-3" />
+              </button>
+            ) : (
+              <button type="button" aria-label="Add errand" className="cursor-pointer rounded p-0.5 hover:bg-white/10" onClick={() => set(key, newErrand(npcId))}>
+                <Plus className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+          {errand && (
+            <div className="border-l border-white/10 pl-2">
+              {/* Id fixed like the NPC's (#366): the database keeps it */}
+              <FieldsForm value={errand} shape={t.shape} schema={t as z.ZodType<NpcErrand, z.ZodTypeDef, unknown>} readOnly={NPC_READ_ONLY} onChange={(next) => set(key, next)} />
+            </div>
+          )}
+        </div>
+      );
+    } else if (t instanceof z.ZodDiscriminatedUnion && key === 'objective') {
+      // Errand objective (#365): kind select, then that kind's fields
+      const current = value as Record<string, unknown>;
+      const opts = t.options as z.ZodObject<z.ZodRawShape>[];
+      const kindOf = (o: z.ZodObject<z.ZodRawShape>) => String((o.shape[t.discriminator] as z.ZodLiteral<string>).value);
+      const option = opts.find((o) => kindOf(o) === current[t.discriminator]) ?? opts[0]!;
+      rows.push(
+        <div key={key} className="flex flex-col gap-1">
+          <Field label={key}>
+            <select aria-label={`${key} kind`} className={input} value={kindOf(option)} onChange={(e) => set(key, blankOption(opts.find((o) => kindOf(o) === e.target.value)!))}>
+              {opts.map((o) => (
+                <option key={kindOf(o)} value={kindOf(o)}>
+                  {kindOf(o)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <FieldsForm value={current} shape={option.shape} schema={option} onChange={(next) => set(key, next)} />
         </div>
       );
     } else if (t instanceof z.ZodArray && key === 'waypoints') {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  COZY_ERRANDS,
+  listErrands,
   getErrandDef,
   getPocketItemDef,
   type ErrandDef,
@@ -33,11 +33,13 @@ export function QuestJournalModal({
   onTravelToRoom,
   onClose,
 }: QuestJournalModalProps) {
+  // Errands come from the room maps (#365)
+  const errands = listErrands();
   const activeErrand = economy.activeErrand ? getErrandDef(economy.activeErrand.errandId) : null;
   const completedSet = new Set(economy.completedErrandIds);
 
   const [selectedId, setSelectedId] = useState<string>(
-    () => activeErrand?.id ?? COZY_ERRANDS.find((e) => !completedSet.has(e.id))?.id ?? COZY_ERRANDS[0]!.id
+    () => activeErrand?.id ?? errands.find((e) => !completedSet.has(e.id))?.id ?? errands[0]!.id
   );
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export function QuestJournalModal({
   }, [onClose]);
 
   const selected: ErrandDef =
-    COZY_ERRANDS.find((e) => e.id === selectedId) ?? activeErrand ?? COZY_ERRANDS[0]!;
+    errands.find((e) => e.id === selectedId) ?? activeErrand ?? errands[0]!;
   const isSelectedActive = Boolean(activeErrand && selected.id === activeErrand.id);
   const isSelectedCompleted = completedSet.has(selected.id);
   const rewardItem = getPocketItemDef(selected.rewardItemId);
@@ -62,10 +64,10 @@ export function QuestJournalModal({
   const targetCount = selected.objective.targetCount;
   const progressPct = Math.min(100, Math.round((progress / targetCount) * 100));
 
-  const availableErrands = COZY_ERRANDS.filter(
+  const availableErrands = errands.filter(
     (e) => e.id !== activeErrand?.id && !completedSet.has(e.id)
   );
-  const completedErrands = COZY_ERRANDS.filter((e) => completedSet.has(e.id));
+  const completedErrands = errands.filter((e) => completedSet.has(e.id));
 
   return (
     <div
@@ -86,7 +88,7 @@ export function QuestJournalModal({
                 Quests
               </h2>
               <p className="text-[11px] text-slate-400">
-                {completedErrands.length}/{COZY_ERRANDS.length} done
+                {completedErrands.length}/{errands.length} done
               </p>
             </div>
           </div>

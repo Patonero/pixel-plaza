@@ -16,7 +16,7 @@ import type { CombatVfxEvent } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { isMerchantKind } from '@shared/dungeons';
 import {
-  COZY_ERRANDS,
+  listErrands,
   getErrandDef,
   getErrandForNpc,
   type PlayerEconomyState,
@@ -1238,7 +1238,8 @@ export function App() {
     if (!economy) return ids;
     const completed = new Set(economy.completedErrandIds);
     const activeId = economy.activeErrand?.errandId ?? null;
-    for (const errand of COZY_ERRANDS) {
+    // shortcut: memo on economy only; a live map publish shows new errand markers on the next economy update
+    for (const errand of listErrands()) {
       if (!completed.has(errand.id) && errand.id !== activeId) {
         ids.add(errand.npcId);
       }
