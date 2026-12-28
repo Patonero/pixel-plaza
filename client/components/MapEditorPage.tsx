@@ -18,6 +18,9 @@ import { AddModal, pushRecent } from '../editor/AddModal';
 import type { AddEntry } from '../editor/addCatalog';
 import { DECOR_DRAW, type DecorDraw } from '../world/decor';
 import {
+  appendWaypoint,
+  insertWaypointAt,
+  removeWaypoint,
   applyDiff,
   canRotate,
   commit,
@@ -217,7 +220,8 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
           ctx.lineWidth = px;
           ctx.beginPath();
           o.waypoints.forEach((w, i) => (i ? ctx.lineTo(w.x, w.y) : ctx.moveTo(w.x, w.y)));
-          ctx.closePath();
+          // Loop (the default) closes back to node 0; pingpong and once stay open (#363)
+          if ((o.patrol ?? 'loop') === 'loop') ctx.closePath();
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.lineWidth = 2 * px;
@@ -371,6 +375,17 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
       const p = handlePoint(single, h);
       ctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
       ctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+    }
+    // Route node numbers (#363)
+    if (single.kind === 'npc' && single.waypoints.length) {
+      ctx.font = `bold ${10 * px}px ui-monospace, monospace`;
+      ctx.textBaseline = 'bottom';
+      single.waypoints.forEach((w, i) => {
+        ctx.fillStyle = '#020617';
+        ctx.fillText(String(i), w.x + hs * 0.8 + px, w.y - hs * 0.8 + px);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(String(i), w.x + hs * 0.8, w.y - hs * 0.8);
+      });
     }
   }
   ctx.strokeStyle = '#f472b6';
@@ -654,6 +669,8 @@ export default function MapEditorPage() {
   };
 
   /** One undoable edit from outside a gesture (inspector, add, delete, paste). */
+  /** Last grabbed or added NPC route node: Delete removes it (#363) */
+  const activeNode = useRef<{ id: string; index: number } | null>(null);
   const applyEdit = (diff: Diff, select?: string[]) => {
     const m = live.current.map;
     if (!m || !diff.length || gesture.current.mode !== 'idle') return;
@@ -834,6 +851,15 @@ export default function MapEditorPage() {
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
+        // A grabbed route node of the selected NPC goes first (#363); the NPC itself on the next press
+        const an = activeNode.current;
+        const { map: m, selection: sel } = live.current;
+        const npc = an && sel.size === 1 && sel.has(an.id) ? m?.objects.find((o) => o.id === an.id) : undefined;
+        activeNode.current = null;
+        if (npc?.kind === 'npc' && an!.index < npc.waypoints.length) {
+          applyEdit([{ id: npc.id, before: npc, after: removeWaypoint(npc, an!.index) }], [npc.id]);
+          return;
+        }
         deleteSelected();
         return;
       }
@@ -928,10 +954,20 @@ export default function MapEditorPage() {
       return;
     }
     const layers = editable(v, lk);
+    const only = sel.size === 1 ? m.objects.find((o) => sel.has(o.id)) : undefined;
+    // Alt+click on a selected NPC's route segment inserts a node there (#363); elsewhere Alt+click still cycles the stack
+    if (e.altKey && only?.kind === 'npc' && layers.has(layerOf(only))) {
+      const gr = live.current.snapOn && !(e.ctrlKey || e.metaKey) ? live.current.grid : null;
+      const added = insertWaypointAt(only, gr ? snapValue(w.x, gr) : w.x, gr ? snapValue(w.y, gr) : w.y, HIT_PX / cam.zoom);
+      if (added) {
+        applyEdit([{ id: only.id, before: only, after: added.npc }], [only.id]);
+        activeNode.current = { id: only.id, index: added.index };
+        return;
+      }
+    }
     // A handle of the single selected object starts a resize
-    if (sel.size === 1) {
-      const only = m.objects.find((o) => sel.has(o.id));
-      if (only && layers.has(layerOf(only))) {
+    if (only) {
+      {
         // Nearest handle wins: on thin objects several sit inside the tolerance
         const tol = HANDLE_PX / cam.zoom;
         let best: { h: Handle; d: number } | null = null;
@@ -942,6 +978,7 @@ export default function MapEditorPage() {
         }
         if (best) {
           gesture.current = { mode: 'resizing', handle: best.h, marked: new Map([[only.id, only]]) };
+          activeNode.current = best.h.startsWith('wp') ? { id: only.id, index: Number(best.h.slice(2)) } : null;
           return;
         }
       }
@@ -1024,9 +1061,20 @@ export default function MapEditorPage() {
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const g = gesture.current;
     const { map: m, visible: v, locked: lk, selection: sel } = live.current;
+    const only = sel.size === 1 && m ? m.objects.find((o) => sel.has(o.id)) : undefined;
+    // A click (no drag) on empty floor with an NPC selected appends a route node (#363); Esc deselects
+    const clicked = g.mode === 'marquee' && (!g.box || Math.max(g.box.width, g.box.height) < DRAG_PX / camRef.current.zoom);
+    if (g.mode === 'marquee' && clicked && !g.additive && only?.kind === 'npc' && editable(v, lk).has(layerOf(only))) {
+      const snap = live.current.snapOn && !(e.ctrlKey || e.metaKey) ? live.current.grid : null;
+      const { npc, index } = appendWaypoint(only, snap ? snapValue(g.wx, snap) : g.wx, snap ? snapValue(g.wy, snap) : g.wy);
+      endGesture(false);
+      applyEdit([{ id: only.id, before: only, after: npc }], [only.id]);
+      activeNode.current = { id: only.id, index };
+      return;
+    }
     if (g.mode === 'marquee' && m) {
       const layers = editable(v, lk);
       const inside = g.box ? m.objects.filter((o) => layers.has(layerOf(o)) && intersects(objectBounds(o), g.box!)).map((o) => o.id) : [];

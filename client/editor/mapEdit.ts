@@ -87,6 +87,48 @@ export function translate(o: MapObject, dx: number, dy: number): MapObject {
   }
 }
 
+type NpcObject = Extract<MapObject, { kind: 'npc' }>;
+
+/** The route's segments as node index pairs; a loop route (the default) closes back to node 0 (#363). */
+function routeSegments(o: NpcObject): Array<[number, number]> {
+  const n = o.waypoints.length;
+  const segs: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < n; i++) segs.push([i, i + 1]);
+  if (n > 2 && (o.patrol ?? 'loop') === 'loop') segs.push([n - 1, 0]);
+  return segs;
+}
+
+function segmentDistance(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Click on empty floor with an NPC selected (#363): appends a node; an empty route starts at the post. */
+export function appendWaypoint(o: NpcObject, x: number, y: number): { npc: NpcObject; index: number } {
+  const pts = o.waypoints.length ? o.waypoints : [{ x: o.x, y: o.y }];
+  return { npc: { ...o, waypoints: [...pts, { x: round(x), y: round(y) }] }, index: pts.length };
+}
+
+/** Alt+click within tol of a route segment (#363): inserts a node into the nearest one, or null when none is that close. */
+export function insertWaypointAt(o: NpcObject, x: number, y: number, tol: number): { npc: NpcObject; index: number } | null {
+  const node = { x: round(x), y: round(y) };
+  let best: { at: number; d: number } | null = null;
+  for (const [i, j] of routeSegments(o)) {
+    const d = segmentDistance(node, o.waypoints[i]!, o.waypoints[j]!);
+    if (d <= tol && (!best || d < best.d)) best = { at: j === 0 ? o.waypoints.length : j, d };
+  }
+  if (!best) return null;
+  return { npc: { ...o, waypoints: [...o.waypoints.slice(0, best.at), node, ...o.waypoints.slice(best.at)] }, index: best.at };
+}
+
+/** Removes node i (Delete with a node grabbed, #363). */
+export function removeWaypoint(o: NpcObject, i: number): NpcObject {
+  return { ...o, waypoints: o.waypoints.filter((_, j) => j !== i) };
+}
+
 /** Rect edges and corners, circle radius, or an NPC patrol waypoint by index (Ogmo-style nodes). */
 export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'r' | `wp${number}`;
 export const RECT_HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];

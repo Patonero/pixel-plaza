@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDiff, canRotate, commit, diffFrom, emptyHistory, redo, resize, rotateObject, snapMove, translate, undo } from '../client/editor/mapEdit.js';
+import { appendWaypoint, applyDiff, canRotate, commit, diffFrom, emptyHistory, insertWaypointAt, redo, removeWaypoint, resize, rotateObject, snapMove, translate, undo } from '../client/editor/mapEdit.js';
 import { MapFile, type MapObject } from '../shared/mapSchema.js';
 import { ROOM_MAPS } from '../shared/maps/index.js';
 
@@ -174,5 +174,39 @@ describe('object rotation', () => {
     expect(canRotate(post)).toBe(false);
     expect(rotateObject(spawn)).toEqual(spawn);
     expect(rotateObject(post)).toEqual(post);
+  });
+});
+
+describe('NPC route tools (#363)', () => {
+  type Npc = Extract<MapObject, { kind: 'npc' }>;
+  const npc = (waypoints: Npc['waypoints'], patrol?: Npc['patrol']): Npc => ({ id: 'n', kind: 'npc', x: 0, y: 0, facing: 'down', waypoints, ...(patrol ? { patrol } : {}) });
+  const square = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+
+  it('starts an empty route at the post, then appends', () => {
+    const first = appendWaypoint(npc([]), 50, 50);
+    expect(first.npc.waypoints).toEqual([{ x: 0, y: 0 }, { x: 50, y: 50 }]);
+    expect(first.index).toBe(1);
+    expect(appendWaypoint(first.npc, 200, 200).npc.waypoints.at(-1)).toEqual({ x: 200, y: 200 });
+  });
+
+  it('inserts on the nearest segment, or nothing when none is within tolerance', () => {
+    const mid = insertWaypointAt(npc(square), 50, 3, 8)!;
+    expect(mid.index).toBe(1);
+    expect(mid.npc.waypoints[1]).toEqual({ x: 50, y: 3 });
+    expect(insertWaypointAt(npc(square), 50, 50, 8)).toBeNull();
+    expect(insertWaypointAt(npc([]), 0, 0, 8)).toBeNull();
+  });
+
+  it('only a loop route has a closing segment to insert on', () => {
+    // (15, 40): 15 px from the loop's closing segment (0,100)-(0,0), 40 px from segment 0-1
+    expect(insertWaypointAt(npc(square), 15, 40, 45)!.index).toBe(4);
+    expect(insertWaypointAt(npc(square, 'pingpong'), 15, 40, 45)!.index).toBe(1);
+    expect(insertWaypointAt(npc(square, 'once'), 15, 40, 20)).toBeNull();
+  });
+
+  it('removes a node and keeps per-node waits on the others', () => {
+    const withWait = npc([{ x: 0, y: 0 }, { x: 10, y: 0, waitMs: 5000 }, { x: 20, y: 0 }]);
+    expect(removeWaypoint(withWait, 0).waypoints).toEqual([{ x: 10, y: 0, waitMs: 5000 }, { x: 20, y: 0 }]);
+    expect(translate(withWait, 5, 5).kind === 'npc' && (translate(withWait, 5, 5) as Npc).waypoints[1]).toEqual({ x: 15, y: 5, waitMs: 5000 });
   });
 });
