@@ -1,0 +1,33 @@
+{
+  "formatVersion": 1,
+  "id": "dw-crypt-shrine-rest",
+  "name": "Rune Shrine",
+  "tagline": "Deepways",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":0,"row":0},
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "width": 1200,
+  "height": 800,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":580},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":560},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":560},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":605},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":605},
+    {"id":"door-n","kind":"exit-gate","x":870,"y":16,"width":60,"height":44,"side":"n"},
+    {"id":"door-e","kind":"exit-gate","x":1140,"y":370,"width":44,"height":60,"side":"e"},
+    {"id":"door-s","kind":"exit-gate","x":870,"y":740,"width":60,"height":44,"side":"s"},
+    {"id":"door-w","kind":"exit-gate","x":16,"y":370,"width":44,"height":60,"side":"w"},
+    {"id":"rune-well-0","kind":"decor","decorKind":"rune-well","x":600,"y":340,"params":{"radius":70}},
+    {"id":"crypt-pillar-1","kind":"decor","decorKind":"crypt-pillar","x":420,"y":220,"params":{"radius":22}},
+    {"id":"crypt-pillar-2","kind":"decor","decorKind":"crypt-pillar","x":780,"y":220,"params":{"radius":22}},
+    {"id":"crypt-pillar-3","kind":"decor","decorKind":"crypt-pillar","x":420,"y":460,"params":{"radius":22}},
+    {"id":"crypt-pillar-4","kind":"decor","decorKind":"crypt-pillar","x":780,"y":460,"params":{"radius":22}},
+    {"id":"crypt-brazier-5","kind":"decor","decorKind":"crypt-brazier","x":180,"y":180,"params":{}},
+    {"id":"crypt-brazier-6","kind":"decor","decorKind":"crypt-brazier","x":980,"y":580,"params":{}},
+    {"id":"crypt-urn-cluster-7","kind":"decor","decorKind":"crypt-urn-cluster","x":180,"y":600,"params":{}},
+    {"id":"crypt-urn-cluster-8","kind":"decor","decorKind":"crypt-urn-cluster","x":1000,"y":160,"params":{}}
+  ]
+}

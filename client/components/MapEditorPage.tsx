@@ -5,7 +5,8 @@ import { decorBlocksLoS, decorCollider, decorParams, isDecorKind } from '@shared
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { MAP_FORMAT_VERSION, MapFile, NEW_ROOM_ID, stringifyMap, toRoomDefinition, type MapObject } from '@shared/mapSchema';
 import { lintPackVisibility, type MapIssue } from '@shared/mapLint';
-import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, applyRoomDefinition, getRoomDefinition, getRoomSize } from '@shared/world';
+import { DUNGEON_ARENA_IDS, ROOM_IDS, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, applyRoomDefinition, getRoomDefinition, getRoomSize, isRuntimeRoomId } from '@shared/world';
+import { DEEPWAYS_TEMPLATE_MAPS } from '@shared/deepwaysTemplates';
 import { drawRoomGround, invalidateStaticRoom } from '../world/drawPlaza';
 import { LAYERS, fitRoom, hitAll, layerOf, objectBounds, toWorld, zoomAt, type Box, type Camera, type LayerId } from '../editor/mapGeometry';
 import { ArrivalPicker } from '../editor/ArrivalPicker';
@@ -53,8 +54,9 @@ interface RoomEntry {
 const LAYER_COLOR = Object.fromEntries(LAYERS.map((l) => [l.id, l.color])) as Record<LayerId, string>;
 const isArena = (id: string) => (DUNGEON_ARENA_IDS as readonly string[]).includes(id);
 const GROUPS: Array<{ label: string; test: (id: string) => boolean }> = [
-  { label: 'Plaza', test: (id) => !isArena(id) && id !== 'club-lounge' },
+  { label: 'Plaza', test: (id) => !isArena(id) && id !== 'club-lounge' && !isRuntimeRoomId(id) },
   { label: 'Arenas', test: isArena },
+  { label: 'Deepways', test: isRuntimeRoomId },
   { label: 'Other', test: (id) => id === 'club-lounge' },
 ];
 /** Room properties form: every map field except the ones edited elsewhere */
@@ -511,7 +513,8 @@ export default function MapEditorPage() {
         // Other rooms' published versions, so links, the overview and checks see the live world
         const exp = await fetch('/api/admin/maps-export', { credentials: 'same-origin' });
         if (exp.ok) for (const text of Object.values(((await exp.json()) as { maps: Record<string, string> }).maps)) applyRoomDefinition(toRoomDefinition(MapFile.parse(JSON.parse(text))));
-        setRooms(body.maps);
+        // Deepways templates (#383) ship as repo files, not published maps: listed here, opened from the bundle
+        setRooms([...body.maps, ...[...DEEPWAYS_TEMPLATE_MAPS.values()].map((m) => ({ roomId: m.id, name: m.name, liveVersion: null }))]);
         setAccess('ok');
         setRoomId(new URLSearchParams(window.location.search).get('room') ?? body.maps[0]?.roomId ?? null);
       })
@@ -531,10 +534,11 @@ export default function MapEditorPage() {
     if (!roomId) return;
     let cancelled = false;
     history.replaceState(null, '', `/admin/maps?room=${encodeURIComponent(roomId)}`);
-    fetch(`/api/admin/maps/${encodeURIComponent(roomId)}`, { credentials: 'same-origin' })
-      .then(async (res) => {
-        if (!res.ok || cancelled) return;
-        const parsed = MapFile.parse(JSON.parse(((await res.json()) as { text: string }).text));
+    const template = isRuntimeRoomId(roomId) ? DEEPWAYS_TEMPLATE_MAPS.get(roomId) : undefined;
+    const load = template ? Promise.resolve(template) : fetch(`/api/admin/maps/${encodeURIComponent(roomId)}`, { credentials: 'same-origin' }).then(async (res) => (res.ok ? MapFile.parse(JSON.parse(((await res.json()) as { text: string }).text)) : null));
+    load
+      .then((parsed) => {
+        if (!parsed || cancelled) return;
         // The game renderer reads the shared registry, so the fetched (maybe published) map goes there
         applyRoomDefinition(toRoomDefinition(parsed));
         invalidateStaticRoom(parsed.id);
@@ -1256,9 +1260,9 @@ export default function MapEditorPage() {
           <div className="flex flex-col-reverse items-end gap-1">
             <button
               type="button"
-              disabled={!dirty || blockingIssues.length > 0 || publishing === 'sending'}
+              disabled={!dirty || blockingIssues.length > 0 || publishing === 'sending' || Boolean(map && isRuntimeRoomId(map.id))}
               onClick={() => setPublishing((v) => (v === 'closed' ? 'open' : 'closed'))}
-              title={blockingIssues.length ? 'Fix problems first' : dirty ? 'Publish live' : 'No changes'}
+              title={map && isRuntimeRoomId(map.id) ? 'Repo file: use Export' : blockingIssues.length ? 'Fix problems first' : dirty ? 'Publish live' : 'No changes'}
               className="flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:cursor-default disabled:bg-slate-700 disabled:text-slate-400"
             >
               <Upload className="h-3.5 w-3.5" /> Publish

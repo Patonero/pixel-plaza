@@ -5,6 +5,7 @@
  */
 import { DEEPWAYS_ROLES, DOOR_E, DOOR_N, DOOR_S, DOOR_W, generateDeepway, type DeepwaysDungeon, type DeepwaysRole, type DeepwaysTemplate } from './deepwaysGenerator.js';
 import type { FamilyId, KeywordTriple } from './keywords.js';
+import { CRYPT_TEMPLATE_ENTRIES } from './deepwaysTemplatesCrypt.js';
 import { DOOR_SIDES, MapFile, toRoomDefinition } from './mapSchema.js';
 import { registerRoomTemplate, type RuntimeRoomId } from './world.js';
 
@@ -72,7 +73,7 @@ function genericCryptRoom(role: DeepwaysRole): DeepwaysTemplateEntry {
 
 const TEMPLATE_ENTRIES: DeepwaysTemplateEntry[] = [
   ...DEEPWAYS_ROLES.map(genericCryptRoom),
-  // #383: hand-authored rooms go here
+  ...CRYPT_TEMPLATE_ENTRIES,
 ];
 
 const DOOR_BITS = [DOOR_N, DOOR_E, DOOR_S, DOOR_W];
