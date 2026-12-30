@@ -78,6 +78,12 @@ export function isValidKeywordId(id: unknown): id is string {
   return typeof id === 'string' && KEYWORD_BY_ID.has(id);
 }
 
+/** Granted once on the first Deepways visit (#388) */
+export const STARTER_KEYWORD_IDS: readonly string[] = ['ember', 'verdant', 'hollow', 'thorned', 'shallow', 'mossy'];
+
+/** How a keyword was acquired: stored in user_keywords.source */
+export type KeywordSource = 'starter' | 'chest' | 'idol' | 'rank';
+
 export function getKeyword(id: string): KeywordDef | undefined {
   return KEYWORD_BY_ID.get(id);
 }

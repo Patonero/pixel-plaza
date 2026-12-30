@@ -8,17 +8,20 @@ import {
   type SpeciesRarity,
 } from '@shared/codex';
 import type { PlayerEconomyState } from '@shared/economy';
-import { BookOpen, X } from 'lucide-react';
+import { KEYWORDS, KEYWORD_SLOTS } from '@shared/keywords';
+import { BookOpen, Lock, X } from 'lucide-react';
 
 export interface MuseumModalProps {
   mode: 'museum' | 'codex';
   codex: CodexOverviewState;
   economy: PlayerEconomyState;
+  /** Owned Deepways keyword ids */
+  keywords: readonly string[];
   onDonate: (speciesId: SpeciesId) => Promise<void> | void;
   onClose: () => void;
 }
 
-type FilterTab = 'all' | CodexCategory;
+type FilterTab = 'all' | CodexCategory | 'keywords';
 
 const RARITY_CARD_STYLES: Record<SpeciesRarity, string> = {
   common: 'border-white/15 bg-white/[0.04]',
@@ -45,12 +48,14 @@ const FILTER_TABS: readonly { id: FilterTab; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'fish', label: 'Fish' },
   { id: 'forage', label: 'Forage' },
+  { id: 'keywords', label: 'Keywords' },
 ];
 
 export function MuseumModal({
   mode,
   codex,
   economy,
+  keywords,
   onDonate,
   onClose,
 }: MuseumModalProps) {
@@ -77,6 +82,7 @@ export function MuseumModal({
     filter === 'all'
       ? CODEX_SPECIES
       : CODEX_SPECIES.filter((species) => species.category === filter);
+  const ownedKeywords = new Set(keywords);
 
   return (
     <div
@@ -96,12 +102,20 @@ export function MuseumModal({
               <h2 className="text-sm font-extrabold tracking-tight text-white">
                 {mode === 'museum' ? 'Cozy Library Museum' : 'Codex'}
               </h2>
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-200">
-                {codex.discovered.length}/{CODEX_SPECIES.length} found
-              </span>
-              <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
-                {codex.museum.length}/{CODEX_SPECIES.length} donated
-              </span>
+              {filter === 'keywords' ? (
+                <span className="rounded-full bg-violet-400/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-violet-200">
+                  {ownedKeywords.size}/{KEYWORDS.length} owned
+                </span>
+              ) : (
+                <>
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-200">
+                    {codex.discovered.length}/{CODEX_SPECIES.length} found
+                  </span>
+                  <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
+                    {codex.museum.length}/{CODEX_SPECIES.length} donated
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -134,7 +148,36 @@ export function MuseumModal({
           </div>
         </div>
 
-        {/* 4-column Silhouette Grid */}
+        {filter === 'keywords' ? (
+          <div className="grid grid-cols-3 gap-2.5 overflow-y-auto p-4">
+            {KEYWORD_SLOTS.map((slot) => {
+              const words = KEYWORDS.filter((k) => k.slot === slot);
+              return (
+                <div key={slot} className="flex flex-col gap-1.5 rounded-2xl border border-white/8 bg-white/[0.02] p-2.5">
+                  <div className="flex items-center justify-between px-1 text-[11px] font-bold text-slate-300">
+                    <span>Slot {slot}</span>
+                    <span className="tabular-nums text-slate-400">
+                      {words.filter((k) => ownedKeywords.has(k.id)).length}/{words.length}
+                    </span>
+                  </div>
+                  {words.map((k) =>
+                    ownedKeywords.has(k.id) ? (
+                      <div key={k.id} className="rounded-lg border border-violet-300/35 bg-violet-400/10 px-2 py-1.5 text-xs font-bold text-violet-100">
+                        {k.label}
+                      </div>
+                    ) : (
+                      <div key={k.id} className="flex items-center gap-1.5 rounded-lg border border-white/8 px-2 py-1.5 text-xs font-semibold tracking-wider text-slate-500">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        ???
+                      </div>
+                    )
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+        /* 4-column Silhouette Grid */
         <div className="overflow-y-auto p-4">
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {visibleSpecies.map((species) => {
@@ -238,6 +281,7 @@ export function MuseumModal({
             })}
           </div>
         </div>
+        )}
       </div>
     </div>
   );
