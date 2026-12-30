@@ -2730,6 +2730,8 @@ export interface DeepwaysChestView {
   y: number;
   kind: 'chest' | 'idol';
   state: 'closed' | 'arming' | 'open';
+  /** Idol chest (#386): when the run-complete beat started (server clock) */
+  beatAt?: number;
 }
 
 /** One player's Deepways loot this run (#385); `pocketFull` = items that did not fit */

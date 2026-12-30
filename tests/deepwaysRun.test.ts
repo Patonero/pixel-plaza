@@ -99,6 +99,10 @@ describe('Deepways crawl (#382)', () => {
       step();
     }
     expect(node().id).toBe(dw.bossId);
+    // #386: the Idol chest ends the run after its beat
+    standAll({ ...state().chests![0]!, width: 0, height: 0 });
+    step();
+    step(COMBAT_TUNING.deepways.idolBeatMs);
     expect(run.lifecycle).toBe('SUMMARY');
     expect(run.outcome).toBe('VICTORY');
     expect(results).toHaveLength(1);

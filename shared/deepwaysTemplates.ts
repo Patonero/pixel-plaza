@@ -68,6 +68,8 @@ function genericCryptRoom(role: DeepwaysRole): DeepwaysTemplateEntry {
         ...[[420, 300], [780, 300], [420, 620], [780, 620]].map(([x, y], i) => ({ id: `pillar-${i}`, kind: 'decor', decorKind: 'crypt-pillar', x, y, params: {} })),
         ...circles.map(([x, y], i) => ({ id: `circle-${i}`, kind: 'decor', decorKind: 'wisp-circle', x, y, params: {} })),
         ...[[200, 100], [1000, 100], [200, 700], [1000, 700]].map(([x, y], i) => ({ id: `light-${i}`, kind: 'light', x, y, flicker: true })),
+        // The Lantern Idol's glow (#386)
+        ...(role === 'idol' ? [{ id: 'light-idol', kind: 'light', x: 600, y: 250, color: '#fbbf24' }] : []),
       ],
     },
   };

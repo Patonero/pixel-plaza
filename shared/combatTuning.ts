@@ -629,6 +629,8 @@ export const COMBAT_TUNING = {
     keywordChanceTrapped: 0.08,
     keywordChanceIdol: 0.25,
     keywordTierReach: 1,
+    /** Lantern Idol (#386): the run-complete beat (ring fades, idol sinks) before VICTORY */
+    idolBeatMs: 2400,
   },
 };
 
@@ -898,6 +900,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['keywordChanceTrapped', 'Keyword chance trap', '%', 1],
     ['keywordChanceIdol', 'Keyword chance idol', '%', 1],
     ['keywordTierReach', 'Keyword tier reach', undefined, 4],
+    ['idolBeatMs', 'Idol beat', 'ms', 8000],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

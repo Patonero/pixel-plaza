@@ -335,6 +335,8 @@ export function createPlazaServer(
     onDeepwaysLoot: (req) => {
       const gains = payDeepwaysLoot(profiles, req);
       for (const [userId, gain] of gains) {
+        // A rank grant with no keyword left pays nothing: no toast
+        if (!gain.granted && !gain.itemId && !gain.keywordId && !gain.pocketFull) continue;
         roomManager.pushEconomyUpdate(userId, gain.economy, lootToast(req.source, gain, (id) => getPocketItemDef(id)?.name ?? id));
         if (gain.keywordId) roomManager.pushCombatProgress(userId, profiles.getCombatProgress(userId));
       }

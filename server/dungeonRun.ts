@@ -40,6 +40,8 @@ const SIDE_DY = [-1, 0, 1, 0];
 const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
 const NO_CIRCLES: WispCircle[] = [];
+/** Ranks that earn the end-of-run keyword (#386) */
+const RANK_KEYWORD_RANKS: readonly string[] = ['S', 'A', 'B'];
 const MARKER_MAX_Y = 610;
 import { oppositeDoor } from '../shared/deepwaysDoors.js';
 import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
@@ -267,6 +269,8 @@ export class DungeonRun {
   private chestViews: DeepwaysChestView[] = [];
   /** Server-only loot salt (#385): the keyword seed alone never predicts a chest */
   private readonly lootSalt = randomUUID();
+  /** Lantern Idol beat (#386): the run wins when it ends; null until the Idol chest opens */
+  private beatEndsAt: number | null = null;
   lifecycle: DungeonLifecycle = 'INTRO';
   /** Set on the first tick, so the intro clock starts with the room loop. */
   introEndsAt: number | null = null;
@@ -421,7 +425,11 @@ export class DungeonRun {
     if (this.eventCycleAt !== null) this.eventCycleAt += dt;
     for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
     for (const c of this.circles) if (c.view.state === 'glow') c.releaseAt += dt;
-    for (const c of this.chests) if (c.view.state === 'arming') c.payAt += dt;
+    for (const c of this.chests) {
+      if (c.view.state === 'arming') c.payAt += dt;
+      if (c.view.beatAt !== undefined) c.view.beatAt += dt;
+    }
+    if (this.beatEndsAt !== null) this.beatEndsAt += dt;
     return dt;
   }
 
@@ -528,8 +536,11 @@ export class DungeonRun {
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
     const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()) + this.affixCount * COMBAT_TUNING.dungeonRun.affixes.parMs, this.activeElapsedMs, deaths, this.objectivePoints) : 0;
     const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
+    const rank = outcome === 'VICTORY' ? rankForScore(score) : null;
+    // Rank B or better (#386): one keyword each, before the summary so it lists it
+    if (this.deepway && rank && RANK_KEYWORD_RANKS.includes(rank)) this.payout('rank', `${this.lootSalt}|rank`);
     this.summary = {
-      rank: outcome === 'VICTORY' ? rankForScore(score) : null,
+      rank,
       score,
       players: snaps.map((p) => ({
         name: p.displayName,
@@ -573,6 +584,7 @@ export class DungeonRun {
     if (this.lifecycle !== 'ACTIVE') return;
     if (this.room.kind !== 'rest') this.activeElapsedMs += dt;
     if (this.circles.length > 0) this.tickCircles(now);
+    if (this.beatEndsAt !== null && now >= this.beatEndsAt) return this.win(now);
     if (this.chests.length > 0) this.tickChests(now);
 
     if (this.roomState === 'LOCKED_COMBAT') {
@@ -708,6 +720,13 @@ export class DungeonRun {
       if (!this.chestsByNode.has(node.id)) this.chestsByNode.set(node.id, []);
       this.chests = this.chestsByNode.get(node.id)!;
       this.chestViews = this.chests.map((c) => c.view);
+      // The Lantern Idol and its chest (#386) stand in the Idol room from the start
+      if (dwNode.role === 'idol' && this.chests.length === 0) {
+        const zone = getArenaDefinition(node.templateId).arena?.enemyZones[0];
+        // Chest at the zone's front edge, so the idol behind it clears the top strip
+        const at = zone ? { x: zone.x + zone.width / 2, y: zone.y + zone.height } : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
+        this.addChest(Math.round(at.x), Math.round(at.y), 'idol');
+      }
       this.sealed = false;
     }
     this.roomStartElapsedMs = this.activeElapsedMs;
@@ -1064,17 +1083,18 @@ export class DungeonRun {
     this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.bonusObjectivePoints[this.room.kind];
     this.roomState = 'CLEARED';
     this.clearedIds.add(this.room.id);
-    // shortcut: clearing the Idol room ends the run, #385/#386 add the chest and the beat
-    if (this.room.id === this.generated.bossId) {
-      this.lifecycle = 'SUMMARY';
-      this.outcome = 'VICTORY';
-      this.clearedAt = now;
-      this.finish('VICTORY');
-      this.host.broadcastState();
-      this.host.onRunCleared();
-      return;
-    }
+    // Deepways ends at the Idol chest (#386), not on the Idol room's clear
+    if (this.room.id === this.generated.bossId && !this.deepway) return this.win(now);
     this.host.broadcastState();
+  }
+
+  private win(now: number): void {
+    this.lifecycle = 'SUMMARY';
+    this.outcome = 'VICTORY';
+    this.clearedAt = now;
+    this.finish('VICTORY');
+    this.host.broadcastState();
+    this.host.onRunCleared();
   }
 
   /**
@@ -1169,7 +1189,7 @@ export class DungeonRun {
       const v = c.view;
       if (v.state === 'open') continue;
       if (v.state === 'arming') {
-        if (now >= c.payAt) this.openChest(c);
+        if (now >= c.payAt) this.openChest(c, now);
         continue;
       }
       living ??= this.host.livingPlayers();
@@ -1179,8 +1199,10 @@ export class DungeonRun {
         continue;
       }
       if (!near) continue;
+      // The Idol chest opens once its guardians are down
+      if (c.source === 'idol' && this.roomState !== 'CLEARED') continue;
       if (c.source !== 'trapped') {
-        this.openChest(c);
+        this.openChest(c, now);
         continue;
       }
       v.state = 'arming';
@@ -1192,13 +1214,21 @@ export class DungeonRun {
     }
   }
 
-  private openChest(c: RunChest): void {
+  private openChest(c: RunChest, now: number): void {
     c.view.state = 'open';
-    for (const [accountId, gain] of this.host.payLoot(c.source, c.key)) {
+    this.payout(c.source, c.key);
+    if (c.source === 'idol') {
+      c.view.beatAt = now;
+      this.beatEndsAt = now + COMBAT_TUNING.deepways.idolBeatMs;
+    }
+    this.host.broadcastState();
+  }
+
+  private payout(source: LootSource, key: string): void {
+    for (const [accountId, gain] of this.host.payLoot(source, key)) {
       const snap = this.players.get(accountId);
       if (snap) addLoot(snap.loot, gain);
     }
-    this.host.broadcastState();
   }
 
   /** A sealed ambush opens once no circle glows and every enemy is dead; the room was already counted as cleared. */

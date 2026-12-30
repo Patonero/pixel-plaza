@@ -1,4 +1,6 @@
 import type { DeepwaysChestView, WispCircleView } from '@shared/combat';
+import { COMBAT_TUNING } from '@shared/combatTuning';
+import { serverNow } from '../serverClock';
 
 /** Deepways Wisp Circles (#384), per frame over the carved decor ring. Idle: a wisp hovers; glow: the ring flares. No allocation. */
 export function drawWispCircles(ctx: CanvasRenderingContext2D, time: number, circles: readonly WispCircleView[]): void {
@@ -53,6 +55,7 @@ export function drawDeepwaysChests(ctx: CanvasRenderingContext2D, time: number, 
   for (let i = 0; i < chests.length; i++) {
     const c = chests[i]!;
     const idol = c.kind === 'idol';
+    if (idol) drawLanternIdol(ctx, time, c.x, c.y - 44, c.beatAt === undefined ? 0 : Math.min(1, Math.max(0, (serverNow() - c.beatAt) / Math.max(1, COMBAT_TUNING.deepways.idolBeatMs))));
     const trim = idol ? '#fbbf24' : '#38bdf8';
     const open = c.state === 'open';
     const arming = c.state === 'arming';
@@ -134,5 +137,69 @@ export function drawDeepwaysChests(ctx: CanvasRenderingContext2D, time: number, 
       ctx.globalAlpha = 1;
     }
     ctx.restore();
+  }
+}
+
+/** Lantern Idol (#386) standing on the floor at (x, baseY). Beat `p` 0..1: the light ring fades and the idol sinks into the floor. */
+function drawLanternIdol(ctx: CanvasRenderingContext2D, time: number, x: number, baseY: number, p: number): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 0.004);
+  // Light ring on the floor
+  ctx.globalAlpha = (1 - p) * (0.18 + 0.1 * pulse);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.ellipse(x, baseY, 70, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = (1 - p) * (0.6 + 0.3 * pulse);
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // Statue, clipped at the floor line so it sinks out of sight
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 60, baseY - 160, 120, 160);
+  ctx.clip();
+  ctx.translate(x, baseY + p * 110);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(-24, -16, 48, 16);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-24, -16, 48, 16);
+  ctx.fillStyle = '#475569';
+  ctx.beginPath();
+  ctx.moveTo(-18, -16);
+  ctx.lineTo(18, -16);
+  ctx.lineTo(10, -74);
+  ctx.lineTo(-10, -74);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, -84, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Raised lantern
+  ctx.strokeStyle = '#64748b';
+  ctx.beginPath();
+  ctx.moveTo(10, -60);
+  ctx.lineTo(24, -88);
+  ctx.stroke();
+  ctx.globalAlpha = (1 - p) * (0.3 + 0.2 * pulse);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(26, -96, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = p < 1 ? '#fde68a' : '#78716c';
+  ctx.fillRect(21, -102, 10, 12);
+  ctx.restore();
+  // Dust while it sinks
+  if (p > 0 && p < 1) {
+    ctx.globalAlpha = 0.5 * Math.sin(p * Math.PI);
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.ellipse(x, baseY, 36 + 20 * p, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
 }

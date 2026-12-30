@@ -1,6 +1,8 @@
 import { NODE_KIND_ICONS, NODE_KIND_LABELS } from '@shared/dungeons';
 import { useState } from 'react';
-import type { DungeonRunState } from '@shared/combat';
+import type { DeepwaysLoot, DungeonRunState } from '@shared/combat';
+import { getPocketItemDef, type PocketItemId } from '@shared/economy';
+import { getKeyword } from '@shared/keywords';
 import { AWARD_CARDS } from '@shared/dungeons';
 
 interface DungeonSummaryModalProps {
@@ -24,6 +26,15 @@ const COLUMNS = [
   ['deaths', 'Deaths'],
 ] as const;
 
+/** Deepways loot cell (#386): Sunbeams, keepsake emojis, new keywords */
+function lootText(loot: DeepwaysLoot): string {
+  const parts = [`+${loot.sunbeams} ☀`];
+  for (const id of loot.items) parts.push(getPocketItemDef(id as PocketItemId)?.emoji ?? id);
+  for (const id of loot.keywords) parts.push(`🔑 ${getKeyword(id)?.label ?? id}`);
+  if (loot.pocketFull > 0) parts.push('Pocket full');
+  return parts.join(' ');
+}
+
 function formatTime(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -35,6 +46,7 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
   const summary = dungeon.summary;
   if (!summary || hidden) return null;
   const victory = dungeon.outcome === 'VICTORY';
+  const hasLoot = summary.players.some((p) => p.loot);
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
@@ -75,7 +87,7 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
           </button>
         </div>
 
-        {dungeon.pathNodeIds.length > 0 && (
+        {dungeon.map.length > 0 && (
           <div aria-label="Path" className="flex flex-wrap items-center justify-center gap-1 border-b border-white/5 px-5 py-2.5 text-base">
             {dungeon.pathNodeIds.map((id, i) => {
               const kind = dungeon.map.find((n) => n.id === id)?.kind;
@@ -115,6 +127,7 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
                   {label}
                 </th>
               ))}
+              {hasLoot && <th className="py-1 pl-3 font-semibold">Loot</th>}
             </tr>
           </thead>
           <tbody>
@@ -126,6 +139,7 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
                     {p[key]}
                   </td>
                 ))}
+                {hasLoot && <td className="whitespace-nowrap py-1.5 pl-3 font-bold text-amber-200">{p.loot ? lootText(p.loot) : ''}</td>}
               </tr>
             ))}
           </tbody>
