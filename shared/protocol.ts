@@ -701,6 +701,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     difficulty: z.enum(DIFFICULTY_IDS).optional(),
   }),
   // Deepways (#382): three keyword ids in slot order; `dev` skips the gate reach (server rejects it in production)
+  z.object({ type: z.literal('deepways_open') }).strict(),
   z
     .object({
       type: z.literal('deepways_enter'),

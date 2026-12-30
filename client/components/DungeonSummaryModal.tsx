@@ -81,7 +81,8 @@ export function DungeonSummaryModal({ dungeon, onReturn, onPostAction }: Dungeon
               const kind = dungeon.map.find((n) => n.id === id)?.kind;
               return (
                 kind && (
-                  <span key={id} className="flex items-center gap-1" title={NODE_KIND_LABELS[kind]}>
+                  // Index key: Deepways revisits repeat ids (#390)
+                  <span key={i} className="flex items-center gap-1" title={NODE_KIND_LABELS[kind]}>
                     {i > 0 && <span className="text-[10px] text-slate-600">›</span>}
                     {NODE_KIND_ICONS[kind]}
                   </span>

@@ -7,11 +7,12 @@ import { DEEPWAYS_TEMPLATE_MAPS, DEEPWAYS_TEMPLATES } from '../shared/deepwaysTe
 import { KEYWORDS } from '../shared/keywords.js';
 import { lintMap } from '../shared/mapLint.js';
 import type { ServerMessage } from '../shared/protocol.js';
-import { getDungeonExitSpawn } from '../shared/world.js';
+import { getRoomDefinition } from '../shared/world.js';
 
 // #382: DEEPWAYS flag, entry rules and the generic template pool
 const USER: AuthUser = { id: 'discord-dw-1', username: 'Delve', provider: 'discord', discordAvatarUrl: null, avatarId: 'cosmo', avatarCustom: null, statusText: '', nameColor: 'amber' };
 const TRIPLE = ['ember', 'hollow', 'shallow'];
+const DEEPWAY_GATE = getRoomDefinition('lantern-grove').props.find((p) => p.kind === 'deepway_gate')!;
 
 let manager: RoomManager;
 afterEach(() => manager.stopAll());
@@ -20,7 +21,7 @@ function join(deepways: DeepwaysFlag | undefined, admin = false) {
   manager = new RoomManager({ enableNpcLoop: false, isProduction: false, deepways, isAdmin: () => admin });
   const inbox: ServerMessage[] = [];
   const id = manager.addPlayer(USER, (m) => inbox.push(m));
-  manager.switchRoom(id, 'lantern-grove', getDungeonExitSpawn());
+  manager.switchRoom(id, 'lantern-grove', DEEPWAY_GATE);
   // Direct calls: the message has a room-switch cooldown
   const enter = (keywords: unknown = TRIPLE, dev?: boolean) => {
     manager.enterDeepway(id, keywords, dev);
@@ -50,7 +51,7 @@ describe('Deepways entry (#382)', () => {
     const { id, enter } = join('on');
     expect(enter(['hollow', 'ember', 'shallow'])).toBe('lantern-grove');
     expect(enter(['ember', 'hollow'])).toBe('lantern-grove');
-    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, { x: getDungeonExitSpawn().x + 700, y: 500 });
+    Object.assign(manager.getRoom('lantern-grove').getClient(id)!.player, { x: DEEPWAY_GATE.x - 700, y: 500 });
     expect(enter()).toBe('lantern-grove');
     // Dev entry (non-production) skips the gate
     const room = enter(TRIPLE, true);

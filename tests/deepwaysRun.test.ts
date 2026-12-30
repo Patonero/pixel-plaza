@@ -86,11 +86,10 @@ describe('Deepways crawl (#382)', () => {
   it('a full run clears floor by floor to the Idol', () => {
     const { dw, node, state, clear, goTo, standAll, step, run, results } = setup();
     expect(state().roomCount).toBe(dw.floors.length);
-    expect(state().map).toEqual([]);
     for (const floor of dw.floors) {
       expect(node().id).toBe(floor.startId);
       expect(state().roomIndex).toBe(floor.index);
-      expect(state().stageLabel).toBe(`Floor ${floor.index + 1}/${dw.floors.length}`);
+      expect(state().stageLabel).toBe(`B${floor.index + 1}`);
       goTo(floor.exitId);
       clear();
       if (node().role === 'idol') break;
@@ -145,7 +144,7 @@ describe('Deepways crawl (#382)', () => {
     standAll(stairs);
     step();
     expect(node().id).toBe(dw.floors[1]!.startId);
-    expect(state().stageLabel).toBe(`Floor 2/${dw.floors.length}`);
+    expect(state().stageLabel).toBe('B2');
   });
 
   it('a downed member stands up free on a new floor only', () => {
@@ -177,5 +176,41 @@ describe('Deepways crawl (#382)', () => {
     expect(mapAt).toBeGreaterThanOrEqual(0);
     expect(mapAt).toBeLessThan(stateAt);
     expect(engine.runtimeMap()?.id).toBe(tpl);
+  });
+});
+
+describe('Deepways floor map (#390)', () => {
+  it('shows visited rooms and the rooms behind their doors, on grid cells', () => {
+    const { dw, node, state, clear, walk } = setup();
+    const start = dw.floors[0]!.rooms.find((r) => r.id === dw.floors[0]!.startId)!;
+    const neighbours = dw.floors[0]!.rooms.filter((r) => [0, 1, 2, 3].some((s) => start.doors & (1 << s) && r.x === start.x + SIDE_DX[s]! && r.y === start.y + SIDE_DY[s]!));
+    const map = () => new Map(state().map.map((n) => [n.id, n]));
+    expect(map().get(start.id)).toMatchObject({ row: start.x, col: start.y, kind: start.kind });
+    expect([...map().get(start.id)!.next].sort()).toEqual(neighbours.map((r) => r.id).sort());
+    // A room not yet visited hides its role and doors
+    for (const r of neighbours) expect(map().get(r.id)).toMatchObject({ row: r.x, col: r.y, kind: 'combat', next: [] });
+    expect(map().size).toBe(1 + neighbours.length);
+    clear();
+    const side = [0, 1, 2, 3].find((s) => start.doors & (1 << s))!;
+    walk(side);
+    const first = node();
+    expect(map().get(first.id)!.kind).toBe(first.kind);
+    clear();
+    walk(oppositeDoor(side));
+    // Revisit: the path repeats ids, the map keeps one node per room
+    expect(state().pathNodeIds.filter((id) => id === start.id)).toHaveLength(2);
+    expect(state().map.filter((n) => n.id === start.id)).toHaveLength(1);
+  });
+
+  it('holds only the current floor once the party takes the stairs', () => {
+    const { dw, node, state, clear, goTo, standAll, step } = setup();
+    goTo(dw.floors[0]!.exitId);
+    clear();
+    expect(state().map.find((n) => n.id === node().id)!.kind).toBe('stairs');
+    standAll(getArenaDefinition(node().templateId).arena!.exitGates[0]!);
+    step();
+    const floor2 = new Set(dw.floors[1]!.rooms.map((r) => r.id));
+    expect(state().map.length).toBeGreaterThan(0);
+    expect(state().map.every((n) => floor2.has(n.id))).toBe(true);
   });
 });

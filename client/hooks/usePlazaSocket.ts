@@ -180,6 +180,8 @@ export interface PlazaSocketState {
   combatVfxRef: RefObject<CombatVfxEvent[]>;
   dungeon: DungeonRunState | null;
   combatProgress: CombatProgressionState | null;
+  /** DEEPWAYS flag allows this player (#389) */
+  deepways: boolean;
   combatTuningRev: number;
   clubLounge: ClubLoungeState | null;
   loft: LoftState | null;
@@ -273,6 +275,8 @@ export interface PlazaSocketState {
   setCombatBuild: (build: CombatBuild) => void;
   equipCombatGear: (slot: GearSlot, gearId: string) => void;
   enterDungeon: (dungeonId: DungeonId, difficulty?: DifficultyId) => void;
+  openDeepways: () => void;
+  enterDeepway: (keywords: string[]) => void;
   joinPartyDungeon: (instanceId: string) => void;
   dismissDungeonPrompt: () => void;
   leaveDungeon: () => void;
@@ -332,6 +336,7 @@ export function usePlazaSocket(
   const [combatVfx, setCombatVfx] = useState<CombatVfxEvent[]>([]);
   const [dungeon, setDungeon] = useState<DungeonRunState | null>(null);
   const [combatProgress, setCombatProgress] = useState<CombatProgressionState | null>(null);
+  const [deepways, setDeepways] = useState(false);
   const [combatTuningRev, setCombatTuningRev] = useState(0);
   const [clubLounge, setClubLoungeState] = useState<ClubLoungeState | null>(null);
   const serverClubRef = useRef<ClubLoungeState | null>(null);
@@ -565,6 +570,7 @@ export function usePlazaSocket(
               setPendingDungeonPrompt(null);
             }
             setCombatProgress(msg.combatProgress ?? null);
+            setDeepways(msg.deepways === true);
             setClubLounge(msg.clubLounge ?? null);
             serverLoftRef.current = msg.loft ?? null;
             applyLoft(msg.roomId, msg.loft ?? null);
@@ -1200,6 +1206,8 @@ export function usePlazaSocket(
         send({ type: 'combat_set_build', weapons: build.weapons, abilities: build.abilities }),
       equipCombatGear: (slot: GearSlot, gearId: string) =>
         send({ type: 'combat_equip', slot, gearId }),
+      openDeepways: () => send({ type: 'deepways_open' }),
+      enterDeepway: (keywords: string[]) => send({ type: 'deepways_enter', keywords }),
       enterDungeon: (dungeonId: DungeonId, difficulty?: DifficultyId) =>
         send({
           type: 'dungeon_enter',
@@ -1262,6 +1270,7 @@ export function usePlazaSocket(
     combatVfxRef,
     dungeon,
     combatProgress,
+    deepways,
     combatTuningRev,
     clubLounge,
     loft,

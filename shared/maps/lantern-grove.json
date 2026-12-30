@@ -15,6 +15,7 @@
     {"id":"grove-lantern-stone","kind":"prop","propKind":"landmark","label":"Grove Waystone","x":770,"y":206,"radius":64,"loreLine":"One-hit tag shares 100% rewards with every helper."},
     {"id":"grove-armory","kind":"prop","propKind":"armory","label":"Armory","x":355,"y":111,"radius":64},
     {"id":"grove-dungeon-gate","kind":"prop","propKind":"dungeon_gate","label":"Crypt & Sanctum Gate","x":218,"y":111,"radius":82},
+    {"id":"grove-deepway-gate","kind":"prop","propKind":"deepway_gate","label":"Deepway Gate","x":1060,"y":290,"radius":72},
     {"id":"npc-rowan","kind":"npc","x":899,"y":116,"facing":"down","waypoints":[{"x":1119,"y":102,"waitMs":1000},{"x":889,"y":126,"waitMs":1000},{"x":1119,"y":202,"waitMs":1000}],"patrol":"loop","idleFacings":["down","right"],"name":"Rowan","avatarId":"cinder","statusText":"Some Schmuck","lines":["Welcome to Lantern Grove! Watch the painted ground telegraphs before they flash.","Everyone who lands a hit shares full Sunbeams when a spirit falls.","Parry at the right moment or cheer beside a dizzy friend to lend a hand!"],"emotes":["wave","sparkle"],"welcomeLine":"Welcome to Lantern Grove! Step south when you are ready to spar with the spirits."},
     {"id":"grove-wisp-west","kind":"mob-spawn","enemyId":"grove-wisp","x":223,"y":517},
     {"id":"grove-bramble-east","kind":"mob-spawn","enemyId":"moss-bramble","x":1030,"y":472},

@@ -2034,6 +2034,8 @@ export interface RoomManagerOptions {
   isAdmin?: (userId: string) => boolean;
   /** DEEPWAYS flag (#382); absent = off */
   deepways?: DeepwaysFlag;
+  /** Deepways (#389): grants the starter keywords, then returns the owned ids; absent = no ownership check (tests) */
+  ownedKeywords?: (userId: string) => string[];
   /** Dev combat tuning messages are accepted only when this is explicitly false. */
   isProduction?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
@@ -2553,7 +2555,10 @@ export class RoomManager {
     if (!this.canEnterDeepways(client.user.id)) return refuse('Deepways closed');
     if (dev && this.options.isProduction !== false) return refuse('Dev entry disabled');
     if (!isValidTriple(keywords)) return refuse('Unknown keywords');
-    // #389: keyword ownership check goes here (dev entry skips it)
+    if (!dev && this.options.ownedKeywords) {
+      const owned = this.options.ownedKeywords(client.user.id);
+      if (!keywords.every((id) => owned.includes(id))) return refuse('Keyword locked');
+    }
     const traits = resolveTraits(keywords)!;
     return this.enterDungeon(connectionId, FAMILIES[traits.family].dungeonId, 'normal', { keywords, dev });
   }
@@ -2588,7 +2593,8 @@ export class RoomManager {
     if (!caller) return null;
 
     // Entry and party pull need the gate prop in this room; party members must stand at it too (#81)
-    const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === 'dungeon_gate');
+    const gateKind = deepways ? 'deepway_gate' : 'dungeon_gate';
+    const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === gateKind);
     if (!gate && !deepways?.dev) return null;
     const atGate = (x: number, y: number) =>
       Boolean(deepways?.dev) || (gate !== undefined && Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx);
@@ -3099,6 +3105,11 @@ export class RoomManager {
 
     if (msg.type === 'dungeon_enter') {
       this.enterDungeon(connectionId, msg.dungeonId, msg.difficulty);
+      return;
+    }
+
+    if (msg.type === 'deepways_open') {
+      if (this.canEnterDeepways(client.user.id)) this.options.ownedKeywords?.(client.user.id);
       return;
     }
 
