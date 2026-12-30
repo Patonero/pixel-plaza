@@ -139,7 +139,12 @@ export type PlayerActionEvent =
   | { kind: 'move' }
   | { kind: 'npc_talk' }
   | { kind: 'build_change'; weapons: readonly string[] }
-  | { kind: 'dungeon_enter'; dungeonId: DungeonId; difficulty: DifficultyId };
+  | { kind: 'dungeon_enter'; dungeonId: DungeonId; difficulty: DifficultyId; mode?: 'deepways' }
+  /** Deepways floor reached (#391), 1-based */
+  | { kind: 'run_floor'; floor: number };
+
+/** Deepways instance keys carry `dw-` in the last part (#382): their entries stay out of the route funnel (#391) */
+const deepwaysMode = (instanceId: string): 'deepways' | undefined => (instanceId.includes(':dw-') ? 'deepways' : undefined);
 
 export interface BrewCompleteInfo {
   hostUserId: string;
@@ -541,6 +546,9 @@ export class PlazaRoom {
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
           onDungeonRunEnded: options?.onDungeonRunEnded,
+          onRunFloor: (accountIds, floor) => {
+            for (const id of accountIds) this.onPlayerAction?.(id, { kind: 'run_floor', floor });
+          },
         })
       : null;
     const seedChat = createInitialSeedChat(this.roomId);
@@ -2663,12 +2671,12 @@ export class RoomManager {
 
     for (const memberId of memberConnIds) {
       const userId = currentRoom.getClient(memberId)?.user.id;
-      // shortcut: Deepways entries are not in the route funnel, #391 adds mode stats
-      if (this.switchRoom(memberId, instanceId) && userId && !deepways) {
+      if (this.switchRoom(memberId, instanceId) && userId) {
         this.onPlayerAction?.(userId, {
           kind: 'dungeon_enter',
           dungeonId,
           difficulty: resolvedDifficulty,
+          mode: deepwaysMode(instanceId),
         });
       }
     }
@@ -2738,6 +2746,7 @@ export class RoomManager {
         kind: 'dungeon_enter',
         dungeonId: dungeonState.dungeonId,
         difficulty: dungeonState.difficulty,
+        mode: deepwaysMode(instanceId),
       });
     }
     return true;
@@ -3138,7 +3147,12 @@ export class RoomManager {
       // A restart is a new entry for the funnel (#204)
       if (dungeon) {
         for (const c of room.getConnectedClientSnapshots()) {
-          this.onPlayerAction?.(c.userId, { kind: 'dungeon_enter', dungeonId: dungeon.dungeonId, difficulty: dungeon.difficulty });
+          this.onPlayerAction?.(c.userId, {
+            kind: 'dungeon_enter',
+            dungeonId: dungeon.dungeonId,
+            difficulty: dungeon.difficulty,
+            mode: deepwaysMode(roomKey),
+          });
         }
       }
       return;

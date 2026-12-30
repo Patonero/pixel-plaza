@@ -209,6 +209,12 @@ export function createAdminRouter(
     return c.json({ days, ...profiles.getDungeonMetrics(Date.now() - days * DAY_MS) });
   });
 
+  // Mode comparison (#391): route vs Deepways over 7 and 30 days
+  admin.get('/modes', (c) => {
+    const now = Date.now();
+    return c.json({ d7: analytics.modeStats(now - 7 * DAY_MS), d30: analytics.modeStats(now - 30 * DAY_MS) });
+  });
+
   // Reproduce a run (#132): same spec in a private, unranked instance; the admin must be online in-game
   admin.post('/dungeons/clone', async (c) => {
     const parsed = CloneSchema.safeParse(await c.req.json().catch(() => null));
