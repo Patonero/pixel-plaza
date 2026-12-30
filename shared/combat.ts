@@ -2753,6 +2753,8 @@ export interface CombatProgressionState {
   activeTitle: string | null;
   masteryXp: Record<StanceId, number>;
   clears: Record<string, number>;
+  /** Owned Deepways keyword ids (#388), catalogue order */
+  keywords: string[];
 }
 
 export const MASTERY_XP_PER_RANK = 100;
