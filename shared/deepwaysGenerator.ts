@@ -4,6 +4,7 @@ import type { DungeonSeedSpec, GeneratedRoomNode } from './dungeonGenerator.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import { DEEPWAYS_GEN_VERSION, FAMILIES, deepwaysSeed, resolveTraits, type DeepwaysTraits, type FamilyId, type KeywordTriple } from './keywords.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
+import type { RuntimeRoomId } from './world.js';
 
 export const DEEPWAYS_ROLES = ['start', 'combat', 'ambush', 'treasure', 'rest', 'stairs', 'idol'] as const;
 export type DeepwaysRole = (typeof DEEPWAYS_ROLES)[number];
@@ -27,7 +28,7 @@ export const DEEPWAYS_ROLE_KIND: Record<DeepwaysRole, RoomKind> = {
   ambush: 'twist',
   treasure: 'treasure',
   rest: 'rest',
-  stairs: 'event',
+  stairs: 'stairs',
   idol: 'boss',
 };
 
@@ -48,9 +49,9 @@ export interface DeepwaysTemplate {
   families: readonly FamilyId[];
 }
 
-export interface DeepwaysRoomNode extends Omit<GeneratedRoomNode, 'templateId'> {
-  /** shortcut: plain string until the runtime room registry (#378) knows Deepways templates */
-  templateId: string;
+export interface DeepwaysRoomNode extends GeneratedRoomNode {
+  /** A pool template id; the runner registers it before the room plays (#378) */
+  templateId: RuntimeRoomId;
   role: DeepwaysRole;
   /** Same as row */
   floor: number;
@@ -148,7 +149,7 @@ function growLayout(rng: () => number, target: number): Layout {
 }
 
 /** Template for a role and door mask: family then generic, unused on this floor first. */
-function pickTemplate(rng: () => number, pool: readonly DeepwaysTemplate[], role: DeepwaysRole, doors: number, family: FamilyId, used: Set<string>): string {
+function pickTemplate(rng: () => number, pool: readonly DeepwaysTemplate[], role: DeepwaysRole, doors: number, family: FamilyId, used: Set<string>): RuntimeRoomId {
   const fits = pool.filter((tpl) => tpl.roles.includes(role) && (tpl.doors & doors) === doors);
   const tiers = [
     fits.filter((tpl) => tpl.families.includes(family) && !used.has(tpl.id)),
@@ -160,7 +161,8 @@ function pickTemplate(rng: () => number, pool: readonly DeepwaysTemplate[], role
   if (!tier) throw new Error(`deepways: no template for ${role} doors ${doors}`);
   const id = pickOne(rng, tier).id;
   used.add(id);
-  return id;
+  // Pool ids start with dw- (shared/deepwaysTemplates.ts checks); test pools may use any id
+  return id as RuntimeRoomId;
 }
 
 /** One floor. Floors draw only from their own streams, so they can be generated in any order. */

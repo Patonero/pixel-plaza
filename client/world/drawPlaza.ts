@@ -286,7 +286,8 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'lantern-grove') drawLanternGroveStatic(octx);
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
-  else if (tpl.startsWith('crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
+  // Generic Deepways rooms (#382) use the crypt art
+  else if (tpl.startsWith('crypt-') || tpl.startsWith('dw-crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else if (tpl === 'home-loft') drawLoftStatic(octx);
@@ -401,7 +402,7 @@ export function drawRoomGround(
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
-  else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time);
+  else if (tpl.startsWith('crypt-') || tpl.startsWith('dw-crypt-')) drawCryptArenaAnimated(ctx, time);
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaAnimated(ctx, time);
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(ctx, time, options?.clubLounge ?? null, options?.loft ?? null);

@@ -1,5 +1,8 @@
 import 'dotenv/config';
 
+/** Deepways crawl (#382, DEEPWAYS env): off, admins only, or everyone */
+export type DeepwaysFlag = 'off' | 'admin' | 'on';
+
 export const DEFAULT_DEV_SESSION_SECRET = 'pixel-plaza-dev-secret-change-in-production';
 
 export interface AppConfig {
@@ -27,6 +30,8 @@ export interface AppConfig {
   grafanaUrl?: string;
   /** Dev only (`npm run dev` or MAPS_WRITE_REPO=1; ignored in production): published maps also write shared/maps/*.json (#247, #335) */
   mapsWriteRepo?: boolean;
+  /** Absent = off */
+  deepways?: DeepwaysFlag;
 }
 
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
@@ -77,6 +82,7 @@ export function loadConfig(): AppConfig {
     .map((id) => id.trim())
     .filter(Boolean);
   const grafanaUrl = (process.env.GRAFANA_URL || '').trim();
+  const deepwaysEnv = (process.env.DEEPWAYS || '').trim();
 
   return {
     port,
@@ -96,6 +102,7 @@ export function loadConfig(): AppConfig {
     appVersion,
     adminUserIds,
     grafanaUrl,
+    deepways: deepwaysEnv === 'on' || deepwaysEnv === 'admin' ? deepwaysEnv : 'off',
     mapsWriteRepo: process.env.NODE_ENV !== 'production' && (process.env.MAPS_WRITE_REPO === '1' || process.argv.includes('--maps-write-repo')),
   };
 }
