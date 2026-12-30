@@ -4,6 +4,7 @@ import type { DecorKind } from './decor.js';
 import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
+import type { ElementId } from './keywords.js';
 import type { AvatarId } from './avatars.js';
 import type { EmoteId } from './emotes.js';
 import { HOME_LOFT_ROOM_DEFINITION, compileLoftRoom, type GridLayoutItem } from './lofts.js';
@@ -412,6 +413,8 @@ interface DungeonArenaSlot {
   doorVoteEndsAt: number | null;
   /** Deepways door mask (#379): bit i = door slot i (DOOR_SIDES order) leads somewhere; other slots are wall */
   doorMask: number;
+  /** Deepways element (#387): tints enemies and the light; null in route runs */
+  element: ElementId | null;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
@@ -430,10 +433,11 @@ export function setDungeonArena(
   doors: readonly RunDoor[] = NO_DOORS,
   doorNeed = 0,
   doorVoteEndsAt: number | null = null,
-  doorMask = 0
+  doorMask = 0,
+  element: ElementId | null = null
 ): void {
   const prev = dungeonArenas.get(roomKey)?.arenaId;
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask, element });
   if (prev && prev !== arenaId) releaseArenaTemplate(prev);
 }
 
@@ -457,7 +461,7 @@ export function isCampfireLit(roomKey: string): boolean {
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomKind' | 'lightingPreset'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt' | 'doorMask'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt' | 'doorMask' | 'element'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -472,7 +476,8 @@ export function syncDungeonArena(
     state.lifecycle === 'ACTIVE' && state.roomState === 'CLEARED' ? (state.doors ?? NO_DOORS) : NO_DOORS,
     state.doorNeed ?? 0,
     state.doorVoteEndsAt ?? null,
-    state.doorMask ?? 0
+    state.doorMask ?? 0,
+    state.element ?? null
   );
 }
 

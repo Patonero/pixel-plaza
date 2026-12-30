@@ -1,6 +1,7 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
 import { PLAYER_SPEED, type ArenaTemplateId } from './world.js';
 import type { AffixId } from './affixes.js';
+import type { ElementId } from './keywords.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
 export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window' | 'root';
@@ -2690,6 +2691,8 @@ export interface DungeonRunState {
   doorVoteEndsAt: number | null;
   /** Deepways door mask (#379): bit i opens door slot i (DOOR_SIDES order); absent = 0 */
   doorMask?: number;
+  /** Deepways element (#387): enemy aura and light tint; absent in route runs */
+  element?: ElementId;
   lightingPreset: LightingPreset;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;

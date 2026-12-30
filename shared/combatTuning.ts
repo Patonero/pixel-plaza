@@ -597,6 +597,11 @@ export const COMBAT_TUNING = {
     restChance: 0.35,
     /** Crawl (#382): the party moves once every living member is this close to the same open door or the stairs */
     doorReachPx: 16,
+    /** Scaling (#387): enemy HP and damage x (1 + (level - levelBase) x perStep) */
+    levelHpPerStep: 0.06,
+    levelDmgPerStep: 0.03,
+    /** Affix weight x this for the affixes the run's element favours */
+    elementAffixBias: 3,
   },
 };
 
@@ -838,6 +843,9 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['gridSize', 'Floor grid', undefined, 15],
     ['growChance', 'Grow chance', '%', 1],
     ['exitMinDoors', 'Exit min doors', undefined, 8],
+    ['levelHpPerStep', 'HP / level', 'x', 0.5],
+    ['levelDmgPerStep', 'Dmg / level', 'x', 0.5],
+    ['elementAffixBias', 'Element affix bias', 'x', 10],
     ['maxFightStreak', 'Fight streak', undefined, 6],
     ['ambushChance', 'Ambush chance', '%', 1],
     ['treasurePerFloor', 'Chests / floor', undefined, 4],

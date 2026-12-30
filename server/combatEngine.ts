@@ -111,7 +111,7 @@ import { decorCollider, isDestructibleDecor } from '../shared/decor.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import { doorInsidePoint } from '../shared/deepwaysDoors.js';
 import { DEEPWAYS_TEMPLATE_MAPS, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
-import type { KeywordTriple } from '../shared/keywords.js';
+import { deepwaysLevelScale, resolveTraits, type KeywordTriple } from '../shared/keywords.js';
 import type { MapFile } from '../shared/mapSchema.js';
 import { DungeonRun, shiftTimestamps, type DungeonRunHost, type PlayerRunStats, type RunEndOutcome } from './dungeonRun.js';
 import { anomalyFlags } from './dungeonScoring.js';
@@ -535,6 +535,8 @@ export class CombatEngine {
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
   private run: DungeonRun | null = null;
+  /** Deepways level (#387); levelBase (x1) outside a Deepway */
+  private deepwaysLevel: number = COMBAT_TUNING.deepways.levelBase;
   private getPartyMemberIds?: CombatEngineOptions['getPartyMemberIds'];
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
@@ -588,6 +590,7 @@ export class CombatEngine {
 
     if (this.dungeonConfig) {
       const cfg = this.dungeonConfig;
+      if (cfg.keywords) this.deepwaysLevel = resolveTraits(cfg.keywords)?.level ?? this.deepwaysLevel;
       this.run = new DungeonRun(
         {
           seed: cfg.seed ?? createDungeonSeed(cfg.dungeonId),
@@ -652,7 +655,8 @@ export class CombatEngine {
     if (this.dungeonConfig) {
       const mod = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty];
       const partyScale = 1 + COMBAT_TUNING.party.hpPerExtra * Math.max(0, humans - 1);
-      return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale));
+      const levelScale = deepwaysLevelScale(this.deepwaysLevel, COMBAT_TUNING.deepways.levelHpPerStep);
+      return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale * levelScale));
     }
     if (def.kind === 'miniboss' || def.kind === 'boss') {
       const scale = 1 + COMBAT_TUNING.scaling.partyHpOverworld * Math.max(0, humans - 1);
@@ -4935,7 +4939,8 @@ export class CombatEngine {
               this.lockBossScaleIfNeeded(casterEnemy);
             }
             const diffScale = this.dungeonConfig
-              ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale
+              ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale *
+                deepwaysLevelScale(this.deepwaysLevel, COMBAT_TUNING.deepways.levelDmgPerStep)
               : 1;
             const partyDmgScale =
               this.dungeonConfig && casterEnemy

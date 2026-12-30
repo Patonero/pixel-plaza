@@ -13,6 +13,7 @@ import type {
 import { COMBAT_ABILITIES, GLAIVE_COMBO_STEPS, WEAPON_ABILITIES } from '@shared/combat';
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { AFFIX_ICONS } from '@shared/affixes';
+import { ELEMENT_COLORS, type ElementId } from '@shared/keywords';
 import { soundEngine } from '../audio/chimes';
 import { roundRectPath } from './canvasUtils';
 import { isRiposteCast, type CombatJuiceController } from './combatJuice';
@@ -562,7 +563,8 @@ export function drawCombatGround(
   combat: CombatSnapshotState,
   wallNow: number,
   juice?: CombatJuiceController,
-  selfId?: string | null
+  selfId?: string | null,
+  element?: ElementId | null
 ): void {
   // 1. Ground zones (pools, Healing Mist, Gravity Well): under live telegraphs (#216 layering)
   const zones = combat.zones;
@@ -604,7 +606,7 @@ export function drawCombatGround(
   for (let i = 0; i < enemies.length; i++) {
     const enemy = enemies[i]!;
     if (enemy.alive) {
-      if (!hiddenEnemies.has(enemy.id)) drawEnemy(ctx, enemy, time, wallNow, juice, selfId);
+      if (!hiddenEnemies.has(enemy.id)) drawEnemy(ctx, enemy, time, wallNow, juice, selfId, element);
     } else if (enemy.respawnAt > 0) {
       drawRespawnRing(ctx, enemy, time, wallNow);
     }
@@ -1266,7 +1268,8 @@ function drawEnemy(
   time: number,
   wallNow: number,
   juice?: CombatJuiceController,
-  selfId?: string | null
+  selfId?: string | null,
+  element?: ElementId | null
 ): void {
   const isBoss = enemy.kind === 'miniboss' || enemy.kind === 'boss';
   const isStunned = enemy.stunUntil > wallNow;
@@ -1293,6 +1296,18 @@ function drawEnemy(
 
   ctx.save();
   ctx.translate(ex, ey);
+
+  // Deepways element aura (#387): the roster wears the run's element
+  if (element) {
+    const tint = ELEMENT_COLORS[element];
+    ctx.fillStyle = tint.aura;
+    ctx.strokeStyle = tint.ring;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, enemy.radius * 0.55, enemy.radius + 7, enemy.radius * 0.45 + 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Snare vine ring around feet
   if (isSnared) {
