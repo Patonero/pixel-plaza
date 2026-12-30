@@ -1,6 +1,7 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
-import { PLAYER_SPEED, type DungeonArenaId } from './world.js';
+import { PLAYER_SPEED, type ArenaTemplateId } from './world.js';
 import type { AffixId } from './affixes.js';
+import type { ElementId } from './keywords.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
 export type EffectKind = 'damage' | 'heal' | 'shield' | 'haste' | 'snare' | 'parry_window' | 'root';
@@ -1263,6 +1264,19 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     telegraphMs: 1100,
     cooldownMs: 0,
     effects: [{ kind: 'damage', amount: 16, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
+  // Deepways trapped chest (#385): the burst before the loot
+  'chest-trap': {
+    id: 'chest-trap',
+    name: 'Chest Trap',
+    emoji: '💥',
+    shape: 'circle',
+    range: 0,
+    radius: 90,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 18, target: 'enemy' }],
     visual: 'enemy-circle',
   },
   'mote-flare': {
@@ -2664,7 +2678,7 @@ export interface DungeonRunState {
   stageLabel: string;
   clearedAt: number | null;
   /** The exit gate is open only while ACTIVE and CLEARED. */
-  arenaId: DungeonArenaId;
+  arenaId: ArenaTemplateId;
   /** Shared revive pool (#129). */
   livesRemaining: number;
   /** Set once the run reaches SUMMARY. */
@@ -2688,6 +2702,10 @@ export interface DungeonRunState {
   doors: readonly RunDoor[];
   doorNeed: number;
   doorVoteEndsAt: number | null;
+  /** Deepways door mask (#379): bit i opens door slot i (DOOR_SIDES order); absent = 0 */
+  doorMask?: number;
+  /** Deepways element (#387): enemy aura and light tint; absent in route runs */
+  element?: ElementId;
   lightingPreset: LightingPreset;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;
@@ -2703,6 +2721,36 @@ export interface DungeonRunState {
   eventMarkers: RoomEventMarker[];
   /** Braziers: when the order flash cycle (re)started (server clock); null otherwise. */
   eventCycleAt: number | null;
+  /** Deepways Wisp Circles in this room (#384); absent outside Deepways */
+  circles?: WispCircleView[];
+  /** Deepways chests in this room (#385) */
+  chests?: DeepwaysChestView[];
+}
+
+/** A Deepways chest as players see it (#385); a trapped chest shows only once it arms. `idol` = the Lantern Idol's chest. */
+export interface DeepwaysChestView {
+  x: number;
+  y: number;
+  kind: 'chest' | 'idol';
+  state: 'closed' | 'arming' | 'open';
+  /** Idol chest (#386): when the run-complete beat started (server clock) */
+  beatAt?: number;
+}
+
+/** One player's Deepways loot this run (#385); `pocketFull` = items that did not fit */
+export interface DeepwaysLoot {
+  sunbeams: number;
+  items: string[];
+  keywords: string[];
+  pocketFull: number;
+}
+
+/** A Wisp Circle as players see it (#384); what it holds stays on the server until it opens. */
+export interface WispCircleView {
+  x: number;
+  y: number;
+  r: number;
+  state: 'idle' | 'glow' | 'open';
 }
 
 /** A floor plate or brazier placed by a room event (#159). `order` is the brazier's place in the sequence. */
@@ -2723,6 +2771,8 @@ export interface DungeonRunSummaryPlayer {
   poiseBreaks: number;
   revives: number;
   deaths: number;
+  /** Deepways loot (#385); absent in route runs */
+  loot?: DeepwaysLoot;
 }
 
 export interface DungeonRunSummary {
@@ -2741,6 +2791,8 @@ export interface CombatProgressionState {
   activeTitle: string | null;
   masteryXp: Record<StanceId, number>;
   clears: Record<string, number>;
+  /** Owned Deepways keyword ids (#388), catalogue order */
+  keywords: string[];
 }
 
 export const MASTERY_XP_PER_RANK = 100;

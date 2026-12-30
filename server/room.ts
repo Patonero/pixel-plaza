@@ -5,7 +5,9 @@ import { accountIdFor, publicId } from './publicIds.js';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
+import { CombatEngine, type CombatCarry, type CombatEngineOptions, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
+import type { DeepwaysFlag } from './config.js';
+import { FAMILIES, isValidTriple, resolveTraits, type KeywordTriple } from '../shared/keywords.js';
 import type { PartyOnlinePlayer } from './party.js';
 import { MAX_HUMANS_PER_ROOM, normalizeChatText, sanitizeChatText } from './moderation.js';
 import { RoomMinigameController } from './minigames.js';
@@ -137,7 +139,12 @@ export type PlayerActionEvent =
   | { kind: 'move' }
   | { kind: 'npc_talk' }
   | { kind: 'build_change'; weapons: readonly string[] }
-  | { kind: 'dungeon_enter'; dungeonId: DungeonId; difficulty: DifficultyId };
+  | { kind: 'dungeon_enter'; dungeonId: DungeonId; difficulty: DifficultyId; mode?: 'deepways' }
+  /** Deepways floor reached (#391), 1-based */
+  | { kind: 'run_floor'; floor: number };
+
+/** Deepways instance keys carry `dw-` in the last part (#382): their entries stay out of the route funnel (#391) */
+const deepwaysMode = (instanceId: string): 'deepways' | undefined => (instanceId.includes(':dw-') ? 'deepways' : undefined);
 
 export interface BrewCompleteInfo {
   hostUserId: string;
@@ -397,6 +404,8 @@ export interface PlazaRoomOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  /** Deepways chest payout (#385) */
+  onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
@@ -539,6 +548,10 @@ export class PlazaRoom {
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
           onDungeonRunEnded: options?.onDungeonRunEnded,
+          onRunFloor: (accountIds, floor) => {
+            for (const id of accountIds) this.onPlayerAction?.(id, { kind: 'run_floor', floor });
+          },
+          onDeepwaysLoot: options?.onDeepwaysLoot,
         })
       : null;
     const seedChat = createInitialSeedChat(this.roomId);
@@ -746,6 +759,8 @@ export class PlazaRoom {
       rooms?: RoomSummary[];
       rates?: RateState;
       combatCarry?: CombatCarry;
+      /** Deepways flag for this player (#382) */
+      deepways?: boolean;
     }
   ): string {
     const base = publicId(user.id);
@@ -798,6 +813,7 @@ export class PlazaRoom {
       ? (this.getClubLoungeSnapshot?.(this.clubConfig.clubId, user.id)?.lounge ?? null)
       : null;
 
+    const runtimeMap = this.combat?.runtimeMap();
     send({
       type: 'welcome',
       roomId: publicRoomKey(this.roomId),
@@ -821,7 +837,9 @@ export class PlazaRoom {
       combatProgress: this.getInitialCombatProgress?.(user.id) ?? null,
       clubLounge,
       loft: this.getLoftState?.(user.id) ?? null,
-      mapOverrides: liveMapOverrides(),
+      // A run-time room (#382) is in no map file: the joiner needs it before the dungeon state
+      mapOverrides: runtimeMap ? [...liveMapOverrides(), runtimeMap] : liveMapOverrides(),
+      deepways: options?.deepways ?? false,
     });
 
     this.broadcastExcept(connectionId, {
@@ -1996,6 +2014,7 @@ const MESSAGE_COOLDOWNS: Partial<Record<ClientMessage['type'], LimitKey>> = {
   club_enter_lounge: 'roomSwitchCooldownMs',
   club_leave_lounge: 'roomSwitchCooldownMs',
   dungeon_enter: 'roomSwitchCooldownMs',
+  deepways_enter: 'roomSwitchCooldownMs',
   dungeon_join_party: 'roomSwitchCooldownMs',
   dungeon_leave: 'roomSwitchCooldownMs',
   dungeon_post_action: 'roomSwitchCooldownMs',
@@ -2016,6 +2035,10 @@ export interface RoomManagerOptions {
   enableNpcLoop?: boolean;
   /** ADMIN_USER_IDS check for in-game admin commands (#132); absent = nobody is admin */
   isAdmin?: (userId: string) => boolean;
+  /** DEEPWAYS flag (#382); absent = off */
+  deepways?: DeepwaysFlag;
+  /** Deepways (#389): grants the starter keywords, then returns the owned ids; absent = no ownership check (tests) */
+  ownedKeywords?: (userId: string) => string[];
   /** Dev combat tuning messages are accepted only when this is explicitly false. */
   isProduction?: boolean;
   initialArcadeScores?: ArcadeScoreEntry[];
@@ -2047,6 +2070,7 @@ export interface RoomManagerOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   getInitialClubBadge?: (userId: string) => ClubBadge | null;
   getClubLoungeSnapshot?: (
     clubId: string,
@@ -2310,6 +2334,7 @@ export class RoomManager {
     room.addPlayer(user, send, {
       connectionId,
       rooms: this.getRoomSummaries(),
+      deepways: this.canEnterDeepways(user.id),
     });
     this.broadcastRoomsUpdate();
     send({ type: 'combat_tuning', overrides: getTuningOverrides() });
@@ -2459,6 +2484,7 @@ export class RoomManager {
       rooms: this.getRoomSummaries(),
       rates: removed,
       combatCarry: this.takeCombatCarry(removed.user.id, targetRoomKey),
+      deepways: this.canEnterDeepways(removed.user.id),
     });
     this.broadcastRoomsUpdate();
     this.partyHandler?.handlePlayerRoomChanged(removed.user.id);
@@ -2509,12 +2535,37 @@ export class RoomManager {
         if (boundPartyId) {
           this.broadcastPartyDungeonCleared(boundPartyId, instanceId);
         }
-        this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
+        // Deepways keeps out of the route clear and wipe analytics (#382)
+        if (dungeonConfig.mode !== 'deepways') this.options.onDungeonCleared?.(userIds, clearedDungeonId, clearedDifficulty);
       },
-      onDungeonWiped: this.options.onDungeonWiped,
+      onDungeonWiped: dungeonConfig.mode === 'deepways' ? undefined : this.options.onDungeonWiped,
       onDungeonRunEnded: this.options.onDungeonRunEnded,
+      onDeepwaysLoot: this.options.onDeepwaysLoot,
       isUsernameTaken: this.options.isUsernameTaken,
     });
+  }
+
+  /** Deepways (#382): the flag allows this account in */
+  canEnterDeepways(userId: string): boolean {
+    const flag = this.options.deepways ?? 'off';
+    return flag === 'on' || (flag === 'admin' && Boolean(this.options.isAdmin?.(userId)));
+  }
+
+  /** Deepways entry (#382): flag and a valid triple, then the gate and party rules of dungeon_enter. `dev` (non-production) skips the gate. */
+  enterDeepway(connectionId: string, keywords: unknown, dev = false): string | null {
+    const roomKey = this.playerRooms.get(connectionId);
+    const client = roomKey ? this.getRoom(roomKey).getClient(connectionId) : undefined;
+    if (!client) return null;
+    const refuse = (message: string) => (client.send({ type: 'error', message }), null);
+    if (!this.canEnterDeepways(client.user.id)) return refuse('Deepways closed');
+    if (dev && this.options.isProduction !== false) return refuse('Dev entry disabled');
+    if (!isValidTriple(keywords)) return refuse('Unknown keywords');
+    if (!dev && this.options.ownedKeywords) {
+      const owned = this.options.ownedKeywords(client.user.id);
+      if (!keywords.every((id) => owned.includes(id))) return refuse('Keyword locked');
+    }
+    const traits = resolveTraits(keywords)!;
+    return this.enterDungeon(connectionId, FAMILIES[traits.family].dungeonId, 'normal', { keywords, dev });
   }
 
   /** Admin clone (#132): a private, unranked instance on a pinned spec; the admin's live connection moves in. Play room (#252) pins one arena. */
@@ -2533,7 +2584,9 @@ export class RoomManager {
   enterDungeon(
     connectionId: string,
     dungeonId: DungeonId,
-    difficulty?: DifficultyId
+    difficulty?: DifficultyId,
+    /** Deepways (#382): the run uses these keywords on the family's base zone */
+    deepways?: { keywords: KeywordTriple; dev: boolean }
   ): string | null {
     const def = DUNGEON_DEFS[dungeonId];
     if (!def) return null;
@@ -2545,10 +2598,11 @@ export class RoomManager {
     if (!caller) return null;
 
     // Entry and party pull need the gate prop in this room; party members must stand at it too (#81)
-    const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === 'dungeon_gate');
-    if (!gate) return null;
+    const gateKind = deepways ? 'deepway_gate' : 'dungeon_gate';
+    const gate = getRoomDefinition(currentRoomKey).props.find((p) => p.kind === gateKind);
+    if (!gate && !deepways?.dev) return null;
     const atGate = (x: number, y: number) =>
-      Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx;
+      Boolean(deepways?.dev) || (gate !== undefined && Math.hypot(gate.x - x, gate.y - y) <= gate.radius + COMBAT_TUNING.world.propReachPx);
     if (!atGate(caller.player.x, caller.player.y)) return null;
 
     const party = this.partyHandler?.getPartyForUser(caller.user.id) ?? null;
@@ -2569,9 +2623,9 @@ export class RoomManager {
     }
 
     const resolvedDifficulty: DifficultyId = difficulty ?? def.defaultDifficulty;
-    const instanceId = party
-      ? `dungeon:${dungeonId}:${party.id}`
-      : `dungeon:${dungeonId}:${crypto.randomUUID().slice(0, 8)}`;
+    // Deepways keys keep the base zone in the middle part: room name, combat and lighting tint come from it
+    const tag = deepways ? 'dw-' : '';
+    const instanceId = party ? `dungeon:${dungeonId}:${tag}${party.id}` : `dungeon:${dungeonId}:${tag}${crypto.randomUUID().slice(0, 8)}`;
 
     if (this.rooms.has(instanceId)) {
       this.cleanupIfEmptyInstance(instanceId, true);
@@ -2608,7 +2662,9 @@ export class RoomManager {
     }
 
     const instance = this.createDungeonInstance(
-      { instanceId, dungeonId, difficulty: resolvedDifficulty },
+      deepways
+        ? { instanceId, dungeonId, difficulty: resolvedDifficulty, mode: 'deepways', keywords: deepways.keywords, unranked: true }
+        : { instanceId, dungeonId, difficulty: resolvedDifficulty },
       party
         ? () => {
             const boundPartyId = this.dungeonPartyIds.get(instanceId);
@@ -2631,6 +2687,7 @@ export class RoomManager {
           kind: 'dungeon_enter',
           dungeonId,
           difficulty: resolvedDifficulty,
+          mode: deepwaysMode(instanceId),
         });
       }
     }
@@ -2644,7 +2701,7 @@ export class RoomManager {
       const prompt: PartyDungeonPromptState = {
         instanceId,
         dungeonId,
-        dungeonName: def.name,
+        dungeonName: deepways ? 'Deepway' : def.name,
         difficulty: resolvedDifficulty,
         leaderName: caller.player.username,
       };
@@ -2700,6 +2757,7 @@ export class RoomManager {
         kind: 'dungeon_enter',
         dungeonId: dungeonState.dungeonId,
         difficulty: dungeonState.difficulty,
+        mode: deepwaysMode(instanceId),
       });
     }
     return true;
@@ -3055,6 +3113,16 @@ export class RoomManager {
       return;
     }
 
+    if (msg.type === 'deepways_open') {
+      if (this.canEnterDeepways(client.user.id)) this.options.ownedKeywords?.(client.user.id);
+      return;
+    }
+
+    if (msg.type === 'deepways_enter') {
+      this.enterDeepway(connectionId, msg.keywords, msg.dev);
+      return;
+    }
+
     if (msg.type === 'dungeon_join_party') {
       this.joinPartyDungeon(connectionId, msg.instanceId);
       return;
@@ -3095,7 +3163,12 @@ export class RoomManager {
       // A restart is a new entry for the funnel (#204)
       if (dungeon) {
         for (const c of room.getConnectedClientSnapshots()) {
-          this.onPlayerAction?.(c.userId, { kind: 'dungeon_enter', dungeonId: dungeon.dungeonId, difficulty: dungeon.difficulty });
+          this.onPlayerAction?.(c.userId, {
+            kind: 'dungeon_enter',
+            dungeonId: dungeon.dungeonId,
+            difficulty: dungeon.difficulty,
+            mode: deepwaysMode(roomKey),
+          });
         }
       }
       return;

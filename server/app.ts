@@ -32,6 +32,8 @@ import {
 } from './observability.js';
 import { SlidingWindowLimiter, getClientIp } from './rateLimit.js';
 import { wipePayoutSunbeams } from './dungeonRun.js';
+import { DEEPWAYS_RECORD_KEY } from './combatEngine.js';
+import { lootToast, payDeepwaysLoot } from './deepwaysLoot.js';
 import { PlazaRoom, RoomManager } from './room.js';
 import { createSocialRouter } from './social.js';
 import { Analytics } from './analytics.js';
@@ -172,6 +174,11 @@ export function createPlazaServer(
     enableNpcLoop: options?.enableNpcLoop ?? true,
     isProduction: config.isProduction,
     isAdmin: (userId) => (config.adminUserIds ?? []).includes(userId),
+    deepways: config.deepways,
+    ownedKeywords: (userId) => {
+      if (profiles.grantStarterKeywords(userId).length > 0) roomManager.pushCombatProgress(userId, profiles.getCombatProgress(userId));
+      return profiles.listKeywords(userId);
+    },
     initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
     initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
     onRecordArcadeScore: (userId, username, score, gameId) =>
@@ -187,10 +194,15 @@ export function createPlazaServer(
           analytics.track(userId, 'build_change', { weapons: action.weapons });
           return;
         case 'dungeon_enter':
-          analytics.track(userId, 'dungeon_enter', {
-            dungeonId: action.dungeonId,
-            difficulty: action.difficulty,
-          });
+          // Deepways never counts as a route entry (#391)
+          if (action.mode === 'deepways') {
+            analytics.track(userId, 'run_start', { mode: 'deepways', zone: action.dungeonId, difficulty: action.difficulty });
+          } else {
+            analytics.track(userId, 'dungeon_enter', { dungeonId: action.dungeonId, difficulty: action.difficulty });
+          }
+          return;
+        case 'run_floor':
+          analytics.track(userId, 'run_floor', { mode: 'deepways', floor: action.floor });
           return;
       }
       if (action.kind === 'arcade_score') {
@@ -297,8 +309,24 @@ export function createPlazaServer(
       profiles.recordDungeonRun(record, players);
       const dungeonId = record.dungeonId as DungeonId;
       const def = DUNGEON_DEFS[dungeonId];
+      const mode = record.dungeonId === DEEPWAYS_RECORD_KEY ? 'deepways' : 'route';
+      // Quit point: the last node id; a Deepways id is `<floor index>.<room index>`
+      const quitAt = record.outcome === 'ABANDONED' ? (record.path.at(-1)?.id ?? null) : null;
+      for (const p of players) {
+        analytics.track(p.accountId, 'run_end', {
+          mode,
+          runId: record.runId,
+          dungeonId: record.dungeonId,
+          outcome: record.outcome,
+          durationMs: record.activeElapsedMs,
+          deaths: p.deaths,
+          quitAt,
+        });
+      }
       if (record.outcome === 'ABANDONED') {
-        for (const p of players) analytics.track(p.accountId, 'dungeon_abandon', { dungeonId, difficulty: record.difficulty });
+        if (mode === 'route') {
+          for (const p of players) analytics.track(p.accountId, 'dungeon_abandon', { dungeonId, difficulty: record.difficulty });
+        }
         return;
       }
       if (record.isUnranked) return;
@@ -328,6 +356,17 @@ export function createPlazaServer(
         roomManager.pushEconomyUpdate(userId, clear.economy, `🏆 ${def.name} Cleared!${suffix}`);
         roomManager.pushCombatProgress(userId, clear.progress);
       }
+    },
+    // Deepways chests (#385): their own payout, never recordDungeonClear
+    onDeepwaysLoot: (req) => {
+      const gains = payDeepwaysLoot(profiles, req);
+      for (const [userId, gain] of gains) {
+        // A rank grant with no keyword left pays nothing: no toast
+        if (!gain.granted && !gain.itemId && !gain.keywordId && !gain.pocketFull) continue;
+        roomManager.pushEconomyUpdate(userId, gain.economy, lootToast(req.source, gain, (id) => getPocketItemDef(id)?.name ?? id));
+        if (gain.keywordId) roomManager.pushCombatProgress(userId, profiles.getCombatProgress(userId));
+      }
+      return gains;
     },
     getInitialClubBadge: (userId) => profiles.getClubBadge(userId),
     getClubLoungeSnapshot: (clubId, viewerUserId) =>

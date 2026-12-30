@@ -1,4 +1,5 @@
 import { drawDecor } from './decor';
+import { drawDeepwaysChests, drawWispCircles } from './drawDeepways';
 import { isDestructibleDecor } from '@shared/decor';
 import { drawFourPointStarPath, drawOctagonPath } from './canvasUtils';
 import {
@@ -36,7 +37,7 @@ import {
   getDungeonArena,
   getBrokenDecor,
   isCampfireLit,
-  DUNGEON_ROOM_DEFINITIONS,
+  getArenaDefinition,
   type DecorPlacement,
   type InteractiveProp,
   type PortalDefinition,
@@ -71,6 +72,8 @@ export interface DrawPlazaOptions {
   clubLounge?: ClubLoungeState | null;
   loft?: LoftDrawView | null;
   hoveredPropId?: string | null;
+  /** Deepway Gate shown (#389) */
+  deepways?: boolean;
   weaponTrailColor?: string | null;
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
@@ -286,7 +289,8 @@ function getStaticRoomCanvas(roomId: string): HTMLCanvasElement | null {
   else if (tpl === 'lantern-grove') drawLanternGroveStatic(octx);
   else if (tpl === 'sunken-crypt') drawSunkenCryptStatic(octx);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumStatic(octx);
-  else if (tpl.startsWith('crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
+  // Generic Deepways rooms (#382) use the crypt art
+  else if (tpl.startsWith('crypt-') || tpl.startsWith('dw-crypt-')) drawCryptArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaStatic(octx, getRoomDefinition(tpl));
   else if (tpl === 'club-lounge') drawClubLoungeStatic(octx);
   else if (tpl === 'home-loft') drawLoftStatic(octx);
@@ -374,6 +378,15 @@ function drawArenaExitGate(
   ctx.restore();
 }
 
+/** Deepways door slot with no room behind it (#379): plain masonry. */
+function drawDoorWall(ctx: CanvasRenderingContext2D, d: RectObstacle): void {
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(d.x, d.y, d.width, d.height);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(d.x + 1, d.y + 1, d.width - 2, d.height - 2);
+}
+
 export function drawRoomGround(
   ctx: CanvasRenderingContext2D,
   time: number,
@@ -392,7 +405,7 @@ export function drawRoomGround(
   else if (tpl === 'lantern-grove') drawLanternGroveAnimated(ctx, time);
   else if (tpl === 'sunken-crypt') drawSunkenCryptAnimated(ctx, time);
   else if (tpl === 'eclipse-sanctum') drawEclipseSanctumAnimated(ctx, time);
-  else if (tpl.startsWith('crypt-')) drawCryptArenaAnimated(ctx, time);
+  else if (tpl.startsWith('crypt-') || tpl.startsWith('dw-crypt-')) drawCryptArenaAnimated(ctx, time);
   else if (tpl.startsWith('sanctum-')) drawSanctumArenaAnimated(ctx, time);
   else if (tpl === 'club-lounge') {
     drawClubLoungeAnimated(ctx, time, options?.clubLounge ?? null, options?.loft ?? null);
@@ -415,12 +428,21 @@ export function drawRoomGround(
 
   const arena = getDungeonArena(roomId);
   if (arena) {
-    const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
+    const layout = getArenaDefinition(arena.arenaId).arena;
     const gates = layout?.exitGates;
     for (let i = 0; gates && i < gates.length; i++) drawArenaExitGate(ctx, time, gates[i], arena.gateLocked || i >= arena.doors.length);
+    const slots = layout?.doorSlots;
+    for (let i = 0; slots && i < slots.length; i++) {
+      const d = slots[i];
+      if (!d) continue;
+      if (arena.doorMask & (1 << i)) drawArenaExitGate(ctx, time, d, arena.gateLocked);
+      else drawDoorWall(ctx, d);
+    }
     if (gates && arena.doors.length > 0) drawDoorPlates(ctx, time, gates, arena.doors, arena.doorNeed, arena.doorVoteEndsAt);
     if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
+    if (arena.circles.length > 0) drawWispCircles(ctx, time, arena.circles);
+    if (arena.chests.length > 0) drawDeepwaysChests(ctx, time, arena.chests);
   }
 
   const roomDef = getRoomDefinition(tpl);
@@ -472,6 +494,8 @@ export function drawRoomGround(
       drawTileFlipGateProp(ctx, prop, tileFlip, time);
     } else if (prop.kind === 'dungeon_gate') {
       drawDungeonGateProp(ctx, prop, time);
+    } else if (prop.kind === 'deepway_gate') {
+      if (options?.deepways) drawDeepwayGateProp(ctx, prop, time);
     } else if (prop.kind === 'armory') {
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
@@ -2880,10 +2904,23 @@ function drawArmoryProp(
 
 // === P3.2 DUNGEON PROPS: CRYPT & SANCTUM GATE, CHECKPOINT CAMPFIRE, RUNE SWITCHES ===
 
+/** Deepway Gate (#389): the dungeon arch on an amber rune ring */
+function drawDeepwayGateProp(ctx: CanvasRenderingContext2D, prop: InteractiveProp, time: number): void {
+  ctx.save();
+  ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.25 * Math.sin(time * 0.003)})`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(prop.x, prop.y + 6, 62, 27, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  drawDungeonGateProp(ctx, prop, time, '🪜 Deepway Gate');
+}
+
 function drawDungeonGateProp(
   ctx: CanvasRenderingContext2D,
   prop: InteractiveProp,
-  time: number
+  time: number,
+  pill = '⚔️ Crypt & Sanctum'
 ): void {
   const x = prop.x;
   const y = prop.y;
@@ -3029,7 +3066,7 @@ function drawDungeonGateProp(
     ctx,
     x,
     y - 64 + bob,
-    '⚔️ Crypt & Sanctum',
+    pill,
     shimmer > 0.5 ? '#38bdf8' : '#c084fc'
   );
 

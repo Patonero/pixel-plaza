@@ -266,7 +266,13 @@ export function ChatHud({
   const [draft, setDraft] = useState('');
   const [runMapOpen, setRunMapOpen] = useState(false);
   // The full route map only opens where nobody is fighting: the intro line-up and the rest room (#166)
-  const runMapAllowed = Boolean(dungeon && (dungeon.lifecycle === 'INTRO' || (dungeon.lifecycle === 'ACTIVE' && dungeon.roomKind === 'rest')));
+  // Deepways runs carry doorMask (#390): the floor map opens in any cleared room
+  const deepwayRun = dungeon?.doorMask !== undefined;
+  const runMapAllowed = Boolean(
+    dungeon &&
+      (dungeon.lifecycle === 'INTRO' ||
+        (dungeon.lifecycle === 'ACTIVE' && (dungeon.roomKind === 'rest' || (deepwayRun && dungeon.roomState === 'CLEARED'))))
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pocketOpen, setPocketOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
@@ -990,6 +996,7 @@ export function ChatHud({
                 pathNodeIds={dungeon.pathNodeIds}
                 nodeId={dungeon.nodeId}
                 expanded={runMapOpen && runMapAllowed}
+                grid={deepwayRun}
               />
             )}
           </div>
@@ -1430,6 +1437,12 @@ export function ChatHud({
               <>
                 <Swords className="h-3.5 w-3.5 text-sky-300" />
                 <span>Enter Gate</span>
+              </>
+            )}
+            {visibleNearbyProp.kind === 'deepway_gate' && (
+              <>
+                <Swords className="h-3.5 w-3.5 text-amber-300" />
+                <span>Deepway Gate</span>
               </>
             )}
             {visibleNearbyProp.kind === 'armory' && (

@@ -700,6 +700,15 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     dungeonId: z.enum(DUNGEON_IDS),
     difficulty: z.enum(DIFFICULTY_IDS).optional(),
   }),
+  // Deepways (#382): three keyword ids in slot order; `dev` skips the gate reach (server rejects it in production)
+  z.object({ type: z.literal('deepways_open') }).strict(),
+  z
+    .object({
+      type: z.literal('deepways_enter'),
+      keywords: z.array(z.string().max(32)).length(3),
+      dev: z.boolean().optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('dungeon_join_party'),
@@ -833,8 +842,10 @@ export type ServerMessage =
     combatProgress?: CombatProgressionState | null;
     clubLounge?: ClubLoungeState | null;
     loft?: LoftState | null;
-    /** Published room maps that differ from the bundled ones (#247) */
+    /** Published room maps that differ from the bundled ones (#247), and the run-time room now playing (#382) */
     mapOverrides?: MapFile[];
+    /** Deepways flag (#382): this player may enter a Deepway */
+    deepways?: boolean;
   }
   | {
     /** A room map was published live (#247) */

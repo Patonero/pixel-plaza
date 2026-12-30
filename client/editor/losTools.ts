@@ -30,7 +30,7 @@ export function wallSegment(ax: number, ay: number, bx: number, by: number, t = 
 /** Segments for a locked room: exit gates (when doorsOcclude) and the cracked wall block, as in a fight. */
 export function editorSightSegments(map: MapFile, def: RoomDefinition, doorsOcclude = true): Float64Array {
   const extra = [
-    ...(doorsOcclude ? (def.arena?.exitGates ?? []) : []),
+    ...(doorsOcclude ? [...(def.arena?.exitGates ?? []), ...(def.arena?.doorSlots?.filter((d) => d !== undefined) ?? [])] : []),
     ...(def.arena?.crackedWall ? [def.arena.crackedWall.wall] : []),
   ];
   const { width, height } = getRoomSize(map.id);

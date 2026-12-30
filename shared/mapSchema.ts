@@ -3,7 +3,7 @@ import { AVATAR_IDS } from './avatars.js';
 import type { EnemyArchetype } from './combat.js';
 import { EMOTE_IDS } from './emotes.js';
 import { decorBlocksLoS, decorCollider, decorLight, decorParams, decorParamsIssue, isDecorKind } from './decor.js';
-import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
+import type { ArenaLayout, ArenaLight, DecorPlacement, InteractiveProp, MobSpawnPost, NpcPost, Obstacle, PortalDefinition, RectObstacle, RoomDefinition, RoomId, RoomTemplateId, WorldPoint, ZoneDefinition } from './world.js';
 
 /** Room map files (#245): one JSON per room in shared/maps, edited by the map editor (#243). */
 export const MAP_FORMAT_VERSION = 1;
@@ -13,10 +13,13 @@ export const NEW_ROOM_ID = /^(?!(?:home|club|dungeon)(?:-|$))[a-z][a-z0-9-]{1,39
 export const PROP_KINDS = [
   'seat', 'jukebox', 'arcade', 'landmark', 'guestbook', 'wish_fountain', 'market_mat', 'fishing_spot', 'forage_spot',
   'planter_box', 'museum_case', 'brew_station', 'jam_circle', 'tabletop', 'sketch_easel', 'tile_flip', 'dungeon_gate',
-  'dungeon_campfire', 'dungeon_merchant', 'dungeon_shrine', 'club_decor_slot', 'club_hearth', 'armory',
+  'dungeon_campfire', 'dungeon_merchant', 'dungeon_shrine', 'club_decor_slot', 'club_hearth', 'armory', 'deepway_gate',
 ] as const;
 
 const facing = z.enum(['up', 'down', 'left', 'right']);
+/** Deepways door sides (#379); the index is the door mask bit and opposite = (i + 2) % 4 */
+export const DOOR_SIDES = ['n', 'e', 's', 'w'] as const;
+export type DoorSide = (typeof DOOR_SIDES)[number];
 export const NPC_PATROL_MODES = ['loop', 'pingpong', 'once'] as const;
 /** NPC text caps (#364): name and status fit the nameplate and dialogue header; lines fit a chat bubble */
 export const NPC_TEXT = { name: 24, status: 40, line: 160, lines: 8 } as const;
@@ -82,7 +85,8 @@ export const MapObjectSchema = z.discriminatedUnion('kind', [
     weight: n.min(0.01).max(1000).optional(),
     table: z.record(z.string().min(1).max(64), n.min(0.01).max(1000)).optional(),
   }).strict(),
-  z.object({ id, kind: z.literal('exit-gate'), ...rect }).strict(),
+  /** `side` (#379): a Deepways door slot on that wall, not a current-mode exit gate */
+  z.object({ id, kind: z.literal('exit-gate'), ...rect, side: z.enum(DOOR_SIDES).optional() }).strict(),
   /** Pack (#168, #351): no `trigger` = placed at room load; `roster` absent = cycle the encounter's waves */
   z.object({ id, kind: z.literal('pack'), zone: rectObj, trigger: rectObj.optional(), roster: z.array(rosterRow).min(1).max(8).optional() }).strict(),
   /** `radiusPx` absent = the lighting preset's prop radius; `revealsFog: false` = decorative, no fog cut (#312) */
@@ -141,6 +145,7 @@ export const MapFile = z.object({
     if (seen.has(o.id)) ctx.addIssue({ code: 'custom', message: `duplicate object id ${o.id}` });
     seen.add(o.id);
   }
+  for (const side of DOOR_SIDES) if (m.objects.filter((o) => o.kind === 'exit-gate' && o.side === side).length > 1) ctx.addIssue({ code: 'custom', message: `more than one ${side} door` });
   if (m.objects.filter((o) => o.kind === 'spawn').length !== 1) ctx.addIssue({ code: 'custom', message: 'needs exactly one spawn' });
   m.objects.forEach((o, i) => {
     const bad = o.kind === 'decor' ? decorParamsIssue(o.decorKind, o.params) : null;
@@ -169,6 +174,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
   const playerSpawns: WorldPoint[] = [];
   const enemyZones: ArenaLayout['enemyZones'][number][] = [];
   const exitGates: ArenaLayout['exitGates'][number][] = [];
+  const doorSlots: (RectObstacle | undefined)[] = [];
   const packs: NonNullable<ArenaLayout['packs']>[number][] = [];
   const lights: ArenaLight[] = [];
   const sightBlockers: Obstacle[] = [];
@@ -204,7 +210,10 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       }
       case 'player-spawn': playerSpawns.push(pt(o)); break;
       case 'enemy-zone': enemyZones.push({ ...box(o), ...(o.weight !== undefined ? { weight: o.weight } : {}), ...(o.table ? { table: o.table } : {}) }); break;
-      case 'exit-gate': exitGates.push({ kind: 'rect', id: o.id, ...box(o) }); break;
+      case 'exit-gate':
+        if (o.side) doorSlots[DOOR_SIDES.indexOf(o.side)] = { kind: 'rect', id: o.id, ...box(o) };
+        else exitGates.push({ kind: 'rect', id: o.id, ...box(o) });
+        break;
       case 'pack': packs.push({ zone: box(o.zone), ...(o.trigger ? { trigger: box(o.trigger) } : {}), ...(o.roster ? { roster: o.roster } : {}) }); break;
       case 'light':
         lights.push({
@@ -253,7 +262,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
       }
     }
   }
-  const isArena = playerSpawns.length > 0 || enemyZones.length > 0 || exitGates.length > 0;
+  const isArena = playerSpawns.length > 0 || enemyZones.length > 0 || exitGates.length > 0 || doorSlots.length > 0;
   return {
     id: map.id as RoomTemplateId,
     name: map.name,
@@ -281,6 +290,7 @@ export function toRoomDefinition(map: MapFile): RoomDefinition {
             playerSpawns,
             enemyZones,
             exitGates,
+            ...(doorSlots.length ? { doorSlots } : {}),
             ...(merchantSpot ? { merchantSpot } : {}),
             ...(crackedWall ? { crackedWall } : {}),
             ...(packs.length ? { packs } : {}),

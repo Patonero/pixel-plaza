@@ -16,7 +16,7 @@ import {
   type RunBuffId,
   type TwistMutatorId,
 } from './dungeons.js';
-import { DUNGEON_ROOM_DEFINITIONS, type DungeonArenaId } from './world.js';
+import { getArenaDefinition, type ArenaTemplateId, type DungeonArenaId } from './world.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
 
 /** Bump when room pools, weights or draw order change. Older seeds then regenerate differently. */
@@ -38,7 +38,7 @@ export interface GeneratedRoomNode {
   row: number;
   col: number;
   kind: RoomKind;
-  templateId: DungeonArenaId;
+  templateId: ArenaTemplateId;
   lightingPreset: LightingPreset;
   encounterId: string | null;
   mutatorId: TwistMutatorId | null;
@@ -126,7 +126,7 @@ export function generateDungeon(spec: DungeonSeedSpec): GeneratedDungeon {
       const encounters = zone.encounters[kind];
       const templateId = pickOne(rng, zone.templates[kind]);
       // Trigger-pack rooms (#168) drive their own spawns: no room event on top
-      const events = DUNGEON_ROOM_DEFINITIONS[templateId].arena?.packs ? undefined : zone.roomEvents[kind];
+      const events = getArenaDefinition(templateId).arena?.packs ? undefined : zone.roomEvents[kind];
       const node: GeneratedRoomNode = {
         id: nodeId(row, col),
         row,
@@ -181,7 +181,7 @@ export function pinToTemplate(g: GeneratedDungeon, templateId: DungeonArenaId): 
     kind,
     templateId,
     encounterId: found ? base.encounterId : (encounters?.[0] ?? null),
-    roomEventId: DUNGEON_ROOM_DEFINITIONS[templateId].arena?.packs ? null : base.roomEventId,
+    roomEventId: getArenaDefinition(templateId).arena?.packs ? null : base.roomEventId,
     next: [],
   };
   return { ...g, nodes: [node], entryId: node.id, bossId: node.id };

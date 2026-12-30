@@ -390,6 +390,12 @@ export const DECOR_KINDS = {
     collider: () => ({ kind: 'rect', dx: 0, dy: 0, width: 40, height: 40 }),
     light: (p) => ({ dx: 20, dy: 20, radiusPx: p.radiusPx, revealsFog: p.revealsFog }),
   }),
+  /** Deepways Wisp Circle spot (#384): the run rolls what it holds; the live glow comes from dungeon state */
+  'wisp-circle': spec({
+    category: 'crypt',
+    schema: z.object({ radius: n.min(20).max(80) }).strict(),
+    defaults: { radius: 36 },
+  }),
   'crypt-rubble-pile': spec({
     category: 'crypt',
     schema: z.object({ vertical: z.boolean() }).strict(),

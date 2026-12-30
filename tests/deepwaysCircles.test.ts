@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { rollCircles } from '../server/deepwaysCircles.js';
+import { COMBAT_TUNING } from '../shared/combatTuning.js';
+import { deepwaysDungeon, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
+import { clearDungeonArena } from '../shared/world.js';
+import { ALL_TRIPLES, DW_KEY, findRoom, setupDeepway } from './deepwaysHarness.js';
+
+// #384: Wisp Circles
+const t = COMBAT_TUNING.deepways;
+const saved = { ...t };
+afterEach(() => {
+  Object.assign(t, saved);
+  clearDungeonArena(DW_KEY);
+});
+
+const circleRooms = () =>
+  ALL_TRIPLES.slice(0, 20).flatMap((triple) => {
+    const dw = deepwaysDungeon(triple)!;
+    return dw.nodes.filter((n) => n.role === 'combat' || n.role === 'ambush').map((n) => ({ dw, n }));
+  });
+
+describe('Wisp Circles (#384)', () => {
+  it('rolls are deterministic per run seed; ambush rooms use every spot and always hold mobs', () => {
+    for (const { dw, n } of circleRooms()) {
+      useDeepwaysTemplate(n.templateId);
+      const a = rollCircles(dw, n);
+      expect(rollCircles(deepwaysDungeon(dw.triple)!, n)).toEqual(a);
+      if (n.role === 'ambush') {
+        expect(a.length).toBe(3);
+        expect(a.some((c) => c.content === 'mobs')).toBe(true);
+      } else expect(a.length).toBe(Math.min(3, t.circlesPerRoom));
+    }
+  });
+
+  it('deeper floors shift the weights', () => {
+    Object.assign(t, { circleMobsWeight: 1, circleMobsPerFloor: 0, circleChestWeight: 0, circleChestPerFloor: 1000, circleTrappedWeight: 0, circleTrappedPerFloor: 0 });
+    const rooms = circleRooms();
+    const contents = (floor: number) => rooms.filter(({ n }) => n.floor === floor && n.role === 'combat').flatMap(({ dw, n }) => (useDeepwaysTemplate(n.templateId), rollCircles(dw, n).map((c) => c.content)));
+    expect(new Set(contents(0))).toEqual(new Set(['mobs']));
+    expect(contents(1).filter((c) => c === 'chest').length).toBeGreaterThan(contents(1).length * 0.9);
+  });
+
+  it('a circle glows, then releases its mobs; the room clears', () => {
+    Object.assign(t, { circleMobsWeight: 1, circleChestWeight: 0, circleChestPerFloor: 0, circleTrappedWeight: 0, circleTrappedPerFloor: 0 });
+    const { triple, room } = findRoom('combat');
+    const { jump, state, step, standAt, alive, clear } = setupDeepway(triple);
+    jump(room.id);
+    expect(state().roomState).toBe('LOCKED_COMBAT');
+    const c = state().circles![0]!;
+    expect(c.state).toBe('idle');
+    standAt(c.x, c.y);
+    step();
+    expect(state().circles![0]!.state).toBe('glow');
+    expect(alive()).toBe(0);
+    step(t.circleTelegraphMs);
+    expect(state().circles![0]!.state).toBe('open');
+    expect(alive()).toBeGreaterThan(0);
+    clear();
+    expect(state().roomState).toBe('CLEARED');
+    expect(alive()).toBe(0);
+  });
+
+  it('an ambush seals its doors on the first circle and unseals once clear', () => {
+    const { triple, room } = findRoom('ambush');
+    const { jump, state, step, standAt, alive, killAll, walkDoor, node } = setupDeepway(triple);
+    jump(room.id);
+    // No waves: the room is open until a circle springs
+    expect(state().roomState).toBe('CLEARED');
+    expect(alive()).toBe(0);
+    useDeepwaysTemplate(room.templateId);
+    const mobs = rollCircles(deepwaysDungeon(triple)!, room).findIndex((c) => c.content === 'mobs');
+    const c = state().circles![mobs]!;
+    standAt(c.x, c.y);
+    step();
+    expect(state().roomState).toBe('LOCKED_COMBAT');
+    step(t.circleTelegraphMs);
+    expect(alive()).toBeGreaterThan(0);
+    const side = [0, 1, 2, 3].find((s) => room.doors & (1 << s))!;
+    walkDoor(side);
+    expect(node().id).toBe(room.id);
+    // Clear: the doors open and the party, still in the door, goes through
+    killAll();
+    expect(state().roomState).toBe('CLEARED');
+    step();
+    expect(node().id).not.toBe(room.id);
+  });
+});

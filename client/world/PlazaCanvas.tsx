@@ -155,6 +155,8 @@ export interface LocalCombatHudState {
 
 interface PlazaCanvasProps {
   roomId: string;
+  /** DEEPWAYS flag allows this player: shows the Deepway Gate (#389) */
+  deepways?: boolean;
   chatScope?: ChatScope;
   players: PlayerState[];
   liveCoordsRef?: RefObject<Map<string, LiveEntityCoord>>;
@@ -254,7 +256,7 @@ const MOVE_KEYS = new Set([
 ]);
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
-const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'dungeon_campfire', 'dungeon_merchant', 'dungeon_shrine', 'armory']);
+const COMBAT_WORLD_PROP_KINDS = new Set(['dungeon_gate', 'deepway_gate', 'dungeon_campfire', 'dungeon_merchant', 'dungeon_shrine', 'armory']);
 const COMBAT_WORLD_PROP_CLICK_RADIUS_SQ = 48 * 48;
 const INPUT_BUFFER_WINDOW_MS = 120;
 const IMPULSE_DECAY_RATE = 14;
@@ -875,6 +877,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       for (let i = 0; i < roomProps.length; i++) {
         const prop = roomProps[i]!;
         if (!COMBAT_WORLD_PROP_KINDS.has(prop.kind)) continue;
+        if (prop.kind === 'deepway_gate' && !propsRef.current.deepways) continue;
         if (prop.kind === 'dungeon_campfire' && !isCampfireLit(roomId)) continue;
         const dx = worldPt.x - prop.x;
         const dy = worldPt.y - prop.y;
@@ -1726,7 +1729,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       let bestDistSq = 32 * 32;
       for (const prop of roomProps) {
         // Legacy slot props (live map overrides): the decor grid replaced them (#191)
-        if (prop.kind === 'club_decor_slot') continue;
+        if (prop.kind === 'club_decor_slot' || (prop.kind === 'deepway_gate' && !propsRef.current.deepways)) continue;
         const dx = worldPt.x - prop.x;
         const dy = worldPt.y - prop.y;
         const distSq = dx * dx + dy * dy;
@@ -1749,7 +1752,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       for (let i = 0; i < roomProps.length; i++) {
         const prop = roomProps[i]!;
         // Legacy slot props (live map overrides): the decor grid replaced them (#191)
-        if (prop.kind === 'club_decor_slot') continue;
+        if (prop.kind === 'club_decor_slot' || (prop.kind === 'deepway_gate' && !propsRef.current.deepways)) continue;
         const dx = x - prop.x;
         const dy = y - prop.y;
         const distSq = dx * dx + dy * dy;
@@ -3249,6 +3252,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       drawOptions.combatVfx = undefined;
       drawOptions.clubLounge = clubLoungeRef.current;
       drawOptions.hoveredPropId = hoveredProp?.id ?? null;
+      drawOptions.deepways = cur.deepways === true;
       drawOptions.wallNow = wallNow;
 
       ctx.save();
@@ -3288,7 +3292,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       updateHiddenEntities(cur.roomId, combatState, lightBuf, wallNow, juice, lightBonusBuf);
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {
-        drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
+        drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId, getDungeonArena(cur.roomId)?.element);
         drawEnemyGhosts(ctx, wallNow);
       }
 

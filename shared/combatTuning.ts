@@ -378,6 +378,8 @@ export const COMBAT_TUNING = {
     merchantOfferCount: 3,
     /** Door vote (#164): a split party goes with the plurality after this; a full party in one door after readyPadHoldMs */
     doorVoteTimeoutMs: 12_000,
+    /** Deepways (#379): a party entering through a door lands this far inside it */
+    doorArrivalInsetPx: 40,
     /** Route map (#163): act-row node kind weights (relative) and the node payoffs */
     map: {
       weights: { combat: 5, twist: 3, elite: 1, treasure: 1.5, event: 1.5, shop: 1 },
@@ -414,6 +416,7 @@ export const COMBAT_TUNING = {
       treasure: 10_000,
       event: 10_000,
       shop: 25_000,
+      stairs: 10_000,
     } as Record<RoomKind, number>,
     scoring: {
       baseClearPoints: 1000,
@@ -421,7 +424,7 @@ export const COMBAT_TUNING = {
       /** Time bonus scales with the share of par saved (#165): this many points at 0 ms, 0 at par; fair across path lengths */
       timeBonusMaxPoints: 700,
       /** Points per cleared node kind (elite beaten, twist solved), so risky paths can pay off on the board (#165) */
-      bonusObjectivePoints: { intro: 0, combat: 0, twist: 40, rest: 0, elite: 60, boss: 0, treasure: 0, event: 0, shop: 0 } as Record<RoomKind, number>,
+      bonusObjectivePoints: { intro: 0, combat: 0, twist: 40, rest: 0, elite: 60, boss: 0, treasure: 0, event: 0, shop: 0, stairs: 0 } as Record<RoomKind, number>,
       /** Points for breaking a Cracked Wall (secret found) */
       secretPoints: 30,
       rankS: 1250,
@@ -435,7 +438,7 @@ export const COMBAT_TUNING = {
     /** Post-run sanity flags (TDD 4.5): stored on the run record, never auto-banned */
     anomaly: {
       /** Per node kind; 0 = exempt (no fight to time) (#165) */
-      minPlausibleRoomMs: { intro: 4_000, combat: 4_000, twist: 4_000, rest: 0, elite: 4_000, boss: 4_000, treasure: 0, event: 0, shop: 0 } as Record<
+      minPlausibleRoomMs: { intro: 4_000, combat: 4_000, twist: 4_000, rest: 0, elite: 4_000, boss: 4_000, treasure: 0, event: 0, shop: 0, stairs: 0 } as Record<
         RoomKind,
         number
       >,
@@ -565,6 +568,75 @@ export const COMBAT_TUNING = {
       boss: { alpha: 0.7, playerRadiusPx: 125, propRadiusPx: 170, gateRadiusPx: 120 },
     } as Record<LightingPreset, { alpha: number; playerRadiusPx: number; propRadiusPx: number; gateRadiusPx: number }>,
   },
+  /** Deepways keyword crawl (#393). Keyword traits (#380): a word's tier is its index in its slot. */
+  deepways: {
+    /** Level = base + C tier × stepC + (A tier + B tier) × stepAB */
+    levelBase: 1,
+    levelStepC: 6,
+    levelStepAB: 1,
+    /** Floors = base + floor(C tier × perTierC) */
+    floorsBase: 3,
+    floorsPerTierC: 0.5,
+    /** Loot tier = 1 + floor((level - levelBase) / lootTierLevels) */
+    lootTierLevels: 7,
+    /** Floor generator (#381): rooms per floor = base + floor index × perFloor */
+    roomsBase: 4,
+    roomsPerFloor: 1,
+    /** Floor grid side in cells; the start is the centre cell */
+    gridSize: 7,
+    /** Chance a free neighbour cell joins while the floor grows */
+    growChance: 0.5,
+    /** The exit is at least this many doors from the start */
+    exitMinDoors: 2,
+    /** Most fight rooms in a row on the start-to-exit path */
+    maxFightStreak: 2,
+    ambushChance: 0.2,
+    /** Treasure rooms per floor, on off-path dead ends */
+    treasurePerFloor: 1,
+    /** Chance the next off-path dead end is a rest room */
+    restChance: 0.35,
+    /** Crawl (#382): the party moves once every living member is this close to the same open door or the stairs */
+    doorReachPx: 16,
+    /** Scaling (#387): enemy HP and damage x (1 + (level - levelBase) x perStep) */
+    levelHpPerStep: 0.06,
+    levelDmgPerStep: 0.03,
+    /** Affix weight x this for the affixes the run's element favours */
+    elementAffixBias: 3,
+    /** Wisp Circles (#384): room triggers that release mobs or a chest. Content weight = base + floor index x perFloor */
+    /** Circles a combat room uses out of its spots; ambush rooms use every spot */
+    circlesPerRoom: 2,
+    circleMobsWeight: 70,
+    circleMobsPerFloor: 0,
+    circleChestWeight: 20,
+    circleChestPerFloor: 3,
+    circleTrappedWeight: 6,
+    circleTrappedPerFloor: 4,
+    /** Glow between a player stepping in and the release */
+    circleTelegraphMs: 700,
+    /** Circle mobs stand this far around the circle centre */
+    circleSpreadPx: 70,
+    /** Chests (#385): a living player this close opens one; a trapped chest pays this long after its burst */
+    chestReachPx: 44,
+    chestTrapPayDelayMs: 250,
+    /** Loot: Sunbeams = (base + loot tier x perTier) x source mult, then the daily cap */
+    lootSunbeamsBase: 6,
+    lootSunbeamsPerTier: 3,
+    lootTrappedMult: 1.5,
+    lootIdolMult: 3,
+    /** The Idol chest rolls this many loot tiers above the run */
+    lootIdolTierBonus: 1,
+    /** Chance of the run element's bound keepsake */
+    lootItemChance: 0.15,
+    lootItemChanceTrapped: 0.3,
+    lootItemChanceIdol: 0.6,
+    /** Chance of an unowned keyword up to (highest run keyword tier + reach) */
+    keywordChance: 0.04,
+    keywordChanceTrapped: 0.08,
+    keywordChanceIdol: 0.25,
+    keywordTierReach: 1,
+    /** Lantern Idol (#386): the run-complete beat (ring fades, idol sinks) before VICTORY */
+    idolBeatMs: 2400,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -683,7 +755,7 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
-for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile', 'affix-jailer']) enemyAbilityIds.add(id);
+for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile', 'affix-jailer', 'chest-trap']) enemyAbilityIds.add(id);
 for (const id of [...enemyAbilityIds]) {
   for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
 }
@@ -773,6 +845,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['wipePayoutRatioPerRoom', 'Wipe pay / room', 'x', 1],
     ['merchantOfferCount', 'Merchant offers', undefined, RUN_BUFF_IDS.length],
     ['doorVoteTimeoutMs', 'Door vote timeout', 'ms'],
+    ['doorArrivalInsetPx', 'Door arrival inset', 'px'],
     ['waveDelayMs', 'Wave delay', 'ms'],
     ['hastedSpeedMult', 'Hasted speed', 'x', 3],
     ['secondWindPulseRadiusPx', 'Second wind radius', 'px'],
@@ -791,6 +864,51 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['treasureHearts', 'Chest hearts', undefined, 6],
     ['shrineHpCostPct', 'Shrine HP cost', '%', 0.9],
     ['shrineOfferCount', 'Shrine offers', undefined, 4],
+  ]),
+  ...knobs('deepways', 'tuning.deepways', [
+    ['levelBase', 'Level base', undefined, 50],
+    ['levelStepC', 'Level / C tier', undefined, 20],
+    ['levelStepAB', 'Level / A,B tier', undefined, 10],
+    ['floorsBase', 'Floors base', undefined, 8],
+    ['floorsPerTierC', 'Floors / C tier', 'x', 2],
+    ['lootTierLevels', 'Levels / loot tier', undefined, 30],
+    ['roomsBase', 'Rooms base', undefined, 12],
+    ['roomsPerFloor', 'Rooms / floor', undefined, 4],
+    ['gridSize', 'Floor grid', undefined, 15],
+    ['growChance', 'Grow chance', '%', 1],
+    ['exitMinDoors', 'Exit min doors', undefined, 8],
+    ['levelHpPerStep', 'HP / level', 'x', 0.5],
+    ['levelDmgPerStep', 'Dmg / level', 'x', 0.5],
+    ['elementAffixBias', 'Element affix bias', 'x', 10],
+    ['maxFightStreak', 'Fight streak', undefined, 6],
+    ['ambushChance', 'Ambush chance', '%', 1],
+    ['treasurePerFloor', 'Chests / floor', undefined, 4],
+    ['restChance', 'Rest chance', '%', 1],
+    ['doorReachPx', 'Door reach', 'px'],
+    ['circlesPerRoom', 'Circles / room', undefined, 6],
+    ['circleMobsWeight', 'Circle mobs wt', undefined, 200],
+    ['circleMobsPerFloor', 'Circle mobs / floor', undefined, 50],
+    ['circleChestWeight', 'Circle chest wt', undefined, 200],
+    ['circleChestPerFloor', 'Circle chest / floor', undefined, 50],
+    ['circleTrappedWeight', 'Circle trap wt', undefined, 200],
+    ['circleTrappedPerFloor', 'Circle trap / floor', undefined, 50],
+    ['circleTelegraphMs', 'Circle glow', 'ms', 2000],
+    ['circleSpreadPx', 'Circle spread', 'px', 300],
+    ['chestReachPx', 'Chest reach', 'px', 200],
+    ['chestTrapPayDelayMs', 'Trap pay delay', 'ms', 2000],
+    ['lootSunbeamsBase', 'Loot ☀ base', undefined, 100],
+    ['lootSunbeamsPerTier', 'Loot ☀ / tier', undefined, 50],
+    ['lootTrappedMult', 'Loot trap mult', 'x', 5],
+    ['lootIdolMult', 'Loot idol mult', 'x', 10],
+    ['lootIdolTierBonus', 'Idol tier bonus', undefined, 5],
+    ['lootItemChance', 'Item chance', '%', 1],
+    ['lootItemChanceTrapped', 'Item chance trap', '%', 1],
+    ['lootItemChanceIdol', 'Item chance idol', '%', 1],
+    ['keywordChance', 'Keyword chance', '%', 1],
+    ['keywordChanceTrapped', 'Keyword chance trap', '%', 1],
+    ['keywordChanceIdol', 'Keyword chance idol', '%', 1],
+    ['keywordTierReach', 'Keyword tier reach', undefined, 4],
+    ['idolBeatMs', 'Idol beat', 'ms', 8000],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

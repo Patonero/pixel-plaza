@@ -52,6 +52,7 @@ import { CombatTuningPanel } from './components/CombatTuningPanel';
 import { ClubModal } from './components/ClubModal';
 import { DistrictAtlasModal } from './components/DistrictAtlasModal';
 import { DungeonGateModal } from './components/DungeonGateModal';
+import { KeywordPickerModal } from './components/KeywordPickerModal';
 import { DungeonIntroBanner } from './components/DungeonIntroBanner';
 import { DungeonMerchantModal } from './components/DungeonMerchantModal';
 import { DungeonSummaryModal } from './components/DungeonSummaryModal';
@@ -106,6 +107,7 @@ const postJson = async (url: string, body: unknown = {}) => {
 };
 
 const EMPTY_COMBAT_VFX: readonly CombatVfxEvent[] = [];
+const EMPTY_KEYWORDS: readonly string[] = [];
 
 function getInitialRoomFromUrl(): RoomId {
   const r = new URLSearchParams(window.location.search).get('room');
@@ -137,6 +139,7 @@ export function App() {
   const [loreBanner, setLoreBanner] = useState<string | null>(null);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [dungeonGateOpen, setDungeonGateOpen] = useState(false);
+  const [deepwayGateOpen, setDeepwayGateOpen] = useState(false);
   const [merchantOpen, setMerchantOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [questJournalOpen, setQuestJournalOpen] = useState(false);
@@ -832,6 +835,7 @@ export function App() {
   const leaveSketch = socket.leaveSketch;
   const startTileFlip = socket.startTileFlip;
   const restAtDungeonCampfire = socket.restAtDungeonCampfire;
+  const openDeepways = socket.openDeepways;
 
   const handlePropInteract = useCallback(
     (prop: InteractiveProp) => {
@@ -937,6 +941,9 @@ export function App() {
         setMuseumModalMode('museum');
       } else if (prop.kind === 'dungeon_gate') {
         setDungeonGateOpen(true);
+      } else if (prop.kind === 'deepway_gate') {
+        openDeepways();
+        setDeepwayGateOpen(true);
       } else if (prop.kind === 'armory') {
         setArmoryOpen(true);
       } else if (prop.kind === 'dungeon_merchant' || prop.kind === 'dungeon_shrine') {
@@ -966,6 +973,7 @@ export function App() {
       leaveSketch,
       startTileFlip,
       restAtDungeonCampfire,
+      openDeepways,
       socket.roomId,
       showToast,
       startFishing,
@@ -1370,6 +1378,7 @@ export function App() {
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans">
       <PlazaCanvas
         roomId={socket.roomId}
+        deepways={socket.deepways}
         chatScope={chatScope}
         players={socket.players}
         liveCoordsRef={socket.liveCoordsRef}
@@ -1842,6 +1851,17 @@ export function App() {
         />
       )}
 
+      {user && deepwayGateOpen && socket.deepways && (
+        <KeywordPickerModal
+          keywords={socket.combatProgress?.keywords ?? EMPTY_KEYWORDS}
+          onEnter={(keywords) => {
+            socket.enterDeepway(keywords);
+            setDeepwayGateOpen(false);
+          }}
+          onClose={() => setDeepwayGateOpen(false)}
+        />
+      )}
+
       {user && armoryOpen && (
         <ArmoryModal
           combatProgress={socket.combatProgress}
@@ -1939,6 +1959,7 @@ export function App() {
           mode={museumModalMode}
           codex={codex}
           economy={economy}
+          keywords={socket.combatProgress?.keywords ?? []}
           onDonate={handleDonateMuseum}
           onClose={() => setMuseumModalMode(null)}
         />

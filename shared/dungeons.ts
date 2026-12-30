@@ -5,7 +5,8 @@
 import type { DungeonId, EnemyArchetype } from './combat.js';
 import type { DungeonArenaId } from './world.js';
 
-export const ROOM_KINDS = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss', 'treasure', 'event', 'shop'] as const;
+/** `stairs`: Deepways only (#382) */
+export const ROOM_KINDS = ['intro', 'combat', 'twist', 'rest', 'elite', 'boss', 'treasure', 'event', 'shop', 'stairs'] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
 /** Kinds a route-map act row can roll (#163); weights live in COMBAT_TUNING.dungeonRun.map.weights. */
 export const ACT_NODE_KINDS = ['combat', 'twist', 'elite', 'treasure', 'event', 'shop'] as const;
@@ -21,6 +22,7 @@ export const NODE_KIND_ICONS: Record<RoomKind, string> = {
   treasure: '🎁',
   event: '⛩️',
   shop: '🛒',
+  stairs: '🪜',
 };
 /** Door plate / HUD label per node kind (1 word). */
 export const NODE_KIND_LABELS: Record<RoomKind, string> = {
@@ -33,6 +35,7 @@ export const NODE_KIND_LABELS: Record<RoomKind, string> = {
   treasure: 'Chest',
   event: 'Shrine',
   shop: 'Shop',
+  stairs: 'Stairs',
 };
 
 /**
@@ -277,6 +280,8 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       treasure: ['crypt-hall-a', 'crypt-hall-b'],
       event: ['crypt-twist'],
       shop: ['crypt-rest'],
+      // Route maps never roll stairs (Deepways only)
+      stairs: ['crypt-twist'],
     },
     encounters: {
       intro: ['crypt-warmup'],
@@ -303,6 +308,7 @@ export const DUNGEON_ZONES: Record<DungeonId, DungeonZoneDef> = {
       treasure: ['sanctum-hall-a', 'sanctum-hall-b'],
       event: ['sanctum-twist'],
       shop: ['sanctum-rest'],
+      stairs: ['sanctum-twist'],
     },
     encounters: {
       intro: ['sanctum-warmup'],

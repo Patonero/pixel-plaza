@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AFFIX_ICONS, type AffixId } from '@shared/affixes';
 import { Activity, BarChart3, Check, Copy, ExternalLink, Map as MapIcon, MessageSquare, RotateCcw, Search, Shield, Swords, Users } from 'lucide-react';
-import type { DailyStats } from '@shared/analytics';
+import type { DailyStats, ModeStats, RunMode } from '@shared/analytics';
 import { DIFFICULTY_MODIFIERS, DUNGEON_DEFS, type DifficultyId, type DungeonId } from '@shared/combat';
 import { NODE_KIND_ICONS, NODE_KIND_LABELS, ROOM_KINDS, type RoomKind } from '@shared/dungeons';
 
@@ -835,6 +835,55 @@ function RecentRun({ run, onClone }: { run: DungeonMetrics['recent'][number]; on
 }
 
 /** Dungeon health, recent runs and run cloning (#132, #205). */
+const MODE_LABELS: Record<RunMode, string> = { route: 'Route', deepways: 'Deepways' };
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
+
+/** Mode comparison (#391): route vs Deepways, 7 and 30 days */
+function ModesPanel() {
+  const [data, setData] = useState<{ d7: Record<RunMode, ModeStats>; d30: Record<RunMode, ModeStats> } | null>(null);
+  useEffect(() => {
+    getJson<{ d7: Record<RunMode, ModeStats>; d30: Record<RunMode, ModeStats> }>('/api/admin/modes')
+      .then(setData)
+      .catch(() => setData(null));
+  }, []);
+  if (!data) return null;
+  return (
+    <Panel title="Modes">
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-left text-[11px] uppercase text-slate-400">
+          <tr>
+            <th className="font-bold">Mode</th>
+            <th className="font-bold">Days</th>
+            <th className="text-right font-bold">Runs</th>
+            <th className="text-right font-bold">Median</th>
+            <th className="text-right font-bold">Clear</th>
+            <th className="text-right font-bold">Quit</th>
+            <th className="text-right font-bold">Repeat</th>
+          </tr>
+        </thead>
+        <tbody className="text-slate-200">
+          {(['route', 'deepways'] as const).flatMap((mode) =>
+            (['d7', 'd30'] as const).map((w) => {
+              const m = data[w][mode];
+              return (
+                <tr key={`${mode}${w}`} className="border-t border-white/5">
+                  <td className="py-1 font-bold text-white">{w === 'd7' ? MODE_LABELS[mode] : ''}</td>
+                  <td className="text-slate-400">{w === 'd7' ? 7 : 30}</td>
+                  <td className="text-right">{m.runs}</td>
+                  <td className="text-right">{m.medianSec === null ? '—' : clock(m.medianSec * 1000)}</td>
+                  <td className="text-right">{pct(m.clears, m.runs)}</td>
+                  <td className="text-right">{pct(m.quits, m.runs)}</td>
+                  <td className="text-right">{m.players > 0 ? `${m.repeatPlayers}/${m.players}` : '—'}</td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </Panel>
+  );
+}
+
 function DungeonsTab() {
   const [data, setData] = useState<DungeonMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -865,6 +914,7 @@ function DungeonsTab() {
 
   return (
     <div className="space-y-4">
+      <ModesPanel />
       <div className="grid gap-4 lg:grid-cols-2">
         {data.rows.map((r) => (
           <DungeonHealth key={`${r.dungeonId}:${r.difficulty}`} row={r} />

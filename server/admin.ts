@@ -10,6 +10,7 @@ import { utcDay, type Analytics } from './analytics.js';
 import type { ProfileStore } from './db.js';
 import { getTickSummary, logEvent, type MetricsRegistry } from './observability.js';
 import type { RoomManager } from './room.js';
+import { DEEPWAYS_RECORD_KEY } from './combatEngine.js';
 import { MAP_BODY_LIMIT, baselineHash, checkMap, currentMapText, isMapRoomId, liveMapOverrides, liveMapVersion, mapRoomIds, publishMap, writeRepoMap } from './maps.js';
 import { stringifyMap } from '../shared/mapSchema.js';
 import { getRoomDefinition, isDungeonArenaId } from '../shared/world.js';
@@ -208,6 +209,12 @@ export function createAdminRouter(
     return c.json({ days, ...profiles.getDungeonMetrics(Date.now() - days * DAY_MS) });
   });
 
+  // Mode comparison (#391): route vs Deepways over 7 and 30 days
+  admin.get('/modes', (c) => {
+    const now = Date.now();
+    return c.json({ d7: analytics.modeStats(now - 7 * DAY_MS), d30: analytics.modeStats(now - 30 * DAY_MS) });
+  });
+
   // Reproduce a run (#132): same spec in a private, unranked instance; the admin must be online in-game
   admin.post('/dungeons/clone', async (c) => {
     const parsed = CloneSchema.safeParse(await c.req.json().catch(() => null));
@@ -216,6 +223,7 @@ export function createAdminRouter(
     if ('runId' in parsed.data) {
       const stored = profiles.getDungeonRunSpec(parsed.data.runId);
       if (!stored) return c.json({ error: 'Not found' }, 404);
+      if (stored.dungeonId === DEEPWAYS_RECORD_KEY) return c.json({ error: 'Deepways run' }, 409);
       if (stored.generatorVersion !== GENERATOR_VERSION) return c.json({ error: 'Generator changed' }, 409);
       spec = { seed: stored.seed, dungeonId: stored.dungeonId as DungeonId, difficulty: stored.difficulty };
     } else {

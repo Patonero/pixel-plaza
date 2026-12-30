@@ -21,3 +21,16 @@ export interface DailyStats {
   weapons: Record<string, number>;
   activity: Record<string, number>;
 }
+
+/** Mode comparison (#391): one dungeon mode over a window, from `run_end` events. */
+export interface ModeStats {
+  runs: number;
+  medianSec: number | null;
+  clears: number;
+  quits: number;
+  players: number;
+  /** Players with 2+ runs in the window */
+  repeatPlayers: number;
+}
+
+export type RunMode = 'route' | 'deepways';

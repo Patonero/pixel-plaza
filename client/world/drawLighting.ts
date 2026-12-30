@@ -1,7 +1,8 @@
 import { COMBAT_TUNING } from '@shared/combatTuning';
 import { LIGHTING_TINTS, SANCTUM_LIGHTING_TINTS } from '@shared/dungeons';
+import { ELEMENT_COLORS } from '@shared/keywords';
 import { computeVisibilityPolygon, getSightSegments, hasSightLine, isFogRoom } from '@shared/los';
-import { DUNGEON_ROOM_DEFINITIONS, getDungeonArena, type ArenaLight } from '@shared/world';
+import { getArenaDefinition, getDungeonArena, type ArenaLight } from '@shared/world';
 import { getFogStrength } from './fogSetting';
 
 /**
@@ -114,7 +115,7 @@ export function isPointVisible(
     }
   }
   const slot = getDungeonArena(roomId);
-  const fixed = slot ? DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.lights : undefined;
+  const fixed = slot ? getArenaDefinition(slot.arenaId).arena?.lights : undefined;
   for (let i = 0; fixed && i < fixed.length; i++) {
     const l = fixed[i]!;
     if (l.revealsFog === false) continue;
@@ -196,7 +197,11 @@ export function drawDungeonLighting(
   c.globalCompositeOperation = 'source-over';
   c.clearRect(0, 0, width, height);
   c.globalAlpha = alpha;
-  c.fillStyle = (roomId.startsWith('dungeon:eclipse-sanctum:') ? SANCTUM_LIGHTING_TINTS : LIGHTING_TINTS)[preset];
+  // A Deepway's element (#387) colours its dark; the Idol room keeps the boss tint
+  c.fillStyle =
+    slot.element && preset !== 'boss'
+      ? ELEMENT_COLORS[slot.element].light
+      : (roomId.startsWith('dungeon:eclipse-sanctum:') ? SANCTUM_LIGHTING_TINTS : LIGHTING_TINTS)[preset];
   c.fillRect(0, 0, width, height);
 
   c.globalAlpha = 1;
@@ -204,7 +209,7 @@ export function drawDungeonLighting(
   ox = vx;
   oy = vy;
   c.fillStyle = falloff;
-  const def = DUNGEON_ROOM_DEFINITIONS[slot.arenaId];
+  const def = getArenaDefinition(slot.arenaId);
   const fixed = def.arena?.lights;
   if (fog) {
     const segs = getSightSegments(roomId);

@@ -84,7 +84,7 @@ import {
   scalePlayerHeal,
   getRunBuffMult,
 } from '../shared/combatTuning.js';
-import { MAP_ROWS, RUN_BUFF_IDS, type RunBuffId, type RunBuffStat } from '../shared/dungeons.js';
+import { RUN_BUFF_IDS, type RunBuffId, type RunBuffStat } from '../shared/dungeons.js';
 import type { DungeonAdminCmd } from '../shared/protocol.js';
 import type { Direction, ServerMessage } from '../shared/protocol.js';
 import {
@@ -92,12 +92,14 @@ import {
   clearBrokenDecor,
   getRoomDefinition,
   isCampfireLit,
+  isRuntimeRoomId,
   isValidRoomId,
   resolveCollisions,
   setBrokenDecor,
   setDungeonArena,
   syncDungeonArena,
   type DecorPlacement,
+  type ArenaTemplateId,
   type DungeonArenaId,
   type WorldPoint,
   findBodyPath,
@@ -107,6 +109,11 @@ import {
 } from '../shared/world.js';
 import { decorCollider, isDestructibleDecor } from '../shared/decor.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
+import { doorInsidePoint } from '../shared/deepwaysDoors.js';
+import { DEEPWAYS_TEMPLATE_MAPS, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
+import { deepwaysLevelScale, resolveTraits, type KeywordTriple } from '../shared/keywords.js';
+import type { DeepwaysLootGain, DeepwaysLootRequest } from './deepwaysLoot.js';
+import type { MapFile } from '../shared/mapSchema.js';
 import { DungeonRun, shiftTimestamps, type DungeonRunHost, type PlayerRunStats, type RunEndOutcome } from './dungeonRun.js';
 import { anomalyFlags } from './dungeonScoring.js';
 import type { DungeonRunPlayerRecord, DungeonRunRecord } from './db.js';
@@ -132,7 +139,15 @@ export interface DungeonEngineConfig {
   adminClone?: boolean;
   /** Play room (#252): the run is one node on this arena (admin only, unranked). */
   playTemplate?: DungeonArenaId;
+  /** Deepways crawl (#382): `keywords` seed the dungeon; always unranked, own record key */
+  mode?: 'route' | 'deepways';
+  keywords?: KeywordTriple;
 }
+
+const NO_LOOT: ReadonlyMap<string, DeepwaysLootGain> = new Map();
+
+/** Run record key of a Deepways run (#382): no shared leaderboard or clears with route dungeons */
+export const DEEPWAYS_RECORD_KEY = 'deepways';
 
 /** Everything the host persists and pays when a run ends (#130). */
 export interface DungeonRunResult {
@@ -171,6 +186,10 @@ export interface CombatEngineOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  /** Deepways floor reached (#391): accounts in the instance, 1-based floor */
+  onRunFloor?: (accountIds: string[], floor: number) => void;
+  /** Deepways chest payout (#385): rolls and pays every account, returns what each got */
+  onDeepwaysLoot?: (req: DeepwaysLootRequest) => ReadonlyMap<string, DeepwaysLootGain>;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -523,6 +542,8 @@ export class CombatEngine {
   readonly roomId: string;
   private dungeonConfig?: DungeonEngineConfig;
   private run: DungeonRun | null = null;
+  /** Deepways level (#387); levelBase (x1) outside a Deepway */
+  private deepwaysLevel: number = COMBAT_TUNING.deepways.levelBase;
   private getPartyMemberIds?: CombatEngineOptions['getPartyMemberIds'];
   private getHumanPositions: CombatEngineOptions['getHumanPositions'];
   private moveHuman: CombatEngineOptions['moveHuman'];
@@ -534,6 +555,8 @@ export class CombatEngine {
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
   private onDungeonWiped?: CombatEngineOptions['onDungeonWiped'];
   private onDungeonRunEnded?: CombatEngineOptions['onDungeonRunEnded'];
+  private onRunFloor?: CombatEngineOptions['onRunFloor'];
+  private onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
@@ -571,11 +594,14 @@ export class CombatEngine {
     this.onDungeonCleared = options.onDungeonCleared;
     this.onDungeonWiped = options.onDungeonWiped;
     this.onDungeonRunEnded = options.onDungeonRunEnded;
+    this.onRunFloor = options.onRunFloor;
+    this.onDeepwaysLoot = options.onDeepwaysLoot;
     this.random = options.random ?? Math.random;
     this.resetBrokenDecor();
 
     if (this.dungeonConfig) {
       const cfg = this.dungeonConfig;
+      if (cfg.keywords) this.deepwaysLevel = resolveTraits(cfg.keywords)?.level ?? this.deepwaysLevel;
       this.run = new DungeonRun(
         {
           seed: cfg.seed ?? createDungeonSeed(cfg.dungeonId),
@@ -584,8 +610,11 @@ export class CombatEngine {
           difficulty: cfg.difficulty,
         },
         this.createRunHost(),
-        cfg.playTemplate
+        cfg.playTemplate,
+        cfg.keywords
       );
+      // The entry room opens without a swap: its run-time template registers here
+      if (isRuntimeRoomId(this.run.room.templateId)) useDeepwaysTemplate(this.run.room.templateId);
       syncDungeonArena(this.run.toState(cfg.instanceId));
     } else if (isValidRoomId(this.roomId)) {
       for (const m of getRoomDefinition(this.roomId).mobSpawns ?? []) {
@@ -637,7 +666,8 @@ export class CombatEngine {
     if (this.dungeonConfig) {
       const mod = DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty];
       const partyScale = 1 + COMBAT_TUNING.party.hpPerExtra * Math.max(0, humans - 1);
-      return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale));
+      const levelScale = deepwaysLevelScale(this.deepwaysLevel, COMBAT_TUNING.deepways.levelHpPerStep);
+      return Math.max(1, Math.round(def.maxHp * hpMult * mod.hpScale * partyScale * levelScale));
     }
     if (def.kind === 'miniboss' || def.kind === 'boss') {
       const scale = 1 + COMBAT_TUNING.scaling.partyHpOverworld * Math.max(0, humans - 1);
@@ -912,8 +942,16 @@ export class CombatEngine {
     });
   }
 
-  swapArena(arenaId: DungeonArenaId, now: number = Date.now()): void {
+  /** Raw map of the run-time template now playing, for a joiner's welcome (#382); null for fixed arenas */
+  runtimeMap(): MapFile | null {
+    const id = this.run?.room.templateId;
+    return (id && isRuntimeRoomId(id) && DEEPWAYS_TEMPLATE_MAPS.get(id)) || null;
+  }
+
+  swapArena(arenaId: ArenaTemplateId, now: number = Date.now(), enterSide?: number): void {
     if (!this.dungeonConfig) return;
+    // Run-time template (#378): register, then clients get the map before the dungeon_state that plays it
+    if (isRuntimeRoomId(arenaId)) this.broadcast({ type: 'map_update', map: useDeepwaysTemplate(arenaId) });
     this.enemies.clear();
     this.lastSeenByPartyAt.clear();
     this.culledEnemyIds.clear();
@@ -927,7 +965,9 @@ export class CombatEngine {
     // New rooms start locked; the run's next state broadcast opens the gate when cleared
     setDungeonArena(this.roomId, arenaId, true);
     const def = getRoomDefinition(this.roomId);
-    const spawns = def.arena?.playerSpawns ?? [def.defaultSpawn];
+    // Through a Deepways door (#382): everyone lands inside the opposite door
+    const arrival = enterSide === undefined ? null : doorInsidePoint(def, enterSide);
+    const spawns = arrival ? [arrival] : (def.arena?.playerSpawns ?? [def.defaultSpawn]);
     let i = 0;
     for (const pos of this.getHumanPositions()) {
       const player = this.players.get(pos.connectionId);
@@ -941,7 +981,12 @@ export class CombatEngine {
       if (!player) continue;
       player.reviveTargetId = null;
       // A new room stands every downed player up at the entrance, free (#259): an empty lives pool no longer benches them
-      if (this.run && player.fainted) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
+      // Deepways: only a new floor does, so walking back and forth is no free revive
+      if (this.run && player.fainted && !arrival) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
+    }
+    // Floor reached (#391): a Deepways swap with no door side is the stairs; floor 1 is the run start
+    if (this.run?.deepway && !arrival && this.run.room.row > 0) {
+      this.onRunFloor?.([...new Set(Array.from(this.players.values(), (p) => p.userId))], this.run.room.row + 1);
     }
     this.lastBroadcastAt = 0;
   }
@@ -987,7 +1032,7 @@ export class CombatEngine {
         for (const e of this.enemies.values()) if (e.alive) n++;
         return n;
       },
-      swapArena: (arenaId, now) => this.swapArena(arenaId, now),
+      swapArena: (arenaId, now, enterSide) => this.swapArena(arenaId, now, enterSide),
       spawnHearts: (at, count, now) => {
         for (let i = 0; i < count; i++) this.spawnPickup('heart', at.x, at.y, (i * Math.PI * 2) / count, 18, COMBAT_TUNING.global.heartHeal, now);
       },
@@ -1016,6 +1061,13 @@ export class CombatEngine {
         this.broadcast({ type: 'dungeon_state', dungeon: state });
       },
       onRunEnded: (outcome) => this.emitRunResult(outcome),
+      payLoot: (source, key) => {
+        const dw = this.run?.deepway;
+        // God mode pays nothing (#132)
+        if (!dw || !this.onDeepwaysLoot || this.run!.godModeUsed) return NO_LOOT;
+        const accountIds = [...new Set(this.getHumanPositions().map((h) => h.userId))];
+        return this.onDeepwaysLoot({ accountIds, source, key, triple: dw.triple, traits: dw.traits });
+      },
       onRunWiped: () => {
         if (!this.dungeonConfig || !this.run) return;
         this.onDungeonWiped?.(
@@ -4489,7 +4541,8 @@ export class CombatEngine {
     this.run = new DungeonRun(
       { seed, generatorVersion: GENERATOR_VERSION, dungeonId: cfg.dungeonId, difficulty: cfg.difficulty },
       this.createRunHost(),
-      cfg.playTemplate
+      cfg.playTemplate,
+      cfg.keywords
     );
     // Fresh HP, cooldowns and stats: re-add everyone without a carry
     for (const [connId, p] of Array.from(this.players)) {
@@ -4514,7 +4567,7 @@ export class CombatEngine {
         p.invulnUntil = p.invulnUntil === Number.POSITIVE_INFINITY ? 0 : Number.POSITIVE_INFINITY;
         return `Invuln ${p.invulnUntil > now ? 'on' : 'off'}`;
       case 'warp_room': {
-        const count = MAP_ROWS.length;
+        const count = run.rowCount;
         const index = Number(arg) - 1;
         if (!Number.isInteger(index) || index < 0 || index >= count) return `Usage: warp_room 1-${count}`;
         run.jumpToRoom(index, now);
@@ -4615,7 +4668,7 @@ export class CombatEngine {
         runId: crypto.randomUUID(),
         seed: spec.seed,
         generatorVersion: spec.generatorVersion,
-        dungeonId: spec.dungeonId,
+        dungeonId: cfg.mode === 'deepways' ? DEEPWAYS_RECORD_KEY : spec.dungeonId,
         difficulty: spec.difficulty,
         outcome,
         rank: run.summary?.rank ?? null,
@@ -4629,7 +4682,7 @@ export class CombatEngine {
         roomClearTimesMs: [...run.roomClearTimesMs],
         nodeTimesMs: run.nodeTimesMs,
         nodeContents: run.nodeContents,
-        isUnranked: Boolean(cfg.unranked) || run.godModeUsed,
+        isUnranked: Boolean(cfg.unranked) || run.godModeUsed || cfg.mode === 'deepways',
         godModeUsed: run.godModeUsed,
         anomalyFlags: anomalyFlags(run.roomClearTimesMs, kinds, run.activeElapsedMs, snaps),
         createdAt: Date.now(),
@@ -4908,7 +4961,8 @@ export class CombatEngine {
               this.lockBossScaleIfNeeded(casterEnemy);
             }
             const diffScale = this.dungeonConfig
-              ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale
+              ? DIFFICULTY_MODIFIERS[this.dungeonConfig.difficulty].damageScale *
+                deepwaysLevelScale(this.deepwaysLevel, COMBAT_TUNING.deepways.levelDmgPerStep)
               : 1;
             const partyDmgScale =
               this.dungeonConfig && casterEnemy
