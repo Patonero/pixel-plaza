@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "dw-crypt-open-hall",
+  "name": "Long Gallery",
+  "tagline": "Deepways",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":0,"row":0},
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "width": 1200,
+  "height": 800,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":400},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":380},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":380},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":425},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":425},
+    {"id":"door-e","kind":"exit-gate","x":1140,"y":370,"width":44,"height":60,"side":"e"},
+    {"id":"door-w","kind":"exit-gate","x":16,"y":370,"width":44,"height":60,"side":"w"},
+    {"id":"crypt-brazier-0","kind":"decor","decorKind":"crypt-brazier","x":140,"y":140,"params":{}},
+    {"id":"crypt-brazier-1","kind":"decor","decorKind":"crypt-brazier","x":1020,"y":140,"params":{}},
+    {"id":"crypt-brazier-2","kind":"decor","decorKind":"crypt-brazier","x":140,"y":620,"params":{}},
+    {"id":"crypt-brazier-3","kind":"decor","decorKind":"crypt-brazier","x":1020,"y":620,"params":{}},
+    {"id":"crypt-urn-cluster-4","kind":"decor","decorKind":"crypt-urn-cluster","x":520,"y":120,"params":{}},
+    {"id":"crypt-urn-cluster-5","kind":"decor","decorKind":"crypt-urn-cluster","x":640,"y":640,"params":{}},
+    {"id":"enemy-zone-6","kind":"enemy-zone","x":220,"y":160,"width":320,"height":140},
+    {"id":"enemy-zone-7","kind":"enemy-zone","x":660,"y":500,"width":320,"height":140}
+  ]
+}

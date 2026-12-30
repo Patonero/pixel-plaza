@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "dw-crypt-tomb-rest",
+  "name": "Quiet Tombs",
+  "tagline": "Deepways",
+  "backdropColor": "#0f172a",
+  "accentColor": "#38bdf8",
+  "mapPos": {"col":0,"row":0},
+  "combatEnabled": true,
+  "instancedOnly": true,
+  "width": 1200,
+  "height": 800,
+  "objects": [
+    {"id":"spawn","kind":"spawn","x":600,"y":420},
+    {"id":"player-spawn-0","kind":"player-spawn","x":570,"y":400},
+    {"id":"player-spawn-1","kind":"player-spawn","x":630,"y":400},
+    {"id":"player-spawn-2","kind":"player-spawn","x":570,"y":445},
+    {"id":"player-spawn-3","kind":"player-spawn","x":630,"y":445},
+    {"id":"door-w","kind":"exit-gate","x":16,"y":370,"width":44,"height":60,"side":"w"},
+    {"id":"door-s","kind":"exit-gate","x":870,"y":740,"width":60,"height":44,"side":"s"},
+    {"id":"rune-well-0","kind":"decor","decorKind":"rune-well","x":360,"y":400,"params":{"radius":60}},
+    {"id":"crypt-sarcophagus-1","kind":"decor","decorKind":"crypt-sarcophagus","x":200,"y":120,"params":{"vertical":false}},
+    {"id":"crypt-sarcophagus-2","kind":"decor","decorKind":"crypt-sarcophagus","x":760,"y":120,"params":{"vertical":false}},
+    {"id":"crypt-sarcophagus-3","kind":"decor","decorKind":"crypt-sarcophagus","x":1000,"y":280,"params":{}},
+    {"id":"crypt-urn-cluster-4","kind":"decor","decorKind":"crypt-urn-cluster","x":1020,"y":560,"params":{}},
+    {"id":"crypt-urn-cluster-5","kind":"decor","decorKind":"crypt-urn-cluster","x":160,"y":600,"params":{}},
+    {"id":"crypt-brazier-6","kind":"decor","decorKind":"crypt-brazier","x":760,"y":380,"params":{}},
+    {"id":"crypt-wall-sconce-7","kind":"decor","decorKind":"crypt-wall-sconce","x":580,"y":80,"params":{}}
+  ]
+}
