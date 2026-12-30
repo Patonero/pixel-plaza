@@ -28,7 +28,6 @@ import type { KeywordTriple } from '../shared/keywords.js';
 import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, RUN_BUFF_IDS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
-const NO_MAP: readonly RunMapNode[] = [];
 /** Grid step per door side, DOOR_SIDES order (n, e, s, w) */
 const SIDE_DX = [0, 1, 0, -1];
 const SIDE_DY = [-1, 0, 1, 0];
@@ -313,8 +312,7 @@ export class DungeonRun {
     this.affixPlan = planRunAffixes(this.generated);
     this.node = getNode(this.generated, this.generated.entryId);
     this.pathNodeIds.push(this.node.id);
-    // shortcut: no route map in Deepways, #390 adds the floor map
-    this.mapView = this.deepway ? NO_MAP : this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
+    this.mapView = this.deepway ? this.floorMapView(0) : this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
   }
 
   /** Map rows: route rows, or Deepways floors */
@@ -322,7 +320,29 @@ export class DungeonRun {
     return this.deepway ? this.deepway.floors.length : MAP_ROWS.length;
   }
 
-  private readonly mapView: readonly RunMapNode[];
+  private mapView: readonly RunMapNode[];
+
+  /**
+   * Deepways floor map (#390): visited rooms of the current floor, plus the rooms behind their doors.
+   * row/col = grid x/y. A room not yet visited shows as `combat` with no doors, so the map hides its role.
+   */
+  private floorMapView(floor: number): RunMapNode[] {
+    const rooms = this.deepway!.floors[floor]!.rooms;
+    const visited = new Set(this.pathNodeIds);
+    const known = new Map<string, RunMapNode>();
+    for (const r of rooms) {
+      if (!visited.has(r.id)) continue;
+      const next: string[] = [];
+      for (let side = 0; side < SIDE_DX.length; side++) {
+        const n = r.doors & (1 << side) ? rooms.find((o) => o.x === r.x + SIDE_DX[side]! && o.y === r.y + SIDE_DY[side]!) : undefined;
+        if (!n) continue;
+        next.push(n.id);
+        if (!visited.has(n.id) && !known.has(n.id)) known.set(n.id, { id: n.id, row: n.x, col: n.y, kind: 'combat', next: [] });
+      }
+      known.set(r.id, { id: r.id, row: r.x, col: r.y, kind: r.kind, next });
+    }
+    return [...known.values()];
+  }
 
   /** Node kinds along the path walked, parallel to pathNodeIds and roomClearTimesMs. */
   pathKinds(): RoomKind[] {
@@ -622,7 +642,7 @@ export class DungeonRun {
   private stageLabel(): string {
     if (this.lifecycle === 'INTRO') return 'Get Ready';
     if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
-    if (this.deepway) return this.roomState === 'CLEARED' && this.isStairs() ? 'Stairs Open' : `Floor ${this.currentRoomIndex + 1}/${this.rowCount}`;
+    if (this.deepway) return this.roomState === 'CLEARED' && this.isStairs() ? 'Stairs Open' : `B${this.currentRoomIndex + 1}`;
     if (this.roomState === 'CLEARED') return this.room.next.length > 1 ? 'Pick a Door' : 'Exit Open';
     return `Act ${actOfRow(this.currentRoomIndex)} · ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
   }
@@ -648,6 +668,7 @@ export class DungeonRun {
     this.node = node;
     this.currentRoomIndex = node.row;
     if (this.pathNodeIds[this.pathNodeIds.length - 1] !== node.id) this.pathNodeIds.push(node.id);
+    if (this.deepway) this.mapView = this.floorMapView(node.row);
     // A loop, so dev jumps that skip the entry still keep this parallel to pathNodeIds
     while (this.nodeTimesMs.length < this.pathNodeIds.length) {
       this.closeNodeTime();
