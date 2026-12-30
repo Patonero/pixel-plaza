@@ -16,7 +16,7 @@ import {
   type RunBuffId,
   type TwistMutatorId,
 } from './dungeons.js';
-import { getArenaDefinition, type DungeonArenaId } from './world.js';
+import { getArenaDefinition, type ArenaTemplateId, type DungeonArenaId } from './world.js';
 import { createStream, pickDistinct, pickOne } from './prng.js';
 
 /** Bump when room pools, weights or draw order change. Older seeds then regenerate differently. */
@@ -38,7 +38,7 @@ export interface GeneratedRoomNode {
   row: number;
   col: number;
   kind: RoomKind;
-  templateId: DungeonArenaId;
+  templateId: ArenaTemplateId;
   lightingPreset: LightingPreset;
   encounterId: string | null;
   mutatorId: TwistMutatorId | null;

@@ -416,6 +416,7 @@ export const COMBAT_TUNING = {
       treasure: 10_000,
       event: 10_000,
       shop: 25_000,
+      stairs: 10_000,
     } as Record<RoomKind, number>,
     scoring: {
       baseClearPoints: 1000,
@@ -423,7 +424,7 @@ export const COMBAT_TUNING = {
       /** Time bonus scales with the share of par saved (#165): this many points at 0 ms, 0 at par; fair across path lengths */
       timeBonusMaxPoints: 700,
       /** Points per cleared node kind (elite beaten, twist solved), so risky paths can pay off on the board (#165) */
-      bonusObjectivePoints: { intro: 0, combat: 0, twist: 40, rest: 0, elite: 60, boss: 0, treasure: 0, event: 0, shop: 0 } as Record<RoomKind, number>,
+      bonusObjectivePoints: { intro: 0, combat: 0, twist: 40, rest: 0, elite: 60, boss: 0, treasure: 0, event: 0, shop: 0, stairs: 0 } as Record<RoomKind, number>,
       /** Points for breaking a Cracked Wall (secret found) */
       secretPoints: 30,
       rankS: 1250,
@@ -437,7 +438,7 @@ export const COMBAT_TUNING = {
     /** Post-run sanity flags (TDD 4.5): stored on the run record, never auto-banned */
     anomaly: {
       /** Per node kind; 0 = exempt (no fight to time) (#165) */
-      minPlausibleRoomMs: { intro: 4_000, combat: 4_000, twist: 4_000, rest: 0, elite: 4_000, boss: 4_000, treasure: 0, event: 0, shop: 0 } as Record<
+      minPlausibleRoomMs: { intro: 4_000, combat: 4_000, twist: 4_000, rest: 0, elite: 4_000, boss: 4_000, treasure: 0, event: 0, shop: 0, stairs: 0 } as Record<
         RoomKind,
         number
       >,
@@ -594,6 +595,8 @@ export const COMBAT_TUNING = {
     treasurePerFloor: 1,
     /** Chance the next off-path dead end is a rest room */
     restChance: 0.35,
+    /** Crawl (#382): the party moves once every living member is this close to the same open door or the stairs */
+    doorReachPx: 16,
   },
 };
 
@@ -839,6 +842,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['ambushChance', 'Ambush chance', '%', 1],
     ['treasurePerFloor', 'Chests / floor', undefined, 4],
     ['restChance', 'Rest chance', '%', 1],
+    ['doorReachPx', 'Door reach', 'px'],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

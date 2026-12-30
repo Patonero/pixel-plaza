@@ -22,14 +22,22 @@ import {
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
+import { deepwaysDungeon } from '../shared/deepwaysTemplates.js';
+import type { DeepwaysDungeon, DeepwaysRoomNode } from '../shared/deepwaysGenerator.js';
+import type { KeywordTriple } from '../shared/keywords.js';
 import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, RUN_BUFF_IDS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
+const NO_MAP: readonly RunMapNode[] = [];
+/** Grid step per door side, DOOR_SIDES order (n, e, s, w) */
+const SIDE_DX = [0, 1, 0, -1];
+const SIDE_DY = [-1, 0, 1, 0];
 const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
 const MARKER_MAX_Y = 610;
+import { oppositeDoor } from '../shared/deepwaysDoors.js';
 import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
-import { getArenaDefinition, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
+import { getArenaDefinition, resolveCollisions, type ArenaRect, type ArenaTemplateId, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
 import { publicId } from './publicIds.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
@@ -122,7 +130,8 @@ export interface DungeonRunHost {
   spawnEnvTelegraph(abilityId: string, x: number, y: number, aimAngleRad: number, now: number): void;
   /** Elite affixes (#222) on a spawned enemy */
   applyAffixes(enemyId: string, affixes: readonly AffixId[], now: number): void;
-  swapArena(arenaId: DungeonArenaId, now: number): void;
+  /** `enterSide` (Deepways door move): the party lands inside that door slot, no free stand-up; absent = player spawns */
+  swapArena(arenaId: ArenaTemplateId, now: number, enterSide?: number): void;
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
   /** Shrine trade (#163): every living player loses this share of max HP, never below 1; floats the cost and the buff gained (#201). */
@@ -217,6 +226,10 @@ export function planRunAffixes(generated: GeneratedDungeon): Map<string, (AffixI
 
 export class DungeonRun {
   readonly generated: GeneratedDungeon;
+  /** Deepways crawl (#382): the keyword dungeon; null in route mode */
+  readonly deepway: DeepwaysDungeon | null;
+  /** Rooms already cleared: a revisit opens at once and keeps them empty (#382) */
+  private readonly clearedIds = new Set<string>();
   lifecycle: DungeonLifecycle = 'INTRO';
   /** Set on the first tick, so the intro clock starts with the room loop. */
   introEndsAt: number | null = null;
@@ -290,13 +303,23 @@ export class DungeonRun {
     spec: DungeonSeedSpec,
     private readonly host: DungeonRunHost,
     /** Play room (#252): a one-node run on this arena */
-    playTemplate?: DungeonArenaId
+    playTemplate?: DungeonArenaId,
+    /** Deepways mode (#382): the keyword triple replaces the route generator and `spec` */
+    keywords?: KeywordTriple
   ) {
-    this.generated = playTemplate ? pinToTemplate(generateDungeon(spec), playTemplate) : generateDungeon(spec);
+    this.deepway = keywords ? deepwaysDungeon(keywords) : null;
+    if (keywords && !this.deepway) throw new Error('deepways: invalid keyword triple');
+    this.generated = this.deepway ?? (playTemplate ? pinToTemplate(generateDungeon(spec), playTemplate) : generateDungeon(spec));
     this.affixPlan = planRunAffixes(this.generated);
     this.node = getNode(this.generated, this.generated.entryId);
     this.pathNodeIds.push(this.node.id);
-    this.mapView = this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
+    // shortcut: no route map in Deepways, #390 adds the floor map
+    this.mapView = this.deepway ? NO_MAP : this.generated.nodes.map(({ id, row, col, kind, next }) => ({ id, row, col, kind, next }));
+  }
+
+  /** Map rows: route rows, or Deepways floors */
+  get rowCount(): number {
+    return this.deepway ? this.deepway.floors.length : MAP_ROWS.length;
   }
 
   private readonly mapView: readonly RunMapNode[];
@@ -525,7 +548,8 @@ export class DungeonRun {
         }
       }
     } else if (this.roomState === 'CLEARED') {
-      this.tickDoors(now);
+      if (this.deepway) this.tickCrawl(now);
+      else this.tickDoors(now);
     }
   }
 
@@ -563,13 +587,14 @@ export class DungeonRun {
       lifecycle: this.lifecycle,
       introEndsAt: this.lifecycle === 'INTRO' ? this.introEndsAt : null,
       roomIndex: this.currentRoomIndex,
-      roomCount: MAP_ROWS.length,
+      roomCount: this.rowCount,
       nodeId: this.room.id,
       map: this.mapView,
       pathNodeIds: this.pathNodeIds,
-      doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? this.doorView() : NO_DOORS,
+      doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? (this.deepway ? this.stairsView() : this.doorView()) : NO_DOORS,
       doorNeed: this.host.livingPlayers().length,
       doorVoteEndsAt: this.doorVoteEndsAt,
+      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors } : {}),
       lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
@@ -597,8 +622,18 @@ export class DungeonRun {
   private stageLabel(): string {
     if (this.lifecycle === 'INTRO') return 'Get Ready';
     if (this.lifecycle === 'SUMMARY') return this.outcome === 'DEFEAT' ? 'Defeat' : 'Victory!';
+    if (this.deepway) return this.roomState === 'CLEARED' && this.isStairs() ? 'Stairs Open' : `Floor ${this.currentRoomIndex + 1}/${this.rowCount}`;
     if (this.roomState === 'CLEARED') return this.room.next.length > 1 ? 'Pick a Door' : 'Exit Open';
     return `Act ${actOfRow(this.currentRoomIndex)} · ${this.currentRoomIndex + 1}/${MAP_ROWS.length}`;
+  }
+
+  private isStairs(): boolean {
+    return (this.node as DeepwaysRoomNode).role === 'stairs';
+  }
+
+  /** Deepways: the stairs pad (exit gate 0 of a stairs room) as one door; door slots travel through doorMask */
+  private stairsView(): readonly RunDoor[] {
+    return this.isStairs() ? [{ kind: 'stairs', count: this.doorCounts[0] ?? 0 }] : NO_DOORS;
   }
 
   private beginActive(now: number): void {
@@ -608,7 +643,7 @@ export class DungeonRun {
     this.enterNode(getNode(this.generated, this.generated.entryId), now);
   }
 
-  private enterNode(node: GeneratedRoomNode, now: number): void {
+  private enterNode(node: GeneratedRoomNode, now: number, enterSide?: number): void {
     const swap = node.id !== this.node.id || node.id !== this.generated.entryId;
     this.node = node;
     this.currentRoomIndex = node.row;
@@ -620,13 +655,14 @@ export class DungeonRun {
       this.nodeContents.push({ encounterId: node.encounterId, eventId: node.roomEventId, mutatorId: node.mutatorId, affixes: [] });
     }
     // The entry node is the arena the instance opened in
-    if (swap) this.host.swapArena(node.templateId, now);
+    if (swap) this.host.swapArena(node.templateId, now, enterSide);
     this.roomStartElapsedMs = this.activeElapsedMs;
     this.doorCounts = node.next.map(() => 0);
     this.doorHoldGate = -1;
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
-    this.waves = planRoomWaves(this.generated, this.room);
+    const revisit = this.deepway !== null && this.clearedIds.has(node.id);
+    this.waves = revisit ? [] : planRoomWaves(this.generated, this.room);
     const packs = getArenaDefinition(this.room.templateId).arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
     // Placed packs (#351) stand at their posts from the start
@@ -640,13 +676,14 @@ export class DungeonRun {
     this.waveIndex = -1;
     this.wallHitsLeft = getArenaDefinition(this.room.templateId).arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
     this.startRoomEvent(now);
-    if (isMerchantKind(this.room.kind)) {
-      // Rest and shop open at once: the door vote is the ready check
-      this.nextWaveAt = null;
+    this.nextWaveAt = null;
+    if (revisit) {
+      this.roomState = 'CLEARED';
+    } else if (isMerchantKind(this.room.kind) || (this.deepway && this.waves.length === 0 && this.room.kind !== 'treasure')) {
+      // Rest and shop open at once: the door vote is the ready check; a Deepways room with no fight too
       this.clearRoom(now);
       return;
     } else if (this.room.kind === 'treasure' || this.room.kind === 'event') {
-      this.nextWaveAt = null;
       this.openFreeRoom(now);
       return;
     } else {
@@ -968,6 +1005,8 @@ export class DungeonRun {
     if (times) times.clearMs = Math.round(this.activeElapsedMs);
     this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.bonusObjectivePoints[this.room.kind];
     this.roomState = 'CLEARED';
+    this.clearedIds.add(this.room.id);
+    // shortcut: clearing the Idol room ends the run, #385/#386 add the chest and the beat
     if (this.room.id === this.generated.bossId) {
       this.lifecycle = 'SUMMARY';
       this.outcome = 'VICTORY';
@@ -1029,5 +1068,37 @@ export class DungeonRun {
       }
     }
     if (changed) this.host.broadcastState();
+  }
+
+  /**
+   * Deepways crawl (#382). No vote: once every living member is near the same open door, the party goes through it.
+   * Stairs: every living member on the stairs pad takes the party to the next floor's start.
+   */
+  private tickCrawl(now: number): void {
+    const living = this.host.livingPlayers();
+    if (living.length === 0) return;
+    const arena = getArenaDefinition(this.room.templateId).arena;
+    const pad = COMBAT_TUNING.deepways.doorReachPx;
+    const node = this.node as DeepwaysRoomNode;
+    const stairs = node.role === 'stairs' ? arena?.exitGates[0] : undefined;
+    if (stairs) {
+      let n = 0;
+      for (const p of living) if (inRect(p, stairs, pad)) n++;
+      if (n === living.length) return this.enterNode(getNode(this.generated, this.deepway!.floors[node.floor + 1]!.startId), now);
+      if (n !== this.doorCounts[0]) {
+        this.doorCounts[0] = n;
+        this.host.broadcastState();
+      }
+    }
+    const slots = arena?.doorSlots;
+    for (let side = 0; slots && side < slots.length; side++) {
+      const door = slots[side];
+      if (!door || !(node.doors & (1 << side))) continue;
+      let all = true;
+      for (const p of living) if (!inRect(p, door, pad)) all = false;
+      if (!all) continue;
+      const next = this.deepway!.floors[node.floor]!.rooms.find((r) => r.x === node.x + SIDE_DX[side]! && r.y === node.y + SIDE_DY[side]!);
+      if (next) return this.enterNode(next, now, oppositeDoor(side));
+    }
   }
 }
