@@ -183,6 +183,8 @@ export interface CombatEngineOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  /** Deepways floor reached (#391): accounts in the instance, 1-based floor */
+  onRunFloor?: (accountIds: string[], floor: number) => void;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -546,6 +548,7 @@ export class CombatEngine {
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
   private onDungeonWiped?: CombatEngineOptions['onDungeonWiped'];
   private onDungeonRunEnded?: CombatEngineOptions['onDungeonRunEnded'];
+  private onRunFloor?: CombatEngineOptions['onRunFloor'];
   private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
@@ -583,6 +586,7 @@ export class CombatEngine {
     this.onDungeonCleared = options.onDungeonCleared;
     this.onDungeonWiped = options.onDungeonWiped;
     this.onDungeonRunEnded = options.onDungeonRunEnded;
+    this.onRunFloor = options.onRunFloor;
     this.random = options.random ?? Math.random;
     this.resetBrokenDecor();
 
@@ -968,6 +972,10 @@ export class CombatEngine {
       // A new room stands every downed player up at the entrance, free (#259): an empty lives pool no longer benches them
       // Deepways: only a new floor does, so walking back and forth is no free revive
       if (this.run && player.fainted && !arrival) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
+    }
+    // Floor reached (#391): a Deepways swap with no door side is the stairs; floor 1 is the run start
+    if (this.run?.deepway && !arrival && this.run.room.row > 0) {
+      this.onRunFloor?.([...new Set(Array.from(this.players.values(), (p) => p.userId))], this.run.room.row + 1);
     }
     this.lastBroadcastAt = 0;
   }

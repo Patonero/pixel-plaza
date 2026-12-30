@@ -1,7 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import type { DailyStats } from '../shared/analytics.js';
+import type { DailyStats, ModeStats, RunMode } from '../shared/analytics.js';
 
-export type { DailyStats };
+export type { DailyStats, ModeStats, RunMode };
 
 /**
  * First-party gameplay analytics (#65). Server-side only: no browser id, no consent banner.
@@ -18,6 +18,11 @@ export type AnalyticsEventType =
   | 'dungeon_clear'
   | 'dungeon_wipe'
   | 'dungeon_abandon'
+  /** Mode comparison (#391): Deepways entry; route entries stay `dungeon_enter` */
+  | 'run_start'
+  | 'run_floor'
+  /** Every run end, both modes: one row per player, `runId` groups them */
+  | 'run_end'
   | 'build_change'
   | 'activity';
 
@@ -35,6 +40,13 @@ export function utcDay(ts: number): string {
 
 function dayStart(day: string): number {
   return Date.parse(`${day}T00:00:00Z`);
+}
+
+/** Median of an ascending list; null when empty */
+function median(sorted: number[]): number | null {
+  const mid = sorted.length >> 1;
+  if (sorted.length === 0) return null;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 export class Analytics {
@@ -140,6 +152,41 @@ export class Analytics {
     return rows.map((r) => JSON.parse(r.stats_json) as DailyStats);
   }
 
+  /** Mode comparison (#391): runs since `since`, per mode, from `run_end` rows */
+  modeStats(since: number): Record<RunMode, ModeStats> {
+    this.flush();
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, json_extract(props, '$.mode') AS mode, json_extract(props, '$.runId') AS run,
+           json_extract(props, '$.outcome') AS outcome, json_extract(props, '$.durationMs') AS ms
+         FROM events WHERE type = 'run_end' AND ts >= ?`
+      )
+      .all(since) as Array<{ user_id: string | null; mode: string; run: string; outcome: string; ms: number }>;
+    const acc = {
+      route: { runs: new Map<string, { outcome: string; ms: number }>(), players: new Map<string, number>() },
+      deepways: { runs: new Map<string, { outcome: string; ms: number }>(), players: new Map<string, number>() },
+    };
+    for (const r of rows) {
+      const m = acc[r.mode as RunMode];
+      if (!m) continue;
+      m.runs.set(r.run, { outcome: r.outcome, ms: Number(r.ms) });
+      if (r.user_id) m.players.set(r.user_id, (m.players.get(r.user_id) ?? 0) + 1);
+    }
+    const stats = ({ runs, players }: (typeof acc)['route']): ModeStats => {
+      const list = [...runs.values()];
+      const ms = median(list.map((r) => r.ms).filter(Number.isFinite).sort((a, b) => a - b));
+      return {
+        runs: list.length,
+        medianSec: ms === null ? null : Math.round(ms / 1000),
+        clears: list.filter((r) => r.outcome === 'VICTORY').length,
+        quits: list.filter((r) => r.outcome === 'ABANDONED').length,
+        players: players.size,
+        repeatPlayers: [...players.values()].filter((n) => n >= 2).length,
+      };
+    };
+    return { route: stats(acc.route), deepways: stats(acc.deepways) };
+  }
+
   computeDay(day: string): DailyStats {
     this.flush();
     const start = dayStart(day);
@@ -164,13 +211,7 @@ export class Analytics {
     )
       .map((r) => Number(r.ms))
       .filter((ms) => Number.isFinite(ms));
-    const mid = durations.length >> 1;
-    const medianMs =
-      durations.length === 0
-        ? null
-        : durations.length % 2
-          ? durations[mid]
-          : (durations[mid - 1] + durations[mid]) / 2;
+    const medianMs = median(durations);
 
     const cohortStep = (type: AnalyticsEventType) =>
       count(
