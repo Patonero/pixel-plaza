@@ -39,6 +39,9 @@
     {"id":"light-16","kind":"light","x":300,"y":160,"flicker":true},
     {"id":"light-17","kind":"light","x":900,"y":160,"flicker":true},
     {"id":"light-18","kind":"light","x":300,"y":640,"flicker":true},
-    {"id":"light-19","kind":"light","x":900,"y":640,"flicker":true}
+    {"id":"light-19","kind":"light","x":900,"y":640,"flicker":true},
+    {"id":"wisp-circle-0","kind":"decor","decorKind":"wisp-circle","x":620,"y":230,"params":{}},
+    {"id":"wisp-circle-1","kind":"decor","decorKind":"wisp-circle","x":140,"y":590,"params":{}},
+    {"id":"wisp-circle-2","kind":"decor","decorKind":"wisp-circle","x":1060,"y":590,"params":{}}
   ]
 }

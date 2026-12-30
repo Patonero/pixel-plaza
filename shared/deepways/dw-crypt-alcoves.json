@@ -34,6 +34,9 @@
     {"id":"crypt-wall-sconce-13","kind":"decor","decorKind":"crypt-wall-sconce","x":440,"y":230,"params":{}},
     {"id":"crypt-wall-sconce-14","kind":"decor","decorKind":"crypt-wall-sconce","x":740,"y":230,"params":{}},
     {"id":"crypt-wall-sconce-15","kind":"decor","decorKind":"crypt-wall-sconce","x":440,"y":560,"params":{}},
-    {"id":"crypt-wall-sconce-16","kind":"decor","decorKind":"crypt-wall-sconce","x":740,"y":560,"params":{}}
+    {"id":"crypt-wall-sconce-16","kind":"decor","decorKind":"crypt-wall-sconce","x":740,"y":560,"params":{}},
+    {"id":"wisp-circle-0","kind":"decor","decorKind":"wisp-circle","x":520,"y":230,"params":{}},
+    {"id":"wisp-circle-1","kind":"decor","decorKind":"wisp-circle","x":1060,"y":570,"params":{}},
+    {"id":"wisp-circle-2","kind":"decor","decorKind":"wisp-circle","x":140,"y":590,"params":{}}
   ]
 }

@@ -1266,6 +1266,19 @@ export const COMBAT_ABILITIES: Record<string, AbilityDef> = {
     effects: [{ kind: 'damage', amount: 16, target: 'enemy' }],
     visual: 'enemy-circle',
   },
+  // Deepways trapped chest (#385): the burst before the loot
+  'chest-trap': {
+    id: 'chest-trap',
+    name: 'Chest Trap',
+    emoji: '💥',
+    shape: 'circle',
+    range: 0,
+    radius: 90,
+    telegraphMs: 900,
+    cooldownMs: 0,
+    effects: [{ kind: 'damage', amount: 18, target: 'enemy' }],
+    visual: 'enemy-circle',
+  },
   'mote-flare': {
     id: 'mote-flare',
     name: 'Star Flare',
@@ -2708,6 +2721,36 @@ export interface DungeonRunState {
   eventMarkers: RoomEventMarker[];
   /** Braziers: when the order flash cycle (re)started (server clock); null otherwise. */
   eventCycleAt: number | null;
+  /** Deepways Wisp Circles in this room (#384); absent outside Deepways */
+  circles?: WispCircleView[];
+  /** Deepways chests in this room (#385) */
+  chests?: DeepwaysChestView[];
+}
+
+/** A Deepways chest as players see it (#385); a trapped chest shows only once it arms. `idol` = the Lantern Idol's chest. */
+export interface DeepwaysChestView {
+  x: number;
+  y: number;
+  kind: 'chest' | 'idol';
+  state: 'closed' | 'arming' | 'open';
+  /** Idol chest (#386): when the run-complete beat started (server clock) */
+  beatAt?: number;
+}
+
+/** One player's Deepways loot this run (#385); `pocketFull` = items that did not fit */
+export interface DeepwaysLoot {
+  sunbeams: number;
+  items: string[];
+  keywords: string[];
+  pocketFull: number;
+}
+
+/** A Wisp Circle as players see it (#384); what it holds stays on the server until it opens. */
+export interface WispCircleView {
+  x: number;
+  y: number;
+  r: number;
+  state: 'idle' | 'glow' | 'open';
 }
 
 /** A floor plate or brazier placed by a room event (#159). `order` is the brazier's place in the sequence. */
@@ -2728,6 +2771,8 @@ export interface DungeonRunSummaryPlayer {
   poiseBreaks: number;
   revives: number;
   deaths: number;
+  /** Deepways loot (#385); absent in route runs */
+  loot?: DeepwaysLoot;
 }
 
 export interface DungeonRunSummary {

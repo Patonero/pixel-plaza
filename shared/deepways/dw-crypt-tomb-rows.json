@@ -33,6 +33,9 @@
     {"id":"crypt-sunken-altar-11","kind":"decor","decorKind":"crypt-sunken-altar","x":550,"y":120,"params":{}},
     {"id":"crypt-wall-sconce-12","kind":"decor","decorKind":"crypt-wall-sconce","x":160,"y":700,"params":{}},
     {"id":"crypt-wall-sconce-13","kind":"decor","decorKind":"crypt-wall-sconce","x":1020,"y":700,"params":{}},
-    {"id":"light-14","kind":"light","x":600,"y":340,"flicker":true}
+    {"id":"light-14","kind":"light","x":600,"y":340,"flicker":true},
+    {"id":"wisp-circle-0","kind":"decor","decorKind":"wisp-circle","x":600,"y":330,"params":{}},
+    {"id":"wisp-circle-1","kind":"decor","decorKind":"wisp-circle","x":140,"y":590,"params":{}},
+    {"id":"wisp-circle-2","kind":"decor","decorKind":"wisp-circle","x":1060,"y":590,"params":{}}
   ]
 }

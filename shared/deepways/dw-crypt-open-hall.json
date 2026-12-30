@@ -25,6 +25,9 @@
     {"id":"crypt-urn-cluster-4","kind":"decor","decorKind":"crypt-urn-cluster","x":520,"y":120,"params":{}},
     {"id":"crypt-urn-cluster-5","kind":"decor","decorKind":"crypt-urn-cluster","x":640,"y":640,"params":{}},
     {"id":"enemy-zone-6","kind":"enemy-zone","x":220,"y":160,"width":320,"height":140},
-    {"id":"enemy-zone-7","kind":"enemy-zone","x":660,"y":500,"width":320,"height":140}
+    {"id":"enemy-zone-7","kind":"enemy-zone","x":660,"y":500,"width":320,"height":140},
+    {"id":"wisp-circle-0","kind":"decor","decorKind":"wisp-circle","x":600,"y":230,"params":{}},
+    {"id":"wisp-circle-1","kind":"decor","decorKind":"wisp-circle","x":140,"y":550,"params":{}},
+    {"id":"wisp-circle-2","kind":"decor","decorKind":"wisp-circle","x":1060,"y":550,"params":{}}
   ]
 }

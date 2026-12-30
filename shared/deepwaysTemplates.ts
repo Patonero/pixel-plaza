@@ -43,6 +43,8 @@ function genericCryptRoom(role: DeepwaysRole): DeepwaysTemplateEntry {
     { x: 800, y: 500, width: 240, height: 140 },
   ];
   const zones = role === 'idol' ? [{ x: 450, y: 160, width: 300, height: 140 }] : quadrants;
+  // Wisp Circle spots (#384): clear of the spawn, the pillars and the door landings
+  const circles = role === 'combat' || role === 'ambush' ? [[240, 400], [960, 400], [600, 230]] : [];
   return {
     roles: [role],
     families: [],
@@ -65,7 +67,10 @@ function genericCryptRoom(role: DeepwaysRole): DeepwaysTemplateEntry {
         ...DOOR_SIDES.map((side) => ({ id: `door-${side}`, kind: 'exit-gate', side, ...doors[side] })),
         ...(role === 'stairs' ? [{ id: 'stairs', kind: 'exit-gate', x: 560, y: 300, width: 80, height: 80 }] : []),
         ...[[420, 300], [780, 300], [420, 620], [780, 620]].map(([x, y], i) => ({ id: `pillar-${i}`, kind: 'decor', decorKind: 'crypt-pillar', x, y, params: {} })),
+        ...circles.map(([x, y], i) => ({ id: `circle-${i}`, kind: 'decor', decorKind: 'wisp-circle', x, y, params: {} })),
         ...[[200, 100], [1000, 100], [200, 700], [1000, 700]].map(([x, y], i) => ({ id: `light-${i}`, kind: 'light', x, y, flicker: true })),
+        // The Lantern Idol's glow (#386)
+        ...(role === 'idol' ? [{ id: 'light-idol', kind: 'light', x: 600, y: 250, color: '#fbbf24' }] : []),
       ],
     },
   };

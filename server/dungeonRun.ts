@@ -2,6 +2,7 @@
  * 6-room dungeon run state machine (#124, TDD 3.2).
  * The run decides progression; the CombatEngine (host) spawns, swaps arenas and broadcasts.
  */
+import { decorCollider } from '../shared/decor.js';
 import { rollAffixes, type AffixId } from '../shared/affixes.js';
 import {
   DIFFICULTY_MODIFIERS,
@@ -20,6 +21,11 @@ import {
   type RunDoor,
   type RunMapNode,
   type StanceId,
+  type WispCircleView,
+  COMBAT_ABILITIES,
+  minWindupMs,
+  type DeepwaysChestView,
+  type DeepwaysLoot,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
@@ -34,6 +40,11 @@ const SIDE_DX = [0, 1, 0, -1];
 const SIDE_DY = [-1, 0, 1, 0];
 const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
+const NO_CIRCLES: WispCircle[] = [];
+/** Idol chest distance below the altar's collider: reachable, with the statue drawn over the altar */
+const IDOL_CHEST_ALTAR_GAP = 40;
+/** Ranks that earn the end-of-run keyword (#386) */
+const RANK_KEYWORD_RANKS: readonly string[] = ['S', 'A', 'B'];
 const MARKER_MAX_Y = 610;
 import { oppositeDoor } from '../shared/deepwaysDoors.js';
 import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
@@ -41,6 +52,9 @@ import { getArenaDefinition, resolveCollisions, type ArenaRect, type ArenaTempla
 import type { CombatCarry } from './combatEngine.js';
 import { publicId } from './publicIds.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
+import { planCircleMobs, rollCircles, type WispCircle } from './deepwaysCircles.js';
+import { addLoot, type DeepwaysLootGain, type LootSource } from './deepwaysLoot.js';
+import { randomUUID } from 'node:crypto';
 
 export interface PlannedSpawn {
   enemyId: string;
@@ -84,6 +98,20 @@ export interface PlayerRunSnapshot {
   weapons: [StanceId, StanceId] | null;
   /** Path step, node kind and killing-hit source (enemy def id or 'hazard') per death (#204). */
   deathLog: RunDeath[];
+  /** Deepways chest loot this run (#385) */
+  loot: DeepwaysLoot;
+}
+
+/** A Deepways chest (#385); the view goes on the wire as is */
+interface RunChest {
+  view: DeepwaysChestView;
+  source: Exclude<LootSource, 'rank'>;
+  /** Loot stream key: the run's random salt, room and chest index */
+  key: string;
+  /** False while a player stood in reach at spawn: a chest opens when someone walks up to it */
+  ready: boolean;
+  /** Trapped: when the loot pays, after the burst */
+  payAt: number;
 }
 
 export interface RunDeath {
@@ -145,6 +173,8 @@ export interface DungeonRunHost {
   onRunWiped(): void;
   /** Every ending, once: the host writes the run record and pays out (#130). */
   onRunEnded(outcome: RunEndOutcome): void;
+  /** Deepways (#385): rolls and pays one loot source to every present account; empty when nothing pays */
+  payLoot(source: LootSource, key: string): ReadonlyMap<string, DeepwaysLootGain>;
 }
 
 export type RunEndOutcome = RunOutcome | 'ABANDONED';
@@ -236,6 +266,20 @@ export class DungeonRun {
   readonly deepway: DeepwaysDungeon | null;
   /** Rooms already cleared: a revisit opens at once and keeps them empty (#382) */
   private readonly clearedIds = new Set<string>();
+  /** Wisp Circles per room (#384), rolled on first entry and kept for revisits */
+  private readonly circlesByNode = new Map<string, WispCircle[]>();
+  private circles: WispCircle[] = NO_CIRCLES;
+  private circleViews: WispCircleView[] = [];
+  /** Ambush (#384): a circle sealed the doors of a cleared room until its mobs are dead */
+  private sealed = false;
+  /** Chests per room (#385), kept for revisits */
+  private readonly chestsByNode = new Map<string, RunChest[]>();
+  private chests: RunChest[] = [];
+  private chestViews: DeepwaysChestView[] = [];
+  /** Server-only loot salt (#385): the keyword seed alone never predicts a chest */
+  private readonly lootSalt = randomUUID();
+  /** Lantern Idol beat (#386): the run wins when it ends; null until the Idol chest opens */
+  private beatEndsAt: number | null = null;
   lifecycle: DungeonLifecycle = 'INTRO';
   /** Set on the first tick, so the intro clock starts with the room loop. */
   introEndsAt: number | null = null;
@@ -378,6 +422,7 @@ export class DungeonRun {
         buffs: {},
         weapons: null,
         deathLog: [],
+        loot: { sunbeams: 0, items: [], keywords: [], pocketFull: 0 },
       });
     }
     this.partySizePeak = Math.max(this.partySizePeak, this.host.presentAccountIds().size);
@@ -409,6 +454,12 @@ export class DungeonRun {
     if (this.nextSummonAt !== null) this.nextSummonAt += dt;
     if (this.eventCycleAt !== null) this.eventCycleAt += dt;
     for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
+    for (const c of this.circles) if (c.view.state === 'glow') c.releaseAt += dt;
+    for (const c of this.chests) {
+      if (c.view.state === 'arming') c.payAt += dt;
+      if (c.view.beatAt !== undefined) c.view.beatAt += dt;
+    }
+    if (this.beatEndsAt !== null) this.beatEndsAt += dt;
     return dt;
   }
 
@@ -515,8 +566,11 @@ export class DungeonRun {
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
     const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()) + this.affixCount * COMBAT_TUNING.dungeonRun.affixes.parMs, this.activeElapsedMs, deaths, this.objectivePoints) : 0;
     const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
+    const rank = outcome === 'VICTORY' ? rankForScore(score) : null;
+    // Rank B or better (#386): one keyword each, before the summary so it lists it
+    if (this.deepway && rank && RANK_KEYWORD_RANKS.includes(rank)) this.payout('rank', `${this.lootSalt}|rank`);
     this.summary = {
-      rank: outcome === 'VICTORY' ? rankForScore(score) : null,
+      rank,
       score,
       players: snaps.map((p) => ({
         name: p.displayName,
@@ -526,6 +580,7 @@ export class DungeonRun {
         poiseBreaks: p.stats.poiseBreaks,
         revives: p.stats.revives,
         deaths: p.stats.deaths,
+        ...(this.deepway ? { loot: p.loot } : {}),
       })),
     };
     this.awards = awards;
@@ -558,8 +613,12 @@ export class DungeonRun {
     }
     if (this.lifecycle !== 'ACTIVE') return;
     if (this.room.kind !== 'rest') this.activeElapsedMs += dt;
+    if (this.circles.length > 0) this.tickCircles(now);
+    if (this.beatEndsAt !== null && now >= this.beatEndsAt) return this.win(now);
+    if (this.chests.length > 0) this.tickChests(now);
 
     if (this.roomState === 'LOCKED_COMBAT') {
+      if (this.sealed) return this.tickSeal();
       if (this.tickRoomEvent(now)) return;
       if (this.packSpawned.length > 0) {
         this.tickPacks(now);
@@ -621,7 +680,7 @@ export class DungeonRun {
       doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? (this.deepway ? this.stairsView() : this.doorView()) : NO_DOORS,
       doorNeed: this.host.livingPlayers().length,
       doorVoteEndsAt: this.doorVoteEndsAt,
-      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors, element: this.deepway.traits.element } : {}),
+      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors, element: this.deepway.traits.element, circles: this.circleViews, chests: this.chestViews } : {}),
       lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
@@ -684,13 +743,40 @@ export class DungeonRun {
     }
     // The entry node is the arena the instance opened in
     if (swap) this.host.swapArena(node.templateId, now, enterSide);
+    if (this.deepway) {
+      const dwNode = node as DeepwaysRoomNode;
+      if (!this.circlesByNode.has(node.id)) this.circlesByNode.set(node.id, rollCircles(this.deepway, dwNode));
+      this.circles = this.circlesByNode.get(node.id)!;
+      this.circleViews = this.circles.map((c) => c.view);
+      if (!this.chestsByNode.has(node.id)) this.chestsByNode.set(node.id, []);
+      this.chests = this.chestsByNode.get(node.id)!;
+      this.chestViews = this.chests.map((c) => c.view);
+      // The Lantern Idol and its chest (#386) stand in the Idol room from the start
+      if (dwNode.role === 'idol' && this.chests.length === 0) {
+        const def = getArenaDefinition(node.templateId);
+        const zone = def.arena?.enemyZones[0];
+        // The idol stands on the room's altar with its chest in front; no altar: the first zone's front edge
+        const altar = def.decor?.find((d) => d.kind === 'crypt-sunken-altar');
+        const box = altar && decorCollider(altar.kind, altar.params);
+        const at =
+          altar && box?.kind === 'rect'
+            ? { x: altar.x + box.dx + box.width / 2, y: altar.y + box.dy + box.height + IDOL_CHEST_ALTAR_GAP }
+            : zone
+              ? { x: zone.x + zone.width / 2, y: zone.y + zone.height }
+              : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
+        this.addChest(Math.round(at.x), Math.round(at.y), 'idol');
+      }
+      this.sealed = false;
+    }
     this.roomStartElapsedMs = this.activeElapsedMs;
     this.doorCounts = node.next.map(() => 0);
     this.doorHoldGate = -1;
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
     const revisit = this.deepway !== null && this.clearedIds.has(node.id);
-    this.waves = revisit ? [] : planRoomWaves(this.generated, this.room);
+    // An ambush with circles (#384) fights only what its circles release
+    const circleAmbush = this.circles.length > 0 && (node as DeepwaysRoomNode).role === 'ambush';
+    this.waves = revisit || circleAmbush ? [] : planRoomWaves(this.generated, this.room);
     const packs = getArenaDefinition(this.room.templateId).arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
     // Placed packs (#351) stand at their posts from the start
@@ -817,7 +903,9 @@ export class DungeonRun {
       this.emberShards += t.treasureShards;
       const zone = getArenaDefinition(this.room.templateId).arena?.enemyZones[0];
       const at = zone ? { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 } : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
-      this.host.spawnHearts(at, t.treasureHearts, now);
+      // Deepways: the chest is the treasure (#385)
+      if (this.deepway) this.addChest(at.x, at.y, 'chest');
+      else this.host.spawnHearts(at, t.treasureHearts, now);
     } else {
       // Shrine (#201): the node's buff plus seeded extras; each player may take one at the shrine
       const { spec } = this.generated;
@@ -1034,17 +1122,18 @@ export class DungeonRun {
     this.objectivePoints += COMBAT_TUNING.dungeonRun.scoring.bonusObjectivePoints[this.room.kind];
     this.roomState = 'CLEARED';
     this.clearedIds.add(this.room.id);
-    // shortcut: clearing the Idol room ends the run, #385/#386 add the chest and the beat
-    if (this.room.id === this.generated.bossId) {
-      this.lifecycle = 'SUMMARY';
-      this.outcome = 'VICTORY';
-      this.clearedAt = now;
-      this.finish('VICTORY');
-      this.host.broadcastState();
-      this.host.onRunCleared();
-      return;
-    }
+    // Deepways ends at the Idol chest (#386), not on the Idol room's clear
+    if (this.room.id === this.generated.bossId && !this.deepway) return this.win(now);
     this.host.broadcastState();
+  }
+
+  private win(now: number): void {
+    this.lifecycle = 'SUMMARY';
+    this.outcome = 'VICTORY';
+    this.clearedAt = now;
+    this.finish('VICTORY');
+    this.host.broadcastState();
+    this.host.onRunCleared();
   }
 
   /**
@@ -1096,6 +1185,98 @@ export class DungeonRun {
       }
     }
     if (changed) this.host.broadcastState();
+  }
+
+  /** Wisp Circles (#384): a living player inside an idle circle starts its glow; the glow ends in the release. */
+  private tickCircles(now: number): void {
+    let living: ReturnType<DungeonRunHost['livingPlayers']> | null = null;
+    for (let i = 0; i < this.circles.length; i++) {
+      const c = this.circles[i]!;
+      const v = c.view;
+      if (v.state === 'idle') {
+        living ??= this.host.livingPlayers();
+        if (!living.some((p) => Math.hypot(p.x - v.x, p.y - v.y) <= v.r)) continue;
+        v.state = 'glow';
+        c.releaseAt = now + COMBAT_TUNING.deepways.circleTelegraphMs;
+        // Ambush: the first circle seals the doors until the room is clear again
+        if ((this.node as DeepwaysRoomNode).role === 'ambush' && this.roomState === 'CLEARED') {
+          this.roomState = 'LOCKED_COMBAT';
+          this.sealed = true;
+        }
+        this.host.broadcastState();
+      } else if (v.state === 'glow' && now >= c.releaseAt) {
+        v.state = 'open';
+        if (c.content === 'mobs') for (const s of planCircleMobs(this.deepway!, this.node as DeepwaysRoomNode, i, v)) this.host.spawnEnemy(s, this.speedMult(), now);
+        else this.addChest(v.x, v.y, c.content);
+        this.host.broadcastState();
+      }
+    }
+  }
+
+  private addChest(x: number, y: number, source: RunChest['source']): void {
+    const view: DeepwaysChestView = { x, y, kind: source === 'idol' ? 'idol' : 'chest', state: 'closed' };
+    this.chests.push({ view, source, key: `${this.lootSalt}|${this.room.id}|${this.chests.length}`, ready: false, payAt: 0 });
+    this.chestViews.push(view);
+  }
+
+  /** Chests (#385): the first living player to walk up opens it for the party; a trapped one bursts first, then pays. */
+  private tickChests(now: number): void {
+    const reach = COMBAT_TUNING.deepways.chestReachPx;
+    let living: ReturnType<DungeonRunHost['livingPlayers']> | null = null;
+    for (let i = 0; i < this.chests.length; i++) {
+      const c = this.chests[i]!;
+      const v = c.view;
+      if (v.state === 'open') continue;
+      if (v.state === 'arming') {
+        if (now >= c.payAt) this.openChest(c, now);
+        continue;
+      }
+      living ??= this.host.livingPlayers();
+      const near = living.some((p) => Math.hypot(p.x - v.x, p.y - v.y) <= reach);
+      if (!c.ready) {
+        c.ready = !near;
+        continue;
+      }
+      if (!near) continue;
+      // The Idol chest opens once its guardians are down
+      if (c.source === 'idol' && this.roomState !== 'CLEARED') continue;
+      if (c.source !== 'trapped') {
+        this.openChest(c, now);
+        continue;
+      }
+      v.state = 'arming';
+      // Same windup the engine gives the burst, then the pay delay
+      const trap = COMBAT_ABILITIES['chest-trap']!;
+      c.payAt = now + Math.max(minWindupMs(trap, COMBAT_TUNING.enemy.minTelegraphMs), trap.telegraphMs) + COMBAT_TUNING.deepways.chestTrapPayDelayMs;
+      this.host.spawnEnvTelegraph('chest-trap', v.x, v.y, 0, now);
+      this.host.broadcastState();
+    }
+  }
+
+  private openChest(c: RunChest, now: number): void {
+    c.view.state = 'open';
+    this.payout(c.source, c.key);
+    if (c.source === 'idol') {
+      c.view.beatAt = now;
+      this.beatEndsAt = now + COMBAT_TUNING.deepways.idolBeatMs;
+    }
+    this.host.broadcastState();
+  }
+
+  private payout(source: LootSource, key: string): void {
+    for (const [accountId, gain] of this.host.payLoot(source, key)) {
+      const snap = this.players.get(accountId);
+      if (snap) addLoot(snap.loot, gain);
+    }
+  }
+
+  /** A sealed ambush opens once no circle glows and every enemy is dead; the room was already counted as cleared. */
+  private tickSeal(): void {
+    if (this.host.aliveEnemyCount() > 0) return;
+    for (let i = 0; i < this.circles.length; i++) if (this.circles[i]!.view.state === 'glow') return;
+    this.sealed = false;
+    this.roomState = 'CLEARED';
+    this.host.broadcastState();
   }
 
   /**

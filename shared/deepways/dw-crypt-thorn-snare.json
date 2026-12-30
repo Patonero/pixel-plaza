@@ -32,6 +32,9 @@
     {"id":"enemy-zone-10","kind":"enemy-zone","x":440,"y":640,"width":200,"height":80},
     {"id":"light-11","kind":"light","x":240,"y":300,"flicker":true},
     {"id":"light-12","kind":"light","x":960,"y":300,"flicker":true},
-    {"id":"light-13","kind":"light","x":600,"y":600,"flicker":true}
+    {"id":"light-13","kind":"light","x":600,"y":600,"flicker":true},
+    {"id":"wisp-circle-0","kind":"decor","decorKind":"wisp-circle","x":600,"y":470,"params":{}},
+    {"id":"wisp-circle-1","kind":"decor","decorKind":"wisp-circle","x":140,"y":150,"params":{}},
+    {"id":"wisp-circle-2","kind":"decor","decorKind":"wisp-circle","x":1060,"y":150,"params":{}}
   ]
 }
