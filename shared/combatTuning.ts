@@ -567,6 +567,34 @@ export const COMBAT_TUNING = {
       boss: { alpha: 0.7, playerRadiusPx: 125, propRadiusPx: 170, gateRadiusPx: 120 },
     } as Record<LightingPreset, { alpha: number; playerRadiusPx: number; propRadiusPx: number; gateRadiusPx: number }>,
   },
+  /** Deepways keyword crawl (#393). Keyword traits (#380): a word's tier is its index in its slot. */
+  deepways: {
+    /** Level = base + C tier × stepC + (A tier + B tier) × stepAB */
+    levelBase: 1,
+    levelStepC: 6,
+    levelStepAB: 1,
+    /** Floors = base + floor(C tier × perTierC) */
+    floorsBase: 3,
+    floorsPerTierC: 0.5,
+    /** Loot tier = 1 + floor((level - levelBase) / lootTierLevels) */
+    lootTierLevels: 7,
+    /** Floor generator (#381): rooms per floor = base + floor index × perFloor */
+    roomsBase: 4,
+    roomsPerFloor: 1,
+    /** Floor grid side in cells; the start is the centre cell */
+    gridSize: 7,
+    /** Chance a free neighbour cell joins while the floor grows */
+    growChance: 0.5,
+    /** The exit is at least this many doors from the start */
+    exitMinDoors: 2,
+    /** Most fight rooms in a row on the start-to-exit path */
+    maxFightStreak: 2,
+    ambushChance: 0.2,
+    /** Treasure rooms per floor, on off-path dead ends */
+    treasurePerFloor: 1,
+    /** Chance the next off-path dead end is a rest room */
+    restChance: 0.35,
+  },
 };
 
 export type TuningUnit = 'ms' | 'px' | 'hp' | 'x' | '%' | '/s';
@@ -794,6 +822,23 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['treasureHearts', 'Chest hearts', undefined, 6],
     ['shrineHpCostPct', 'Shrine HP cost', '%', 0.9],
     ['shrineOfferCount', 'Shrine offers', undefined, 4],
+  ]),
+  ...knobs('deepways', 'tuning.deepways', [
+    ['levelBase', 'Level base', undefined, 50],
+    ['levelStepC', 'Level / C tier', undefined, 20],
+    ['levelStepAB', 'Level / A,B tier', undefined, 10],
+    ['floorsBase', 'Floors base', undefined, 8],
+    ['floorsPerTierC', 'Floors / C tier', 'x', 2],
+    ['lootTierLevels', 'Levels / loot tier', undefined, 30],
+    ['roomsBase', 'Rooms base', undefined, 12],
+    ['roomsPerFloor', 'Rooms / floor', undefined, 4],
+    ['gridSize', 'Floor grid', undefined, 15],
+    ['growChance', 'Grow chance', '%', 1],
+    ['exitMinDoors', 'Exit min doors', undefined, 8],
+    ['maxFightStreak', 'Fight streak', undefined, 6],
+    ['ambushChance', 'Ambush chance', '%', 1],
+    ['treasurePerFloor', 'Chests / floor', undefined, 4],
+    ['restChance', 'Rest chance', '%', 1],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [
