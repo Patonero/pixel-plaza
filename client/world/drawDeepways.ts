@@ -1,4 +1,4 @@
-import type { WispCircleView } from '@shared/combat';
+import type { DeepwaysChestView, WispCircleView } from '@shared/combat';
 
 /** Deepways Wisp Circles (#384), per frame over the carved decor ring. Idle: a wisp hovers; glow: the ring flares. No allocation. */
 export function drawWispCircles(ctx: CanvasRenderingContext2D, time: number, circles: readonly WispCircleView[]): void {
@@ -45,5 +45,94 @@ export function drawWispCircles(ctx: CanvasRenderingContext2D, time: number, cir
     ctx.arc(c.x, c.y, c.r + 18 + 18 * flare, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
+  }
+}
+
+/** Deepways chests (#385): slate crypt chest with iron bands; teal trim, gold on the Idol chest. Arming shakes red. No allocation. */
+export function drawDeepwaysChests(ctx: CanvasRenderingContext2D, time: number, chests: readonly DeepwaysChestView[]): void {
+  for (let i = 0; i < chests.length; i++) {
+    const c = chests[i]!;
+    const idol = c.kind === 'idol';
+    const trim = idol ? '#fbbf24' : '#38bdf8';
+    const open = c.state === 'open';
+    const arming = c.state === 'arming';
+    ctx.save();
+    ctx.translate(c.x + (arming ? Math.sin(time * 0.09) * 2 : 0), c.y);
+    const scale = idol ? 1.8 : 1.4;
+    ctx.scale(scale, scale);
+    if (arming) {
+      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(time * 0.03);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
+    ctx.beginPath();
+    ctx.ellipse(0, 17, 26, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (open) {
+      // Lid thrown back, behind the body
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(-22, -8);
+      ctx.lineTo(22, -8);
+      ctx.lineTo(18, -30);
+      ctx.lineTo(-18, -30);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    // Body
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-22, -6, 44, 22);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-22, -6, 44, 22);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-15, -6, 5, 22);
+    ctx.fillRect(10, -6, 5, 22);
+    if (open) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-20, -10, 40, 6);
+      const glow = 0.5 + 0.2 * Math.sin(time * 0.005);
+      ctx.globalAlpha = glow;
+      ctx.fillStyle = trim;
+      ctx.beginPath();
+      ctx.moveTo(-18, -8);
+      ctx.lineTo(18, -8);
+      ctx.lineTo(26, -40);
+      ctx.lineTo(-26, -40);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else {
+      // Lid
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.moveTo(-22, -6);
+      ctx.lineTo(-22, -14);
+      ctx.quadraticCurveTo(0, -24, 22, -14);
+      ctx.lineTo(22, -6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.stroke();
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-22, -6);
+      ctx.lineTo(22, -6);
+      ctx.stroke();
+      // Lock
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 0.006 + c.x);
+      ctx.fillStyle = arming ? '#fca5a5' : trim;
+      ctx.fillRect(-4, -9, 8, 8);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
   }
 }

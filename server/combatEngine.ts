@@ -111,6 +111,7 @@ import { decorCollider, isDestructibleDecor } from '../shared/decor.js';
 import { createDungeonSeed, GENERATOR_VERSION } from '../shared/dungeonGenerator.js';
 import { doorInsidePoint } from '../shared/deepwaysDoors.js';
 import { DEEPWAYS_TEMPLATE_MAPS, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
+import type { DeepwaysLootGain, DeepwaysLootRequest } from './deepwaysLoot.js';
 import type { KeywordTriple } from '../shared/keywords.js';
 import type { MapFile } from '../shared/mapSchema.js';
 import { DungeonRun, shiftTimestamps, type DungeonRunHost, type PlayerRunStats, type RunEndOutcome } from './dungeonRun.js';
@@ -142,6 +143,8 @@ export interface DungeonEngineConfig {
   mode?: 'route' | 'deepways';
   keywords?: KeywordTriple;
 }
+
+const NO_LOOT: ReadonlyMap<string, DeepwaysLootGain> = new Map();
 
 /** Run record key of a Deepways run (#382): no shared leaderboard or clears with route dungeons */
 export const DEEPWAYS_RECORD_KEY = 'deepways';
@@ -183,6 +186,8 @@ export interface CombatEngineOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  /** Deepways chest payout (#385): rolls and pays every account, returns what each got */
+  onDeepwaysLoot?: (req: DeepwaysLootRequest) => ReadonlyMap<string, DeepwaysLootGain>;
   /** 0..1 RNG (Fortune's Roll, drops); tests inject a fixed one */
   random?: () => number;
 }
@@ -546,6 +551,7 @@ export class CombatEngine {
   private onDungeonCleared?: CombatEngineOptions['onDungeonCleared'];
   private onDungeonWiped?: CombatEngineOptions['onDungeonWiped'];
   private onDungeonRunEnded?: CombatEngineOptions['onDungeonRunEnded'];
+  private onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   private random: () => number;
 
   private players = new Map<string, CombatPlayerRuntime>();
@@ -583,6 +589,7 @@ export class CombatEngine {
     this.onDungeonCleared = options.onDungeonCleared;
     this.onDungeonWiped = options.onDungeonWiped;
     this.onDungeonRunEnded = options.onDungeonRunEnded;
+    this.onDeepwaysLoot = options.onDeepwaysLoot;
     this.random = options.random ?? Math.random;
     this.resetBrokenDecor();
 
@@ -1042,6 +1049,13 @@ export class CombatEngine {
         this.broadcast({ type: 'dungeon_state', dungeon: state });
       },
       onRunEnded: (outcome) => this.emitRunResult(outcome),
+      payLoot: (source, key) => {
+        const dw = this.run?.deepway;
+        // God mode pays nothing (#132)
+        if (!dw || !this.onDeepwaysLoot || this.run!.godModeUsed) return NO_LOOT;
+        const accountIds = [...new Set(this.getHumanPositions().map((h) => h.userId))];
+        return this.onDeepwaysLoot({ accountIds, source, key, triple: dw.triple, traits: dw.traits });
+      },
       onRunWiped: () => {
         if (!this.dungeonConfig || !this.run) return;
         this.onDungeonWiped?.(

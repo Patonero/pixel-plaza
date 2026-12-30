@@ -610,6 +610,25 @@ export const COMBAT_TUNING = {
     circleTelegraphMs: 700,
     /** Circle mobs stand this far around the circle centre */
     circleSpreadPx: 70,
+    /** Chests (#385): a living player this close opens one; a trapped chest pays this long after its burst */
+    chestReachPx: 44,
+    chestTrapPayDelayMs: 250,
+    /** Loot: Sunbeams = (base + loot tier x perTier) x source mult, then the daily cap */
+    lootSunbeamsBase: 6,
+    lootSunbeamsPerTier: 3,
+    lootTrappedMult: 1.5,
+    lootIdolMult: 3,
+    /** The Idol chest rolls this many loot tiers above the run */
+    lootIdolTierBonus: 1,
+    /** Chance of the run element's bound keepsake */
+    lootItemChance: 0.15,
+    lootItemChanceTrapped: 0.3,
+    lootItemChanceIdol: 0.6,
+    /** Chance of an unowned keyword up to (highest run keyword tier + reach) */
+    keywordChance: 0.04,
+    keywordChanceTrapped: 0.08,
+    keywordChanceIdol: 0.25,
+    keywordTierReach: 1,
   },
 };
 
@@ -729,7 +748,7 @@ const enemyAbilityIds = new Set<string>();
 for (const def of Object.values(ENEMY_DEFS)) {
   for (const phase of def.phases) for (const id of phase.pattern) enemyAbilityIds.add(id);
 }
-for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile', 'affix-jailer']) enemyAbilityIds.add(id);
+for (const id of [...SURGE_BEATS, SURGE_EXTRA_BEAT, 'affix-mortar', 'affix-volatile', 'affix-jailer', 'chest-trap']) enemyAbilityIds.add(id);
 for (const id of [...enemyAbilityIds]) {
   for (const step of COMBAT_ABILITIES[id]?.sequence ?? []) enemyAbilityIds.add(step.abilityId);
 }
@@ -865,6 +884,20 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['circleTrappedPerFloor', 'Circle trap / floor', undefined, 50],
     ['circleTelegraphMs', 'Circle glow', 'ms', 2000],
     ['circleSpreadPx', 'Circle spread', 'px', 300],
+    ['chestReachPx', 'Chest reach', 'px', 200],
+    ['chestTrapPayDelayMs', 'Trap pay delay', 'ms', 2000],
+    ['lootSunbeamsBase', 'Loot ☀ base', undefined, 100],
+    ['lootSunbeamsPerTier', 'Loot ☀ / tier', undefined, 50],
+    ['lootTrappedMult', 'Loot trap mult', 'x', 5],
+    ['lootIdolMult', 'Loot idol mult', 'x', 10],
+    ['lootIdolTierBonus', 'Idol tier bonus', undefined, 5],
+    ['lootItemChance', 'Item chance', '%', 1],
+    ['lootItemChanceTrapped', 'Item chance trap', '%', 1],
+    ['lootItemChanceIdol', 'Item chance idol', '%', 1],
+    ['keywordChance', 'Keyword chance', '%', 1],
+    ['keywordChanceTrapped', 'Keyword chance trap', '%', 1],
+    ['keywordChanceIdol', 'Keyword chance idol', '%', 1],
+    ['keywordTierReach', 'Keyword tier reach', undefined, 4],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

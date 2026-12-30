@@ -5,7 +5,7 @@ import { accountIdFor, publicId } from './publicIds.js';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { CombatEngine, type CombatCarry, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
+import { CombatEngine, type CombatCarry, type CombatEngineOptions, type DungeonEngineConfig, type DungeonRunResult } from './combatEngine.js';
 import type { DeepwaysFlag } from './config.js';
 import { FAMILIES, isValidTriple, resolveTraits, type KeywordTriple } from '../shared/keywords.js';
 import type { PartyOnlinePlayer } from './party.js';
@@ -399,6 +399,8 @@ export interface PlazaRoomOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  /** Deepways chest payout (#385) */
+  onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   isUsernameTaken?: (username: string, excludeUserId: string) => boolean;
 }
 
@@ -541,6 +543,7 @@ export class PlazaRoom {
           onDungeonCleared: options?.onDungeonCleared,
           onDungeonWiped: options?.onDungeonWiped,
           onDungeonRunEnded: options?.onDungeonRunEnded,
+          onDeepwaysLoot: options?.onDeepwaysLoot,
         })
       : null;
     const seedChat = createInitialSeedChat(this.roomId);
@@ -2057,6 +2060,7 @@ export interface RoomManagerOptions {
   ) => void;
   onDungeonWiped?: (userIds: string[], dungeonId: DungeonId, difficulty: DifficultyId, roomsCleared: number) => void;
   onDungeonRunEnded?: (result: DungeonRunResult) => void;
+  onDeepwaysLoot?: CombatEngineOptions['onDeepwaysLoot'];
   getInitialClubBadge?: (userId: string) => ClubBadge | null;
   getClubLoungeSnapshot?: (
     clubId: string,
@@ -2526,6 +2530,7 @@ export class RoomManager {
       },
       onDungeonWiped: dungeonConfig.mode === 'deepways' ? undefined : this.options.onDungeonWiped,
       onDungeonRunEnded: this.options.onDungeonRunEnded,
+      onDeepwaysLoot: this.options.onDeepwaysLoot,
       isUsernameTaken: this.options.isUsernameTaken,
     });
   }

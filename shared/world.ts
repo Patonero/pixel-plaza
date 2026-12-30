@@ -1,7 +1,7 @@
 import { loadMap, type NpcErrand, type PROP_KINDS } from './mapSchema.js';
 import { ROOM_MAPS } from './maps/index.js';
 import type { DecorKind } from './decor.js';
-import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor, WispCircleView } from './combat.js';
+import type { DungeonRunState, EnemyArchetype, RoomEventMarker, RunDoor, WispCircleView, DeepwaysChestView } from './combat.js';
 import type { LightingPreset, RoomKind } from './dungeons.js';
 import type { Direction } from './protocol.js';
 import type { AvatarId } from './avatars.js';
@@ -414,11 +414,14 @@ interface DungeonArenaSlot {
   doorMask: number;
   /** Deepways Wisp Circles (#384) */
   circles: readonly WispCircleView[];
+  /** Deepways chests (#385) */
+  chests: readonly DeepwaysChestView[];
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
 const NO_DOORS: readonly RunDoor[] = [];
 const NO_CIRCLES: readonly WispCircleView[] = [];
+const NO_CHESTS: readonly DeepwaysChestView[] = [];
 
 export function setDungeonArena(
   roomKey: string,
@@ -434,10 +437,11 @@ export function setDungeonArena(
   doorNeed = 0,
   doorVoteEndsAt: number | null = null,
   doorMask = 0,
-  circles: readonly WispCircleView[] = NO_CIRCLES
+  circles: readonly WispCircleView[] = NO_CIRCLES,
+  chests: readonly DeepwaysChestView[] = NO_CHESTS
 ): void {
   const prev = dungeonArenas.get(roomKey)?.arenaId;
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask, circles });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask, circles, chests });
   if (prev && prev !== arenaId) releaseArenaTemplate(prev);
 }
 
@@ -461,7 +465,7 @@ export function isCampfireLit(roomKey: string): boolean {
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomKind' | 'lightingPreset'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt' | 'doorMask' | 'circles'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt' | 'doorMask' | 'circles' | 'chests'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -477,7 +481,8 @@ export function syncDungeonArena(
     state.doorNeed ?? 0,
     state.doorVoteEndsAt ?? null,
     state.doorMask ?? 0,
-    state.lifecycle === 'ACTIVE' ? (state.circles ?? NO_CIRCLES) : NO_CIRCLES
+    state.lifecycle === 'ACTIVE' ? (state.circles ?? NO_CIRCLES) : NO_CIRCLES,
+    state.lifecycle === 'ACTIVE' ? (state.chests ?? NO_CHESTS) : NO_CHESTS
   );
 }
 

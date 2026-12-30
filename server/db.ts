@@ -2410,6 +2410,36 @@ export class ProfileStore {
     return Number(this.insertUserKeywordStmt.run(userId, keywordId, now.getTime(), source).changes) > 0;
   }
 
+  /**
+   * Deepways chest payout (#385), one transaction: Sunbeams through the soft daily cap, a bound item if the pocket
+   * takes it (else `pocketFull`), and a keyword if it is new. Never recordDungeonClear.
+   */
+  payDeepwaysLoot(
+    userId: string,
+    roll: { sunbeams: number; itemId: string | null; keywordId: string | null },
+    source: KeywordSource,
+    now: Date = new Date()
+  ): { economy: PlayerEconomyState; granted: number; itemId: PocketItemId | null; pocketFull: boolean; keywordId: string | null } {
+    return this.runImmediateTransaction(() => {
+      const economy = this.getEconomy(userId, now);
+      const { granted } = calculateSoftDailyReward(roll.sunbeams, economy.dailyEarned);
+      economy.sunbeams += granted;
+      economy.dailyEarned += granted;
+      let itemId: PocketItemId | null = null;
+      let pocketFull = false;
+      // Bound items only: a chest never mints tradable goods
+      if (roll.itemId && isValidPocketItemId(roll.itemId) && !isItemTradable(roll.itemId)) {
+        const next = addPocketItemsChecked(economy.pocket, [{ itemId: roll.itemId, qty: 1 }]);
+        if (next) {
+          economy.pocket = next;
+          itemId = roll.itemId;
+        } else pocketFull = true;
+      }
+      const keywordId = roll.keywordId && this.grantKeyword(userId, roll.keywordId, source, now) ? roll.keywordId : null;
+      return { economy: this.saveEconomy(userId, economy, now), granted, itemId, pocketFull, keywordId };
+    });
+  }
+
   /** Grants the starter set; returns the ids that were new. Safe to call on every Deepways visit. */
   grantStarterKeywords(userId: string, now: Date = new Date()): string[] {
     return this.runImmediateTransaction(() =>
