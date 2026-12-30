@@ -86,6 +86,7 @@ import {
   type ClubMemberEntry,
   type ClubSummary,
 } from '../shared/clubs.js';
+import { KEYWORDS, STARTER_KEYWORD_IDS, isValidKeywordId, type KeywordSource } from '../shared/keywords.js';
 import type { ArcadeGameId } from '../shared/minigames.js';
 import { CombatBuildSchema, type ArcadeScoreEntry, type GuestbookEntry } from '../shared/protocol.js';
 import type { RoomId } from '../shared/world.js';
@@ -474,6 +475,8 @@ export class ProfileStore {
   private insertFeedbackStmt: StatementSync;
   private recentFeedbackStmt: StatementSync;
   private getCombatProgressStmt: StatementSync;
+  private listUserKeywordsStmt: StatementSync;
+  private insertUserKeywordStmt: StatementSync;
   private upsertCombatProgressStmt: StatementSync;
   private getClubBadgeStmt: StatementSync;
   private getClubByIdStmt: StatementSync;
@@ -581,6 +584,13 @@ export class ProfileStore {
         first_caught_at INTEGER NOT NULL,
         best_size_cm INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, species_id)
+      );
+      CREATE TABLE IF NOT EXISTS user_keywords (
+        user_id TEXT NOT NULL,
+        keyword_id TEXT NOT NULL,
+        acquired_at INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        PRIMARY KEY (user_id, keyword_id)
       );
       CREATE TABLE IF NOT EXISTS museum_donations (
         species_id TEXT PRIMARY KEY,
@@ -861,6 +871,10 @@ export class ProfileStore {
     );
     this.recentFeedbackStmt = this.db.prepare(
       'SELECT id, user_id, username, room_id, category, message, viewport, created_at, resolved_at FROM beta_feedback ORDER BY created_at DESC LIMIT ?'
+    );
+    this.listUserKeywordsStmt = this.db.prepare('SELECT keyword_id FROM user_keywords WHERE user_id = ?');
+    this.insertUserKeywordStmt = this.db.prepare(
+      'INSERT OR IGNORE INTO user_keywords (user_id, keyword_id, acquired_at, source) VALUES (?, ?, ?, ?)'
     );
     this.getCombatProgressStmt = this.db.prepare(
       'SELECT user_id, loadout_json, unlocked_gear_json, titles_json, active_title, mastery_json, clears_json, updated_at FROM player_combat_progress WHERE user_id = ?'
@@ -2384,8 +2398,28 @@ export class ProfileStore {
     return state;
   }
 
+  /** Owned keyword ids in catalogue order; unknown ids are dropped. */
+  listKeywords(userId: string): string[] {
+    const owned = new Set((this.listUserKeywordsStmt.all(userId) as Array<{ keyword_id: string }>).map((r) => r.keyword_id));
+    return KEYWORDS.filter((k) => owned.has(k.id)).map((k) => k.id);
+  }
+
+  /** True when the keyword is new to the player. Unknown ids are rejected (false). */
+  grantKeyword(userId: string, keywordId: string, source: KeywordSource, now: Date = new Date()): boolean {
+    if (!isValidKeywordId(keywordId)) return false;
+    return Number(this.insertUserKeywordStmt.run(userId, keywordId, now.getTime(), source).changes) > 0;
+  }
+
+  /** Grants the starter set; returns the ids that were new. Safe to call on every Deepways visit. */
+  grantStarterKeywords(userId: string, now: Date = new Date()): string[] {
+    return this.runImmediateTransaction(() =>
+      STARTER_KEYWORD_IDS.filter((id) => this.grantKeyword(userId, id, 'starter', now))
+    );
+  }
+
   getCombatProgress(userId: string): CombatProgressionState {
     const row = this.getCombatProgressStmt.get(userId) as CombatProgressRow | undefined;
+    const keywords = this.listKeywords(userId);
     if (!row) {
       return {
         loadout: { ...DEFAULT_COMBAT_LOADOUT, build: createDefaultCombatBuild() },
@@ -2394,6 +2428,7 @@ export class ProfileStore {
         activeTitle: null,
         masteryXp: createDefaultMasteryXp(),
         clears: {},
+        keywords,
       };
     }
 
@@ -2450,6 +2485,7 @@ export class ProfileStore {
       activeTitle,
       masteryXp,
       clears,
+      keywords,
     };
   }
 

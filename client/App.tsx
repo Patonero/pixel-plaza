@@ -1939,6 +1939,7 @@ export function App() {
           mode={museumModalMode}
           codex={codex}
           economy={economy}
+          keywords={socket.combatProgress?.keywords ?? []}
           onDonate={handleDonateMuseum}
           onClose={() => setMuseumModalMode(null)}
         />
