@@ -1,4 +1,5 @@
 import type { Direction } from '@shared/protocol';
+import { isRuntimeRoomId } from '@shared/world';
 
 export function roundRectPath(
   ctx: CanvasRenderingContext2D,
@@ -25,8 +26,8 @@ export function vectorToDirection(dx: number, dy: number): Direction {
   return dy >= 0 ? 'down' : 'up';
 }
 
-/** Run arena template ids (#167): their static layers are large and only one is on screen at a time. */
-export const isArenaTemplate = (tpl: string): boolean => tpl.startsWith('crypt-') || tpl.startsWith('sanctum-');
+/** Run arena template ids (#167, run-time #378): their static layers are large and only one is on screen at a time. */
+export const isArenaTemplate = (tpl: string): boolean => tpl.startsWith('crypt-') || tpl.startsWith('sanctum-') || isRuntimeRoomId(tpl);
 
 /** Drop cached static layers of every other run arena before caching `keep`, so the cache holds one arena layer at most. */
 export function evictOtherArenaLayers<V>(cache: Map<string, V>, keep: string): void {

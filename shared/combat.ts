@@ -1,5 +1,5 @@
 import type { AwardCardId, LightingPreset, RoomEventId, RoomKind, RunBuffId, RunRank, TwistMutatorId } from './dungeons.js';
-import { PLAYER_SPEED, type DungeonArenaId } from './world.js';
+import { PLAYER_SPEED, type ArenaTemplateId } from './world.js';
 import type { AffixId } from './affixes.js';
 
 /** 6 Atomic EffectDef Primitives — all player skills, buffs & boss attacks compose strictly from these */
@@ -2664,7 +2664,7 @@ export interface DungeonRunState {
   stageLabel: string;
   clearedAt: number | null;
   /** The exit gate is open only while ACTIVE and CLEARED. */
-  arenaId: DungeonArenaId;
+  arenaId: ArenaTemplateId;
   /** Shared revive pool (#129). */
   livesRemaining: number;
   /** Set once the run reaches SUMMARY. */

@@ -98,6 +98,7 @@ import {
   setDungeonArena,
   syncDungeonArena,
   type DecorPlacement,
+  type ArenaTemplateId,
   type DungeonArenaId,
   type WorldPoint,
   findBodyPath,
@@ -912,7 +913,7 @@ export class CombatEngine {
     });
   }
 
-  swapArena(arenaId: DungeonArenaId, now: number = Date.now()): void {
+  swapArena(arenaId: ArenaTemplateId, now: number = Date.now()): void {
     if (!this.dungeonConfig) return;
     this.enemies.clear();
     this.lastSeenByPartyAt.clear();

@@ -54,6 +54,11 @@ export const DUNGEON_ARENA_IDS = [
   'sanctum-expanse',
 ] as const;
 export type DungeonArenaId = (typeof DUNGEON_ARENA_IDS)[number];
+/** Run-time arena templates (Deepways, #378) carry this prefix; they live in a registry, not in shared/maps */
+export const RUNTIME_ROOM_PREFIX = 'dw-';
+export type RuntimeRoomId = `dw-${string}`;
+/** Any template an arena slot can play: a fixed dungeon layout or a registered run-time one */
+export type ArenaTemplateId = DungeonArenaId | RuntimeRoomId;
 export type RoomTemplateId = RoomId | DungeonArenaId | 'club-lounge' | 'home-loft';
 
 export function isDungeonArenaId(value: string): value is DungeonArenaId {
@@ -299,12 +304,50 @@ export const DUNGEON_ROOM_DEFINITIONS = Object.fromEntries(DUNGEON_ARENA_IDS.map
   RoomDefinition
 >;
 
+const runtimeRooms = new Map<string, RoomDefinition>();
+
+export const isRuntimeRoomId = (id: string): id is RuntimeRoomId => id.startsWith(RUNTIME_ROOM_PREFIX);
+
+/** A fixed dungeon layout or a registered run-time template. */
+export function isArenaTemplateId(id: string): id is ArenaTemplateId {
+  return isDungeonArenaId(id) || runtimeRooms.has(id);
+}
+
+/** The one read of an arena template's definition (#378). Throws for an unregistered run-time id. */
+export function getArenaDefinition(id: ArenaTemplateId): RoomDefinition {
+  const def = isRuntimeRoomId(id) ? runtimeRooms.get(id) : DUNGEON_ROOM_DEFINITIONS[id];
+  if (!def) throw new Error(`arena template ${id} is not registered`);
+  return def;
+}
+
+/**
+ * Adds or replaces a run-time template (#378). Register it before a slot plays it; the registry drops it,
+ * with its walk grids, when the last slot that plays it changes template or clears.
+ */
+export function registerRoomTemplate(def: RoomDefinition): void {
+  if (!isRuntimeRoomId(def.id)) throw new Error(`run-time template ids start with ${RUNTIME_ROOM_PREFIX}: ${def.id}`);
+  runtimeRooms.set(def.id, def);
+  evictWalkGrids(def.id);
+}
+
+function evictWalkGrids(id: string): void {
+  for (const key of [...walkGridCache.keys()]) if (key === id || key.startsWith(`${id}|`)) walkGridCache.delete(key);
+}
+
+/** Drops a template's caches when no slot plays it; a run-time template also leaves the registry. LoS caches key on the def object, so they go with it. */
+function releaseArenaTemplate(id: ArenaTemplateId): void {
+  for (const slot of dungeonArenas.values()) if (slot.arenaId === id) return;
+  evictWalkGrids(id);
+  runtimeRooms.delete(id);
+}
+
 export let CLUB_LOUNGE_ROOM_DEFINITION: RoomDefinition = builtRoom('club-lounge');
 
 /** Live map publish (#247): swap a room's definition in place and drop the walk grids built from the old one. */
 export function applyRoomDefinition(def: RoomDefinition): void {
   const id = def.id;
   if (isDungeonArenaId(id)) DUNGEON_ROOM_DEFINITIONS[id] = def;
+  else if (isRuntimeRoomId(id)) runtimeRooms.set(id, def);
   else if (id === 'club-lounge') CLUB_LOUNGE_ROOM_DEFINITION = def;
   else if (id === 'home-loft') throw new Error('applyRoomDefinition: lofts are per player');
   else {
@@ -315,7 +358,7 @@ export function applyRoomDefinition(def: RoomDefinition): void {
       ROOM_IDS.sort(byMapPos);
     }
   }
-  for (const key of [...walkGridCache.keys()]) if (key === id || key.startsWith(`${id}|`)) walkGridCache.delete(key);
+  evictWalkGrids(id);
 }
 
 /** Drops a plaza room made in the editor (#251); tests start a second server from the repo maps. */
@@ -336,9 +379,9 @@ export function resolveRoomTemplateId(roomKey: string): RoomTemplateId {
     const arena = dungeonArenas.get(roomKey);
     if (arena) return arena.arenaId;
     const tpl = roomKey.split(':')[1];
-    if (isDungeonArenaId(tpl)) return tpl;
+    if (isArenaTemplateId(tpl)) return tpl;
   }
-  if (isDungeonArenaId(roomKey)) return roomKey;
+  if (isArenaTemplateId(roomKey)) return roomKey;
   return isValidRoomId(roomKey) ? roomKey : HUB_ROOM_ID;
 }
 
@@ -348,7 +391,7 @@ export function isValidRoomId(value: string): boolean {
 
 // Current arena per dungeon run key; server and client both fill this (#122)
 interface DungeonArenaSlot {
-  arenaId: DungeonArenaId;
+  arenaId: ArenaTemplateId;
   gateLocked: boolean;
   /** Node kind (ready pad on rest/shop) and lighting preset (#125, #163) */
   kind: RoomKind;
@@ -372,7 +415,7 @@ const NO_DOORS: readonly RunDoor[] = [];
 
 export function setDungeonArena(
   roomKey: string,
-  arenaId: DungeonArenaId,
+  arenaId: ArenaTemplateId,
   gateLocked: boolean,
   kind: RoomKind = 'intro',
   lighting: LightingPreset = 'act1',
@@ -384,12 +427,16 @@ export function setDungeonArena(
   doorNeed = 0,
   doorVoteEndsAt: number | null = null
 ): void {
+  const prev = dungeonArenas.get(roomKey)?.arenaId;
   dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt });
+  if (prev && prev !== arenaId) releaseArenaTemplate(prev);
 }
 
 export function clearDungeonArena(roomKey: string): void {
+  const prev = dungeonArenas.get(roomKey)?.arenaId;
   dungeonArenas.delete(roomKey);
   clearBrokenDecor(roomKey);
+  if (prev) releaseArenaTemplate(prev);
 }
 
 export function getDungeonArena(roomKey: string): Readonly<DungeonArenaSlot> | null {
@@ -429,7 +476,7 @@ export const DYNAMIC_SLOTS = 3;
 export function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
   const slot = dungeonArenas.get(roomKey);
   if (!slot) return null;
-  const arena = DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena;
+  const arena = getArenaDefinition(slot.arenaId).arena;
   if (!arena) return null;
   if (i < DYNAMIC_SLOTS - 1) {
     const gate = arena.exitGates[i];
@@ -468,9 +515,7 @@ export function getRoomDefinition(roomId: string): RoomDefinition {
     }
     return entry.def;
   }
-  if (isDungeonArenaId(tpl)) {
-    return DUNGEON_ROOM_DEFINITIONS[tpl];
-  }
+  if (isArenaTemplateId(tpl)) return getArenaDefinition(tpl);
   return ROOM_DEFINITIONS[tpl] ?? ROOM_DEFINITIONS[HUB_ROOM_ID]!;
 }
 
@@ -746,6 +791,8 @@ interface WalkGrid {
 const PLAYER_CLEARANCE = PLAYER_RADIUS + 2;
 
 const walkGridCache = new Map<string, WalkGrid>();
+/** Cached walk grid keys; tests check eviction (#378). */
+export const walkGridKeys = (): string[] => [...walkGridCache.keys()];
 
 function isPointBlocked(
   x: number,

@@ -29,7 +29,7 @@ const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
 const MARKER_MAX_Y = 610;
 import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
-import { DUNGEON_ROOM_DEFINITIONS, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
+import { getArenaDefinition, resolveCollisions, type ArenaRect, type DungeonArenaId, type WorldPoint } from '../shared/world.js';
 import type { CombatCarry } from './combatEngine.js';
 import { publicId } from './publicIds.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
@@ -157,7 +157,7 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   if (!encounter) return [];
   const { spec } = generated;
   const zone = DUNGEON_ZONES[spec.dungeonId];
-  const arena = DUNGEON_ROOM_DEFINITIONS[room.templateId].arena;
+  const arena = getArenaDefinition(room.templateId).arena;
   const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.id}`);
   // Packs (#168): one wave per pack, its own roster (#351) or the encounter's waves in turn, placed in its zone
   const packs = arena?.packs;
@@ -307,7 +307,7 @@ export class DungeonRun {
   }
 
   private doorView(): RunDoor[] {
-    const gates = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGates.length ?? 0;
+    const gates = getArenaDefinition(this.room.templateId).arena?.exitGates.length ?? 0;
     return this.room.next.slice(0, gates).map((id, i) => ({ kind: getNode(this.generated, id).kind, count: this.doorCounts[i] ?? 0 }));
   }
 
@@ -390,7 +390,7 @@ export class DungeonRun {
    */
   hitWall(x: number, y: number, now: number): void {
     if (this.lifecycle !== 'ACTIVE' || this.wallHitsLeft <= 0) return;
-    const cw = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall;
+    const cw = getArenaDefinition(this.room.templateId).arena?.crackedWall;
     if (!cw) return;
     const t = COMBAT_TUNING.dungeonRun.crackedWall;
     const { wall } = cw;
@@ -627,7 +627,7 @@ export class DungeonRun {
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
     this.waves = planRoomWaves(this.generated, this.room);
-    const packs = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.packs;
+    const packs = getArenaDefinition(this.room.templateId).arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
     // Placed packs (#351) stand at their posts from the start
     this.packSpawned.forEach((_, i) => {
@@ -638,7 +638,7 @@ export class DungeonRun {
     // Frenzy: one wave fewer, at a faster cadence (#161); pack rooms keep one wave per pack
     if (this.room.mutatorId === 'frenzy' && this.waves.length > 1 && this.packSpawned.length === 0) this.waves.pop();
     this.waveIndex = -1;
-    this.wallHitsLeft = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
+    this.wallHitsLeft = getArenaDefinition(this.room.templateId).arena?.crackedWall ? COMBAT_TUNING.dungeonRun.crackedWall.hits : 0;
     this.startRoomEvent(now);
     if (isMerchantKind(this.room.kind)) {
       // Rest and shop open at once: the door vote is the ready check
@@ -659,7 +659,7 @@ export class DungeonRun {
 
   /** Trigger packs (#168): wake each pack when a living player enters its trigger; clear once all are out and dead. */
   private tickPacks(now: number): void {
-    const packs = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena!.packs!;
+    const packs = getArenaDefinition(this.room.templateId).arena!.packs!;
     const living = this.host.livingPlayers();
     let allOut = true;
     for (let i = 0; i < this.packSpawned.length; i++) {
@@ -675,8 +675,8 @@ export class DungeonRun {
 
   /** Bleedout respawn (#168): the reached checkpoint (room entrance or a woken pack's trigger centre) nearest `at`. */
   respawnPoint(at: WorldPoint): WorldPoint {
-    const arena = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena;
-    let best: WorldPoint = arena?.playerSpawns[0] ?? DUNGEON_ROOM_DEFINITIONS[this.room.templateId].defaultSpawn;
+    const arena = getArenaDefinition(this.room.templateId).arena;
+    let best: WorldPoint = arena?.playerSpawns[0] ?? getArenaDefinition(this.room.templateId).defaultSpawn;
     let bestD = Math.hypot(best.x - at.x, best.y - at.y);
     const packs = arena?.packs;
     for (let i = 0; packs && i < this.packSpawned.length; i++) {
@@ -750,7 +750,7 @@ export class DungeonRun {
     const t = COMBAT_TUNING.dungeonRun.map;
     if (this.room.kind === 'treasure') {
       this.emberShards += t.treasureShards;
-      const zone = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.enemyZones[0];
+      const zone = getArenaDefinition(this.room.templateId).arena?.enemyZones[0];
       const at = zone ? { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 } : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
       this.host.spawnHearts(at, t.treasureHearts, now);
     } else {
@@ -951,7 +951,7 @@ export class DungeonRun {
 
   /** A seeded point inside one of the arena's enemy zones (event spawns and runes). */
   private eventPoint(): WorldPoint {
-    const zones = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.enemyZones ?? [];
+    const zones = getArenaDefinition(this.room.templateId).arena?.enemyZones ?? [];
     if (zones.length === 0) return DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;
     const z = pickOne(this.eventRng, zones);
     return { x: Math.round(z.x + this.eventRng() * z.width), y: Math.round(z.y + this.eventRng() * z.height) };
@@ -985,7 +985,7 @@ export class DungeonRun {
    * takes it; otherwise, once anyone stands in a door, the plurality wins after doorVoteTimeoutMs (tie: lower column).
    */
   private tickDoors(now: number): void {
-    const gates = DUNGEON_ROOM_DEFINITIONS[this.room.templateId].arena?.exitGates ?? [];
+    const gates = getArenaDefinition(this.room.templateId).arena?.exitGates ?? [];
     const doors = Math.min(this.room.next.length, gates.length);
     if (doors === 0) return;
     const living = this.host.livingPlayers();

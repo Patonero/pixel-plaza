@@ -36,7 +36,7 @@ import {
   getDungeonArena,
   getBrokenDecor,
   isCampfireLit,
-  DUNGEON_ROOM_DEFINITIONS,
+  getArenaDefinition,
   type DecorPlacement,
   type InteractiveProp,
   type PortalDefinition,
@@ -415,7 +415,7 @@ export function drawRoomGround(
 
   const arena = getDungeonArena(roomId);
   if (arena) {
-    const layout = DUNGEON_ROOM_DEFINITIONS[arena.arenaId].arena;
+    const layout = getArenaDefinition(arena.arenaId).arena;
     const gates = layout?.exitGates;
     for (let i = 0; gates && i < gates.length; i++) drawArenaExitGate(ctx, time, gates[i], arena.gateLocked || i >= arena.doors.length);
     if (gates && arena.doors.length > 0) drawDoorPlates(ctx, time, gates, arena.doors, arena.doorNeed, arena.doorVoteEndsAt);

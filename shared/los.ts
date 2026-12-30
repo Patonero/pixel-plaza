@@ -1,5 +1,5 @@
 import { COMBAT_TUNING } from './combatTuning.js';
-import { DUNGEON_ROOM_DEFINITIONS, DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle, type RoomDefinition } from './world.js';
+import { DYNAMIC_SLOTS, dynamicMask, dynamicObstacle, getArenaDefinition, getDungeonArena, getRoomDefinition, getRoomSize, type Obstacle, type RoomDefinition } from './world.js';
 
 /**
  * Line of sight (#313): one geometry for the client fog, the editor preview and the server AI.
@@ -14,8 +14,8 @@ const EPS_DEN = 1e-9;
 /** Side rays per endpoint see past corners; 1e-4 rad is 0.04 px at 400 px */
 const EPS_ANGLE = 1e-4;
 
-const segmentCache = new Map<string, Float64Array>();
-const cachedDefs = new Map<string, object>();
+// Per def, indexed by dynamic collider mask: a live map edit or a dropped run-time template (#378) frees its entries
+const segmentCache = new WeakMap<RoomDefinition, Float64Array[]>();
 
 function pushObstacle(out: number[], o: Obstacle): void {
   if (o.kind === 'circle') {
@@ -45,12 +45,15 @@ export function buildSightSegments(def: RoomDefinition, width: number, height: n
 
 /** Room edges, sight-blocking obstacles and active dynamic colliders (locked gates, intact cracked wall). Cached per room state. */
 export function getSightSegments(roomId: string): Float64Array {
-  const slot = getDungeonArena(roomId);
   const def = getRoomDefinition(roomId);
-  // The def object changes on live map edits and instance decor changes, so it is part of the key
-  const key = slot ? `${slot.arenaId}|${dynamicMask(roomId)}` : roomId;
-  const cached = segmentCache.get(key);
-  if (cached && cachedDefs.get(key) === def) return cached;
+  const mask = dynamicMask(roomId);
+  let byMask = segmentCache.get(def);
+  if (!byMask) {
+    byMask = [];
+    segmentCache.set(def, byMask);
+  }
+  const cached = byMask[mask];
+  if (cached) return cached;
   const dyn: Obstacle[] = [];
   for (let i = 0; i < DYNAMIC_SLOTS; i++) {
     const o = dynamicObstacle(roomId, i);
@@ -58,8 +61,7 @@ export function getSightSegments(roomId: string): Float64Array {
   }
   const { width, height } = getRoomSize(roomId);
   const segs = buildSightSegments(def, width, height, dyn);
-  segmentCache.set(key, segs);
-  cachedDefs.set(key, def);
+  byMask[mask] = segs;
   return segs;
 }
 
@@ -246,7 +248,7 @@ export function isPointInPartyVision(
     }
   }
   const slot = getDungeonArena(roomId);
-  const fixed = slot ? DUNGEON_ROOM_DEFINITIONS[slot.arenaId].arena?.lights : undefined;
+  const fixed = slot ? getArenaDefinition(slot.arenaId).arena?.lights : undefined;
   for (let i = 0; fixed && i < fixed.length; i++) {
     const l = fixed[i]!;
     if (l.revealsFog === false) continue;
