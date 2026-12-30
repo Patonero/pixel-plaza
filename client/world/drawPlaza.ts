@@ -71,6 +71,8 @@ export interface DrawPlazaOptions {
   clubLounge?: ClubLoungeState | null;
   loft?: LoftDrawView | null;
   hoveredPropId?: string | null;
+  /** Deepway Gate shown (#389) */
+  deepways?: boolean;
   weaponTrailColor?: string | null;
   wallNow?: number;
   getPlayerPos?: (playerId: string) => { x: number; y: number } | null | undefined;
@@ -489,6 +491,8 @@ export function drawRoomGround(
       drawTileFlipGateProp(ctx, prop, tileFlip, time);
     } else if (prop.kind === 'dungeon_gate') {
       drawDungeonGateProp(ctx, prop, time);
+    } else if (prop.kind === 'deepway_gate') {
+      if (options?.deepways) drawDeepwayGateProp(ctx, prop, time);
     } else if (prop.kind === 'armory') {
       drawArmoryProp(ctx, prop, time);
     } else if (prop.kind === 'dungeon_campfire') {
@@ -2896,6 +2900,18 @@ function drawArmoryProp(
 }
 
 // === P3.2 DUNGEON PROPS: CRYPT & SANCTUM GATE, CHECKPOINT CAMPFIRE, RUNE SWITCHES ===
+
+/** Deepway Gate (#389): the dungeon arch on an amber rune ring */
+function drawDeepwayGateProp(ctx: CanvasRenderingContext2D, prop: InteractiveProp, time: number): void {
+  ctx.save();
+  ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.25 * Math.sin(time * 0.003)})`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(prop.x, prop.y + 6, 62, 27, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  drawDungeonGateProp(ctx, prop, time);
+}
 
 function drawDungeonGateProp(
   ctx: CanvasRenderingContext2D,

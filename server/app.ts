@@ -173,6 +173,10 @@ export function createPlazaServer(
     isProduction: config.isProduction,
     isAdmin: (userId) => (config.adminUserIds ?? []).includes(userId),
     deepways: config.deepways,
+    ownedKeywords: (userId) => {
+      if (profiles.grantStarterKeywords(userId).length > 0) roomManager.pushCombatProgress(userId, profiles.getCombatProgress(userId));
+      return profiles.listKeywords(userId);
+    },
     initialArcadeScores: profiles.getArcadeHighScores(5, 'star-catch'),
     initialArcadeScoresByGame: profiles.getAllArcadeHighScores(5),
     onRecordArcadeScore: (userId, username, score, gameId) =>
