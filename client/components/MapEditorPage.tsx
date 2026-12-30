@@ -311,7 +311,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, map: MapFile, st: OverlaySt
         ctx.strokeRect(o.x, o.y, o.width, o.height);
         ctx.setLineDash([]);
         // Door i leads to column i of the next map row; enemy zones feed seeded picks in order
-        if (o.kind === 'exit-gate') drawBadge(ctx, o.x + o.width / 2, o.y + o.height / 2, String(++door), color, px);
+        if (o.kind === 'exit-gate') drawBadge(ctx, o.x + o.width / 2, o.y + o.height / 2, o.side?.toUpperCase() ?? String(++door), color, px);
         if (o.kind === 'enemy-zone') drawBadge(ctx, o.x + 10 * px, o.y + 10 * px, o.weight !== undefined && o.weight !== 1 ? `${++enemyZone} ×${o.weight}` : String(++enemyZone), color, px);
         if (o.kind === 'cracked-wall') {
           // Loot point behind the wall

@@ -374,6 +374,15 @@ function drawArenaExitGate(
   ctx.restore();
 }
 
+/** Deepways door slot with no room behind it (#379): plain masonry. */
+function drawDoorWall(ctx: CanvasRenderingContext2D, d: RectObstacle): void {
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(d.x, d.y, d.width, d.height);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(d.x + 1, d.y + 1, d.width - 2, d.height - 2);
+}
+
 export function drawRoomGround(
   ctx: CanvasRenderingContext2D,
   time: number,
@@ -418,6 +427,13 @@ export function drawRoomGround(
     const layout = getArenaDefinition(arena.arenaId).arena;
     const gates = layout?.exitGates;
     for (let i = 0; gates && i < gates.length; i++) drawArenaExitGate(ctx, time, gates[i], arena.gateLocked || i >= arena.doors.length);
+    const slots = layout?.doorSlots;
+    for (let i = 0; slots && i < slots.length; i++) {
+      const d = slots[i];
+      if (!d) continue;
+      if (arena.doorMask & (1 << i)) drawArenaExitGate(ctx, time, d, arena.gateLocked);
+      else drawDoorWall(ctx, d);
+    }
     if (gates && arena.doors.length > 0) drawDoorPlates(ctx, time, gates, arena.doors, arena.doorNeed, arena.doorVoteEndsAt);
     if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);

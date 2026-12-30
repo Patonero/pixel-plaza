@@ -378,6 +378,8 @@ export const COMBAT_TUNING = {
     merchantOfferCount: 3,
     /** Door vote (#164): a split party goes with the plurality after this; a full party in one door after readyPadHoldMs */
     doorVoteTimeoutMs: 12_000,
+    /** Deepways (#379): a party entering through a door lands this far inside it */
+    doorArrivalInsetPx: 40,
     /** Route map (#163): act-row node kind weights (relative) and the node payoffs */
     map: {
       weights: { combat: 5, twist: 3, elite: 1, treasure: 1.5, event: 1.5, shop: 1 },
@@ -773,6 +775,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['wipePayoutRatioPerRoom', 'Wipe pay / room', 'x', 1],
     ['merchantOfferCount', 'Merchant offers', undefined, RUN_BUFF_IDS.length],
     ['doorVoteTimeoutMs', 'Door vote timeout', 'ms'],
+    ['doorArrivalInsetPx', 'Door arrival inset', 'px'],
     ['waveDelayMs', 'Wave delay', 'ms'],
     ['hastedSpeedMult', 'Hasted speed', 'x', 3],
     ['secondWindPulseRadiusPx', 'Second wind radius', 'px'],

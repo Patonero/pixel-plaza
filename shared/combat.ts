@@ -2688,6 +2688,8 @@ export interface DungeonRunState {
   doors: readonly RunDoor[];
   doorNeed: number;
   doorVoteEndsAt: number | null;
+  /** Deepways door mask (#379): bit i opens door slot i (DOOR_SIDES order); absent = 0 */
+  doorMask?: number;
   lightingPreset: LightingPreset;
   /** This room's twist mutator (#161), or null. */
   mutator: TwistMutatorId | null;

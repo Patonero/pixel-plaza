@@ -163,6 +163,8 @@ export interface ArenaLayout {
    * and always for a door with no node behind it; walking into an open door votes for it.
    */
   exitGates: readonly RectObstacle[];
+  /** Deepways door slots (#379), indexed like DOOR_SIDES; absent side = no door there */
+  doorSlots?: readonly (RectObstacle | undefined)[];
   /** Rest-room merchant stand (#128). */
   merchantSpot?: WorldPoint;
   /** Breakable wall closing a west alcove; loot spawns at `loot` when it breaks (#162). */
@@ -408,6 +410,8 @@ interface DungeonArenaSlot {
   /** Living players the door vote needs, and the plurality deadline */
   doorNeed: number;
   doorVoteEndsAt: number | null;
+  /** Deepways door mask (#379): bit i = door slot i (DOOR_SIDES order) leads somewhere; other slots are wall */
+  doorMask: number;
 }
 const dungeonArenas = new Map<string, DungeonArenaSlot>();
 const NO_MARKERS: readonly RoomEventMarker[] = [];
@@ -425,10 +429,11 @@ export function setDungeonArena(
   wallHitsLeft = 0,
   doors: readonly RunDoor[] = NO_DOORS,
   doorNeed = 0,
-  doorVoteEndsAt: number | null = null
+  doorVoteEndsAt: number | null = null,
+  doorMask = 0
 ): void {
   const prev = dungeonArenas.get(roomKey)?.arenaId;
-  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt });
+  dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask });
   if (prev && prev !== arenaId) releaseArenaTemplate(prev);
 }
 
@@ -452,7 +457,7 @@ export function isCampfireLit(roomKey: string): boolean {
 /** Applies a run's arena and gate state; one rule for server and client. */
 export function syncDungeonArena(
   state: Pick<DungeonRunState, 'instanceId' | 'arenaId' | 'lifecycle' | 'roomState' | 'roomKind' | 'lightingPreset'> &
-    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt'>>
+    Partial<Pick<DungeonRunState, 'eventMarkers' | 'eventCycleAt' | 'mutator' | 'wallHitsLeft' | 'doors' | 'doorNeed' | 'doorVoteEndsAt' | 'doorMask'>>
 ): void {
   setDungeonArena(
     state.instanceId,
@@ -466,23 +471,29 @@ export function syncDungeonArena(
     state.wallHitsLeft ?? 0,
     state.lifecycle === 'ACTIVE' && state.roomState === 'CLEARED' ? (state.doors ?? NO_DOORS) : NO_DOORS,
     state.doorNeed ?? 0,
-    state.doorVoteEndsAt ?? null
+    state.doorVoteEndsAt ?? null,
+    state.doorMask ?? 0
   );
 }
 
-/** Dynamic colliders per arena: exit doors 0..1 (#164), then the Cracked Wall (#162). */
-export const DYNAMIC_SLOTS = 3;
+/** Dynamic colliders per arena: exit doors 0..1 (#164), the Cracked Wall (#162), then Deepways doors N/E/S/W (#379). */
+const CRACKED_WALL_SLOT = 2;
+export const DOOR_SLOT_BASE = 3;
+export const DYNAMIC_SLOTS = 7;
 
 export function dynamicObstacle(roomKey: string, i: number): RectObstacle | null {
   const slot = dungeonArenas.get(roomKey);
   if (!slot) return null;
   const arena = getArenaDefinition(slot.arenaId).arena;
   if (!arena) return null;
-  if (i < DYNAMIC_SLOTS - 1) {
+  if (i < CRACKED_WALL_SLOT) {
     const gate = arena.exitGates[i];
     return gate && (slot.gateLocked || i >= slot.doors.length) ? gate : null;
   }
-  return slot.wallHitsLeft > 0 ? (arena.crackedWall?.wall ?? null) : null;
+  if (i === CRACKED_WALL_SLOT) return slot.wallHitsLeft > 0 ? (arena.crackedWall?.wall ?? null) : null;
+  // A door slot is wall unless the mask opens it, and shut while the room fights
+  const door = arena.doorSlots?.[i - DOOR_SLOT_BASE];
+  return door && (slot.gateLocked || !(slot.doorMask & (1 << (i - DOOR_SLOT_BASE)))) ? door : null;
 }
 
 // Per-instance decor (home:<userId> lofts, club:<clubId> lounges), compiled onto the

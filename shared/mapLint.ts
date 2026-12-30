@@ -3,8 +3,9 @@ import { COMBAT_TUNING } from './combatTuning.js';
 import { buildSightSegments, hasSightLine } from './los.js';
 import { isValidPocketItemId } from './economy.js';
 import { hasBlockedTerm } from './names.js';
-import { toRoomDefinition, type MapFile } from './mapSchema.js';
-import { NPC_INTERACT_RANGE, PLAYER_RADIUS, ROOM_IDS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RoomDefinition, type WorldPoint } from './world.js';
+import { DOOR_SIDES, toRoomDefinition, type MapFile } from './mapSchema.js';
+import { doorInsidePoint } from './deepwaysDoors.js';
+import { NPC_INTERACT_RANGE, PLAYER_RADIUS, ROOM_IDS, baselineRoom, WORLD_HEIGHT, WORLD_PADDING, WORLD_WIDTH, obstacleBlocks, type ArenaRect, type Obstacle, type RectObstacle, type RoomDefinition, type WorldPoint } from './world.js';
 
 /**
  * Map lint (#246): layout rules every room must meet, so a designer can move anything to any legal spot.
@@ -197,6 +198,20 @@ export function lintRoom(def: RoomDefinition, getRoom: (id: string) => RoomDefin
       }
     });
   });
+  // Deepways doors (#379): with every door shut (any mask), each door is reachable from inside every other
+  const slots = arena.doorSlots ?? [];
+  const shutExtra = [...(arena.crackedWall ? [arena.crackedWall.wall] : []), ...slots.filter((d): d is RectObstacle => d !== undefined)];
+  const shut = slots.length ? grid(def, shutExtra) : closed;
+  slots.forEach((d, i) => {
+    if (!d) return;
+    const p = doorInsidePoint(def, i)!;
+    if (pointBlocked(def, shutExtra, p.x, p.y)) return add(d.id, 'door arrival spot is blocked');
+    const s = reach(shut, p);
+    // A shut door is a collider: the nearest open cell centre is up to one cell past its clearance
+    slots.forEach((o, k) => {
+      if (o && k > i && !reachesRect(shut, s, o, CLEARANCE + CELL)) add(o.id, `door unreachable from the ${DOOR_SIDES[i]} door`);
+    });
+  });
   // Enemy zones need open floor to spawn on
   arena.enemyZones.forEach((z, i) => {
     if (!inBounds(def, z)) add(`enemy-zone-${i}`, 'enemy zone outside the room');
@@ -215,7 +230,7 @@ export function lintPackVisibility(map: MapFile, def: RoomDefinition = toRoomDef
   const packs = map.objects.filter((o) => o.kind === 'pack').flatMap((o) => (o.trigger ? [{ ...o, trigger: o.trigger }] : []));
   if (!packs.length) return [];
   const { width, height } = sizeOf(def);
-  const extra = [...(def.arena?.exitGates ?? []), ...(def.arena?.crackedWall ? [def.arena.crackedWall.wall] : [])];
+  const extra = [...(def.arena?.exitGates ?? []), ...(def.arena?.doorSlots?.filter((d) => d !== undefined) ?? []), ...(def.arena?.crackedWall ? [def.arena.crackedWall.wall] : [])];
   const segs = buildSightSegments(def, width, height, extra);
 
   const playerR = COMBAT_TUNING.dungeonRun.visibility.playerVisionRadiusPx;
