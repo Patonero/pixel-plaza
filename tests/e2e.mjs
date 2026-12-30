@@ -14,6 +14,9 @@ function mapObj(roomId, objectId) {
   return obj;
 }
 const GROVE_GATE = mapObj('lantern-grove', 'grove-dungeon-gate');
+const DEEPWAY_GATE = mapObj('lantern-grove', 'grove-deepway-gate');
+/** Deepways door slot centres (#379), N E S W; every crypt template shares them */
+const DW_DOORS = [{ x: 900, y: 38 }, { x: 1162, y: 400 }, { x: 900, y: 762 }, { x: 38, y: 400 }];
 const GROVE_SPAWN = mapObj('lantern-grove', 'spawn');
 // Open ground south of the grove spawn: aim point for throws and the dash, away from the Armory and the north portal
 const GROVE_SOUTH = { x: GROVE_SPAWN.x, y: GROVE_SPAWN.y + 250 };
@@ -249,7 +252,7 @@ async function main() {
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
   // Latest server combat & dungeon state, so the run step can aim at enemies and see room changes
-  const live = { combat: null, dungeon: null };
+  const live = { combat: null, dungeon: null, deepways: false, roomId: '' };
   // Proxied, so the run step can also send dev-only messages (dev_dungeon_jump, dev_combat_tuning)
   let devSend = () => {};
   await page.routeWebSocket(/.*/, (ws) => {
@@ -267,6 +270,8 @@ async function main() {
       if (m.type === 'welcome') {
         live.combat = m.combat ?? null;
         live.dungeon = m.dungeon ?? null;
+        live.deepways = m.deepways === true;
+        live.roomId = m.roomId;
       } else if (m.type === 'combat_state') live.combat = m.state;
       else if (m.type === 'dungeon_state') live.dungeon = m.dungeon;
     });
@@ -1853,6 +1858,100 @@ async function main() {
     }
     assert(errorsAfter === errorsBefore + 1, `client error not reported (${errorsBefore} -> ${errorsAfter})`);
     console.log('[e2e] 16. Client error reporting reaches /api/client-error OK');
+
+    // 16a. #392 Deepways (server started with DEEPWAYS=on; skipped when the welcome says it is closed)
+    if (!live.deepways) {
+      console.log('[e2e] 16a. Deepways closed on this server (DEEPWAYS unset): skipped');
+    } else {
+      const dwFight = async (label) => {
+        const start = Date.now();
+        while (live.dungeon?.roomState !== 'CLEARED' || (live.combat?.enemies ?? []).some((e) => e.alive)) {
+          assert(Date.now() - start < 60000, `${label} should clear within 60s`);
+          const foe = (live.combat?.enemies ?? []).find((e) => e.alive);
+          if (foe) {
+            devSend({ type: 'dev_teleport', x: foe.x - foe.radius - 30, y: foe.y });
+            await page.waitForTimeout(150);
+            await clickVisibleFoe(page, live.combat?.enemies);
+          }
+          await page.waitForTimeout(200);
+        }
+      };
+      // Floor map nodes: row/col are the grid cell (x, y). Unvisited rooms hide their kind, so explore door by door:
+      // head for a seen room of `kind`, else the nearest unvisited room
+      const dwWalkTo = async (kind) => {
+        for (let step = 0; step < 30; step++) {
+          const nodes = new Map(live.dungeon.map.map((n) => [n.id, n]));
+          const cur = nodes.get(live.dungeon.nodeId);
+          if (cur.kind === kind) return;
+          await dwFight(`Deepway room ${cur.id}`);
+          const prev = new Map([[cur.id, null]]);
+          const queue = [cur];
+          for (let i = 0; i < queue.length; i++) for (const id of queue[i].next) if (nodes.has(id) && !prev.has(id)) (prev.set(id, queue[i].id), queue.push(nodes.get(id)));
+          const seen = new Set(live.dungeon.pathNodeIds);
+          let target = queue.find((n) => n.kind === kind && seen.has(n.id)) ?? queue.find((n) => !seen.has(n.id));
+          assert(target, `Floor should hold a ${kind} room`);
+          while (prev.get(target.id) !== cur.id) target = nodes.get(prev.get(target.id));
+          const side = [0, 1, 2, 3].find((s) => target.row === cur.row + [0, 1, 0, -1][s] && target.col === cur.col + [-1, 0, 1, 0][s]);
+          devSend({ type: 'dev_teleport', ...DW_DOORS[side] });
+          for (const start = Date.now(); live.dungeon.nodeId === cur.id; await page.waitForTimeout(80)) assert(Date.now() - start < 6000, `Door ${side} from ${cur.id} should move the party`);
+          await page.waitForTimeout(300);
+        }
+        throw new Error(`No ${kind} room reached`);
+      };
+      devSend({ type: 'switch_room', roomId: 'lantern-grove' });
+      await page.getByRole('button', { name: /Lantern Grove/i }).first().waitFor({ timeout: 8000 });
+      devSend({ type: 'dev_teleport', x: DEEPWAY_GATE.x, y: DEEPWAY_GATE.y + DEEPWAY_GATE.radius + 20 });
+      await page.waitForTimeout(500);
+      await clickWorld(page, DEEPWAY_GATE.x, DEEPWAY_GATE.y);
+      const gate = page.getByRole('dialog', { name: 'Deepway Gate' });
+      await gate.waitFor({ timeout: 8000 });
+      // Starter words
+      for (const word of ['Ember', 'Hollow', 'Shallow']) await gate.getByRole('radio', { name: word }).click();
+      await page.waitForTimeout(200);
+      await saveShot(page, 'e2e-392-picker.png');
+      await gate.getByRole('button', { name: 'Enter', exact: true }).click();
+      for (const start = Date.now(); !live.dungeon?.arenaId?.startsWith('dw-'); await page.waitForTimeout(100)) assert(Date.now() - start < 8000, 'Enter should open a Deepway');
+      devSend({ type: 'dev_combat_tuning', overrides: { 'tuning.global.enemyHpMult': 0.01, 'tuning.global.enemyDamageMult': 0, 'tuning.dungeonRun.visibility.enabledInDungeons': 0, 'tuning.deepways.circleTelegraphMs': 1500 } });
+      await page.keyboard.press('Space');
+      for (const start = Date.now(); live.dungeon?.lifecycle !== 'ACTIVE'; await page.waitForTimeout(100)) assert(Date.now() - start < 6000, 'Space should start the Deepway');
+      // Clear a fight room, then open one of its Wisp Circles
+      await dwWalkTo('combat');
+      await dwFight('Deepway fight room');
+      const circle = live.dungeon.circles?.[0];
+      assert(circle, 'A fight room should hold a Wisp Circle');
+      devSend({ type: 'dev_teleport', x: circle.x, y: circle.y });
+      for (const start = Date.now(); live.dungeon.circles[0].state === 'idle'; await page.waitForTimeout(80)) assert(Date.now() - start < 4000, 'Stepping in should wake the circle');
+      await page.waitForTimeout(300);
+      await saveShot(page, 'e2e-392-circle.png');
+      for (const start = Date.now(); live.dungeon.circles[0].state !== 'open'; await page.waitForTimeout(80)) assert(Date.now() - start < 4000, 'The circle should release');
+      await dwFight('Wisp Circle mobs');
+      // Stairs: dev jump to the last floor, then walk to the Lantern Idol
+      devSend({ type: 'dev_dungeon_jump', roomIndex: live.dungeon.roomCount - 1 });
+      for (const start = Date.now(); live.dungeon.roomIndex !== live.dungeon.roomCount - 1; await page.waitForTimeout(100)) assert(Date.now() - start < 6000, 'Dev jump should reach the last floor');
+      await page.waitForTimeout(300);
+      await dwWalkTo('boss');
+      await dwFight('Lantern Idol room');
+      const idolChest = live.dungeon.chests?.find((c) => c.kind === 'idol');
+      assert(idolChest, 'The Idol room should hold the Idol chest');
+      devSend({ type: 'dev_teleport', x: idolChest.x, y: idolChest.y });
+      for (const start = Date.now(); live.dungeon.chests.find((c) => c.kind === 'idol').state !== 'open'; await page.waitForTimeout(80)) assert(Date.now() - start < 4000, 'Walking up should open the Idol chest');
+      devSend({ type: 'dev_teleport', x: idolChest.x, y: idolChest.y + 160 });
+      await page.waitForTimeout(800);
+      await saveShot(page, 'e2e-392-idol-beat.png');
+      const dwSummary = page.getByRole('dialog', { name: 'Run Summary' });
+      await dwSummary.waitFor({ timeout: 8000 });
+      await dwSummary.getByRole('heading', { name: 'Victory' }).waitFor({ timeout: 2000 });
+      await dwSummary.getByRole('columnheader', { name: 'Loot' }).waitFor({ timeout: 2000 });
+      devSend({ type: 'dev_combat_tuning', overrides: {}, reset: true });
+      await page.waitForTimeout(300);
+      await saveShot(page, 'e2e-392-summary.png');
+      await dwSummary.getByRole('button', { name: 'Return' }).click();
+      await dwSummary.waitFor({ state: 'hidden', timeout: 6000 });
+      for (const start = Date.now(); live.dungeon?.arenaId?.startsWith('dw-'); await page.waitForTimeout(100)) {
+        if (Date.now() - start > 8000) break;
+      }
+      console.log('[e2e] 16a. #392 Deepways: picker, fight room, Wisp Circle, last floor, Idol chest, summary OK');
+    }
 
     // 17. /admin for a non-admin: denied screen shows the player's own id (to allowlist)
     const adminPage = await context.newPage();
