@@ -3288,7 +3288,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
       updateHiddenEntities(cur.roomId, combatState, lightBuf, wallNow, juice, lightBonusBuf);
       // Combat ground layer (telegraphs, bombs, pickups, 60fps interpolated enemies with hit-flash & recoil)
       if (inCombat && combatState) {
-        drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId);
+        drawCombatGround(ctx, now, combatState, wallNow, juice, cur.selfId, getDungeonArena(cur.roomId)?.element);
         drawEnemyGhosts(ctx, wallNow);
       }
 

@@ -1,4 +1,5 @@
 /** Deepways keyword catalogue and trait resolver (#380). Names are placeholders: edit freely. */
+import type { AffixId } from './affixes.js';
 import type { DungeonId, EnemyArchetype } from './combat.js';
 import { COMBAT_TUNING } from './combatTuning.js';
 import { DUNGEON_ZONES } from './dungeons.js';
@@ -14,6 +15,36 @@ export type KeywordSlot = (typeof KEYWORD_SLOTS)[number];
 export const ELEMENT_IDS = ['fire', 'water', 'nature', 'wind', 'shadow'] as const;
 export type ElementId = (typeof ELEMENT_IDS)[number];
 
+/** Element looks (#387): enemy ground aura and dungeon light colour */
+export const ELEMENT_COLORS: Record<ElementId, { aura: string; ring: string; light: string }> = {
+  fire: { aura: 'rgba(249, 115, 22, 0.32)', ring: 'rgba(251, 146, 60, 0.85)', light: '#2a0c04' },
+  water: { aura: 'rgba(56, 189, 248, 0.3)', ring: 'rgba(125, 211, 252, 0.85)', light: '#04172a' },
+  nature: { aura: 'rgba(74, 222, 128, 0.28)', ring: 'rgba(134, 239, 172, 0.85)', light: '#071f0c' },
+  wind: { aura: 'rgba(226, 232, 240, 0.26)', ring: 'rgba(241, 245, 249, 0.85)', light: '#141a22' },
+  shadow: { aura: 'rgba(168, 85, 247, 0.32)', ring: 'rgba(192, 132, 252, 0.85)', light: '#12051f' },
+};
+
+/** Affixes an element favours (#387); weight x `deepways.elementAffixBias` */
+export const ELEMENT_AFFIXES: Record<ElementId, readonly AffixId[]> = {
+  fire: ['molten', 'mortar'],
+  water: ['overcharged'],
+  nature: ['splitter'],
+  wind: ['hasted'],
+  shadow: ['jailer', 'volatile'],
+};
+
+/** Affix weights of an element: its favoured affixes get x `deepways.elementAffixBias`. */
+export function elementAffixWeights(element: ElementId, base: Readonly<Record<AffixId, number>>): Record<AffixId, number> {
+  const out = { ...base };
+  for (const a of ELEMENT_AFFIXES[element]) out[a] = (out[a] ?? 0) * COMBAT_TUNING.deepways.elementAffixBias;
+  return out;
+}
+
+/** Level multiplier (#387): x1 at `levelBase`, + perStep per level above it. */
+export function deepwaysLevelScale(level: number, perStep: number): number {
+  return 1 + Math.max(0, level - COMBAT_TUNING.deepways.levelBase) * perStep;
+}
+
 export const FAMILY_IDS = ['hollow', 'thorned', 'restless', 'ironbound', 'skittering'] as const;
 export type FamilyId = (typeof FAMILY_IDS)[number];
 
@@ -25,7 +56,7 @@ export interface FamilyDef {
   roster: Record<EnemyArchetype, readonly string[]>;
 }
 
-// shortcut: rosters reuse existing enemies, #387 adds family enemies
+// shortcut: rosters reuse existing enemies; add family enemies when a family needs its own look
 export const FAMILIES: Record<FamilyId, FamilyDef> = {
   hollow: { id: 'hollow', dungeonId: 'sunken-crypt', roster: DUNGEON_ZONES['sunken-crypt'].roster },
   thorned: {

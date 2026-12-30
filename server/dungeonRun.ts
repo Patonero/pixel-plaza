@@ -14,6 +14,7 @@ import {
   type DungeonRoomState,
   type DungeonRunState,
   type DungeonRunSummary,
+  type EnemyArchetype,
   type EnemyDef,
   type RoomEventMarker,
   type RunDoor,
@@ -24,7 +25,7 @@ import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
 import { deepwaysDungeon } from '../shared/deepwaysTemplates.js';
 import type { DeepwaysDungeon, DeepwaysRoomNode } from '../shared/deepwaysGenerator.js';
-import type { KeywordTriple } from '../shared/keywords.js';
+import { FAMILIES, elementAffixWeights, type KeywordTriple } from '../shared/keywords.js';
 import { DUNGEON_ZONES, ENCOUNTERS, MAP_ROWS, PRIORITY_TARGET_ENEMY_ID, RUN_BUFFS, RUN_BUFF_IDS, actOfRow, isMerchantKind, type AwardCardId, type RoomKind, type RunBuffId } from '../shared/dungeons.js';
 
 const NO_DOORS: readonly RunDoor[] = [];
@@ -159,13 +160,18 @@ function inRect(p: WorldPoint, r: ArenaRect, pad = 0): boolean {
   return p.x >= r.x - pad && p.x <= r.x + r.width + pad && p.y >= r.y - pad && p.y <= r.y + r.height + pad;
 }
 
+/** Enemy pools of a run: a Deepway draws from its family (#387), a route run from its zone. */
+export function runRoster(generated: GeneratedDungeon): Record<EnemyArchetype, readonly string[]> {
+  return 'traits' in generated ? FAMILIES[(generated as DeepwaysDungeon).traits.family].roster : DUNGEON_ZONES[generated.spec.dungeonId].roster;
+}
+
 /** Every wave of one room, drawn from its own encounter stream so rooms never shift each other. */
 export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNode): PlannedSpawn[][] {
   if (!room.encounterId) return [];
   const encounter = ENCOUNTERS[room.encounterId];
   if (!encounter) return [];
   const { spec } = generated;
-  const zone = DUNGEON_ZONES[spec.dungeonId];
+  const roster = runRoster(generated);
   const arena = getArenaDefinition(room.templateId).arena;
   const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, `waves|${room.id}`);
   // Packs (#168): one wave per pack, its own roster (#351) or the encounter's waves in turn, placed in its zone
@@ -174,7 +180,7 @@ export function planRoomWaves(generated: GeneratedDungeon, room: GeneratedRoomNo
   const waves = waveSlots.map((slots, w) => {
     const wave: PlannedSpawn[] = [];
     for (const slot of slots) {
-      const pool = zone.roster[slot.archetype];
+      const pool = roster[slot.archetype];
       for (let i = 0; i < slot.count && pool.length > 0; i++) {
         let enemyId = pickOne(rng, pool);
         const zoneArea = packs ? null : arena ? pickWeighted(rng, arena.enemyZones, (z) => z.weight ?? 1) : null;
@@ -209,6 +215,7 @@ export function planRunAffixes(generated: GeneratedDungeon): Map<string, (AffixI
   const rng = createStream(`${spec.seed}|v${spec.generatorVersion}|${spec.dungeonId}|${spec.difficulty}`, 'affixes');
   const used = new Set<AffixId>();
   const plan = new Map<string, (AffixId[] | null)[][]>();
+  const weights = 'traits' in generated ? elementAffixWeights((generated as DeepwaysDungeon).traits.element, a.weights) : a.weights;
   for (const node of generated.nodes) {
     if (node.kind !== 'elite') continue;
     plan.set(
@@ -216,7 +223,7 @@ export function planRunAffixes(generated: GeneratedDungeon): Map<string, (AffixI
       planRoomWaves(generated, node).map((wave) =>
         wave.map((s) => {
           const def = ENEMY_DEFS[s.enemyId];
-          return def?.affixes && def.kind === 'miniboss' ? rollAffixes(rng, def.affixes, count, used, a.weights) : null;
+          return def?.affixes && def.kind === 'miniboss' ? rollAffixes(rng, def.affixes, count, used, weights) : null;
         })
       )
     );
@@ -594,7 +601,7 @@ export class DungeonRun {
       doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? (this.deepway ? this.stairsView() : this.doorView()) : NO_DOORS,
       doorNeed: this.host.livingPlayers().length,
       doorVoteEndsAt: this.doorVoteEndsAt,
-      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors } : {}),
+      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors, element: this.deepway.traits.element } : {}),
       lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
@@ -758,7 +765,7 @@ export class DungeonRun {
   /** Splitter (#222): non-elite bruisers from the zone roster where the elite fell. */
   spawnSplit(at: WorldPoint, count: number, now: number): void {
     if (this.lifecycle !== 'ACTIVE') return;
-    const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.bruiser;
+    const pool = runRoster(this.generated).bruiser;
     for (let i = 0; i < count && pool.length > 0; i++) {
       const a = (i / Math.max(1, count)) * Math.PI * 2;
       this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: Math.round(at.x + Math.cos(a) * 30), y: Math.round(at.y + Math.sin(a) * 30) }, 1, now);
@@ -846,7 +853,7 @@ export class DungeonRun {
       }
       if (this.nextSummonAt !== null && now >= this.nextSummonAt) {
         this.nextSummonAt = now + Math.max(500, t.thiefSummonIntervalMs);
-        const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.swarmer;
+        const pool = runRoster(this.generated).swarmer;
         if (pool.length > 0 && this.host.aliveEnemyCount() < t.maxAlive) {
           const p = this.eventPoint();
           this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: p.x, y: p.y }, 1, now);
@@ -909,7 +916,7 @@ export class DungeonRun {
           for (const b of this.markers) b.lit = false;
           this.eventProgress = { done: 0, need: this.eventProgress.need };
           this.eventCycleAt = now;
-          const pool = DUNGEON_ZONES[this.generated.spec.dungeonId].roster.swarmer;
+          const pool = runRoster(this.generated).swarmer;
           if (pool.length > 0 && this.host.aliveEnemyCount() < t.maxAlive) {
             const p = this.eventPoint();
             this.host.spawnEnemy({ enemyId: pickOne(this.eventRng, pool), x: p.x, y: p.y }, 1, now);
@@ -928,7 +935,7 @@ export class DungeonRun {
   spawnPhaseAdds(encounterId: string, now: number): string[] {
     const encounter = ENCOUNTERS[encounterId];
     if (!encounter || this.lifecycle !== 'ACTIVE') return [];
-    const roster = DUNGEON_ZONES[this.generated.spec.dungeonId].roster;
+    const roster = runRoster(this.generated);
     const ids: string[] = [];
     for (const slot of encounter.waves.flat()) {
       const pool = roster[slot.archetype];
