@@ -597,6 +597,19 @@ export const COMBAT_TUNING = {
     restChance: 0.35,
     /** Crawl (#382): the party moves once every living member is this close to the same open door or the stairs */
     doorReachPx: 16,
+    /** Wisp Circles (#384): room triggers that release mobs or a chest. Content weight = base + floor index x perFloor */
+    /** Circles a combat room uses out of its spots; ambush rooms use every spot */
+    circlesPerRoom: 2,
+    circleMobsWeight: 70,
+    circleMobsPerFloor: 0,
+    circleChestWeight: 20,
+    circleChestPerFloor: 3,
+    circleTrappedWeight: 6,
+    circleTrappedPerFloor: 4,
+    /** Glow between a player stepping in and the release */
+    circleTelegraphMs: 700,
+    /** Circle mobs stand this far around the circle centre */
+    circleSpreadPx: 70,
   },
 };
 
@@ -843,6 +856,15 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['treasurePerFloor', 'Chests / floor', undefined, 4],
     ['restChance', 'Rest chance', '%', 1],
     ['doorReachPx', 'Door reach', 'px'],
+    ['circlesPerRoom', 'Circles / room', undefined, 6],
+    ['circleMobsWeight', 'Circle mobs wt', undefined, 200],
+    ['circleMobsPerFloor', 'Circle mobs / floor', undefined, 50],
+    ['circleChestWeight', 'Circle chest wt', undefined, 200],
+    ['circleChestPerFloor', 'Circle chest / floor', undefined, 50],
+    ['circleTrappedWeight', 'Circle trap wt', undefined, 200],
+    ['circleTrappedPerFloor', 'Circle trap / floor', undefined, 50],
+    ['circleTelegraphMs', 'Circle glow', 'ms', 2000],
+    ['circleSpreadPx', 'Circle spread', 'px', 300],
   ]),
   ...DIFFICULTY_IDS.flatMap((d) =>
     knobs('dungeon run', `tuning.dungeonRun.sharedLives.${d}`, [

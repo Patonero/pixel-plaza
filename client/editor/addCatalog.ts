@@ -88,6 +88,7 @@ const DECOR_META: { [K in DecorKind]: [DecorTheme, string?] } = {
   'crypt-sarcophagus': ['crypt', 'tomb coffin low cover'],
   'crypt-brazier': ['crypt', 'fire light lantern fog'],
   'crypt-rubble-pile': ['crypt', 'rock debris low cover'],
+  'wisp-circle': ['crypt', 'deepways trigger rune ambush chest'],
   'rune-well': ['sanctum', 'circle magic'],
   obelisk: ['sanctum', 'pillar column'],
   'obsidian-slab': ['sanctum', 'wall block'],

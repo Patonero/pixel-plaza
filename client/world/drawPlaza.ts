@@ -1,4 +1,5 @@
 import { drawDecor } from './decor';
+import { drawWispCircles } from './drawDeepways';
 import { isDestructibleDecor } from '@shared/decor';
 import { drawFourPointStarPath, drawOctagonPath } from './canvasUtils';
 import {
@@ -438,6 +439,7 @@ export function drawRoomGround(
     if (gates && arena.doors.length > 0) drawDoorPlates(ctx, time, gates, arena.doors, arena.doorNeed, arena.doorVoteEndsAt);
     if (layout?.crackedWall) drawCrackedWall(ctx, time, layout.crackedWall.wall, arena.wallHitsLeft);
     if (arena.markers.length > 0) drawEventMarkers(ctx, time, arena.markers, arena.markerCycleAt);
+    if (arena.circles.length > 0) drawWispCircles(ctx, time, arena.circles);
   }
 
   const roomDef = getRoomDefinition(tpl);

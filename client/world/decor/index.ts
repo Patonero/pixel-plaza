@@ -63,6 +63,7 @@ import { cryptIronGrate } from './cryptIronGrate';
 import { cryptSarcophagus } from './cryptSarcophagus';
 import { cryptBrazier } from './cryptBrazier';
 import { cryptRubblePile } from './cryptRubblePile';
+import { wispCircle } from './wispCircle';
 import { obelisk } from './obelisk';
 import { obsidianSlab } from './obsidianSlab';
 import { clubSideTable } from './clubSideTable';
@@ -136,6 +137,7 @@ export const DECOR_DRAW: { [K in DecorKind]: DecorDraw<K> } = {
   'crypt-sarcophagus': cryptSarcophagus,
   'crypt-brazier': cryptBrazier,
   'crypt-rubble-pile': cryptRubblePile,
+  'wisp-circle': wispCircle,
   obelisk,
   'obsidian-slab': obsidianSlab,
   'club-side-table': clubSideTable,

@@ -2705,6 +2705,16 @@ export interface DungeonRunState {
   eventMarkers: RoomEventMarker[];
   /** Braziers: when the order flash cycle (re)started (server clock); null otherwise. */
   eventCycleAt: number | null;
+  /** Deepways Wisp Circles in this room (#384); absent outside Deepways */
+  circles?: WispCircleView[];
+}
+
+/** A Wisp Circle as players see it (#384); what it holds stays on the server until it opens. */
+export interface WispCircleView {
+  x: number;
+  y: number;
+  r: number;
+  state: 'idle' | 'glow' | 'open';
 }
 
 /** A floor plate or brazier placed by a room event (#159). `order` is the brazier's place in the sequence. */

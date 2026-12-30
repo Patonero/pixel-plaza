@@ -19,6 +19,7 @@ import {
   type RunDoor,
   type RunMapNode,
   type StanceId,
+  type WispCircleView,
 } from '../shared/combat.js';
 import { COMBAT_TUNING, type RunBuffStacks } from '../shared/combatTuning.js';
 import { generateDungeon, getNode, pinToTemplate, type DungeonSeedSpec, type GeneratedDungeon, type GeneratedRoomNode } from '../shared/dungeonGenerator.js';
@@ -34,6 +35,7 @@ const SIDE_DX = [0, 1, 0, -1];
 const SIDE_DY = [-1, 0, 1, 0];
 const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
+const NO_CIRCLES: WispCircle[] = [];
 const MARKER_MAX_Y = 610;
 import { oppositeDoor } from '../shared/deepwaysDoors.js';
 import { createStream, pickDistinct, pickOne, pickWeighted } from '../shared/prng.js';
@@ -41,6 +43,7 @@ import { getArenaDefinition, resolveCollisions, type ArenaRect, type ArenaTempla
 import type { CombatCarry } from './combatEngine.js';
 import { publicId } from './publicIds.js';
 import { allocateAwards, pathParMs, rankForScore, scoreRun } from './dungeonScoring.js';
+import { planCircleMobs, rollCircles, type WispCircle } from './deepwaysCircles.js';
 
 export interface PlannedSpawn {
   enemyId: string;
@@ -230,6 +233,12 @@ export class DungeonRun {
   readonly deepway: DeepwaysDungeon | null;
   /** Rooms already cleared: a revisit opens at once and keeps them empty (#382) */
   private readonly clearedIds = new Set<string>();
+  /** Wisp Circles per room (#384), rolled on first entry and kept for revisits */
+  private readonly circlesByNode = new Map<string, WispCircle[]>();
+  private circles: WispCircle[] = NO_CIRCLES;
+  private circleViews: WispCircleView[] = [];
+  /** Ambush (#384): a circle sealed the doors of a cleared room until its mobs are dead */
+  private sealed = false;
   lifecycle: DungeonLifecycle = 'INTRO';
   /** Set on the first tick, so the intro clock starts with the room loop. */
   introEndsAt: number | null = null;
@@ -382,6 +391,7 @@ export class DungeonRun {
     if (this.nextSummonAt !== null) this.nextSummonAt += dt;
     if (this.eventCycleAt !== null) this.eventCycleAt += dt;
     for (const snap of this.players.values()) if (snap.carry) shiftTimestamps(snap.carry, dt);
+    for (const c of this.circles) if (c.view.state === 'glow') c.releaseAt += dt;
     return dt;
   }
 
@@ -531,8 +541,10 @@ export class DungeonRun {
     }
     if (this.lifecycle !== 'ACTIVE') return;
     if (this.room.kind !== 'rest') this.activeElapsedMs += dt;
+    if (this.circles.length > 0) this.tickCircles(now);
 
     if (this.roomState === 'LOCKED_COMBAT') {
+      if (this.sealed) return this.tickSeal();
       if (this.tickRoomEvent(now)) return;
       if (this.packSpawned.length > 0) {
         this.tickPacks(now);
@@ -594,7 +606,7 @@ export class DungeonRun {
       doors: this.roomState === 'CLEARED' && this.lifecycle === 'ACTIVE' ? (this.deepway ? this.stairsView() : this.doorView()) : NO_DOORS,
       doorNeed: this.host.livingPlayers().length,
       doorVoteEndsAt: this.doorVoteEndsAt,
-      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors } : {}),
+      ...(this.deepway ? { doorMask: (this.node as DeepwaysRoomNode).doors, circles: this.circleViews } : {}),
       lightingPreset: this.room.lightingPreset,
       roomKind: this.room.kind,
       roomState: this.roomState,
@@ -656,13 +668,22 @@ export class DungeonRun {
     }
     // The entry node is the arena the instance opened in
     if (swap) this.host.swapArena(node.templateId, now, enterSide);
+    if (this.deepway) {
+      const dwNode = node as DeepwaysRoomNode;
+      if (!this.circlesByNode.has(node.id)) this.circlesByNode.set(node.id, rollCircles(this.deepway, dwNode));
+      this.circles = this.circlesByNode.get(node.id)!;
+      this.circleViews = this.circles.map((c) => c.view);
+      this.sealed = false;
+    }
     this.roomStartElapsedMs = this.activeElapsedMs;
     this.doorCounts = node.next.map(() => 0);
     this.doorHoldGate = -1;
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
     const revisit = this.deepway !== null && this.clearedIds.has(node.id);
-    this.waves = revisit ? [] : planRoomWaves(this.generated, this.room);
+    // An ambush with circles (#384) fights only what its circles release
+    const circleAmbush = this.circles.length > 0 && (node as DeepwaysRoomNode).role === 'ambush';
+    this.waves = revisit || circleAmbush ? [] : planRoomWaves(this.generated, this.room);
     const packs = getArenaDefinition(this.room.templateId).arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
     // Placed packs (#351) stand at their posts from the start
@@ -1068,6 +1089,40 @@ export class DungeonRun {
       }
     }
     if (changed) this.host.broadcastState();
+  }
+
+  /** Wisp Circles (#384): a living player inside an idle circle starts its glow; the glow ends in the release. */
+  private tickCircles(now: number): void {
+    let living: ReturnType<DungeonRunHost['livingPlayers']> | null = null;
+    for (let i = 0; i < this.circles.length; i++) {
+      const c = this.circles[i]!;
+      const v = c.view;
+      if (v.state === 'idle') {
+        living ??= this.host.livingPlayers();
+        if (!living.some((p) => Math.hypot(p.x - v.x, p.y - v.y) <= v.r)) continue;
+        v.state = 'glow';
+        c.releaseAt = now + COMBAT_TUNING.deepways.circleTelegraphMs;
+        // Ambush: the first circle seals the doors until the room is clear again
+        if ((this.node as DeepwaysRoomNode).role === 'ambush' && this.roomState === 'CLEARED') {
+          this.roomState = 'LOCKED_COMBAT';
+          this.sealed = true;
+        }
+        this.host.broadcastState();
+      } else if (v.state === 'glow' && now >= c.releaseAt) {
+        v.state = 'open';
+        if (c.content === 'mobs') for (const s of planCircleMobs(this.deepway!, this.node as DeepwaysRoomNode, i, v)) this.host.spawnEnemy(s, this.speedMult(), now);
+        this.host.broadcastState();
+      }
+    }
+  }
+
+  /** A sealed ambush opens once no circle glows and every enemy is dead; the room was already counted as cleared. */
+  private tickSeal(): void {
+    if (this.host.aliveEnemyCount() > 0) return;
+    for (let i = 0; i < this.circles.length; i++) if (this.circles[i]!.view.state === 'glow') return;
+    this.sealed = false;
+    this.roomState = 'CLEARED';
+    this.host.broadcastState();
   }
 
   /**
