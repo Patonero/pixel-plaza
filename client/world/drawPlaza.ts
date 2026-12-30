@@ -2910,13 +2910,14 @@ function drawDeepwayGateProp(ctx: CanvasRenderingContext2D, prop: InteractivePro
   ctx.ellipse(prop.x, prop.y + 6, 62, 27, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
-  drawDungeonGateProp(ctx, prop, time);
+  drawDungeonGateProp(ctx, prop, time, '🪜 Deepway Gate');
 }
 
 function drawDungeonGateProp(
   ctx: CanvasRenderingContext2D,
   prop: InteractiveProp,
-  time: number
+  time: number,
+  pill = '⚔️ Crypt & Sanctum'
 ): void {
   const x = prop.x;
   const y = prop.y;
@@ -3062,7 +3063,7 @@ function drawDungeonGateProp(
     ctx,
     x,
     y - 64 + bob,
-    '⚔️ Crypt & Sanctum',
+    pill,
     shimmer > 0.5 ? '#38bdf8' : '#c084fc'
   );
 
