@@ -13,6 +13,11 @@ export const hiddenPickups = new Set<string>();
 /** Last-seen silhouettes: enemy id -> x, y, radius, time it left vision. Entries are reused. */
 const ghosts = new Map<string, { x: number; y: number; r: number; at: number }>();
 
+/** A new room under the same room key: old silhouettes must not show in it */
+export function clearEnemyGhosts(): void {
+  ghosts.clear();
+}
+
 export function updateHiddenEntities(
   roomId: string,
   combat: CombatSnapshotState | null,

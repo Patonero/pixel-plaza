@@ -445,7 +445,10 @@ export function setDungeonArena(
   chests: readonly DeepwaysChestView[] = NO_CHESTS
 ): void {
   const prev = dungeonArenas.get(roomKey)?.arenaId;
+  // A room with broken decor caches its walk grid by room key alone, so a door or gate change must drop it
+  const maskBefore = brokenDecor.has(roomKey) ? dynamicMask(roomKey) : -1;
   dungeonArenas.set(roomKey, { arenaId, gateLocked, kind, lighting, markers, markerCycleAt, blackout, wallHitsLeft, doors, doorNeed, doorVoteEndsAt, doorMask, element, circles, chests });
+  if (maskBefore >= 0 && (prev !== arenaId || dynamicMask(roomKey) !== maskBefore)) walkGridCache.delete(roomKey);
   if (prev && prev !== arenaId) releaseArenaTemplate(prev);
 }
 

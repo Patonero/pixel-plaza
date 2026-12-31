@@ -10,6 +10,7 @@ export const DEEPWAYS_GEN_VERSION = 1;
 
 export const KEYWORD_SLOTS = ['A', 'B', 'C'] as const;
 export type KeywordSlot = (typeof KEYWORD_SLOTS)[number];
+export const KEYWORD_SLOT_LABELS: Record<KeywordSlot, string> = { A: 'Element', B: 'Family', C: 'Depth' };
 
 /** Elements are cosmetic in the prototype: tint, roster bias, affix bias, loot theme. */
 export const ELEMENT_IDS = ['fire', 'water', 'nature', 'wind', 'shadow'] as const;
@@ -149,7 +150,7 @@ export function resolveTraits(triple: readonly unknown[]): DeepwaysTraits | null
     element: a!.element!,
     family: b!.family!,
     level,
-    floors: t.floorsBase + Math.floor(c!.tier * t.floorsPerTierC),
+    floors: Math.max(1, t.floorsBase + Math.floor(c!.tier * t.floorsPerTierC)),
     lootTier: 1 + Math.floor((level - t.levelBase) / Math.max(1, t.lootTierLevels)),
   };
 }

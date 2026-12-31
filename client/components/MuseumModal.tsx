@@ -8,7 +8,7 @@ import {
   type SpeciesRarity,
 } from '@shared/codex';
 import type { PlayerEconomyState } from '@shared/economy';
-import { KEYWORDS, KEYWORD_SLOTS } from '@shared/keywords';
+import { KEYWORDS, KEYWORD_SLOTS, KEYWORD_SLOT_LABELS } from '@shared/keywords';
 import { BookOpen, Lock, X } from 'lucide-react';
 
 export interface MuseumModalProps {
@@ -155,7 +155,7 @@ export function MuseumModal({
               return (
                 <div key={slot} className="flex flex-col gap-1.5 rounded-2xl border border-white/8 bg-white/[0.02] p-2.5">
                   <div className="flex items-center justify-between px-1 text-[11px] font-bold text-slate-300">
-                    <span>Slot {slot}</span>
+                    <span>{KEYWORD_SLOT_LABELS[slot]}</span>
                     <span className="tabular-nums text-slate-400">
                       {words.filter((k) => ownedKeywords.has(k.id)).length}/{words.length}
                     </span>

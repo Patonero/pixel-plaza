@@ -902,7 +902,7 @@ async function main() {
     await page.getByText('1/12 donated').waitFor({ timeout: 5000 });
     await expectSunbeams(page, beforeDonate + 30);
     await page.getByRole('button', { name: 'Keywords', exact: true }).click();
-    await page.getByText('Slot A', { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByText('Element', { exact: true }).waitFor({ timeout: 3000 });
     await page.waitForTimeout(200);
     await saveShot(page, 'e2e-p23-keywords.png');
     const afterDonate = await getSunbeams(page);

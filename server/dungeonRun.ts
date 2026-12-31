@@ -41,8 +41,6 @@ const SIDE_DY = [-1, 0, 1, 0];
 const NO_OFFERS: RunBuffId[] = [];
 const NO_IDS: string[] = [];
 const NO_CIRCLES: WispCircle[] = [];
-/** Idol chest distance below the altar's collider: reachable, with the statue drawn over the altar */
-const IDOL_CHEST_ALTAR_GAP = 40;
 /** Ranks that earn the end-of-run keyword (#386) */
 const RANK_KEYWORD_RANKS: readonly string[] = ['S', 'A', 'B'];
 const MARKER_MAX_Y = 610;
@@ -159,7 +157,8 @@ export interface DungeonRunHost {
   /** Elite affixes (#222) on a spawned enemy */
   applyAffixes(enemyId: string, affixes: readonly AffixId[], now: number): void;
   /** `enterSide` (Deepways door move): the party lands inside that door slot, no free stand-up; absent = player spawns */
-  swapArena(arenaId: ArenaTemplateId, now: number, enterSide?: number): void;
+  /** `firstVisit`: a Deepways room not entered before this run; it stands downed players up like a new floor */
+  swapArena(arenaId: ArenaTemplateId, now: number, enterSide?: number, firstVisit?: boolean): void;
   /** Heart pickups scattered around a point (treasure chest, Cracked Wall). */
   spawnHearts(at: WorldPoint, count: number, now: number): void;
   /** Shrine trade (#163): every living player loses this share of max HP, never below 1; floats the cost and the buff gained (#201). */
@@ -396,6 +395,12 @@ export class DungeonRun {
   }
 
   /** Node kinds along the path walked, parallel to pathNodeIds and roomClearTimesMs. */
+  /** Par time: each room counts once, so walking back and forth buys no time */
+  parMs(): number {
+    const kinds = [...new Set(this.pathNodeIds)].map((id) => getNode(this.generated, id).kind);
+    return pathParMs(kinds) + this.affixCount * COMBAT_TUNING.dungeonRun.affixes.parMs;
+  }
+
   pathKinds(): RoomKind[] {
     return this.pathNodeIds.map((id) => getNode(this.generated, id).kind);
   }
@@ -564,7 +569,7 @@ export class DungeonRun {
     this.closeNodeTime();
     const snaps = Array.from(this.players.values());
     const deaths = snaps.reduce((n, p) => n + p.stats.deaths, 0);
-    const score = outcome === 'VICTORY' ? scoreRun(pathParMs(this.pathKinds()) + this.affixCount * COMBAT_TUNING.dungeonRun.affixes.parMs, this.activeElapsedMs, deaths, this.objectivePoints) : 0;
+    const score = outcome === 'VICTORY' ? scoreRun(this.parMs(), this.activeElapsedMs, deaths, this.objectivePoints) : 0;
     const awards = allocateAwards(snaps.map((p) => ({ id: p.accountId, stats: p.stats })));
     const rank = outcome === 'VICTORY' ? rankForScore(score) : null;
     // Rank B or better (#386): one keyword each, before the summary so it lists it
@@ -733,6 +738,7 @@ export class DungeonRun {
     const swap = node.id !== this.node.id || node.id !== this.generated.entryId;
     this.node = node;
     this.currentRoomIndex = node.row;
+    const firstVisit = !this.pathNodeIds.includes(node.id);
     if (this.pathNodeIds[this.pathNodeIds.length - 1] !== node.id) this.pathNodeIds.push(node.id);
     if (this.deepway) this.mapView = this.floorMapView(node.row);
     // A loop, so dev jumps that skip the entry still keep this parallel to pathNodeIds
@@ -742,10 +748,10 @@ export class DungeonRun {
       this.nodeContents.push({ encounterId: node.encounterId, eventId: node.roomEventId, mutatorId: node.mutatorId, affixes: [] });
     }
     // The entry node is the arena the instance opened in
-    if (swap) this.host.swapArena(node.templateId, now, enterSide);
+    if (swap) this.host.swapArena(node.templateId, now, enterSide, firstVisit);
     if (this.deepway) {
       const dwNode = node as DeepwaysRoomNode;
-      if (!this.circlesByNode.has(node.id)) this.circlesByNode.set(node.id, rollCircles(this.deepway, dwNode));
+      if (!this.circlesByNode.has(node.id)) this.circlesByNode.set(node.id, rollCircles(this.deepway, dwNode, this.lootSalt));
       this.circles = this.circlesByNode.get(node.id)!;
       this.circleViews = this.circles.map((c) => c.view);
       if (!this.chestsByNode.has(node.id)) this.chestsByNode.set(node.id, []);
@@ -760,7 +766,7 @@ export class DungeonRun {
         const box = altar && decorCollider(altar.kind, altar.params);
         const at =
           altar && box?.kind === 'rect'
-            ? { x: altar.x + box.dx + box.width / 2, y: altar.y + box.dy + box.height + IDOL_CHEST_ALTAR_GAP }
+            ? { x: altar.x + box.dx + box.width / 2, y: altar.y + box.dy + box.height + COMBAT_TUNING.deepways.idolChestGapPx }
             : zone
               ? { x: zone.x + zone.width / 2, y: zone.y + zone.height }
               : DUNGEON_DEFS[this.generated.spec.dungeonId].bossSpawn;

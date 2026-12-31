@@ -1,6 +1,6 @@
 import { COMBAT_TUNING } from './combatTuning.js';
 import { DOOR_SIDES } from './mapSchema.js';
-import { getArenaDefinition, getDungeonArena, type RoomDefinition, type WorldPoint } from './world.js';
+import { PLAYER_RADIUS, getArenaDefinition, getDungeonArena, type RoomDefinition, type WorldPoint } from './world.js';
 
 /** Deepways doors (#379): side index i is DOOR_SIDES[i] and door mask bit i. */
 export const oppositeDoor = (side: number): number => (side + 2) % DOOR_SIDES.length;
@@ -22,7 +22,8 @@ export function findOpenDoor(roomKey: string, x: number, y: number, pad: number)
 export function doorInsidePoint(def: RoomDefinition, side: number): WorldPoint | null {
   const d = def.arena?.doorSlots?.[side];
   if (!d) return null;
-  const inset = COMBAT_TUNING.dungeonRun.doorArrivalInsetPx;
+  // Never inside the door's own trigger, or the party would bounce straight back
+  const inset = Math.max(COMBAT_TUNING.dungeonRun.doorArrivalInsetPx, COMBAT_TUNING.deepways.doorReachPx + PLAYER_RADIUS);
   const cx = d.x + d.width / 2;
   const cy = d.y + d.height / 2;
   switch (DOOR_SIDES[side]) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KEYWORDS, KEYWORD_SLOTS, resolveTraits, type ElementId, type KeywordSlot } from '@shared/keywords';
+import { KEYWORDS, KEYWORD_SLOTS, KEYWORD_SLOT_LABELS as SLOT_LABELS, resolveTraits, type ElementId, type KeywordSlot } from '@shared/keywords';
 import { Layers, X } from 'lucide-react';
 
 export interface KeywordPickerModalProps {
@@ -9,7 +9,6 @@ export interface KeywordPickerModalProps {
   onClose: () => void;
 }
 
-const SLOT_LABELS: Record<KeywordSlot, string> = { A: 'Element', B: 'Family', C: 'Depth' };
 const ELEMENT_ICONS: Record<ElementId, string> = { fire: '🔥', water: '💧', nature: '🌿', wind: '🌀', shadow: '🌑' };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

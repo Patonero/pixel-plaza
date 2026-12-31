@@ -132,6 +132,24 @@ describe('Deepways crawl (#382)', () => {
     expect(state().roomState).toBe('CLEARED');
   });
 
+  it('walking back and forth adds no par time', () => {
+    const { run, dw, clear, walk, node } = setup();
+    const start = dw.floors[0]!.rooms[0]!;
+    clear();
+    const side = [0, 1, 2, 3].find((s) => start.doors & (1 << s))!;
+    walk(side);
+    const par = run.parMs();
+    for (let i = 0; i < 4; i++) {
+      clear();
+      walk(oppositeDoor(side));
+      clear();
+      walk(side);
+    }
+    expect(node().id).not.toBe(start.id);
+    expect(run.pathNodeIds.length).toBeGreaterThan(4);
+    expect(run.parMs()).toBe(par);
+  });
+
   it('stairs wait for every living member', () => {
     const { dw, node, state, clear, goTo, standAll, step, positions } = setup(2);
     goTo(dw.floors[0]!.exitId);
@@ -149,17 +167,25 @@ describe('Deepways crawl (#382)', () => {
     expect(state().stageLabel).toBe('B2');
   });
 
-  it('a downed member stands up free on a new floor only', () => {
+  it('a downed member stands up free in a room not entered before or on a new floor, never on a revisit', () => {
     const { engine, dw, node, clear, walk, goTo, standAll, step, positions } = setup(2);
     const down = (engine as unknown as { players: Map<string, { fainted: boolean; hp: number }> }).players.get('c2')!;
     Object.assign(down, { fainted: true, hp: 0 });
     const start = dw.floors[0]!.rooms[0]!;
     clear();
-    walk([0, 1, 2, 3].find((s) => start.doors & (1 << s))!);
+    const side = [0, 1, 2, 3].find((s) => start.doors & (1 << s))!;
+    walk(side);
     expect(node().id).not.toBe(start.id);
+    expect(down.fainted).toBe(false);
+    // Walking back is no free revive
+    Object.assign(down, { fainted: true, hp: 0 });
+    clear();
+    walk(oppositeDoor(side));
+    expect(node().id).toBe(start.id);
     expect(down.fainted).toBe(true);
     goTo(dw.floors[0]!.exitId);
     clear();
+    Object.assign(down, { fainted: true, hp: 0 });
     standAll(getArenaDefinition(node().templateId).arena!.exitGates[0]!, [positions[0]!]);
     step();
     expect(node().id).toBe(dw.floors[1]!.startId);
