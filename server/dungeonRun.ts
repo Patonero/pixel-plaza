@@ -774,9 +774,9 @@ export class DungeonRun {
     this.doorHoldSince = null;
     this.doorVoteEndsAt = null;
     const revisit = this.deepway !== null && this.clearedIds.has(node.id);
-    // An ambush with circles (#384) fights only what its circles release
-    const circleAmbush = this.circles.length > 0 && (node as DeepwaysRoomNode).role === 'ambush';
-    this.waves = revisit || circleAmbush ? [] : planRoomWaves(this.generated, this.room);
+    // A Deepways room with circles (#384) fights only what its circles release: no wave clock
+    const circleRoom = this.deepway !== null && this.circles.length > 0;
+    this.waves = revisit || circleRoom ? [] : planRoomWaves(this.generated, this.room);
     const packs = getArenaDefinition(this.room.templateId).arena?.packs;
     this.packSpawned = packs && this.waves.length > 0 ? packs.map(() => false) : [];
     // Placed packs (#351) stand at their posts from the start

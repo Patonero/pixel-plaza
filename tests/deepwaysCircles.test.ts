@@ -40,12 +40,15 @@ describe('Wisp Circles (#384)', () => {
     expect(contents(1).filter((c) => c === 'chest').length).toBeGreaterThan(contents(1).length * 0.9);
   });
 
-  it('a circle glows, then releases its mobs; the room clears', () => {
+  it('a combat room spawns only from its circles: a circle glows, then releases its mobs', () => {
     Object.assign(t, { circleMobsWeight: 1, circleChestWeight: 0, circleChestPerFloor: 0, circleTrappedWeight: 0, circleTrappedPerFloor: 0 });
     const { triple, room } = findRoom('combat');
-    const { jump, state, step, standAt, alive, clear } = setupDeepway(triple);
+    const { jump, state, step, standAt, alive, killAll } = setupDeepway(triple);
     jump(room.id);
-    expect(state().roomState).toBe('LOCKED_COMBAT');
+    // No wave clock: the room is open and empty until a circle wakes
+    expect(state().roomState).toBe('CLEARED');
+    step(COMBAT_TUNING.dungeonRun.waveDelayMs + 33);
+    expect(alive()).toBe(0);
     const c = state().circles![0]!;
     expect(c.state).toBe('idle');
     standAt(c.x, c.y);
@@ -55,8 +58,9 @@ describe('Wisp Circles (#384)', () => {
     step(t.circleTelegraphMs);
     expect(state().circles![0]!.state).toBe('open');
     expect(alive()).toBeGreaterThan(0);
-    clear();
+    // Doors stay open: only an ambush seals
     expect(state().roomState).toBe('CLEARED');
+    killAll();
     expect(alive()).toBe(0);
   });
 

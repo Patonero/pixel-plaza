@@ -118,10 +118,8 @@ describe('Deepways crawl (#382)', () => {
     const first = node();
     expect(first.id).not.toBe(start.id);
     expect(positions[0]).toMatchObject(doorInsidePoint(getArenaDefinition(first.templateId), oppositeDoor(side))!);
-    // Doors stay shut while the room fights
-    walk(oppositeDoor(side));
-    expect(node().id).toBe(first.id);
-    clear();
+    // A room with circles has no wave clock, so it opens at once
+    expect(state().roomState).toBe('CLEARED');
     const clears = state().pathNodeIds.length;
     walk(oppositeDoor(side));
     expect(node().id).toBe(start.id);
