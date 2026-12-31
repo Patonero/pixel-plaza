@@ -1193,7 +1193,7 @@ export class DungeonRun {
     if (changed) this.host.broadcastState();
   }
 
-  /** Wisp Circles (#384): a living player inside an idle circle starts its glow; the glow ends in the release. */
+  /** Wisp Circles (#384): a living player within reach of an idle circle starts its glow; the glow ends in the release. */
   private tickCircles(now: number): void {
     let living: ReturnType<DungeonRunHost['livingPlayers']> | null = null;
     for (let i = 0; i < this.circles.length; i++) {
@@ -1201,7 +1201,8 @@ export class DungeonRun {
       const v = c.view;
       if (v.state === 'idle') {
         living ??= this.host.livingPlayers();
-        if (!living.some((p) => Math.hypot(p.x - v.x, p.y - v.y) <= v.r)) continue;
+        const wake = v.r + COMBAT_TUNING.deepways.circleTriggerReachPx;
+        if (!living.some((p) => Math.hypot(p.x - v.x, p.y - v.y) <= wake)) continue;
         v.state = 'glow';
         c.releaseAt = now + COMBAT_TUNING.deepways.circleTelegraphMs;
         // Ambush: the first circle seals the doors until the room is clear again

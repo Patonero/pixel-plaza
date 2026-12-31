@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { rollCircles } from '../server/deepwaysCircles.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
-import { deepwaysDungeon, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
-import { clearDungeonArena } from '../shared/world.js';
+import { doorInsidePoint } from '../shared/deepwaysDoors.js';
+import { DEEPWAYS_TEMPLATE_MAPS, deepwaysDungeon, useDeepwaysTemplate } from '../shared/deepwaysTemplates.js';
+import { clearDungeonArena, getArenaDefinition } from '../shared/world.js';
 import { ALL_TRIPLES, DW_KEY, findRoom, setupDeepway } from './deepwaysHarness.js';
 
 // #384: Wisp Circles
@@ -52,6 +53,30 @@ describe('Wisp Circles (#384)', () => {
       useDeepwaysTemplate(n.templateId);
       expect(rollCircles(dw, n, 'salt')).toEqual([]);
     }
+  });
+
+  it('a circle wakes from its reach, but never from a door arrival or a spawn point', () => {
+    for (const id of DEEPWAYS_TEMPLATE_MAPS.keys()) {
+      useDeepwaysTemplate(id);
+      const def = getArenaDefinition(id);
+      const circles = (def.decor ?? []).filter((d) => d.kind === 'wisp-circle');
+      const arrivals = [...(def.arena?.playerSpawns ?? []), ...[0, 1, 2, 3].map((s) => doorInsidePoint(def, s))].filter((p) => p !== null);
+      for (const c of circles) {
+        const wake = (c.params as { radius: number }).radius + t.circleTriggerReachPx;
+        for (const p of arrivals) expect(Math.hypot(p.x - c.x, p.y - c.y), id).toBeGreaterThan(wake);
+      }
+    }
+    Object.assign(t, { circleMobsWeight: 1, circleChestWeight: 0, circleChestPerFloor: 0, circleTrappedWeight: 0, circleTrappedPerFloor: 0 });
+    const { triple, room } = findRoom('combat');
+    const { jump, state, step, standAt } = setupDeepway(triple);
+    jump(room.id);
+    const c = state().circles![0]!;
+    standAt(c.x + c.r + t.circleTriggerReachPx + 2, c.y);
+    step();
+    expect(state().circles![0]!.state).toBe('idle');
+    standAt(c.x + c.r + t.circleTriggerReachPx - 2, c.y);
+    step();
+    expect(state().circles![0]!.state).toBe('glow');
   });
 
   it('deeper floors shift the weights', () => {
