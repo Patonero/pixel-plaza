@@ -613,6 +613,8 @@ export const COMBAT_TUNING = {
     circleTrappedPerFloor: 4,
     /** Glow between a player stepping in and the release */
     circleTelegraphMs: 700,
+    /** A living player this far past a circle's edge wakes it. Above ~100 some rooms wake circles at the door */
+    circleTriggerReachPx: 96,
     /** Circle mobs stand this far around the circle centre */
     circleSpreadPx: 70,
     /** Collision radius used to place circle mobs clear of walls */
@@ -897,6 +899,7 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['circleTrappedWeight', 'Circle trap wt', undefined, 200],
     ['circleTrappedPerFloor', 'Circle trap / floor', undefined, 50],
     ['circleTelegraphMs', 'Circle glow', 'ms', 2000],
+    ['circleTriggerReachPx', 'Circle reach', 'px', 300],
     ['circleSpreadPx', 'Circle spread', 'px', 300],
     ['circleSpawnRadiusPx', 'Circle mob radius', 'px', 64],
     ['idolChestGapPx', 'Idol chest gap', 'px', 200],
