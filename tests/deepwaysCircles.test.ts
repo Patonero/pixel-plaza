@@ -23,8 +23,8 @@ describe('Wisp Circles (#384)', () => {
   it('rolls are deterministic per run seed; ambush rooms use every spot and always hold mobs', () => {
     for (const { dw, n } of circleRooms()) {
       useDeepwaysTemplate(n.templateId);
-      const a = rollCircles(dw, n);
-      expect(rollCircles(deepwaysDungeon(dw.triple)!, n)).toEqual(a);
+      const a = rollCircles(dw, n, 'salt');
+      expect(rollCircles(deepwaysDungeon(dw.triple)!, n, 'salt')).toEqual(a);
       if (n.role === 'ambush') {
         expect(a.length).toBe(3);
         expect(a.some((c) => c.content === 'mobs')).toBe(true);
@@ -32,10 +32,32 @@ describe('Wisp Circles (#384)', () => {
     }
   });
 
+  it('spots follow the keywords; contents follow the run salt; treasure rooms have none', () => {
+    const rooms = circleRooms();
+    let differs = false;
+    for (const { dw, n } of rooms) {
+      useDeepwaysTemplate(n.templateId);
+      const a = rollCircles(dw, n, 'run-a');
+      const b = rollCircles(dw, n, 'run-b');
+      expect(b.map((c) => c.view)).toEqual(a.map((c) => c.view));
+      if (a.some((c, i) => c.content !== b[i]!.content)) differs = true;
+    }
+    expect(differs).toBe(true);
+    const treasure = ALL_TRIPLES.slice(0, 20).flatMap((triple) => {
+      const dw = deepwaysDungeon(triple)!;
+      return dw.nodes.filter((n) => n.role === 'treasure').map((n) => ({ dw, n }));
+    });
+    expect(treasure.length).toBeGreaterThan(0);
+    for (const { dw, n } of treasure) {
+      useDeepwaysTemplate(n.templateId);
+      expect(rollCircles(dw, n, 'salt')).toEqual([]);
+    }
+  });
+
   it('deeper floors shift the weights', () => {
     Object.assign(t, { circleMobsWeight: 1, circleMobsPerFloor: 0, circleChestWeight: 0, circleChestPerFloor: 1000, circleTrappedWeight: 0, circleTrappedPerFloor: 0 });
     const rooms = circleRooms();
-    const contents = (floor: number) => rooms.filter(({ n }) => n.floor === floor && n.role === 'combat').flatMap(({ dw, n }) => (useDeepwaysTemplate(n.templateId), rollCircles(dw, n).map((c) => c.content)));
+    const contents = (floor: number) => rooms.filter(({ n }) => n.floor === floor && n.role === 'combat').flatMap(({ dw, n }) => (useDeepwaysTemplate(n.templateId), rollCircles(dw, n, 'salt').map((c) => c.content)));
     expect(new Set(contents(0))).toEqual(new Set(['mobs']));
     expect(contents(1).filter((c) => c === 'chest').length).toBeGreaterThan(contents(1).length * 0.9);
   });
@@ -66,13 +88,13 @@ describe('Wisp Circles (#384)', () => {
 
   it('an ambush seals its doors on the first circle and unseals once clear', () => {
     const { triple, room } = findRoom('ambush');
-    const { jump, state, step, standAt, alive, killAll, walkDoor, node } = setupDeepway(triple);
+    const { run, jump, state, step, standAt, alive, killAll, walkDoor, node } = setupDeepway(triple);
     jump(room.id);
     // No waves: the room is open until a circle springs
     expect(state().roomState).toBe('CLEARED');
     expect(alive()).toBe(0);
     useDeepwaysTemplate(room.templateId);
-    const mobs = rollCircles(deepwaysDungeon(triple)!, room).findIndex((c) => c.content === 'mobs');
+    const mobs = (run as unknown as { circles: { content: string }[] }).circles.findIndex((c) => c.content === 'mobs');
     const c = state().circles![mobs]!;
     standAt(c.x, c.y);
     step();

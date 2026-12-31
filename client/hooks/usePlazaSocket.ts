@@ -509,9 +509,13 @@ export function usePlazaSocket(
 
         switch (msg.type) {
           case 'welcome':
+            // Release the old run's arena first: applying the new maps first would let that release drop a shared template
+            if (arenaRoomRef.current && arenaRoomRef.current !== msg.roomId) clearDungeonArena(arenaRoomRef.current);
             applyMapOverrides(msg.mapOverrides);
             selfIdRef.current = msg.selfId;
             currentRoomRef.current = msg.roomId;
+            // A new room session: the server's push seq starts over, so an ack from the old room must not cover it
+            pushRef.current = { seq: 0, until: 0 };
             liveCoordsRef.current.clear();
             pingsRef.current = [];
             for (const p of msg.players) {
@@ -562,7 +566,6 @@ export function usePlazaSocket(
             setCombatState(msg.combat ?? null);
             setCombatVfx([]);
             dungeonStageRef.current = msg.dungeon ? dungeonStageKey(msg.dungeon) : null;
-            if (arenaRoomRef.current && arenaRoomRef.current !== msg.roomId) clearDungeonArena(arenaRoomRef.current);
             arenaRoomRef.current = msg.dungeon?.arenaId ? msg.roomId : null;
             if (msg.dungeon) syncDungeonArena(msg.dungeon);
             setDungeon(msg.dungeon ?? null);
@@ -1091,6 +1094,9 @@ export function usePlazaSocket(
       sendMove: (x: number, y: number, facing: Direction, seated = false) => {
         const push = pushRef.current;
         if (performance.now() < push.until) return;
+        // A push the canvas has not applied yet: this position predates it
+        const selfId = selfIdRef.current;
+        if (selfId && liveCoordsRef.current.get(selfId)?.push) return;
         send({ type: 'move', x, y, facing, seated, ...(push.seq > 0 ? { pushAck: push.seq } : {}) });
       },
       sendChat: (text: string, scope: ChatScope = 'room') => {

@@ -2610,6 +2610,11 @@ export class RoomManager {
       const existingInstanceId = this.partyDungeons.get(party.id);
       if (existingInstanceId) {
         if (this.rooms.has(existingInstanceId)) {
+          // A gate of the other mode never leads into the party's live run
+          if ((deepwaysMode(existingInstanceId) === 'deepways') !== Boolean(deepways)) {
+            caller.send({ type: 'error', message: 'Dungeon already active' });
+            return null;
+          }
           return this.joinPartyDungeon(connectionId, existingInstanceId) ? existingInstanceId : null;
         }
         this.partyDungeons.delete(party.id);
@@ -2643,6 +2648,8 @@ export class RoomManager {
       for (const member of party.members) {
         const memberAccountId = accountIdFor(member.userId) ?? member.userId;
         if (memberAccountId === caller.user.id || !member.online) continue;
+        // The Deepways flag holds for every member, not only the leader
+        if (deepways && !this.canEnterDeepways(memberAccountId)) continue;
         const gateConnId = currentRoom
           .getConnectionIdsForUser(memberAccountId)
           .find((cid) => {
@@ -2721,6 +2728,10 @@ export class RoomManager {
     if (!caller) return false;
 
     if (currentRoomKey === instanceId) return true;
+    if (deepwaysMode(instanceId) === 'deepways' && !this.canEnterDeepways(caller.user.id)) {
+      caller.send({ type: 'error', message: 'Deepways closed' });
+      return false;
+    }
 
     const ownerPartyId = this.dungeonPartyIds.get(instanceId);
     const callerParty = this.partyHandler?.getPartyForUser(caller.user.id) ?? null;

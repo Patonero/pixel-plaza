@@ -144,8 +144,10 @@ function growLayout(rng: () => number, target: number): Layout {
     if (cells.length === target && depth[exit]! >= Math.min(t.exitMinDoors, target - 1)) return last;
   }
   // shortcut: knobs that make the target unreachable keep the last try, the tuning bench shows it
-  if (!last) throw new Error('deepways: no floor layout');
-  return last;
+  if (last) return last;
+  // No dead end at all (grow chance 0): two rooms, so a run still builds
+  const c = Math.floor(size / 2);
+  return { cells: [{ x: c, y: c }, { x: c + 1, y: c }], parent: [-1, 0], exit: 1 };
 }
 
 /** Template for a role and door mask: family then generic, unused on this floor first. */

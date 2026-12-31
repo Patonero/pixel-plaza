@@ -2907,7 +2907,8 @@ function drawArmoryProp(
 /** Deepway Gate (#389): the dungeon arch on an amber rune ring */
 function drawDeepwayGateProp(ctx: CanvasRenderingContext2D, prop: InteractiveProp, time: number): void {
   ctx.save();
-  ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.25 * Math.sin(time * 0.003)})`;
+  ctx.strokeStyle = '#fbbf24';
+  ctx.globalAlpha = 0.45 + 0.25 * Math.sin(time * 0.003);
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.ellipse(prop.x, prop.y + 6, 62, 27, 0, 0, Math.PI * 2);

@@ -6,7 +6,8 @@ import { DEEPWAYS_ROLES, generateDeepway } from '../shared/deepwaysGenerator.js'
 import { DEEPWAYS_TEMPLATE_MAPS, DEEPWAYS_TEMPLATES } from '../shared/deepwaysTemplates.js';
 import { KEYWORDS } from '../shared/keywords.js';
 import { lintMap } from '../shared/mapLint.js';
-import type { ServerMessage } from '../shared/protocol.js';
+import type { PartyState, ServerMessage } from '../shared/protocol.js';
+import { publicId } from '../server/publicIds.js';
 import { getRoomDefinition } from '../shared/world.js';
 
 // #382: DEEPWAYS flag, entry rules and the generic template pool
@@ -85,5 +86,37 @@ describe('Deepways template pool (#382)', () => {
   it('every keyword triple builds from the pool', () => {
     const slot = (s: string) => KEYWORDS.filter((k) => k.slot === s).map((k) => k.id);
     for (const a of slot('A')) for (const b of slot('B')) for (const c of slot('C')) expect(generateDeepway([a, b, c], DEEPWAYS_TEMPLATES)).not.toBeNull();
+  });
+});
+
+describe('Deepways flag holds for every party member', () => {
+  it('admin flag: a non-admin member is neither pulled in at the gate nor let in later', () => {
+    const MEMBER: AuthUser = { ...USER, id: 'discord-dw-2', username: 'Tag' };
+    manager = new RoomManager({ enableNpcLoop: false, isProduction: false, deepways: 'admin', isAdmin: (id) => id === USER.id });
+    const party = {
+      id: 'p1',
+      leaderId: publicId(USER.id),
+      members: [USER, MEMBER].map((u) => ({ userId: u.id, online: true })),
+      pendingInvites: [],
+    } as unknown as PartyState;
+    manager.attachPartyHandler({
+      getPartyForUser: () => party,
+      getPartyMemberIds: () => [USER.id, MEMBER.id],
+      handleMessage: () => false,
+      handlePlayerConnected: () => {},
+      handlePlayerDisconnected: () => {},
+      handlePlayerRoomChanged: () => {},
+      stop: () => {},
+    });
+    const leader = manager.addPlayer(USER, () => {});
+    const inbox: ServerMessage[] = [];
+    const member = manager.addPlayer(MEMBER, (m) => inbox.push(m));
+    manager.switchRoom(leader, 'lantern-grove', DEEPWAY_GATE);
+    manager.switchRoom(member, 'lantern-grove', DEEPWAY_GATE);
+    const instance = manager.enterDeepway(leader, TRIPLE);
+    expect(instance).toMatch(/^dungeon:sunken-crypt:dw-/);
+    expect(manager.getClientInfo(member)?.roomId).toBe('lantern-grove');
+    expect(manager.joinPartyDungeon(member, instance!)).toBe(false);
+    expect(inbox.some((m) => m.type === 'error' && m.message === 'Deepways closed')).toBe(true);
   });
 });

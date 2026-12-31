@@ -948,7 +948,7 @@ export class CombatEngine {
     return (id && isRuntimeRoomId(id) && DEEPWAYS_TEMPLATE_MAPS.get(id)) || null;
   }
 
-  swapArena(arenaId: ArenaTemplateId, now: number = Date.now(), enterSide?: number): void {
+  swapArena(arenaId: ArenaTemplateId, now: number = Date.now(), enterSide?: number, firstVisit = false): void {
     if (!this.dungeonConfig) return;
     // Run-time template (#378): register, then clients get the map before the dungeon_state that plays it
     if (isRuntimeRoomId(arenaId)) this.broadcast({ type: 'map_update', map: useDeepwaysTemplate(arenaId) });
@@ -983,8 +983,8 @@ export class CombatEngine {
       if (!player) continue;
       player.reviveTargetId = null;
       // A new room stands every downed player up at the entrance, free (#259): an empty lives pool no longer benches them
-      // Deepways: only a new floor does, so walking back and forth is no free revive
-      if (this.run && player.fainted && !arrival) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
+      // Deepways: only a new floor or a room not entered before, so walking back and forth is no free revive
+      if (this.run && player.fainted && (!arrival || firstVisit)) this.reviveInRun(player, COMBAT_TUNING.dungeonRun.reviveHpRatio, null, 'BACK UP', now, spawn);
     }
     // Floor reached (#391): a Deepways swap with no door side is the stairs; floor 1 is the run start
     if (this.run?.deepway && !arrival && this.run.room.row > 0) {
@@ -1034,7 +1034,7 @@ export class CombatEngine {
         for (const e of this.enemies.values()) if (e.alive) n++;
         return n;
       },
-      swapArena: (arenaId, now, enterSide) => this.swapArena(arenaId, now, enterSide),
+      swapArena: (arenaId, now, enterSide, firstVisit) => this.swapArena(arenaId, now, enterSide, firstVisit),
       spawnHearts: (at, count, now) => {
         for (let i = 0; i < count; i++) this.spawnPickup('heart', at.x, at.y, (i * Math.PI * 2) / count, 18, COMBAT_TUNING.global.heartHeal, now);
       },

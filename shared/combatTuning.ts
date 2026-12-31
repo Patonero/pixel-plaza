@@ -615,6 +615,10 @@ export const COMBAT_TUNING = {
     circleTelegraphMs: 700,
     /** Circle mobs stand this far around the circle centre */
     circleSpreadPx: 70,
+    /** Collision radius used to place circle mobs clear of walls */
+    circleSpawnRadiusPx: 16,
+    /** The Idol chest stands this far in front of the altar */
+    idolChestGapPx: 40,
     /** Chests (#385): a living player this close opens one; a trapped chest pays this long after its burst */
     chestReachPx: 44,
     chestTrapPayDelayMs: 250,
@@ -894,6 +898,8 @@ export const TUNING_KNOBS: readonly TuningKnob[] = [
     ['circleTrappedPerFloor', 'Circle trap / floor', undefined, 50],
     ['circleTelegraphMs', 'Circle glow', 'ms', 2000],
     ['circleSpreadPx', 'Circle spread', 'px', 300],
+    ['circleSpawnRadiusPx', 'Circle mob radius', 'px', 64],
+    ['idolChestGapPx', 'Idol chest gap', 'px', 200],
     ['chestReachPx', 'Chest reach', 'px', 200],
     ['chestTrapPayDelayMs', 'Trap pay delay', 'ms', 2000],
     ['lootSunbeamsBase', 'Loot ☀ base', undefined, 100],

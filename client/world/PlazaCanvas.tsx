@@ -111,7 +111,7 @@ import type { LoftDrawView } from './drawLoft';
 import { drawDungeonLighting } from './drawLighting';
 import { drawOffscreenAttackerArrows } from './drawEdgeArrows';
 import { drawWorldPings } from './drawPings';
-import { drawEnemyGhosts, hiddenEnemies, updateHiddenEntities } from './enemyVisibility';
+import { clearEnemyGhosts, drawEnemyGhosts, hiddenEnemies, updateHiddenEntities } from './enemyVisibility';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -647,7 +647,6 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
     let lastCursor = '';
     let lastReconcileNonce = 0;
     // Enemy push slide (#223): eased from where the push found us to the server's landing point
-    let lastPushSeq = 0;
     const pushSlide = { fromX: 0, fromY: 0, toX: 0, toY: 0, startedAt: 0, durMs: 0 };
     let hasMovedOnce = false;
     let animId = 0;
@@ -2452,6 +2451,7 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
         cameraSnapPending = true;
         seenBrokenDecor.clear();
         clearPotteryBurst();
+        clearEnemyGhosts();
       }
 
       const inCombat = Boolean(getRoomDefinition(cur.roomId).combatEnabled);
@@ -2761,9 +2761,21 @@ export function PlazaCanvas(props: PlazaCanvasProps) {
           sprintDustCooldownMs = 0;
         }
 
-        const livePush = liveCoords && cur.selfId ? liveCoords.get(cur.selfId)?.push : undefined;
-        if (livePush && livePush.seq !== lastPushSeq) {
-          lastPushSeq = livePush.seq;
+        const selfLive = liveCoords && cur.selfId ? liveCoords.get(cur.selfId) : undefined;
+        const livePush = selfLive?.push;
+        // The field is the signal: cleared once applied, so a server seq that restarts per room cannot hide a push
+        if (livePush) {
+          // Applied: moves may carry this push's ack from now on (sendMove waits for this)
+          selfLive!.push = undefined;
+          // A 0 ms push is a door or gate swap: a new room, even when it reuses the template
+          if (livePush.durMs === 0) {
+            pendingNpcInteractId = null;
+            pendingPropInteractId = null;
+            cameraSnapPending = true;
+            seenBrokenDecor.clear();
+            clearPotteryBurst();
+            clearEnemyGhosts();
+          }
           pushSlide.fromX = selfEntity.x;
           pushSlide.fromY = selfEntity.y;
           pushSlide.toX = livePush.x;

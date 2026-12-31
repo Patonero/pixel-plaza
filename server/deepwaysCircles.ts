@@ -20,11 +20,15 @@ export interface WispCircle {
 
 /** Circle packs alert as one, apart from template packs (indices 0..n) */
 const CIRCLE_PACK_BASE = 100;
-const SPAWN_RADIUS = 16;
 
-/** The room's circles and what each holds. Seeded by the run seed and room id only, so revisits and replays match. */
-export function rollCircles(dw: DeepwaysDungeon, room: DeepwaysRoomNode): WispCircle[] {
+/**
+ * The room's circles and what each holds. Spots come from the run seed (layout); contents also take the run's salt,
+ * so a chest spot cannot be learned per keyword triple. Rolled once per room per run, so revisits match.
+ */
+export function rollCircles(dw: DeepwaysDungeon, room: DeepwaysRoomNode, salt: string): WispCircle[] {
   const t = COMBAT_TUNING.deepways;
+  // A treasure room's circles would roll mobs with no encounter to release
+  if (room.role === 'treasure') return [];
   const spots = (getArenaDefinition(room.templateId).decor ?? []).filter((d) => d.kind === 'wisp-circle');
   if (spots.length === 0) return [];
   const rng = createStream(dw.spec.seed, `circles|${room.id}`);
@@ -36,10 +40,11 @@ export function rollCircles(dw: DeepwaysDungeon, room: DeepwaysRoomNode): WispCi
     ['chest', t.circleChestWeight + f * t.circleChestPerFloor],
     ['trapped', t.circleTrappedWeight + f * t.circleTrappedPerFloor],
   ];
+  const contentRng = createStream(`${dw.spec.seed}|${salt}`, `circle-content|${room.id}`);
   const circles = used.map(
     (d): WispCircle => ({
       view: { x: d.x, y: d.y, r: (d.params as { radius: number }).radius, state: 'idle' },
-      content: pickWeighted(rng, weights, (w) => w[1])[0],
+      content: pickWeighted(contentRng, weights, (w) => w[1])[0],
       releaseAt: 0,
     })
   );
@@ -62,7 +67,7 @@ export function planCircleMobs(dw: DeepwaysDungeon, room: DeepwaysRoomNode, inde
       const enemyId = pickOne(rng, pool);
       const a = rng() * Math.PI * 2;
       const d = spread * (0.5 + 0.5 * rng());
-      const p = resolveCollisions(at.x + Math.cos(a) * d, at.y + Math.sin(a) * d, SPAWN_RADIUS, room.templateId);
+      const p = resolveCollisions(at.x + Math.cos(a) * d, at.y + Math.sin(a) * d, COMBAT_TUNING.deepways.circleSpawnRadiusPx, room.templateId);
       out.push({ enemyId, x: Math.round(p.x), y: Math.round(p.y), pack: CIRCLE_PACK_BASE + index });
     }
   }
