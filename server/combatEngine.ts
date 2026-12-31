@@ -977,7 +977,9 @@ export class CombatEngine {
         player.chargeReadyAt = null;
       }
       const spawn = spawns[i++ % spawns.length]!;
-      this.moveHuman(pos.connectionId, spawn.x, spawn.y, 'down');
+      // A 0 ms push: the room drops moves sent before the client saw the swap, so momentum cannot drag it back
+      if (this.pushHuman) this.pushHuman(pos.connectionId, spawn.x, spawn.y, 0);
+      else this.moveHuman(pos.connectionId, spawn.x, spawn.y, 'down');
       if (!player) continue;
       player.reviveTargetId = null;
       // A new room stands every downed player up at the entrance, free (#259): an empty lives pool no longer benches them

@@ -4,7 +4,7 @@ import { PlazaRoom } from '../server/room.js';
 import { COMBAT_ABILITIES, type AbilityDef } from '../shared/combat.js';
 import { COMBAT_TUNING } from '../shared/combatTuning.js';
 import type { ServerMessage } from '../shared/protocol.js';
-import { getRoomDefinition, getRoomSize, resolveCollisions } from '../shared/world.js';
+import { DUNGEON_ROOM_DEFINITIONS, clearDungeonArena, getRoomDefinition, getRoomSize, resolveCollisions } from '../shared/world.js';
 import { openSpot } from './mapRefs.js';
 
 const ROOM = 'lantern-grove';
@@ -110,5 +110,29 @@ describe('enemy push on players (#223)', () => {
     expect(room.getClient(id)!.player.x).toBe(700);
     room.handleClientRawMessage(id, JSON.stringify({ type: 'move', x: 705, y: 500, facing: 'right', pushAck: 1 }));
     expect(room.getClient(id)!.player.x).toBe(705);
+  });
+
+  it('an arena swap places players with a 0 ms push, so moves sent before it are dropped', () => {
+    const key = 'dungeon:sunken-crypt:push-test';
+    const pos = { connectionId: 'c1', userId: 'u1', username: 'P1', x: 900, y: 300, facing: 'down' as const };
+    const pushes: Array<{ x: number; y: number; durMs: number }> = [];
+    let moved = false;
+    const engine = new CombatEngine({
+      roomId: key,
+      dungeonConfig: { instanceId: key, dungeonId: 'sunken-crypt', difficulty: 'normal' },
+      getHumanPositions: () => [pos],
+      moveHuman: () => { moved = true; },
+      pushHuman: (_c, x, y, durMs) => pushes.push({ x, y, durMs }),
+      broadcast: () => {},
+      onEnemyDefeatedReward: () => {},
+    });
+    engine.addPlayer('c1', 'u1');
+    try {
+      engine.swapArena('eclipse-sanctum');
+      expect(moved).toBe(false);
+      expect(pushes).toEqual([{ ...DUNGEON_ROOM_DEFINITIONS['eclipse-sanctum'].arena!.playerSpawns[0]!, durMs: 0 }]);
+    } finally {
+      clearDungeonArena(key);
+    }
   });
 });
